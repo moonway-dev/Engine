@@ -1,5 +1,6 @@
 using Engine.RHI;
 using Engine.Shaders;
+using Engine.UI;
 
 namespace Engine.Editor.Build;
 
@@ -9,21 +10,23 @@ public static class ShaderWarmup
 
     public sealed record WarmupResult(int Compiled, int Failed, List<string> Failures);
 
-    public static WarmupResult CompileAll(SlangShaderCompiler compiler, string shaderDirectory, Action<string>? log = null)
+    public static WarmupResult CompileAll(SlangShaderCompiler compiler, string shaderDirectory, string uiShaderDirectory, Action<string>? log = null)
     {
         int compiled = 0;
         int failed = 0;
         List<string> failures = [];
 
-        void Compile(string source, (ShaderStage Stage, string EntryPoint)[] entries, IReadOnlyDictionary<string, string?>? defines = null)
+        void Compile(string source, (ShaderStage Stage, string EntryPoint)[] entries, IReadOnlyDictionary<string, string?>? defines = null, string? directory = null, bool required = false)
         {
             try
             {
-                compiler.CompileProgram(Path.Combine(shaderDirectory, source), entries, defines?.ToDictionary(pair => pair.Key, pair => pair.Value), programName: Path.GetFileNameWithoutExtension(source));
+                compiler.CompileProgram(Path.Combine(directory ?? shaderDirectory, source), entries, defines);
                 compiled++;
             }
             catch (Exception exception) when (exception is ShaderCompilationException or FileNotFoundException or NotSupportedException or InvalidOperationException)
             {
+                if (required)
+                    throw new InvalidOperationException($"Required shader '{source}' failed to compile: {exception.Message}", exception);
                 failed++;
                 failures.Add($"{source}: {exception.Message.Split('\n')[0]}");
             }
@@ -55,17 +58,26 @@ public static class ShaderWarmup
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_GI_DENOISE"] = "1" });
         Compile("SSGI.slang", cs);
         Compile("GIComposite.slang", cs);
+        Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_REFLECTION_DENOISE"] = "1" });
+        Compile("Splash.slang", vsPs, required: true);
+        Compile("UiComposite.slang", vsPs, directory: uiShaderDirectory, required: true);
+        for (byte shader = 0; shader < NoesisShaderTables.ShaderCount; shader++)
+            Compile("Noesis.slang", vsPs, NoesisShaderTables.GetDefines(shader), uiShaderDirectory, required: true);
         foreach (bool temporal in new[] { false, true })
         {
             foreach (bool rt in new[] { false, true })
             {
-                Compile("PBR.slang", vsPs, DefineCombo(temporal, rt));
+                Dictionary<string, string?> defines = DefineCombo(temporal, rt);
+                Compile("PBR.slang", vsPs, defines);
+                defines["TRANSPARENT_PASS"] = "1";
+                Compile("PBR.slang", vsPs, defines);
             }
         }
 
         Compile("RtPrepass.slang", vsPs);
         Compile("RtShadows.slang", raySet);
         Compile("RtFilter.slang", cs);
+        Compile("RtTemporal.slang", cs);
         Compile("RtComposite.slang", cs);
         foreach (bool temporal in new[] { false, true })
         {
@@ -73,6 +85,8 @@ public static class ShaderWarmup
             {
                 Dictionary<string, string?> defines = DefineCombo(temporal, rt);
                 defines["RT_SHADOWS"] = "1";
+                Compile("PBR.slang", vsPs, defines);
+                defines["TRANSPARENT_PASS"] = "1";
                 Compile("PBR.slang", vsPs, defines);
             }
         }

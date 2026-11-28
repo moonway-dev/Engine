@@ -24,9 +24,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private readonly PhysicsModule _physics;
     private readonly ScriptingModule _scripting;
     private readonly SceneBehavioursModule _behaviours;
+    private readonly Engine.UI.UiModule? _ui;
     private readonly string _projectRoot;
-    private readonly Dictionary<string, Mesh> _meshes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, PhysicsMeshData> _physicsMeshes = new(StringComparer.OrdinalIgnoreCase);
     private AssetDatabase? _assets;
     private SceneModel? _scene;
     private IEngineContext? _context;
@@ -44,6 +43,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         PhysicsModule physics,
         ScriptingModule scripting,
         SceneBehavioursModule behaviours,
+        Engine.UI.UiModule? ui,
         string projectRoot)
     {
         _options = options;
@@ -52,6 +52,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _physics = physics;
         _scripting = scripting;
         _behaviours = behaviours;
+        _ui = ui;
         _projectRoot = Path.GetFullPath(projectRoot);
     }
 
@@ -77,27 +78,19 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         if (rhi is null)
             return;
 
-        _assets = new AssetDatabase(rhi.Device, _projectRoot);
-        foreach (string key in PrimitiveMeshRegistry.Keys)
-        {
-            (Vertex[] vertices, uint[] indices) = PrimitiveMeshRegistry.TryGet(key, out (Vertex[], uint[]) primitive) ? primitive : default;
-            _meshes[key] = new Mesh(rhi.Device, vertices, indices, key);
-            _physicsMeshes[key] = ToPhysicsMeshData(vertices, indices);
-        }
-        TryRegisterCubeMesh();
-
-        _renderer.MeshResolver = ResolveMesh;
-        _renderer.MeshRequestResolver = key => _meshes.TryGetValue(key, out Mesh? mesh) ? mesh : _assets.RequestMesh(key);
-        _renderer.MeshImportFailedResolver = key => !_meshes.ContainsKey(key) && _assets.IsMeshImportFailed(key);
+        _assets = new AssetDatabase(rhi.Device, _projectRoot) { HotReloadEnabled = false };
+        _renderer.MeshResolver = _assets.LoadMesh;
+        _renderer.MeshRequestResolver = _assets.RequestMesh;
+        _renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
         _assets.Diagnostic += message => _log!.Warning(message);
-        _physics.MeshDataResolver = ResolvePhysicsMesh;
+        _physics.MeshDataResolver = _assets.RequestPhysicsMesh;
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         _renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
         _renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
 
         string? scenePath = _options.ScenePath;
-        if (scenePath is null || !File.Exists(scenePath))
+        if (scenePath is null || !VirtualFileSystem.Exists(scenePath))
             scenePath = ReadLastScene(_projectRoot) ?? FindFirstScene(_projectRoot);
         if (scenePath is not null)
         {
@@ -111,24 +104,31 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             _log?.Warning("No scene found in the packaged project; starting empty.");
         }
 
+        EnsureHudDocument(_scene);
         _renderer.AttachScene(_scene);
         _physics.AttachScene(_scene);
         _behaviours.AttachScene(_scene);
         _scripting.AttachScene(_scene);
+        _ui?.AttachScene(_scene);
+        if (_ui is not null)
+            _ui.PlayMode = true;
     }
 
-    private void TryRegisterCubeMesh()
+    private void EnsureHudDocument(SceneModel scene)
     {
-        try
+        if (!VirtualFileSystem.Exists(Path.Combine(_projectRoot, "Ui", "HUD.xaml"))
+            || !scene.ComponentRegistry.Contains("HudController")
+            || scene.EnumerateHierarchy().Any(gameObject => gameObject.GetComponent<UIDocument>() is not null))
+            return;
+        GameObject hudObject = scene.CreateObject("HUD");
+        UIDocument hudDocument = hudObject.AddComponent<UIDocument>();
+        hudDocument.XamlSource = "Ui/HUD.xaml";
+        if (hudObject.AddComponent("HudController") is Script hudScript && hudScript.Instance is not null)
         {
-            (Vertex[] cubeVertices, uint[] cubeIndices) = ObjModelLoader.Load(_assets!.ResolvePath(Path.Combine("Models", "cube.obj")));
-            Vertex[] cubeScaled = [.. cubeVertices.Select(static v => new Vertex { Position = v.Position * 1.4f, Normal = v.Normal, UV = v.UV, Tangent = v.Tangent })];
-            _meshes["cube"] = new Mesh(_rhiModule.Instance!.Device, cubeScaled, cubeIndices, "Cube");
-            _physicsMeshes["cube"] = ToPhysicsMeshData(cubeScaled, cubeIndices);
-        }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
-        {
-            _log?.Debug($"Model 'Models/cube.obj' unavailable: {exception.Message}");
+            GameObject? carObject = scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.Name == "Car");
+            Type scriptType = hudScript.Instance.GetType();
+            scriptType.GetField("Car")?.SetValue(hudScript.Instance, new EntityReference(carObject is null ? Guid.Empty : carObject.Id));
+            scriptType.GetField("Ui")?.SetValue(hudScript.Instance, new EntityReference(hudObject.Id));
         }
     }
 
@@ -152,6 +152,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     {
         try
         {
+            if (VirtualFileSystem.IsMounted)
+                return VirtualFileSystem.EnumerateFiles().FirstOrDefault(path => path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase));
             return Directory.EnumerateFiles(projectRoot, "*.scene", SearchOption.AllDirectories).FirstOrDefault();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -221,31 +223,6 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
         }
-    }
-
-    private Mesh ResolveMesh(string key)
-    {
-        if (_meshes.TryGetValue(key, out Mesh? mesh))
-            return mesh;
-        if (_assets is null)
-            throw new InvalidOperationException("Asset database is not initialized.");
-        return _assets.LoadMesh(key);
-    }
-
-    private PhysicsMeshData? ResolvePhysicsMesh(string key)
-    {
-        if (_physicsMeshes.TryGetValue(key, out PhysicsMeshData? primitive))
-            return primitive;
-        Mesh? assetMesh = _assets?.RequestMesh(key);
-        return assetMesh?.GetPhysicsData();
-    }
-
-    private static PhysicsMeshData ToPhysicsMeshData(Vertex[] vertices, uint[] indices)
-    {
-        Vector3[] positions = new Vector3[vertices.Length];
-        for (int i = 0; i < vertices.Length; i++)
-            positions[i] = vertices[i].Position;
-        return new PhysicsMeshData(positions, indices);
     }
 
     private ITexture? ResolveTexture(AssetReference reference, MaterialTextureSlot slot)

@@ -116,7 +116,7 @@ public sealed partial class RendererModule
         temporalPass = AddTemporal($"{name}Temporal", temporalInput, colorWrite);
         RenderGraphResource input = colorWrite;
         int iterationOffset = effect == 1 ? 0 : 1;
-        int iterations = effect == 1 ? 2 : 3;
+        int iterations = effect == 1 ? 2 : 4;
         for (int iteration = 0; iteration < iterations; iteration++)
         {
             RenderGraphResource output = scratch[iterationOffset + (iteration & 1)];

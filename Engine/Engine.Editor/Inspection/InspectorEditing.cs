@@ -67,9 +67,15 @@ internal static class InspectorEditing
 
     internal static void PrepareField(string label)
     {
+        ImGui.AlignTextToFramePadding();
+        float available = ImGui.GetContentRegionAvail().X;
+        float labelColumn = Math.Clamp(available * 0.36f, 82f, 160f);
         ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.MutedText);
         ImGui.TextUnformatted(label);
         ImGui.PopStyleColor();
+        float labelWidth = ImGui.GetItemRectSize().X;
+        if (available >= 220f && labelWidth + 8f <= labelColumn)
+            ImGui.SameLine(0f, labelColumn - labelWidth);
         ImGui.SetNextItemWidth(-1f);
     }
 

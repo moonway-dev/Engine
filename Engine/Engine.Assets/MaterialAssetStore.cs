@@ -116,17 +116,25 @@ public sealed class MaterialAssetStore
 
     public void Refresh()
     {
+        if (VirtualFileSystem.IsMounted)
+            return;
         DateTime now = DateTime.UtcNow;
         if (now < _nextRefresh)
             return;
-        _nextRefresh = now + RefreshInterval;
         _diagnostics.Clear();
-        Catalog.Refresh();
+        bool refreshedCatalog = false;
         foreach (string key in _documents.Keys.ToArray())
         {
             try
             {
-                string content = VirtualFileSystem.ReadAllText(Catalog.ResolvePath(key));
+                string path = Catalog.ResolvePath(key);
+                if (!File.Exists(path) && !refreshedCatalog)
+                {
+                    refreshedCatalog = true;
+                    Catalog.RefreshForMissingAsset();
+                    path = Catalog.ResolvePath(key);
+                }
+                string content = VirtualFileSystem.ReadAllText(path);
                 if (content == _documents[key].Content)
                     continue;
                 MaterialAsset asset = Deserialize(content);
@@ -138,6 +146,7 @@ public sealed class MaterialAssetStore
                 Report($"Material '{key}': {exception.Message}");
             }
         }
+        _nextRefresh = DateTime.UtcNow + RefreshInterval;
     }
 
     private (MaterialProperties Properties, string Signature) ResolveCore(string key, HashSet<string> visiting)

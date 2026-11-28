@@ -154,6 +154,14 @@ public sealed class SlangShaderCompiler
             }
         }
 
+        if (VirtualFileSystem.IsMounted)
+        {
+            string defines = string.Join(", ", request.Defines.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Value is null ? pair.Key : $"{pair.Key}={pair.Value}"));
+            throw new ShaderCompilationException(
+                $"Packaged shader cache is missing or invalid for '{Path.GetFileName(sourceFullPath)}' [{request.Stage} {request.EntryPoint}{(defines.Length > 0 ? $"; {defines}" : string.Empty)}]. Rebuild the player to regenerate the shader pack.", string.Empty);
+        }
+
         byte[] spirV = InvokeSlangc(request, sourceFullPath);
         // Validate and reflect before publishing. A failed compilation cannot poison the cache.
         ShaderCompilationResult result = CreateResult(spirV, request, fromCache: false);

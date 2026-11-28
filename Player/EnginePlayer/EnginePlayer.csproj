@@ -26,4 +26,10 @@
       <_Parameter2>$(GamePackKey)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
+  <Target Name="ExcludePackedUiAssets" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.Extension)' == '.slang' Or '%(ResolvedFileToPublish.Extension)' == '.spv' Or '%(ResolvedFileToPublish.Extension)' == '.ttf' Or '%(ResolvedFileToPublish.Extension)' == '.otf' Or '%(ResolvedFileToPublish.Extension)' == '.xaml'" />
+    </ItemGroup>
+  </Target>
 </Project>

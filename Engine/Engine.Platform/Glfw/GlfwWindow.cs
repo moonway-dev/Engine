@@ -23,9 +23,11 @@ internal unsafe sealed class GlfwWindow : IWindow
     private GlfwCallbacks.WindowFocusCallback? _focusCallback;
     private GlfwCallbacks.KeyCallback? _keyCallback;
     private readonly int _monitorIndex;
+    private readonly bool _windowedDecorated;
     private FullscreenMode _fullscreenMode;
     private Vector2 _savedWindowedPosition;
     private Size2D _savedWindowedSize;
+    private bool _savedWindowedMaximized;
     private GlfwCallbacks.CharCallback? _charCallback;
     private GlfwCallbacks.MouseButtonCallback? _mouseButtonCallback;
     private GlfwCallbacks.CursorPosCallback? _cursorPosCallback;
@@ -76,24 +78,41 @@ internal unsafe sealed class GlfwWindow : IWindow
             return;
         if (mode == FullscreenMode.Windowed)
         {
+            _glfw.SetWindowAttrib(_handle, WindowAttributeSetter.Decorated, _windowedDecorated);
             _glfw.SetWindowMonitor(
                 _handle, null, (int)_savedWindowedPosition.X, (int)_savedWindowedPosition.Y,
-                Math.Max(_savedWindowedSize.Width, 320), Math.Max(_savedWindowedSize.Height, 240), 0);
+                Math.Max(_savedWindowedSize.Width, 320), Math.Max(_savedWindowedSize.Height, 240), -1);
             _fullscreenMode = FullscreenMode.Windowed;
+            if (_savedWindowedMaximized)
+                _glfw.MaximizeWindow(_handle);
             RefreshSizes();
             return;
         }
-        _glfw.GetWindowPos(_handle, out int x, out int y);
-        _glfw.GetWindowSize(_handle, out int width, out int height);
-        _savedWindowedPosition = new Vector2(x, y);
-        _savedWindowedSize = new Size2D(width, height);
-        GlfwMonitor* monitor = GetMonitorByIndex(_monitorIndex);
-        if (monitor is null)
-            monitor = _glfw.GetPrimaryMonitor();
-        if (monitor is null)
+        GlfwMonitor* monitor = ResolveMonitor();
+        VideoMode* videoMode = monitor is null ? null : _glfw.GetVideoMode(monitor);
+        if (videoMode is null)
             return;
-        VideoMode* videoMode = _glfw.GetVideoMode(monitor);
-        _glfw.SetWindowMonitor(_handle, monitor, 0, 0, videoMode->Width, videoMode->Height, videoMode->RefreshRate);
+        if (_fullscreenMode == FullscreenMode.Windowed)
+        {
+            _savedWindowedMaximized = _glfw.GetWindowAttrib(_handle, WindowAttributeGetter.Maximized);
+            if (_savedWindowedMaximized)
+            {
+                _glfw.RestoreWindow(_handle);
+                RefreshSizes();
+            }
+            _savedWindowedPosition = Position;
+            _savedWindowedSize = ClientSize;
+        }
+        if (mode == FullscreenMode.Borderless)
+        {
+            _glfw.GetMonitorPos(monitor, out int x, out int y);
+            _glfw.SetWindowAttrib(_handle, WindowAttributeSetter.Decorated, false);
+            _glfw.SetWindowMonitor(_handle, null, x, y, videoMode->Width, videoMode->Height, -1);
+        }
+        else
+        {
+            _glfw.SetWindowMonitor(_handle, monitor, 0, 0, videoMode->Width, videoMode->Height, videoMode->RefreshRate);
+        }
         _fullscreenMode = mode;
         RefreshSizes();
     }
@@ -156,6 +175,8 @@ internal unsafe sealed class GlfwWindow : IWindow
     public event Action<MouseButton, KeyModifiers>? MouseButtonReleased;
     public event Action<Vector2>? MouseScrolled;
 
+    private readonly nint _titleBarIcon;
+
     public GlfwWindow(Glfw glfw, WindowDescription description)
     {
         _glfw = glfw;
@@ -168,65 +189,69 @@ internal unsafe sealed class GlfwWindow : IWindow
         _glfw.WindowHint(WindowHintBool.Decorated, description.Decorated);
 
         _monitorIndex = description.MonitorIndex;
-        _fullscreenMode = description.Fullscreen;
-        GlfwMonitor* monitor = null;
-        if (description.Fullscreen != FullscreenMode.Windowed)
+        _windowedDecorated = description.Decorated;
+        GlfwMonitor* monitor = ResolveMonitor();
+        VideoMode* mode = monitor is null ? null : _glfw.GetVideoMode(monitor);
+        _fullscreenMode = mode is null ? FullscreenMode.Windowed : description.Fullscreen;
+        _savedWindowedSize = new Size2D(description.Width, description.Height);
+        Vector2 monitorPosition = Vector2.Zero;
+        if (monitor is not null && mode is not null)
         {
-            monitor = GetMonitorByIndex(description.MonitorIndex);
-            if (monitor is not null)
-            {
-                VideoMode* mode = _glfw.GetVideoMode(monitor);
-                _glfw.WindowHint(WindowHintInt.RedBits, mode->RedBits);
-                _glfw.WindowHint(WindowHintInt.GreenBits, mode->GreenBits);
-                _glfw.WindowHint(WindowHintInt.BlueBits, mode->BlueBits);
-                _glfw.WindowHint(WindowHintInt.RefreshRate, mode->RefreshRate);
-                description.Width = mode->Width;
-                description.Height = mode->Height;
-                if (description.Fullscreen == FullscreenMode.Borderless)
-                    _glfw.WindowHint(WindowHintBool.Decorated, false);
-            }
+            _glfw.GetMonitorPos(monitor, out int monitorX, out int monitorY);
+            monitorPosition = new Vector2(monitorX, monitorY);
+            _savedWindowedPosition = description.Position ?? monitorPosition
+                + new Vector2((mode->Width - description.Width) / 2, (mode->Height - description.Height) / 2);
         }
-
-        _handle = _glfw.CreateWindow(description.Width, description.Height, description.Title, monitor, null);
+        if (_fullscreenMode == FullscreenMode.Borderless)
+            _glfw.WindowHint(WindowHintBool.Decorated, false);
+        if (_fullscreenMode == FullscreenMode.Exclusive)
+        {
+            _glfw.WindowHint(WindowHintInt.RedBits, mode->RedBits);
+            _glfw.WindowHint(WindowHintInt.GreenBits, mode->GreenBits);
+            _glfw.WindowHint(WindowHintInt.BlueBits, mode->BlueBits);
+            _glfw.WindowHint(WindowHintInt.RefreshRate, mode->RefreshRate);
+        }
+        int width = _fullscreenMode == FullscreenMode.Windowed ? description.Width : mode->Width;
+        int height = _fullscreenMode == FullscreenMode.Windowed ? description.Height : mode->Height;
+        _handle = _glfw.CreateWindow(width, height, description.Title, _fullscreenMode == FullscreenMode.Exclusive ? monitor : null, null);
         if (_handle is null)
             throw new PlatformException($"Failed to create GLFW window '{description.Title}'.");
+
+        if (description.Icon is { } icon && (OperatingSystem.IsWindows() || GlfwNativeInterop.GetPlatform() == GlfwNativeInterop.GlfwPlatformId.X11))
+        {
+            fixed (byte* pixels = icon.Pixels)
+            {
+                Image image = new() { Width = icon.Width, Height = icon.Height, Pixels = pixels };
+                _glfw.SetWindowIcon(_handle, 1, &image);
+            }
+        }
 
         _glfw.SetWindowSizeLimits(_handle, description.MinWidth, description.MinHeight, -1, -1);
         RefreshSizes();
 
-        Vector2? position = description.Position;
-        if (position is null && monitor is null)
-        {
-            GlfwMonitor* primary = _glfw.GetPrimaryMonitor();
-            if (primary is not null)
-            {
-                VideoMode* mode = _glfw.GetVideoMode(primary);
-                _glfw.GetMonitorPos(primary, out int monitorX, out int monitorY);
-                position = new Vector2(
-                    monitorX + (mode->Width - description.Width) / 2,
-                    monitorY + (mode->Height - description.Height) / 2);
-            }
-        }
-        if (position is not null)
-            Position = position.Value;
+        if (_fullscreenMode == FullscreenMode.Borderless)
+            Position = monitorPosition;
+        else if (_fullscreenMode == FullscreenMode.Windowed && (description.Position is not null || mode is not null))
+            Position = description.Position ?? _savedWindowedPosition;
 
         AttachCallbacks();
 
-        if (description.Maximized)
-            _glfw.MaximizeWindow(_handle);
         if (description.Visible)
             _glfw.ShowWindow(_handle);
+        if (description.Maximized && _fullscreenMode == FullscreenMode.Windowed)
+            _glfw.MaximizeWindow(_handle);
+        if (OperatingSystem.IsWindows() && description.TitleBarIcon is { } titleBarIcon)
+            _titleBarIcon = GlfwNativeInterop.SetWin32TitleBarIcon(GlfwNativeInterop.GetWin32Window((nint)_handle), titleBarIcon);
+        RefreshSizes();
         _glfw.FocusWindow(_handle);
         _glfw.GetCursorPos(_handle, out double cursorX, out double cursorY);
         _mouse.SetPosition(new Vector2((float)cursorX, (float)cursorY));
     }
 
-    private GlfwMonitor* GetMonitorByIndex(int index)
+    private GlfwMonitor* ResolveMonitor()
     {
         GlfwMonitor** monitors = _glfw.GetMonitors(out int count);
-        if (index < 0 || index >= count)
-            return null;
-        return monitors[index];
+        return _monitorIndex >= 0 && _monitorIndex < count ? monitors[_monitorIndex] : _glfw.GetPrimaryMonitor();
     }
 
     private void RefreshSizes()
@@ -410,5 +435,7 @@ internal unsafe sealed class GlfwWindow : IWindow
         _scrollCallback = null;
         _cursorEnterCallback = null;
         _glfw.DestroyWindow(_handle);
+        if (_titleBarIcon != 0)
+            GlfwNativeInterop.DestroyIcon(_titleBarIcon);
     }
 }

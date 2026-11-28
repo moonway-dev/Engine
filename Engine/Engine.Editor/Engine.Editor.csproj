@@ -11,6 +11,7 @@
     <ProjectReference Include="..\Engine.Platform\Engine.Platform.csproj" />
     <ProjectReference Include="..\Engine.RHI\Engine.RHI.csproj" />
     <ProjectReference Include="..\Engine.Rendering\Engine.Rendering.csproj" />
+    <ProjectReference Include="..\Engine.UI\Engine.UI.csproj" />
     <ProjectReference Include="..\Engine.Scene\Engine.Scene.csproj" />
     <ProjectReference Include="..\Engine.Physics\Engine.Physics.csproj" />
     <ProjectReference Include="..\Engine.ScriptingRuntime\Engine.ScriptingRuntime.csproj" />
@@ -21,5 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Icons\*.png" />
+    <EmbeddedResource Include="Assets\Primitives\*.obj" />
+    <InternalsVisibleTo Include="Engine.Tests.Assets" />
   </ItemGroup>
 </Project>

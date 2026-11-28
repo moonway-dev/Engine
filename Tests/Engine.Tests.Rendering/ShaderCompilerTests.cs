@@ -206,7 +206,7 @@ public class ShaderCompilerTests : IDisposable
     {
         SlangShaderCompiler compiler = CreateCompiler();
         string repositoryRoot = FindRepositoryRoot();
-        string shaderPath = Path.Combine(repositoryRoot, "Samples", "Basic3D", "Shaders", "IBLBake.slang");
+        string shaderPath = Path.Combine(repositoryRoot, "Samples", "Editor", "Shaders", "IBLBake.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(shaderPath, [(ShaderStage.Compute, "csMain")]);
 
@@ -223,7 +223,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_TemporalResolve_ReflectsBindingsAndConstants()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "TemporalResolve.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "TemporalResolve.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(shaderPath, [(ShaderStage.Compute, "csMain")]);
 
@@ -242,7 +242,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_PbrTemporalVariant_EmitsMotionTarget()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "PBR.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "PBR.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(
             shaderPath,
@@ -258,7 +258,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_PbrRtVariant_ReflectsRtBindings()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "PBR.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "PBR.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(
             shaderPath,
@@ -275,7 +275,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_RtShadowProgram_ReflectsStages()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "RtShadows.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "RtShadows.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(
             shaderPath,
@@ -288,7 +288,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_RtReflectionProgram_ReflectsStages()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "RtReflections.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "RtReflections.slang");
 
         const uint textureArraySize = 120;
         ShaderProgramDescription program = compiler.CompileProgram(
@@ -309,7 +309,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_RtGiProgram_ReflectsStages()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "RtGi.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "RtGi.slang");
 
         const uint textureArraySize = 180;
         ShaderProgramDescription program = compiler.CompileProgram(
@@ -345,10 +345,10 @@ public class ShaderCompilerTests : IDisposable
         SlangShaderCompiler compiler = CreateCompiler();
         string repositoryRoot = FindRepositoryRoot();
         ShaderProgramDescription filter = compiler.CompileProgram(
-            Path.Combine(repositoryRoot, "Samples", "Basic3D", "Shaders", "RtFilter.slang"),
+            Path.Combine(repositoryRoot, "Samples", "Editor", "Shaders", "RtFilter.slang"),
             [(ShaderStage.Compute, "csMain")]);
         ShaderProgramDescription composite = compiler.CompileProgram(
-            Path.Combine(repositoryRoot, "Samples", "Basic3D", "Shaders", "RtComposite.slang"),
+            Path.Combine(repositoryRoot, "Samples", "Editor", "Shaders", "RtComposite.slang"),
             [(ShaderStage.Compute, "csMain")]);
 
         Assert.Equal(56u, Assert.Single(filter.Reflection.PushConstants).Size);
@@ -359,7 +359,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_Ssgi_ReflectsBindings()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "SSGI.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "SSGI.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(shaderPath, [(ShaderStage.Compute, "csMain")]);
 
@@ -376,7 +376,7 @@ public class ShaderCompilerTests : IDisposable
     public void Compile_GiComposite_ReflectsBindingsAndConstants()
     {
         SlangShaderCompiler compiler = CreateCompiler();
-        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Basic3D", "Shaders", "GIComposite.slang");
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "GIComposite.slang");
 
         ShaderProgramDescription program = compiler.CompileProgram(shaderPath, [(ShaderStage.Compute, "csMain")]);
 

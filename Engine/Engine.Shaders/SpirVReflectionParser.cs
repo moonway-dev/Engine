@@ -62,10 +62,18 @@ public static class SpirVReflectionParser
         List<PushConstantRange> pushConstants = [];
         List<uint> vertexInputs = [];
         Dictionary<uint, Dictionary<uint, DescriptorBinding>> sets = [];
+        HashSet<uint> declaredInterfaces = module.EntryPoints.Count == 0
+            ? new HashSet<uint>()
+            : module.EntryPoints.SelectMany(entry => entry.Interface).ToHashSet();
         foreach (VariableRecord variable in module.Variables.Values)
         {
-            // Since SPIR-V 1.4 every global used by an entry point is listed in its interface.
-            if (selected is not null && module.Version >= 0x00010400 && !selected.Interface.Contains(variable.Id))
+            // Since SPIR-V 1.4 every global used by an entry point is listed in its interface, but
+            // some compilers omit uniform blocks from that list; those only exist outside every
+            // interface, while variables of other entry points must not leak into this reflection.
+            bool resourceVariable = variable.StorageClass is StorageUniform or StorageUniformConstant or StorageStorageBuffer;
+            if (selected is not null && module.Version >= 0x00010400
+                && !selected.Interface.Contains(variable.Id)
+                && !(resourceVariable && !declaredInterfaces.Contains(variable.Id)))
                 continue;
             if (!module.Types.TryGetValue(variable.ResultTypeId, out TypeRecord? pointer) || pointer.Kind != TypeKind.Pointer)
                 continue;

@@ -880,7 +880,7 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
                 ImageLayout = VulkanHelpers.ToVulkanLayout(depthInfo.Layout),
                 LoadOp = (VkAttachmentLoadOp)depthInfo.LoadOp,
                 StoreOp = (VkAttachmentStoreOp)depthInfo.StoreOp,
-                ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(depthInfo.ClearDepth, 0) },
+                ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(depthInfo.ClearDepth, depthInfo.ClearStencil) },
             };
             depthPointer = &depthAttachment;
         }
@@ -920,6 +920,9 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
         Rect2D rect2D = new(new Offset2D((int)scissor.X, (int)scissor.Y), new Extent2D((uint)scissor.Width, (uint)scissor.Height));
         _vk.CmdSetScissor(_handle, 0, 1, &rect2D);
     }
+
+    public unsafe void SetStencilReference(uint reference) =>
+        _vk.CmdSetStencilReference(_handle, StencilFaceFlags.FrontAndBack, reference);
 
     public void BindGraphicsPipeline(IGraphicsPipeline pipeline)
     {
@@ -1284,7 +1287,10 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
         HasRecorded = true;
     }
 
-    public void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset = 0)
+    public void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset = 0) =>
+        CopyBufferToImage(source, destination, sourceOffset, 0, 0, destination.Width, destination.Height);
+
+    public unsafe void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset, int x, int y, uint width, uint height)
     {
         IVulkanTexture texture = ResolveTexture(destination);
         BufferImageCopy copy = new()
@@ -1299,8 +1305,8 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
                 BaseArrayLayer = 0,
                 LayerCount = 1,
             },
-            ImageOffset = new Offset3D(0, 0, 0),
-            ImageExtent = new Extent3D(texture.Width, texture.Height, 1),
+            ImageOffset = new Offset3D(x, y, 0),
+            ImageExtent = new Extent3D(width, height, 1),
         };
         _vk.CmdCopyBufferToImage(_handle, ResolveBuffer(source), texture.Handle, VkImageLayout.TransferDstOptimal, 1, &copy);
         HasRecorded = true;

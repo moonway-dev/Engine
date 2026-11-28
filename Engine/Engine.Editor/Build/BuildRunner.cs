@@ -8,7 +8,8 @@ namespace Engine.Editor.Build;
 public sealed class BuildRunner
 {
     private static readonly string PlayerCsprojRelative = Path.Combine("Player", "EnginePlayer", "EnginePlayer.csproj");
-    private static readonly string ShaderSourceRelative = Path.Combine("Samples", "Basic3D", "Shaders");
+    private static readonly string ShaderSourceRelative = Path.Combine("Samples", "Editor", "Shaders");
+    private static readonly string UiShaderSourceRelative = Path.Combine("Engine", "Engine.UI", "Shaders");
 
     private readonly BuildRequest _request;
     private readonly List<BuildStepReport> _steps = [];
@@ -28,8 +29,9 @@ public sealed class BuildRunner
         {
             string enginePlayerCsproj = Validate();
             string outputRoot = PrepareOutput();
-            string shaderDirectory = WarmShaders();
-            Dictionary<string, byte[]> entries = BundleStep(shaderDirectory);
+            string uiShaderDirectory = Path.Combine(Path.GetFullPath(_request.EngineRoot), UiShaderSourceRelative);
+            string shaderDirectory = WarmShaders(uiShaderDirectory);
+            Dictionary<string, byte[]> entries = BundleStep(shaderDirectory, uiShaderDirectory);
             string keyHex = ResolvePackKey();
             byte[] packKey = PackCrypto.ParseKeyHex(keyHex);
             (int entryCount, int chunkCount, long packedBytes) = WritePacks(outputRoot, entries, packKey);
@@ -147,7 +149,7 @@ public sealed class BuildRunner
         return outputRoot;
     }
 
-    private string WarmShaders()
+    private string WarmShaders(string uiShaderDirectory)
     {
         Stopwatch step = Stopwatch.StartNew();
         string shaderDirectory = Path.Combine(Path.GetFullPath(_request.EngineRoot), ShaderSourceRelative);
@@ -157,7 +159,7 @@ public sealed class BuildRunner
             : new SlangShaderCompiler(cacheDirectory: Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Cache", "Shaders"));
         if (!File.Exists(pinnedCompiler))
             _warnings.Add($"Repository slang compiler not found at '{pinnedCompiler}'; the shader cache may not match the player's compiler.");
-        ShaderWarmup.WarmupResult result = ShaderWarmup.CompileAll(compiler, shaderDirectory, Log);
+        ShaderWarmup.WarmupResult result = ShaderWarmup.CompileAll(compiler, shaderDirectory, uiShaderDirectory, Log);
         if (result.Compiled == 0)
             throw new InvalidOperationException("Shader warmup compiled no variants; check slangc availability.");
         string? identity = compiler.TryGetCompilerIdentity();
@@ -169,11 +171,11 @@ public sealed class BuildRunner
         return shaderDirectory;
     }
 
-    private Dictionary<string, byte[]> BundleStep(string shaderDirectory)
+    private Dictionary<string, byte[]> BundleStep(string shaderDirectory, string uiShaderDirectory)
     {
         Stopwatch step = Stopwatch.StartNew();
         bool managed = _request.Profile.Mode.Equals("Managed", StringComparison.OrdinalIgnoreCase);
-        AssetBundler.BundleResult result = AssetBundler.Collect(_request, shaderDirectory, includeScriptAssembly: managed, Log);
+        AssetBundler.BundleResult result = AssetBundler.Collect(_request, shaderDirectory, includeScriptAssembly: managed, Log, uiShaderDirectory);
         if (result.Scenes.Count == 0)
             _warnings.Add("No scenes were bundled; the player will start with an empty scene.");
         AddStep("Bundle assets", step, $"{result.Entries.Count} files, {result.ScriptCount} script(s)");
@@ -207,6 +209,7 @@ public sealed class BuildRunner
             "-v", "q",
             $"-p:GameAssemblyName={assemblyName}",
             $"-p:GamePackKey={keyHex}",
+            "-p:EnginePlayerPublish=true",
             "-o", publishDirectory,
         ];
         if (aot)
@@ -249,29 +252,31 @@ public sealed class BuildRunner
             arguments.Add("-p:EnableCompressionInSingleFile=true");
             RunDotNet(arguments, "publish (managed single-file)");
         }
-        string executable = Organize(publishDirectory, outputRoot);
+        string executable = Organize(publishDirectory, outputRoot, assemblyName);
         AddStep("Publish runtime", step, $"{_request.Profile.Mode} → {Path.GetFileName(executable)}");
         return executable;
     }
 
-    private string Organize(string publishDirectory, string outputRoot)
+    internal static string Organize(string publishDirectory, string outputRoot, string assemblyName)
     {
-        string assemblyName = SanitizeAssemblyName(_request.Profile.ProductName);
         string? executable = null;
-        foreach (string file in Directory.EnumerateFiles(publishDirectory, "*", SearchOption.TopDirectoryOnly))
+        foreach (string file in Directory.GetFiles(publishDirectory, "*", SearchOption.AllDirectories))
         {
-            string name = Path.GetFileName(file);
+            string relative = Path.GetRelativePath(publishDirectory, file);
+            string name = Path.GetFileName(relative);
             string extension = Path.GetExtension(name).ToLowerInvariant();
-            bool isNative = extension is ".dll" or ".so" or ".dylib";
-            bool isExecutable = name.Equals($"{assemblyName}.exe", StringComparison.OrdinalIgnoreCase)
-                || name.Equals(assemblyName, StringComparison.OrdinalIgnoreCase);
-            if (extension == ".pdb")
+            int versionStart = name.LastIndexOf(".so.", StringComparison.OrdinalIgnoreCase);
+            bool isLibrary = extension is ".dll" or ".so" or ".dylib"
+                || (versionStart >= 0 && name[(versionStart + 4)..].Split('.').All(part => part.Length > 0 && part.All(char.IsAsciiDigit)));
+            bool isExecutable = relative.Equals($"{assemblyName}.exe", StringComparison.OrdinalIgnoreCase)
+                || relative.Equals(assemblyName, StringComparison.OrdinalIgnoreCase);
+            if (!isLibrary && !isExecutable)
                 continue;
-            if (!isNative && !isExecutable)
-                continue;
-            File.Move(file, Path.Combine(outputRoot, name), overwrite: true);
+            string destination = Path.Combine(outputRoot, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Move(file, destination, overwrite: true);
             if (isExecutable)
-                executable = Path.Combine(outputRoot, name);
+                executable = destination;
         }
         DeleteDirectory(publishDirectory);
         if (executable is null)

@@ -102,8 +102,7 @@ float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool recons
     float inputVariance = !gi && constants.varianceEnabled == 0u
         ? inputNoiseVariance(pixel, normal, linearDepth, diffuse, depthScale, current)
         : 0.0;
-    int filterStep = gi ? int(stepWidth * (1.0 + 2.0 * (1.0 - confidence)))
-        : stepWidth * int(1.0 + saturate(sqrt(inputVariance) * 1.5) * 3.0);
+    int filterStep = gi ? stepWidth : stepWidth * int(1.0 + saturate(sqrt(inputVariance) * 1.5) * 3.0);
     bool rawGi = gi && constants.validityEnabled != 0u;
     int2 center = rawGi ? int2(sourcePixel(pixel)) : int2(pixel);
     int2 tapExtent = int2(rawGi ? constants.sourceExtent : constants.extent);
@@ -161,6 +160,7 @@ float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool recons
             float tolerance = (centerNoise + sampleNoise) * lerp(4.0, 2.0, confidence)
                 + lerp(0.10, 0.035, confidence) * luminanceScale
                 + min(0.01, 0.25 * luminanceScale);
+            tolerance = max(tolerance, 1e-4);
             tolerance *= (1.0 + 8.0 * saturate(1.0 - luminanceScale * 8.0)) * (1.0 + 6.0 * (1.0 - confidence));
             float difference = abs(tapLuminance - centerLuminance);
             weight *= lerp(0.55 * (1.0 - confidence), 1.0, exp(-difference / tolerance));

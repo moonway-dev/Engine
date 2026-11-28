@@ -142,7 +142,7 @@ public sealed class ViewportPanel : EditorPanel
             DrawList.AddRect(
                 ImageMinimum - new System.Numerics.Vector2(1f, 1f),
                 ImageMinimum + ImageSize + new System.Numerics.Vector2(1f, 1f),
-                ImGui.GetColorU32(EditorTheme.Accent),
+                ImGui.GetColorU32(EditorTheme.Focus),
                 0f,
                 ImDrawFlags.None,
                 2f);
@@ -168,12 +168,6 @@ public sealed class ViewportPanel : EditorPanel
         System.Numerics.Vector2 imageMinimum = ImageMinimum;
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new System.Numerics.Vector2(4f, 2f));
         ImGui.PushStyleVar(ImGuiStyleVar.ItemSpacing, new System.Numerics.Vector2(3f, 2f));
-        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, 3f);
-        ImGui.PushStyleColor(ImGuiCol.Button, new System.Numerics.Vector4(31f / 255f, 37f / 255f, 48f / 255f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new System.Numerics.Vector4(42f / 255f, 53f / 255f, 70f / 255f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, EditorTheme.AccentActive);
-        ImGui.PushStyleColor(ImGuiCol.Border, new System.Numerics.Vector4(48f / 255f, 55f / 255f, 68f / 255f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.Separator, new System.Numerics.Vector4(48f / 255f, 56f / 255f, 70f / 255f, 0.7f));
         ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 0.96f);
         ImGui.PushClipRect(imageMinimum, imageMinimum + ImageSize, true);
         DrawList.ChannelsSplit(2);
@@ -208,12 +202,11 @@ public sealed class ViewportPanel : EditorPanel
         OverlayItemActive = mouse.X >= cardMinimum.X && mouse.X <= cardMaximum.X
             && mouse.Y >= cardMinimum.Y && mouse.Y <= cardMaximum.Y;
         DrawList.ChannelsSetCurrent(0);
-        DrawList.AddRectFilled(cardMinimum, cardMaximum, ImGui.GetColorU32(new System.Numerics.Vector4(0.08f, 0.10f, 0.14f, 0.96f)), 4f);
-        DrawList.AddRect(cardMinimum, cardMaximum, ImGui.GetColorU32(new System.Numerics.Vector4(EditorTheme.Accent.X, EditorTheme.Accent.Y, EditorTheme.Accent.Z, 0.35f)), 4f, ImDrawFlags.None, 1f);
+        DrawList.AddRectFilled(cardMinimum, cardMaximum, ImGui.GetColorU32(ImGuiCol.WindowBg), EditorTheme.SurfaceRounding);
+        DrawList.AddRect(cardMinimum, cardMaximum, ImGui.GetColorU32(ImGuiCol.Border), EditorTheme.SurfaceRounding);
         DrawList.ChannelsMerge();
         ImGui.PopClipRect();
-        ImGui.PopStyleVar(4);
-        ImGui.PopStyleColor(5);
+        ImGui.PopStyleVar(3);
     }
 
     private void DrawModeButton(string label, TransformMode mode, string tooltip)

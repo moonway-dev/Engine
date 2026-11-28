@@ -140,6 +140,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         if (!_scenes.Contains(scene))
             _scenes.Add(scene);
         RegisterInto(scene.ComponentRegistry);
+        int started = 0;
         foreach (Script component in scene.AllComponents.OfType<Script>().ToArray())
         {
             if (string.IsNullOrWhiteSpace(component.Script))
@@ -150,6 +151,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             if (component.Instance is not ScriptBehaviour behaviour)
                 continue;
             _activeInstances.Add((component, behaviour));
+            started++;
             SafeRun(component, behaviour, behaviour.OnEnable);
         }
     }

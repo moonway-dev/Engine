@@ -66,9 +66,9 @@ public sealed class MeshRenderingRulesTests
         (Vertex[] vertices, uint[] indices) = MeshPrimitives.Cube();
         using Mesh mesh = new(device, vertices, indices, "Rendering rules test");
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Samples", "Basic3D", "Shaders", "PBR.slang")))
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Samples", "Editor", "Shaders", "PBR.slang")))
             directory = directory.Parent;
-        string shaderDirectory = Path.Combine(directory?.FullName ?? throw new DirectoryNotFoundException("Basic3D shaders not found."), "Samples", "Basic3D", "Shaders");
+        string shaderDirectory = Path.Combine(directory?.FullName ?? throw new DirectoryNotFoundException("Editor shaders not found."), "Samples", "Editor", "Shaders");
         RendererModule renderer = new(new RhiModule(new NullRHIFactory()), shaderDirectory);
         RenderItem item = new() { Mesh = mesh, Material = null!, Position = new Vector3(0f, 0f, -5f), RenderingMode = mode };
         Dictionary<MeshRenderer, RenderItem> sceneItems = (Dictionary<MeshRenderer, RenderItem>)typeof(RendererModule)

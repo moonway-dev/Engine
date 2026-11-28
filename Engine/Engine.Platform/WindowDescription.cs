@@ -8,9 +8,13 @@ public enum FullscreenMode
     Exclusive,
 }
 
+public sealed record WindowIcon(int Width, int Height, byte[] Pixels);
+
 public sealed class WindowDescription
 {
     public string Title { get; set; } = "Engine";
+    public WindowIcon? Icon { get; set; }
+    public WindowIcon? TitleBarIcon { get; set; }
     public int Width { get; set; } = 1280;
     public int Height { get; set; } = 720;
     public int MinWidth { get; set; } = 320;

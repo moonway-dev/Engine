@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <ApplicationIcon>..\..\Engine\Engine.Editor\Icons\logo.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Backends\Engine.Backends.Null\Engine.Backends.Null.csproj" />
@@ -8,6 +9,7 @@
     <ProjectReference Include="..\..\Engine\Engine.Platform\Engine.Platform.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.RHI\Engine.RHI.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Rendering\Engine.Rendering.csproj" />
+    <ProjectReference Include="..\..\Engine\Engine.UI\Engine.UI.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Assets\Engine.Assets.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Editor\Engine.Editor.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.ScriptingRuntime\Engine.ScriptingRuntime.csproj" />

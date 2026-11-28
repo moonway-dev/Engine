@@ -114,9 +114,12 @@ public sealed class ImGuiBackend : IDisposable
 
     private void CreateDeviceObjects(string shaderDirectory, TextureFormat overlayFormat, string? shaderCacheDirectory)
     {
+        Dictionary<string, string?>? defines = overlayFormat is TextureFormat.B8G8R8A8Srgb or TextureFormat.R8G8B8A8Srgb
+            ? new() { ["IMGUI_SRGB_TARGET"] = "1" }
+            : null;
         ShaderProgramDescription program = new SlangShaderCompiler(_log, cacheDirectory: shaderCacheDirectory).CompileProgram(
             Path.Combine(shaderDirectory, "ImGui.slang"),
-            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], defines);
         _program = _device.CreateShaderProgram(program);
         _pipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -164,7 +167,7 @@ public sealed class ImGuiBackend : IDisposable
         if (fontPath is null)
             atlas.AddFontDefault();
         else
-            atlas.AddFontFromFileTTF(fontPath, 14f);
+            atlas.AddFontFromFileTTF(fontPath, 15f);
         atlas.GetTexDataAsRGBA32(out IntPtr pixels, out int width, out int height, out int bytesPerPixel);
         byte[] data = new byte[width * height * bytesPerPixel];
         Marshal.Copy(pixels, data, 0, data.Length);
@@ -191,10 +194,40 @@ public sealed class ImGuiBackend : IDisposable
         if (_iconTextureIds.TryGetValue(name, out IntPtr id))
             return id;
         byte[] bytes = LoadIconResource(name);
-        Engine.Assets.ImageData image = Engine.Assets.ImageLoader.Load(bytes);
+        Engine.Assets.ImageData image = CenterGlyph(Engine.Assets.ImageLoader.Load(bytes));
         IntPtr textureId = CreateFileTexture(image.Pixels, image.Width, image.Height);
         _iconTextureIds[name] = textureId;
         return textureId;
+    }
+
+    internal static Engine.Assets.ImageData CenterGlyph(Engine.Assets.ImageData image)
+    {
+        int left = image.Width;
+        int top = image.Height;
+        int right = -1;
+        int bottom = -1;
+        for (int y = 0; y < image.Height; y++)
+        for (int x = 0; x < image.Width; x++)
+        {
+            if (image.Pixels[(y * image.Width + x) * 4 + 3] == 0)
+                continue;
+            left = Math.Min(left, x);
+            top = Math.Min(top, y);
+            right = Math.Max(right, x);
+            bottom = Math.Max(bottom, y);
+        }
+        if (right < left || bottom < top)
+            return image;
+        int width = right - left + 1;
+        int height = bottom - top + 1;
+        int size = Math.Max(width, height) + 2;
+        int offsetX = (size - width) / 2;
+        int offsetY = (size - height) / 2;
+        byte[] pixels = new byte[size * size * 4];
+        for (int y = 0; y < height; y++)
+            Array.Copy(image.Pixels, ((top + y) * image.Width + left) * 4,
+                pixels, ((offsetY + y) * size + offsetX) * 4, width * 4);
+        return new Engine.Assets.ImageData(pixels, size, size, 4);
     }
 
     private readonly Dictionary<string, (IntPtr Texture, long Revision)> _fileTextureIds = [];

@@ -124,6 +124,10 @@ public sealed partial class RendererModule : IUpdatableModule
     private RenderGraphResource? _swapchainTarget;
     private RenderGraphResource? _tonemapTarget;
     private RenderGraphResource? _viewTarget;
+    private RenderGraphResource? _uiColorTarget;
+    private IGameUiLayer? _gameUi;
+    private IGraphicsPipeline? _uiCompositePipeline;
+    private IShaderProgram? _uiCompositeProgram;
     private RenderGraphPass? _forwardPass;
     private RenderGraphPass? _tonemapPass;
     private RenderGraphPass? _gameForwardPass;
@@ -236,7 +240,6 @@ public sealed partial class RendererModule : IUpdatableModule
     private RayTracingQualityPreset _rtGiPreset = RayTracingQualityPreset.High;
     private readonly RayTracingQualityController _rtQualityController = new();
 
-    private void OnRtStageChanged(string message) => _log?.Information($"RT adaptive: {message}");
     private readonly float[] _rtTimingMilliseconds = new float[6];
     private float _rtRayBias = 0.002f;
     private float _rtMaxDistance = 200f;
@@ -572,6 +575,23 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public TextureFormat GameFormat => _gameTarget?.Description.Format ?? ViewFormat;
 
+    public IGameUiLayer? GameUi
+    {
+        get => _gameUi;
+        set
+        {
+            if (ReferenceEquals(_gameUi, value))
+                return;
+            _gameUi = value;
+            _uiColorTarget = null;
+            if (_initialized)
+            {
+                _lastGameExtent = new Size2D(-1, -1);
+                RebuildTargets();
+            }
+        }
+    }
+
     public Action<ICommandBuffer>? OverlayRender { get; set; }
 
     public Action<int>? PrepareEditorResources { get; set; }
@@ -656,7 +676,6 @@ public sealed partial class RendererModule : IUpdatableModule
     {
         _rhiModule = rhiModule;
         _shaderDirectory = ResolveShaderDirectory(shaderDirectory);
-        _rtQualityController.StageChanged += OnRtStageChanged;
     }
 
     public void EnableEditorMode(Size2D initialViewExtent)
@@ -1107,6 +1126,8 @@ public sealed partial class RendererModule : IUpdatableModule
     private void UpdateGraphDescriptors()
     {
         UpdateRtDenoiserDescriptors();
+        if (_uiColorTarget is { } uiColor && GameUi is { } uiLayer)
+            _graph!.RebindImportedTexture(uiColor, uiLayer.Color, uiLayer.CurrentLayout);
         if (!_temporalEnabled)
             return;
         _graph!.RebindImportedTexture(
@@ -1319,6 +1340,8 @@ public sealed partial class RendererModule : IUpdatableModule
             sceneColor = AddTransparentPass(false, sceneColor, _tonemapPass);
             _graph.ReadsShader(_tonemapPass, sceneColor, PipelineStages.FragmentShader);
         }
+        if (!_editorMode)
+            AddUiPasses(_tonemapPass, tonemapOutput);
 
         Func<bool> sceneSkyVisible = () => (_forwardPass!.ShouldExecute?.Invoke() ?? true)
             && _skyPipeline is not null
@@ -1485,6 +1508,9 @@ public sealed partial class RendererModule : IUpdatableModule
             if (gameBloomPass is not null)
                 gameBloomPass.ShouldExecute = _gameForwardPass.ShouldExecute;
             _gameTonemapPass.ShouldExecute = () => GameViewVisible;
+
+            if (_gameTarget is not null)
+                AddUiPasses(_gameTonemapPass, _gameTarget);
 
             RenderGraphPass overlayPass = _graph.AddGraphicsPass("EditorOverlay", (commandBuffer, _) =>
             {
@@ -2609,6 +2635,68 @@ public sealed partial class RendererModule : IUpdatableModule
         commandBuffer.Draw(3);
     }
 
+    private void AddUiPasses(RenderGraphPass tonemapPass, RenderGraphResource output)
+    {
+        if (GameUi is not { Enabled: true } uiLayer)
+            return;
+        Size2D extent = output.Description.Extent;
+        uiLayer.Resize((uint)extent.Width, (uint)extent.Height);
+        EnsureUiCompositePipeline(output.Description.Format);
+        RenderGraphResource uiColor = _uiColorTarget = _graph!.ImportTexture("UiColor", uiLayer.Color, uiLayer.CurrentLayout);
+        RenderGraphPass uiOffscreenPass = _graph.AddComputePass("UiOffscreen", (commandBuffer, _) => uiLayer.RenderOffscreen(commandBuffer));
+        uiOffscreenPass.ShouldExecute = tonemapPass.ShouldExecute;
+        RenderGraphPass uiDrawPass = _graph.AddGraphicsPass("UiDraw", (commandBuffer, _) => uiLayer.RenderOnscreen(commandBuffer));
+        RenderGraphResource uiDepth = _graph.DeclareTransientTexture("UiDepth", new TextureDescription
+        {
+            Extent = extent,
+            Format = TextureFormat.D24UnormS8Uint,
+            Usage = TextureUsage.DepthAttachment,
+        });
+        _graph.WritesColor(uiDrawPass, uiColor, clear: true);
+        _graph.WritesDepth(uiDrawPass, uiDepth, clear: true);
+        uiDrawPass.ShouldExecute = tonemapPass.ShouldExecute;
+        RenderGraphPass uiCompositePass = _graph.AddGraphicsPass("UiComposite", (commandBuffer, graph) =>
+            ExecuteUiCompositePass(commandBuffer, graph.GetTexture(uiColor)));
+        _graph.WritesColor(uiCompositePass, output, clear: false);
+        _graph.ReadsShader(uiCompositePass, uiColor, PipelineStages.FragmentShader);
+        uiCompositePass.ShouldExecute = tonemapPass.ShouldExecute;
+    }
+
+    private void EnsureUiCompositePipeline(TextureFormat outputFormat)
+    {
+        if (_uiCompositePipeline is not null)
+            return;
+        ShaderProgramDescription program = _compiler!.CompileProgram(
+            Path.Combine(_shaderDirectory, "UiComposite.slang"),
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
+        _uiCompositeProgram = _device!.CreateShaderProgram(program);
+        _uiCompositePipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            Name = "UiComposite",
+            ShaderProgram = _uiCompositeProgram,
+            VertexLayouts = [],
+            CullMode = CullMode.None,
+            DepthTest = false,
+            DepthWrite = false,
+            BlendMode = BlendMode.Premultiplied,
+            ColorAttachmentFormats = [outputFormat],
+        });
+    }
+
+    private void ExecuteUiCompositePass(ICommandBuffer commandBuffer, ITexture uiColor)
+    {
+        IDescriptorSet set = _uiCompositeProgram!.CreateDescriptorSet(0);
+        set.WriteTexture(0, uiColor, _linearSampler);
+        _frameSets[_activeFrameSlot].Add(set);
+        uint width = GameUi!.Color.Width;
+        uint height = GameUi.Color.Height;
+        commandBuffer.BindGraphicsPipeline(_uiCompositePipeline!);
+        commandBuffer.SetViewport(new Viewport(0f, 0f, width, height, 0f, 1f));
+        commandBuffer.SetScissor(new Rect(0, 0, width, height));
+        commandBuffer.BindDescriptorSet(set, 0);
+        commandBuffer.Draw(3);
+    }
+
     private void CommitTemporalFrame()
     {
         foreach (var state in _rtDenoiserStates)
@@ -3323,7 +3411,8 @@ public sealed partial class RendererModule : IUpdatableModule
                     : Light.Point(gameObject.Transform.Position, light.Color, light.Intensity, light.Range));
             }
             MeshRenderer? meshRenderer = gameObject.GetComponent<MeshRenderer>();
-            if (meshRenderer is { Enabled: true } && meshRenderer.RenderingMode != MeshRenderingMode.Off)
+            if (meshRenderer is { Enabled: true } && meshRenderer.RenderingMode != MeshRenderingMode.Off
+                && (meshRenderer.Mesh is not null || !string.IsNullOrWhiteSpace(meshRenderer.ResourceKey)))
                 activeComponents.Add(meshRenderer);
         }
         if (!sunFound)

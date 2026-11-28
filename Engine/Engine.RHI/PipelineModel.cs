@@ -15,6 +15,25 @@ public enum VertexFormat
     Float3,
     Float4,
     UByte4Norm,
+    UShort4Norm,
+}
+
+public enum StencilOp
+{
+    Keep,
+    Zero,
+    Replace,
+    IncrementSaturate,
+    DecrementSaturate,
+}
+
+public sealed record StencilFaceState
+{
+    public CompareOp Compare { get; init; } = CompareOp.Always;
+    public StencilOp Fail { get; init; } = StencilOp.Keep;
+    public StencilOp Pass { get; init; } = StencilOp.Keep;
+    public uint CompareMask { get; init; } = 0xFF;
+    public uint WriteMask { get; init; } = 0xFF;
 }
 
 public enum BlendMode
@@ -23,6 +42,9 @@ public enum BlendMode
     Alpha,
     Premultiplied,
     Additive,
+    Overwrite,
+    Multiply,
+    Screen,
 }
 
 public sealed record VertexAttributeDescription
@@ -64,6 +86,9 @@ public sealed record GraphicsPipelineDescription
     public float DepthBiasConstant { get; init; }
     public float DepthBiasSlope { get; init; }
     public CompareOp DepthCompare { get; init; } = CompareOp.Less;
+    public bool StencilTest { get; init; }
+    public StencilFaceState StencilFront { get; init; } = new();
+    public StencilFaceState StencilBack { get; init; } = new();
     public BlendMode BlendMode { get; init; } = BlendMode.None;
     public IReadOnlyList<TextureFormat> ColorAttachmentFormats { get; init; } = [];
     public TextureFormat? DepthAttachmentFormat { get; init; }
@@ -80,6 +105,7 @@ public enum ImageLayout
     Undefined,
     ColorAttachmentOptimal,
     DepthAttachmentOptimal,
+    DepthStencilAttachmentOptimal,
     DepthStencilReadOnlyOptimal,
     ShaderReadOnlyOptimal,
     TransferSrcOptimal,

@@ -13,8 +13,6 @@ namespace Engine.Editor.Panels;
 public sealed class ToolbarPanel
 {
     private const float IconSize = 11f;
-    private const float IconFramePadding = 3f;
-    private static readonly NumericsVector2 IconUvMax = new(1f, 1f);
     private static readonly NumericsVector4 Transparent = new(0f, 0f, 0f, 0f);
 
     private readonly EditorContext _context;
@@ -24,6 +22,7 @@ public sealed class ToolbarPanel
     private string _pathBuffer = string.Empty;
     private bool _showOpenProject;
     private bool _showSaveAs;
+    private bool _showAbout;
     private string? _error;
 
     public ToolbarPanel(EditorContext context, PlayModeController? playMode = null, Func<string, IntPtr>? icons = null, Action<string>? openProject = null)
@@ -81,12 +80,31 @@ public sealed class ToolbarPanel
                 ImGui.EndMenu();
             }
             drawAdditionalMenus?.Invoke();
+            if (ImGui.BeginMenu("Help"))
+            {
+                if (ImGui.MenuItem("About Editor"))
+                    _showAbout = true;
+                ImGui.EndMenu();
+            }
             DrawPlayControls();
             ImGui.EndMainMenuBar();
         }
         DrawPathDialog();
         DrawOpenProjectDialog();
         DrawBuildSettingsWindow();
+        if (_showAbout)
+        {
+            _showAbout = false;
+            ImGui.OpenPopup("About Editor");
+        }
+        if (ImGui.BeginPopupModal("About Editor", ImGuiWindowFlags.AlwaysAutoResize))
+        {
+            ImGui.TextUnformatted("Engine Editor");
+            ImGui.TextLinkOpenURL("Icons by Icons8", "https://icons8.com");
+            if (ImGui.Button("Close"))
+                ImGui.CloseCurrentPopup();
+            ImGui.EndPopup();
+        }
     }
 
     public void RequestOpen() => OpenProjectDialog();
@@ -98,10 +116,12 @@ public sealed class ToolbarPanel
         if (_playMode is null)
             return;
         EditorPlayState state = _playMode.State;
-        float buttonWidth = IconSize + IconFramePadding * 2f;
-        float totalWidth = buttonWidth * 3 + ImGui.GetStyle().ItemSpacing.X * 2f;
-        float right = ImGui.GetWindowWidth() - totalWidth;
-        ImGui.SetCursorPosX(MathF.Max(ImGui.GetCursorPosX(), right));
+        float frameHeight = ImGui.GetFrameHeight();
+        float totalWidth = frameHeight * 3f + ImGui.GetStyle().ItemSpacing.X * 2f;
+        NumericsVector2 origin = ImGui.GetWindowPos();
+        ImGui.SetCursorScreenPos(new NumericsVector2(
+            MathF.Max(ImGui.GetCursorScreenPos().X, origin.X + ImGui.GetWindowWidth() - totalWidth - ImGui.GetStyle().FramePadding.X),
+            origin.Y + (ImGui.GetWindowHeight() - frameHeight) * 0.5f));
 
         bool playing = state != EditorPlayState.Stopped;
         if (DrawIconButton(playing ? "stop" : "play", "##PlayStop",
@@ -138,21 +158,13 @@ public sealed class ToolbarPanel
         if (!enabled)
             ImGui.BeginDisabled();
         IntPtr texture = _icons?.Invoke(icon) ?? IntPtr.Zero;
-        bool clicked;
-        if (texture == IntPtr.Zero)
-        {
-            clicked = ImGui.Button(id, new NumericsVector2(IconSize + IconFramePadding * 2f, IconSize + IconFramePadding * 2f));
-        }
-        else
-        {
-            ImGui.PushStyleVar(ImGuiStyleVar.FramePadding, new NumericsVector2(IconFramePadding, IconFramePadding));
-            ImGui.PushStyleColor(ImGuiCol.Button, Transparent);
-            ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new NumericsVector4(1f, 1f, 1f, 0.08f));
-            ImGui.PushStyleColor(ImGuiCol.ButtonActive, new NumericsVector4(1f, 1f, 1f, 0.16f));
-            clicked = ImGui.ImageButton(id, texture, new NumericsVector2(IconSize, IconSize), NumericsVector2.Zero, IconUvMax, Transparent, tint);
-            ImGui.PopStyleColor(3);
-            ImGui.PopStyleVar();
-        }
+        ImGui.PushStyleColor(ImGuiCol.Button, Transparent);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new NumericsVector4(1f, 1f, 1f, 0.08f));
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new NumericsVector4(1f, 1f, 1f, 0.16f));
+        bool clicked = ImGui.Button(id, new NumericsVector2(ImGui.GetFrameHeight()));
+        ImGui.PopStyleColor(3);
+        if (texture != IntPtr.Zero)
+            EditorIcons.DrawCentered(ImGui.GetWindowDrawList(), texture, ImGui.GetItemRectMin(), ImGui.GetItemRectMax(), IconSize, ImGui.GetColorU32(tint));
         if (!enabled)
             ImGui.EndDisabled();
         return clicked && enabled;
@@ -441,7 +453,7 @@ public sealed class ToolbarPanel
                 ImGui.PushID(i);
                 if (i == 0)
                 {
-                    ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Accent);
+                    ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Text);
                     ImGui.TextUnformatted("Startup");
                     ImGui.PopStyleColor();
                     ImGui.SameLine();

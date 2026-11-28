@@ -43,6 +43,37 @@ public sealed class ProjectBrowserPreviewTests : IDisposable
     }
 
     [Fact]
+    public void OrdinaryObjectGlyphDoesNotDependOnChildrenScriptsOrMeshes()
+    {
+        Engine.Scene.Scene scene = new("Hierarchy");
+        GameObject parent = scene.CreateObject("Parent");
+        GameObject child = scene.CreateObject("Child", parent);
+        Assert.Equal("ios-object", EditorIcons.ForObject(parent));
+        Assert.Equal(EditorIcons.ForObject(parent), EditorIcons.ForObject(child));
+        Assert.Equal("ios-script", EditorIcons.ForComponent(child.AddComponent<Script>()));
+        Assert.Equal("ios-mesh", EditorIcons.ForComponent(child.AddComponent<MeshRenderer>()));
+        Assert.Equal(EditorIcons.ForObject(parent), EditorIcons.ForObject(child));
+        Assert.Equal("ios-camera", EditorIcons.ForComponent(child.AddComponent<Engine.Scene.Camera>()));
+        Assert.Equal("ios-camera", EditorIcons.ForObject(child));
+    }
+
+    [Fact]
+    public void GlyphUploadCentersVisiblePixelsWithoutStretching()
+    {
+        byte[] pixels = new byte[8 * 8 * 4];
+        for (int y = 0; y < 4; y++)
+        for (int x = 5; x < 7; x++)
+            pixels[(y * 8 + x) * 4 + 3] = 255;
+
+        ImageData glyph = ImGuiBackend.CenterGlyph(new ImageData(pixels, 8, 8, 4));
+        Assert.Equal(6, glyph.Width);
+        Assert.Equal(6, glyph.Height);
+        for (int y = 0; y < glyph.Height; y++)
+        for (int x = 0; x < glyph.Width; x++)
+            Assert.Equal(x is >= 2 and < 4 && y is >= 1 and < 5 ? 255 : 0, glyph.Pixels[(y * glyph.Width + x) * 4 + 3]);
+    }
+
+    [Fact]
     public void TextAndTextureFitWithoutWrappingOrDistortion()
     {
         Assert.Equal("Long…", ProjectBrowserLayout.Ellipsize("LongName", 5, value => value.Length));
@@ -303,7 +334,7 @@ public sealed class ProjectBrowserPreviewTests : IDisposable
         while (directory is not null)
         {
             if (File.Exists(Path.Combine(directory.FullName, "Engine.sln")))
-                return Path.Combine(directory.FullName, "Samples", "Basic3D", "Shaders");
+                return Path.Combine(directory.FullName, "Samples", "Editor", "Shaders");
             directory = directory.Parent;
         }
         throw new DirectoryNotFoundException();

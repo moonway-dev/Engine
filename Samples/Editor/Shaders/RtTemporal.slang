@@ -67,6 +67,7 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 maximumColor = current;
     float sum = 0.0;
     float sumSquared = 0.0;
+    float minimumLuminance = 1e20;
     float maximumLuminance = -1e20;
     float neighbors = 0.0;
     float noiseSquared = 0.0;
@@ -92,6 +93,7 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         maximumColor = max(maximumColor, color);
         sum += value;
         sumSquared += value * value;
+        minimumLuminance = min(minimumLuminance, value);
         maximumLuminance = max(maximumLuminance, value);
         if (gi)
             noiseSquared += tapColor.a * tapColor.a;
@@ -151,14 +153,27 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     float currentLuminance = luminance(current);
-    if (constants.effect == 2u || (constants.effect == 1u && geometry.w >= 0.15))
+    if (gi && neighbors >= 7.0)
+    {
+        float count = neighbors - 2.0;
+        float trimmedMean = (sum - minimumLuminance - maximumLuminance) / count;
+        float trimmedSquared = sumSquared - minimumLuminance * minimumLuminance - maximumLuminance * maximumLuminance;
+        float variance = max(trimmedSquared / count - trimmedMean * trimmedMean, 0.0);
+        float margin = 3.0 * sqrt(variance) + max(0.001, abs(trimmedMean) * 0.15);
+        float target = clamp(currentLuminance, trimmedMean - margin, trimmedMean + margin);
+        float dark = 1.0 - smoothstep(0.04, 0.12, abs(trimmedMean));
+        float attenuation = abs(currentLuminance) > 1e-5 ? saturate(target / currentLuminance) : 1.0;
+        current *= lerp(1.0, attenuation, dark);
+        currentLuminance = luminance(current);
+    }
+    if (gi || (constants.effect == 1u && geometry.w >= 0.15))
     {
         float trimmedMean = (sum - maximumLuminance) / max(neighbors - 1.0, 1.0);
         float trimmedVariance = max((sumSquared - maximumLuminance * maximumLuminance) / max(neighbors - 1.0, 1.0) - trimmedMean * trimmedMean, 0.0);
         float signalScale = max(abs(trimmedMean), 1e-4);
-        float limit = trimmedMean + 4.0 * sqrt(trimmedVariance) + max(0.002, signalScale * 0.5);
+        float limit = trimmedMean + 3.0 * sqrt(trimmedVariance) + max(0.002, signalScale * 0.5);
         if (historyValid)
-            limit = max(limit, historyMoments.x + 4.0 * sqrt(historyVariance) + max(0.002, abs(historyMoments.x) * 0.5));
+            limit = max(limit, historyMoments.x + 3.0 * sqrt(historyVariance) + max(0.002, abs(historyMoments.x) * 0.5));
         if (neighbors >= 5.0 && currentLuminance > max(limit, 0.004))
         {
             float target = max(limit, 0.0);

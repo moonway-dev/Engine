@@ -60,6 +60,8 @@ public sealed class EditorModule : IUpdatableModule
 
     public Engine.Scene.SceneBehavioursModule? Behaviours { get; set; }
 
+    public Engine.UI.UiModule? Ui { get; set; }
+
     public PlayModeController? PlayMode { get; private set; }
 
     public string EngineRoot { get; set; } = string.Empty;
@@ -104,6 +106,7 @@ public sealed class EditorModule : IUpdatableModule
         if (switching)
         {
             _renderer.AttachScene(scene);
+            Ui?.AttachScene(scene);
             if (scenePath is not null)
             {
                 try
@@ -339,6 +342,7 @@ public sealed class EditorModule : IUpdatableModule
             return;
         _scene = args.Current;
         _renderer.AttachScene(args.Current);
+        Ui?.AttachScene(args.Current);
         string? openedScene = _overlay?.Context.Document.Path;
         if (openedScene is not null)
         {
@@ -458,6 +462,11 @@ public sealed class EditorModule : IUpdatableModule
         _mcpBridge?.Pump();
         if (!_initialized || _backend is null)
             return;
+        if (Ui is not null)
+        {
+            Ui.PlayMode = IsPlayModeActive;
+            Ui.SetSuspended(IsPlayModeActive && PlayMode is { State: EditorPlayState.Paused });
+        }
         if (_overlay is not null)
             _renderer.SetViewExtents(_overlay.DesiredViewExtent, _overlay.DesiredGameViewExtent);
         _renderer.RefreshTargets();

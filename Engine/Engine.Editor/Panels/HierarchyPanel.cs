@@ -1,13 +1,28 @@
 using Engine.Editor.Documents;
 using Engine.Editor.DragDrop;
+using Engine.Rendering;
 using Engine.Scene;
+using Camera = Engine.Scene.Camera;
+using Light = Engine.Scene.Light;
 using ImGuiNET;
 
 namespace Engine.Editor.Panels;
 
 public sealed class HierarchyPanel : EditorPanel
 {
+    private static readonly (string Name, string Key)[] Primitives =
+    [
+        ("Cube", "unit_box"),
+        ("Sphere", "sphere"),
+        ("Capsule", "capsule"),
+        ("Cylinder", "cylinder"),
+        ("Plane", "plane"),
+    ];
     private readonly EditorContext _context;
+    private readonly EditorIcons _icons;
+    private readonly Action? _refreshAssets;
+    private readonly HashSet<Guid> _matching = [];
+    private string _search = string.Empty;
     private Guid? _renamingId;
     private string _renameBuffer = string.Empty;
     private bool _focusRename;
@@ -16,9 +31,11 @@ public sealed class HierarchyPanel : EditorPanel
 
     public override string Title => "Hierarchy";
 
-    public HierarchyPanel(EditorContext context)
+    public HierarchyPanel(EditorContext context, Func<string, IntPtr>? icons = null, Action? refreshAssets = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
+        _icons = new EditorIcons(icons);
+        _refreshAssets = refreshAssets;
     }
 
     public override void Draw()
@@ -36,8 +53,16 @@ public sealed class HierarchyPanel : EditorPanel
         DrawToolbar();
         SceneDocument document = _context.Document;
         TrackSelectionExpansion(document);
-        foreach (GameObject root in document.Scene.RootObjects.ToArray())
-            DrawObjectNode(root);
+        GameObject[] roots = document.Scene.RootObjects.ToArray();
+        string search = _search.Trim();
+        _matching.Clear();
+        if (search.Length != 0)
+            foreach (GameObject root in roots)
+                CollectMatches(root, search);
+        if (roots.Length == 0 || (search.Length != 0 && _matching.Count == 0))
+            ImGui.TextDisabled(roots.Length == 0 ? "No objects in this scene" : "No matching objects");
+        foreach (GameObject root in roots)
+            DrawObjectNode(root, search.Length != 0);
         if (ImGui.BeginDragDropTarget())
         {
             Guid? dropped = ImGuiDragPayloads.AcceptGameObject();
@@ -47,8 +72,7 @@ public sealed class HierarchyPanel : EditorPanel
         }
         if (ImGui.BeginPopupContextWindow("HierarchyContext", ImGuiPopupFlags.MouseButtonRight | ImGuiPopupFlags.NoOpenOverItems))
         {
-            if (ImGui.MenuItem("Create Empty"))
-                _context.Hierarchy.Create();
+            DrawCreateMenu(null);
             ImGui.EndPopup();
         }
         ImGui.End();
@@ -63,10 +87,15 @@ public sealed class HierarchyPanel : EditorPanel
     private void DrawToolbar()
     {
         GameObject? selected = _context.Document.SelectedObject;
-        if (ImGui.SmallButton("+ Create"))
-            _context.Hierarchy.Create(parent: selected);
+        if (_icons.Button("ios-add", "Create Object"))
+            ImGui.OpenPopup("CreateObject");
+        if (ImGui.BeginPopup("CreateObject"))
+        {
+            DrawCreateMenu(selected);
+            ImGui.EndPopup();
+        }
         ImGui.SameLine(0f, 4f);
-        if (ImGui.SmallButton("Actions"))
+        if (ImGui.Button("Actions"))
             ImGui.OpenPopup("HierarchyActions");
         if (ImGui.BeginPopup("HierarchyActions"))
         {
@@ -78,6 +107,9 @@ public sealed class HierarchyPanel : EditorPanel
             ImGui.EndDisabled();
             ImGui.EndPopup();
         }
+        _icons.Inline("ios-search");
+        ImGui.SetNextItemWidth(-1f);
+        ImGui.InputTextWithHint("##HierarchySearch", "Search objects or components", ref _search, 192);
         ImGui.Spacing();
         ImGui.Separator();
     }
@@ -95,8 +127,21 @@ public sealed class HierarchyPanel : EditorPanel
             _pendingExpand.Add(current.Id);
     }
 
-    private void DrawObjectNode(GameObject gameObject)
+    private bool CollectMatches(GameObject gameObject, string search)
     {
+        bool matches = gameObject.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
+            || gameObject.Components.Any(component => component.ComponentTypeName.Contains(search, StringComparison.OrdinalIgnoreCase));
+        foreach (GameObject child in gameObject.Children)
+            matches |= CollectMatches(child, search);
+        if (matches)
+            _matching.Add(gameObject.Id);
+        return matches;
+    }
+
+    private void DrawObjectNode(GameObject gameObject, bool searching)
+    {
+        if (searching && !_matching.Contains(gameObject.Id))
+            return;
         SceneDocument document = _context.Document;
         ImGui.PushID(gameObject.Id.ToString("N"));
         if (_renamingId == gameObject.Id)
@@ -133,13 +178,13 @@ public sealed class HierarchyPanel : EditorPanel
             flags |= ImGuiTreeNodeFlags.Selected;
         if (gameObject.Children.Count == 0)
             flags |= ImGuiTreeNodeFlags.Leaf;
-        if (_pendingExpand.Remove(gameObject.Id))
+        if (_pendingExpand.Remove(gameObject.Id) || searching)
             ImGui.SetNextItemOpen(true, ImGuiCond.Always);
-        if (!gameObject.Active)
-            ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.MutedText);
-        bool treeOpen = ImGui.TreeNodeEx($"{gameObject.Name}##Node", flags);
-        if (!gameObject.Active)
-            ImGui.PopStyleColor();
+        float labelX = ImGui.GetCursorScreenPos().X + ImGui.GetTreeNodeToLabelSpacing();
+        bool treeOpen = ImGui.TreeNodeEx("##Node", flags);
+        bool active = gameObject.IsActiveInHierarchy;
+        _icons.DrawRowLabel(EditorIcons.ForObject(gameObject), gameObject.Name, labelX, active);
+        DrawRowTooltip(gameObject, active);
         if (ImGui.IsItemClicked() && !ImGui.IsItemToggledOpen())
         {
             _context.SelectScene();
@@ -164,10 +209,24 @@ public sealed class HierarchyPanel : EditorPanel
         if (treeOpen)
         {
             foreach (GameObject child in gameObject.Children.ToArray())
-                DrawObjectNode(child);
+                DrawObjectNode(child, searching);
             ImGui.TreePop();
         }
         ImGui.PopID();
+    }
+
+    private static void DrawRowTooltip(GameObject gameObject, bool active)
+    {
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.DelayNormal) && !ImGui.IsMouseDragging(ImGuiMouseButton.Left))
+        {
+            ImGui.BeginTooltip();
+            ImGui.TextUnformatted(gameObject.Name);
+            if (gameObject.Components.Count != 0)
+                ImGui.TextDisabled(string.Join(" · ", gameObject.Components.Select(component => component.ComponentTypeName)));
+            if (!active)
+                ImGui.TextDisabled("Inactive");
+            ImGui.EndTooltip();
+        }
     }
 
     private void DrawContextMenu(GameObject gameObject)
@@ -175,8 +234,12 @@ public sealed class HierarchyPanel : EditorPanel
         if (!ImGui.BeginPopupContextItem("ObjectContext"))
             return;
         _context.Document.Select(gameObject);
-        if (ImGui.MenuItem("Create Child"))
-            _context.Hierarchy.Create(parent: gameObject);
+        if (ImGui.BeginMenu("Create Child"))
+        {
+            DrawCreateMenu(gameObject);
+            ImGui.EndMenu();
+        }
+        ImGui.Separator();
         if (ImGui.MenuItem("Rename", "F2"))
             BeginRename(gameObject);
         if (ImGui.MenuItem("Duplicate", "Ctrl+D"))
@@ -184,6 +247,48 @@ public sealed class HierarchyPanel : EditorPanel
         if (ImGui.MenuItem("Delete", "Delete"))
             _context.Hierarchy.Delete(gameObject);
         ImGui.EndPopup();
+    }
+
+    private void DrawCreateMenu(GameObject? parent)
+    {
+        if (ImGui.MenuItem("Create Empty"))
+            Create(parent, "GameObject");
+        if (ImGui.BeginMenu("3D Object"))
+        {
+            foreach ((string name, string key) in Primitives)
+            {
+                if (!ImGui.MenuItem(name))
+                    continue;
+                try
+                {
+                    string path = EditorPrimitiveAssets.Ensure(_context.Materials.Catalog, key, out bool installed);
+                    Create(parent, name, gameObject => gameObject.AddComponent<MeshRenderer>().ResourceKey = path);
+                    if (installed)
+                        _refreshAssets?.Invoke();
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+                {
+                    _context.Error = exception.Message;
+                }
+            }
+            ImGui.EndMenu();
+        }
+        if (ImGui.MenuItem("Camera"))
+            Create(parent, "Camera", gameObject => gameObject.AddComponent<Camera>());
+        if (ImGui.BeginMenu("Light"))
+        {
+            if (ImGui.MenuItem("Directional Light"))
+                Create(parent, "Directional Light", gameObject => gameObject.AddComponent<Light>().Kind = LightKind.Directional);
+            if (ImGui.MenuItem("Point Light"))
+                Create(parent, "Point Light", gameObject => gameObject.AddComponent<Light>().Kind = LightKind.Point);
+            ImGui.EndMenu();
+        }
+    }
+
+    private void Create(GameObject? parent, string name, Action<GameObject>? initialize = null)
+    {
+        _context.SelectScene();
+        _context.Hierarchy.Create(name, parent, initialize);
     }
 
     private void BeginRename(GameObject gameObject)

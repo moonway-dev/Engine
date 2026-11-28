@@ -1,1 +1,1 @@
-dotnet run --project Samples\Basic3D -- --editor --project Projects\SimpleVehicle\Project.project
+dotnet run --project Samples\Editor -- --editor --project Projects\SimpleVehicle\Project.project

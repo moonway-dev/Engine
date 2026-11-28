@@ -53,7 +53,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
             NumericsVector2 size = ImGui.GetContentRegionAvail();
             float height = MathF.Max(1f, size.Y - footerHeight);
             float treeWidth = MathF.Min(190f, size.X * 0.35f);
-            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumericsVector2(4f, 4f));
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new NumericsVector2(8f, 6f));
             if (ImGui.BeginChild("##BrowserTree", new NumericsVector2(treeWidth, height), ImGuiChildFlags.ResizeX | ImGuiChildFlags.Borders))
             {
                 DrawFavorites();
@@ -62,8 +62,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
                     DrawFolderNode(root, 0);
             }
             ImGui.EndChild();
-            ImGui.SameLine(0f, 1f);
-            if (ImGui.BeginChild("##BrowserContents", new NumericsVector2(0f, height), ImGuiChildFlags.None, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
+            ImGui.SameLine(0f, 8f);
+            if (ImGui.BeginChild("##BrowserContents", new NumericsVector2(0f, height), ImGuiChildFlags.AlwaysUseWindowPadding, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
             {
                 DrawBreadcrumbRow();
                 ImGui.Separator();
@@ -301,6 +301,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
             return;
         }
         ProjectBrowserLayout layout = ProjectBrowserLayout.Create(ImGui.GetContentRegionAvail().X, _zoom, ImGui.GetTextLineHeight(), entries.Count);
+        if (!layout.IsList)
+            layout = layout with { RowHeight = layout.RowHeight + ImGui.GetTextLineHeight() + 4f };
         HandleKeyboard(entries, layout);
         int target = _scrollToPath is null ? -1 : FindIndex(entries, _scrollToPath);
         if (target >= 0)
@@ -374,8 +376,11 @@ public sealed class ProjectBrowserPanel : EditorPanel
         bool hovered = ImGui.IsItemHovered();
         bool selected = string.Equals(_selectedPath, entry.FullPath, StringComparison.OrdinalIgnoreCase);
         ImDrawListPtr list = ImGui.GetWindowDrawList();
-        if (selected || hovered)
-            list.AddRectFilled(start, start + new NumericsVector2(layout.CellWidth, height), selected ? ImGui.GetColorU32(EditorTheme.AccentActive) : 0x14FFFFFF);
+        NumericsVector2 end = start + new NumericsVector2(layout.CellWidth, height);
+        if (!layout.IsList || selected || hovered)
+            list.AddRectFilled(start, end, selected ? ImGui.GetColorU32(EditorTheme.Accent) : ImGui.GetColorU32(hovered ? ImGuiCol.FrameBgHovered : ImGuiCol.FrameBg), EditorTheme.SurfaceRounding);
+        if (!layout.IsList)
+            list.AddRect(start, end, ImGui.GetColorU32(selected ? ImGuiCol.TabSelectedOverline : ImGuiCol.Border), EditorTheme.SurfaceRounding);
         AssetPreview preview = layout.IsList ? default : _previews?.Invoke(entry) ?? default;
         IntPtr texture = preview.Texture != IntPtr.Zero ? preview.Texture : Icon(entry.IsDirectory ? "folder" : IconName(entry.Kind));
         if (layout.IsList)
@@ -391,9 +396,11 @@ public sealed class ProjectBrowserPanel : EditorPanel
                 DrawCheckerboard(list, imageMin, imageSize);
             if (texture != IntPtr.Zero)
                 list.AddImage(texture, imageMin, imageMin + imageSize);
-            string name = Shorten(Path.GetFileNameWithoutExtension(entry.Name), layout.CellWidth - 4f);
-            NumericsVector2 textSize = ImGui.CalcTextSize(name);
-            list.AddText(start + new NumericsVector2((layout.CellWidth - textSize.X) * 0.5f, layout.CellWidth + 1f), ImGui.GetColorU32(EditorTheme.Text), name);
+            float captionY = layout.CellWidth;
+            string name = Shorten(entry.IsDirectory ? entry.Name : Path.GetFileNameWithoutExtension(entry.Name), layout.CellWidth - 12f);
+            list.AddText(start + new NumericsVector2(6f, captionY), ImGui.GetColorU32(EditorTheme.Text), name);
+            string kind = Shorten(entry.Kind == AssetKind.Unknown ? "File" : entry.Kind.ToString(), layout.CellWidth - 12f);
+            list.AddText(start + new NumericsVector2(6f, captionY + ImGui.GetTextLineHeight() + 2f), ImGui.GetColorU32(EditorTheme.MutedText), kind);
         }
         if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
             Select(entry);
@@ -451,7 +458,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
         AssetKind.Texture => "texture",
         AssetKind.Material => "material",
         AssetKind.Shader => "shader",
-        AssetKind.Script => "script",
+        AssetKind.Script => "ios-script",
+        AssetKind.Xaml => "ios-ui",
         _ => "document",
     };
 

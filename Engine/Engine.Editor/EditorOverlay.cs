@@ -95,10 +95,10 @@ public sealed class EditorOverlay : IDisposable
         _gizmo = new TransformGizmo(context, renderer);
         _toolbar = new ToolbarPanel(context, playMode, iconResolver, openProjectHandler);
         _toolbar.ConfigureBuild(projectSettings, projectSettingsPath, engineRoot);
-        _hierarchy = new HierarchyPanel(context);
-        _inspector = new InspectorPanel(context);
         _projectBrowser = new ProjectBrowserPanel(context, iconResolver, previewResolver);
-        _console = new ConsolePanel(logSink);
+        _hierarchy = new HierarchyPanel(context, iconResolver, _projectBrowser.Refresh);
+        _inspector = new InspectorPanel(context, iconResolver);
+        _console = new ConsolePanel(logSink, iconResolver);
         _stats = new StatsPanel(context, renderer, graphicsFeatures, rhi);
         _projectSettings = new ProjectSettingsPanel(renderer, projectSettings, projectSettingsPath);
         _sceneSettings = new SceneSettingsPanel(context, renderer);

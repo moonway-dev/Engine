@@ -12,6 +12,7 @@ public sealed class Application
     private readonly List<IFramePreparationModule> _framePreparationModules;
     private readonly Stopwatch _stopwatch = new();
     private double _lastRawTime;
+    private int _startedModules;
 
     public IEngineContext Context { get; }
 
@@ -56,9 +57,13 @@ public sealed class Application
 
     private void InitializeModules(ILogger log)
     {
+        _startedModules = 0;
         foreach (IEngineModule module in _modules)
         {
+            if (Context.IsExitRequested)
+                break;
             log.Debug($"Initializing module '{module.Name}'");
+            _startedModules++;
             module.Initialize(Context);
         }
     }
@@ -102,7 +107,7 @@ public sealed class Application
 
     private void ShutdownModules(ILogger log)
     {
-        for (int i = _modules.Length - 1; i >= 0; i--)
+        for (int i = _startedModules - 1; i >= 0; i--)
         {
             try
             {

@@ -4,8 +4,8 @@ namespace Engine.Player;
 
 public sealed class PlayerOptions
 {
-    public int Width { get; private set; } = 1600;
-    public int Height { get; private set; } = 900;
+    public int Width { get; private set; }
+    public int Height { get; private set; }
     public int Frames { get; private set; }
     public GraphicsBackend RequestedBackend { get; private set; } = GraphicsBackend.Vulkan;
     public bool Validation { get; private set; }

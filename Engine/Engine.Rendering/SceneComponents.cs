@@ -18,7 +18,7 @@ public sealed class MeshRenderer : Component
 
     [InspectorGroup("Rendering")]
     [InspectorAssetDrop("Mesh")]
-    [InspectorTooltip("Path to the model file (OBJ or FBX) inside the project assets.")]
+    [InspectorTooltip("Path to a project mesh asset. Leave empty to disable drawing until a mesh is assigned.")]
     public string ResourceKey
     {
         get => _resourceKey;

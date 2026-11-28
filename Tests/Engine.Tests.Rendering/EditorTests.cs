@@ -1,3 +1,5 @@
+using Engine.Assets;
+using Engine.Backends.Null;
 using Engine.Core;
 using Engine.Editor;
 using Engine.Editor.Commands;
@@ -5,6 +7,7 @@ using Engine.Editor.Documents;
 using Engine.Editor.DragDrop;
 using Engine.Editor.Inspection;
 using Engine.Editor.Models;
+using Engine.Rendering;
 using Engine.Scene;
 using Xunit;
 using SceneModel = Engine.Scene.Scene;
@@ -212,6 +215,48 @@ public sealed class SceneDocumentEditorTests
         Assert.Null(document.Scene.FindById(duplicateId));
         document.Undo();
         Assert.NotNull(document.Scene.FindById(duplicateId));
+    }
+
+    [Fact]
+    public void HierarchyCreatesAnUndoablePrimitiveFromAnEditableProjectFile()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            using NullDevice device = new();
+            using AssetDatabase assets = new(device, directory);
+            SceneModel scene = new("Primitives");
+            scene.ComponentRegistry.Register(() => new MeshRenderer());
+            using SceneDocument document = new(new DelegatingSceneHost(scene), scene);
+            HierarchyCommands hierarchy = new(document);
+            GameObject parent = hierarchy.Create("Parent");
+            string relative = EditorPrimitiveAssets.Ensure(assets.Catalog, "unit_box", out bool installed);
+            Assert.True(installed);
+            Assert.Equal("Models/Primitives/unit_box.obj", relative);
+            Mesh model = assets.LoadMesh(relative);
+            Assert.Same(model, assets.LoadMesh("unit_box"));
+            PhysicsMeshData collision = Assert.IsType<PhysicsMeshData>(assets.RequestPhysicsMesh("unit_box"));
+            Assert.Equal(36, collision.Indices.Length);
+            Assert.Same(collision, assets.RequestPhysicsMesh(relative));
+
+            GameObject created = hierarchy.Create("Cube", parent, item => item.AddComponent<MeshRenderer>().ResourceKey = relative);
+            Assert.Equal(parent.Id, created.Parent?.Id);
+            Assert.Equal(relative, created.GetComponent<MeshRenderer>()?.ResourceKey);
+            Assert.True(document.Undo());
+            Assert.Null(document.Scene.FindById(created.Id));
+            Assert.True(document.Redo());
+            Assert.Equal(relative, document.Scene.FindById(created.Id)?.GetComponent<MeshRenderer>()?.ResourceKey);
+
+            string edited = Path.Combine(directory, relative);
+            File.AppendAllText(edited, "\no Edited\n");
+            Assert.Equal(relative, EditorPrimitiveAssets.Ensure(assets.Catalog, "unit_box", out installed));
+            Assert.False(installed);
+            Assert.EndsWith("o Edited\n", File.ReadAllText(edited));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
     }
 
     private static string CreateTempDirectory()

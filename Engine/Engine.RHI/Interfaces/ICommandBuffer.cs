@@ -56,6 +56,12 @@ public interface ICommandBuffer : IDisposable
 
     void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset = 0);
 
+    void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset, int x, int y, uint width, uint height) =>
+        throw new NotSupportedException("Partial buffer-to-image copies are unavailable.");
+
+    void SetStencilReference(uint reference) =>
+        throw new NotSupportedException("Dynamic stencil references are unavailable.");
+
     void ImageBarrier(ITexture texture, ImageLayout oldLayout, ImageLayout newLayout);
 
     void ImageBarrier(
@@ -96,6 +102,7 @@ public readonly record struct DepthAttachmentInfo
     public AttachmentLoadOp LoadOp { get; init; }
     public AttachmentStoreOp StoreOp { get; init; }
     public float ClearDepth { get; init; }
+    public uint ClearStencil { get; init; }
     public ImageLayout Layout { get; init; }
 }
 

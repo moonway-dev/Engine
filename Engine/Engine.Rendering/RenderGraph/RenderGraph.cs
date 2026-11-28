@@ -1417,7 +1417,7 @@ public sealed class RenderGraph : IDisposable
                         LoadOp = access.Declaration.ClearOnLoad ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
                         StoreOp = AttachmentStoreOp.Store,
                         ClearDepth = access.Declaration.ClearDepth,
-                        Layout = ImageLayout.DepthAttachmentOptimal,
+                        Layout = DepthWriteLayout(resource),
                     };
                     areaWidth = Math.Max(areaWidth, resource.CompiledDescription.Extent.Width);
                     areaHeight = Math.Max(areaHeight, resource.CompiledDescription.Extent.Height);
@@ -1459,6 +1459,11 @@ public sealed class RenderGraph : IDisposable
             commandBuffer.EndTimestamp();
         }
     }
+
+    private static ImageLayout DepthWriteLayout(RenderGraphResource resource) =>
+        resource.Description.Format is TextureFormat.D24UnormS8Uint or TextureFormat.D32FloatS8Uint
+            ? ImageLayout.DepthStencilAttachmentOptimal
+            : ImageLayout.DepthAttachmentOptimal;
 
     private static void TransitionMemoryResource(
         RenderGraphMemoryResource resource,
@@ -1559,7 +1564,7 @@ public sealed class RenderGraph : IDisposable
         {
             ResourceUsageKind.ColorAttachmentWrite => new(ImageLayout.ColorAttachmentOptimal, PipelineStages.ColorOutput, ResourceAccess.ColorWrite),
             ResourceUsageKind.ColorAttachmentRead => new(ImageLayout.ColorAttachmentOptimal, PipelineStages.ColorOutput, ResourceAccess.ColorRead),
-            ResourceUsageKind.DepthAttachmentWrite => new(ImageLayout.DepthAttachmentOptimal, PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthWrite),
+            ResourceUsageKind.DepthAttachmentWrite => new(DepthWriteLayout(declaration.Access.Resource), PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthWrite),
             ResourceUsageKind.DepthAttachmentRead => new(ImageLayout.DepthStencilReadOnlyOptimal, PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthRead),
             ResourceUsageKind.ShaderRead => new(
                 declaration.Access.Resource.IsDepth ? ImageLayout.DepthStencilReadOnlyOptimal : ImageLayout.ShaderReadOnlyOptimal,

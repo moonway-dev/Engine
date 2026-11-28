@@ -19,12 +19,12 @@ public sealed class RayTracingSettingsTests
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            string path = Path.Combine(directory.FullName, "Samples", "Basic3D", "Shaders");
+            string path = Path.Combine(directory.FullName, "Samples", "Editor", "Shaders");
             if (File.Exists(Path.Combine(path, "PBR.slang")))
                 return path;
             directory = directory.Parent;
         }
-        throw new DirectoryNotFoundException("Basic3D shaders were not found.");
+        throw new DirectoryNotFoundException("Editor shaders were not found.");
     }
 
     [Theory]
@@ -144,6 +144,33 @@ public sealed class RayTracingSettingsTests
         Size2D extent = (Size2D)typeof(RendererModule).GetMethod("RayTracingLogicalExtent", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, [gameView, effect])!;
         Assert.Equal(new Size2D(width, height), extent);
         Assert.Equal(allocated, resource.Description.Extent);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void SceneSync_DoesNotResolveUnassignedMeshRenderers(string emptyKey)
+    {
+        RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
+        Engine.Scene.Scene scene = new("Unassigned Mesh");
+        MeshRenderer component = scene.CreateObject().AddComponent<MeshRenderer>();
+        component.ResourceKey = emptyKey;
+        component.PartId = "stale-part";
+        List<string> requests = [];
+        renderer.MeshRequestResolver = key => { requests.Add(key); return null; };
+        renderer.ModelPartRequestResolver = (key, _) => { requests.Add(key); return null; };
+        renderer.AttachScene(scene);
+        MethodInfo sync = typeof(RendererModule).GetMethod("SyncScene", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        sync.Invoke(renderer, null);
+        Assert.Empty(requests);
+        Assert.Equal(0, renderer.LoadingMeshCount);
+        Assert.Equal(0, renderer.FailedMeshCount);
+
+        component.ResourceKey = "Models/Primitives/unit_box.obj";
+        sync.Invoke(renderer, null);
+        Assert.Equal(component.ResourceKey, Assert.Single(requests));
+        Assert.Equal(1, renderer.LoadingMeshCount);
     }
 
     [Fact]

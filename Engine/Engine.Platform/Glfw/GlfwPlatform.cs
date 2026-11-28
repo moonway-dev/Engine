@@ -45,7 +45,7 @@ internal unsafe sealed class GlfwPlatform : IPlatform
         EnsureInitialized();
         GlfwWindow window = new(_glfw!, description);
         _windows.Add(window);
-        _log.Debug($"Window '{description.Title}' created ({description.Width}x{description.Height})");
+        _log.Debug($"Window '{description.Title}' created ({window.FramebufferSize.Width}x{window.FramebufferSize.Height}, {window.FullscreenMode})");
         return window;
     }
 

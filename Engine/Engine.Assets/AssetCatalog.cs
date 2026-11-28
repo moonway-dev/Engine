@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Engine.Core;
 using Engine.Scene;
 
 namespace Engine.Assets;
@@ -8,10 +9,13 @@ public sealed class AssetCatalog
     private readonly Dictionary<string, string> _paths = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _ids = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _diagnostics = [];
+    private readonly string? _excludedDirectory;
+    private DateTime _nextMissingGuidRefresh;
 
-    public AssetCatalog(string rootDirectory)
+    public AssetCatalog(string rootDirectory, string? excludedDirectory = null)
     {
         RootDirectory = Path.GetFullPath(rootDirectory);
+        _excludedDirectory = excludedDirectory;
         Directory.CreateDirectory(RootDirectory);
         Refresh();
     }
@@ -23,11 +27,11 @@ public sealed class AssetCatalog
     public AssetReference GetReference(string path)
     {
         string fullPath = Contain(path);
-        if (!File.Exists(fullPath))
-            throw new FileNotFoundException("Asset does not exist.", fullPath);
         if (!_ids.TryGetValue(fullPath, out string? id))
         {
-            id = ReadOrCreateId(fullPath, allowCreate: true);
+            if (!VirtualFileSystem.Exists(fullPath))
+                throw new FileNotFoundException("Asset does not exist.", fullPath);
+            id = ReadOrCreateId(fullPath, allowCreate: !VirtualFileSystem.IsMounted);
             if (_paths.TryGetValue(id, out string? existing) && !existing.Equals(fullPath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException($"Duplicate asset GUID '{id}' at '{fullPath}' and '{existing}'.");
             _ids[fullPath] = id;
@@ -45,11 +49,19 @@ public sealed class AssetCatalog
         string id = ParseId(reference.Key[5..]);
         if (!_paths.TryGetValue(id, out string? path))
         {
-            Refresh();
+            RefreshForMissingAsset();
             if (!_paths.TryGetValue(id, out path))
                 throw new FileNotFoundException($"Unknown asset GUID '{id}'.");
         }
         return Contain(path);
+    }
+
+    internal void RefreshForMissingAsset()
+    {
+        if (VirtualFileSystem.IsMounted || DateTime.UtcNow < _nextMissingGuidRefresh)
+            return;
+        Refresh();
+        _nextMissingGuidRefresh = DateTime.UtcNow.AddSeconds(1);
     }
 
     public void Rename(AssetReference reference, string newPath)
@@ -78,15 +90,15 @@ public sealed class AssetCatalog
         _diagnostics.Clear();
         Dictionary<string, string> paths = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, string> ids = new(StringComparer.OrdinalIgnoreCase);
-        bool mounted = Engine.Core.VirtualFileSystem.IsMounted;
+        bool mounted = VirtualFileSystem.IsMounted;
         IEnumerable<string> files = mounted
-            ? Engine.Core.VirtualFileSystem.EnumerateFiles().Order(StringComparer.OrdinalIgnoreCase)
-            : DiskFiles();
-        foreach (string path in files)
+            ? VirtualFileSystem.EnumerateFiles()
+                .Where(path => path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
+                .Select(path => path[..^5]).Where(VirtualFileSystem.Exists)
+            : EnumerateProjectFiles(RootDirectory, _excludedDirectory);
+        foreach (string path in files.Order(StringComparer.OrdinalIgnoreCase))
         {
             if (path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
-                continue;
-            if (IsInExcludedDirectory(path))
                 continue;
             try
             {
@@ -119,31 +131,32 @@ public sealed class AssetCatalog
             _ids.Add(pair.Key, pair.Value);
     }
 
-    private IEnumerable<string> DiskFiles()
+    public static IEnumerable<string> EnumerateProjectFiles(string rootDirectory, string? excludedDirectory = null)
     {
-        EnumerationOptions options = new() { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
-        foreach (string path in Directory.EnumerateFiles(RootDirectory, "*", options).Order(StringComparer.OrdinalIgnoreCase))
-            yield return path;
-    }
-
-    private bool IsInExcludedDirectory(string path)
-    {
-        string relative;
-        try
+        string root = Path.GetFullPath(rootDirectory);
+        string? excluded = string.IsNullOrWhiteSpace(excludedDirectory)
+            ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(excludedDirectory, root));
+        EnumerationOptions options = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        Stack<string> pending = new();
+        pending.Push(root);
+        while (pending.TryPop(out string? directory))
         {
-            relative = Path.GetRelativePath(RootDirectory, path);
+            foreach (string path in Directory.EnumerateFiles(directory, "*", options))
+                yield return path;
+            foreach (string child in Directory.EnumerateDirectories(directory, "*", options))
+            {
+                string name = Path.GetFileName(child);
+                if (name.StartsWith('.') || name.Equals("Builds", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Cache", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Logs", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("bin", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("obj", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(child, excluded, StringComparison.OrdinalIgnoreCase)
+                    || File.Exists(Path.Combine(child, "Data", "manifest.bin")))
+                    continue;
+                pending.Push(child);
+            }
         }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
-        {
-            return false;
-        }
-        string directory = Path.GetDirectoryName(relative) ?? string.Empty;
-        foreach (string segment in directory.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (segment.Equals("Builds", StringComparison.OrdinalIgnoreCase) || segment.StartsWith('.'))
-                return true;
-        }
-        return false;
     }
 
     internal string Contain(string path)

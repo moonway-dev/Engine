@@ -58,6 +58,36 @@ public class ApplicationTests
     }
 
     [Fact]
+    public void Run_ExitDuringStartupDoesNotInitializeOrShutDownLaterModules()
+    {
+        List<string> events = [];
+        Application application = ApplicationBuilder.Create()
+            .AddLoggerSink(new MemoryLogSink())
+            .AddModule(new RecordingModule("Platform", events))
+            .AddModule(new ExitOnStartup(events))
+            .AddModule(new RecordingModule("Game", events))
+            .Build();
+
+        application.Run();
+
+        Assert.Equal(0, application.Context.ExitCode);
+        Assert.Equal(new[] { "init:Platform", "init:Splash", "shutdown:Splash", "shutdown:Platform" }, events);
+    }
+
+    private sealed class ExitOnStartup(List<string> events) : IEngineModule
+    {
+        public string Name => "Splash";
+
+        public void Initialize(IEngineContext context)
+        {
+            events.Add("init:Splash");
+            context.RequestExit();
+        }
+
+        public void Shutdown() => events.Add("shutdown:Splash");
+    }
+
+    [Fact]
     public void PrepareFrame_RunsBeforeEveryUpdateRegardlessOfRegistrationOrder()
     {
         List<string> events = [];

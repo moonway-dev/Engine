@@ -11,6 +11,7 @@ public enum AssetKind
     Shader,
     Material,
     Script,
+    Xaml,
 }
 
 public sealed record AssetEntry(
@@ -151,6 +152,7 @@ public sealed class ProjectBrowserModel
             ".slang" or ".hlsl" or ".glsl" => AssetKind.Shader,
             ".mat" or ".material" => AssetKind.Material,
             ".cs" => AssetKind.Script,
+            ".xaml" => AssetKind.Xaml,
             _ => AssetKind.Unknown,
         };
     }
@@ -175,7 +177,9 @@ public sealed class ProjectBrowserModel
         {
             foreach (string directory in Directory.EnumerateDirectories(path).OrderBy(value => value, PathComparer))
             {
-                if (Path.GetFileName(directory).Equals("Cache", StringComparison.OrdinalIgnoreCase))
+                string directoryName = Path.GetFileName(directory);
+                if (directoryName.Equals("Cache", StringComparison.OrdinalIgnoreCase)
+                    || directoryName.Equals("Builds", StringComparison.OrdinalIgnoreCase))
                     continue;
                 string childRelative = CombineRelative(relativePath, Path.GetFileName(directory));
                 children.Add(BuildDirectory(directory, childRelative, Path.GetFileName(directory)));

@@ -14,12 +14,17 @@ namespace Engine.Editor.Panels;
 public sealed class InspectorPanel : EditorPanel
 {
     private readonly EditorContext _context;
+    private readonly EditorIcons _icons;
+    private Guid _inspectedObject;
+    private Guid? _selectedComponent;
+    private string _componentSearch = string.Empty;
 
     public override string Title => "Inspector";
 
-    public InspectorPanel(EditorContext context)
+    public InspectorPanel(EditorContext context, Func<string, IntPtr>? icons = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
+        _icons = new EditorIcons(icons);
     }
 
     public override void Draw()
@@ -63,58 +68,80 @@ public sealed class InspectorPanel : EditorPanel
     private void DrawObject(GameObject gameObject)
     {
         Guid objectId = gameObject.Id;
+        if (_inspectedObject != objectId)
+        {
+            _inspectedObject = objectId;
+            _selectedComponent = null;
+        }
+        ImGui.PushID(objectId.ToString("N"));
+        _icons.Inline(EditorIcons.ForObject(gameObject), gameObject.IsActiveInHierarchy);
+        bool active = gameObject.Active;
+        if (ImGui.Checkbox("##Active", ref active))
+            InspectorEditing.SetObjectProperty(_context, objectId, nameof(GameObject.Active), current => current.Active, (current, value) => current.Active = value, active, false);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Active in scene");
+        ImGui.SameLine();
         string name = gameObject.Name;
-        InspectorEditing.PrepareField("Name");
+        ImGui.SetNextItemWidth(-1f);
         if (ImGui.InputText("##Name", ref name, 256))
             InspectorEditing.SetObjectProperty(_context, objectId, nameof(GameObject.Name), current => current.Name, (current, value) => current.Name = value, name);
         InspectorEditing.EndMergeAfterEdit(_context);
 
-        bool active = gameObject.Active;
-        if (ImGui.Checkbox("Active", ref active))
-            InspectorEditing.SetObjectProperty(_context, objectId, nameof(GameObject.Active), current => current.Active, (current, value) => current.Active = value, active, false);
-
-        if (ImGui.CollapsingHeader("Transform", ImGuiTreeNodeFlags.DefaultOpen))
-            DrawTransform(gameObject);
-
-        foreach (Component component in gameObject.Components.ToArray())
+        ImGui.SeparatorText("Components");
+        if (ImGui.BeginChild("ComponentList", new NumericsVector2(0f, ImGui.GetFrameHeightWithSpacing() * 4f), ImGuiChildFlags.Borders))
         {
-            ImGui.PushID(component.Id.ToString("N"));
-            ImGui.Spacing();
-            ImGui.Separator();
-            ImGui.Spacing();
-            bool enabled = component.Enabled;
-            if (ImGui.Checkbox("##Enabled", ref enabled))
-                InspectorEditing.SetComponentProperty(_context, component.Id, nameof(Component.Enabled), current => current.Enabled, (current, value) => current.Enabled = value, enabled, false);
-            ImGui.SameLine(0f, 8f);
-            bool expanded = ImGui.CollapsingHeader(component.ComponentTypeName, ImGuiTreeNodeFlags.DefaultOpen);
-            if (ImGui.IsItemHovered())
+            if (DrawComponentRow("Transform", "ios-object", _selectedComponent is null, true))
+                _selectedComponent = null;
+            foreach (Component component in gameObject.Components.ToArray())
             {
-                string? componentTooltip = component.GetType().GetCustomAttribute<InspectorTooltipAttribute>(inherit: true)?.Tooltip;
-                if (componentTooltip is not null)
-                    ImGui.SetTooltip(componentTooltip);
-            }
-            bool remove = false;
-            if (ImGui.BeginPopupContextItem())
-            {
-                remove = ImGui.MenuItem("Remove Component");
-                ImGui.EndPopup();
-            }
-            if (remove)
-            {
-                RemoveComponent(objectId, component.Id);
+                ImGui.PushID(component.Id.ToString("N"));
+                if (DrawComponentRow(component.ComponentTypeName, EditorIcons.ForComponent(component), _selectedComponent == component.Id, component.Enabled))
+                    _selectedComponent = component.Id;
+                bool remove = false;
+                if (ImGui.BeginPopupContextItem("ComponentActions"))
+                {
+                    remove = ImGui.MenuItem("Remove Component");
+                    ImGui.EndPopup();
+                }
                 ImGui.PopID();
-                break;
+                if (remove)
+                {
+                    RemoveComponent(objectId, component.Id);
+                    ImGui.EndChild();
+                    ImGui.PopID();
+                    return;
+                }
             }
-            if (expanded)
-            {
-                ImGui.Indent(8f);
-                ComponentPropertyInspector.Draw(_context, component);
-                ImGui.Unindent(8f);
-            }
-            ImGui.PopID();
         }
-        ImGui.Separator();
+        ImGui.EndChild();
         DrawAddComponent(gameObject);
+
+        Component? selected = gameObject.Components.FirstOrDefault(component => component.Id == _selectedComponent);
+        if (selected is null)
+        {
+            _selectedComponent = null;
+            ImGui.SeparatorText("Transform");
+            DrawTransform(gameObject);
+        }
+        else
+        {
+            ImGui.SeparatorText(selected.ComponentTypeName);
+            string? tooltip = selected.GetType().GetCustomAttribute<InspectorTooltipAttribute>(inherit: true)?.Tooltip;
+            InspectorEditing.DrawItemTooltip(tooltip);
+            bool enabled = selected.Enabled;
+            if (ImGui.Checkbox("Enabled", ref enabled))
+                InspectorEditing.SetComponentProperty(_context, selected.Id, nameof(Component.Enabled), current => current.Enabled, (current, value) => current.Enabled = value, enabled, false);
+            ComponentPropertyInspector.Draw(_context, selected);
+        }
+        ImGui.PopID();
+    }
+
+    private bool DrawComponentRow(string label, string icon, bool selected, bool enabled)
+    {
+        float labelX = ImGui.GetCursorScreenPos().X + ImGui.GetStyle().FramePadding.X;
+        bool clicked = ImGui.Selectable("##Component", selected, ImGuiSelectableFlags.None, new NumericsVector2(0f, ImGui.GetFrameHeight()));
+        _icons.DrawRowLabel(icon, label, labelX, enabled);
+        return clicked;
     }
 
     private void DrawTransform(GameObject gameObject)
@@ -151,12 +178,23 @@ public sealed class InspectorPanel : EditorPanel
 
     private void DrawAddComponent(GameObject gameObject)
     {
-        if (ImGui.Button("Add Component", new NumericsVector2(-1f, 0f)))
+        if (ImGui.Button("+ Add Component", new NumericsVector2(-1f, 0f)))
+        {
+            _componentSearch = string.Empty;
             ImGui.OpenPopup("AddComponentPopup");
+        }
         if (!ImGui.BeginPopup("AddComponentPopup"))
             return;
+        _icons.Inline("ios-search");
+        ImGui.SetNextItemWidth(190f);
+        if (ImGui.IsWindowAppearing())
+            ImGui.SetKeyboardFocusHere();
+        ImGui.InputTextWithHint("##ComponentSearch", "Find component", ref _componentSearch, 128);
+        ImGui.Separator();
         foreach (string key in _context.Document.Scene.ComponentRegistry.RegisteredKeys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
+            if (!key.Contains(_componentSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+                continue;
             Type? type = _context.Document.Scene.ComponentRegistry.GetRegisteredType(key);
             if (type is null || gameObject.GetComponent(type) is not null)
                 continue;

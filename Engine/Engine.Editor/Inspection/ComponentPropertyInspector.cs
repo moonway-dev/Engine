@@ -148,11 +148,7 @@ public static class ComponentPropertyInspector
         Type type = Nullable.GetUnderlyingType(MemberType(member)) ?? MemberType(member);
         string label = member.GetCustomAttribute<InspectorLabelAttribute>()?.Label ?? Humanize(member.Name);
         string? tooltip = member.GetCustomAttribute<InspectorTooltipAttribute>()?.Tooltip;
-        ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.MutedText);
-        ImGui.TextUnformatted(label);
-        ImGui.PopStyleColor();
-        if (type != typeof(bool))
-            ImGui.SetNextItemWidth(-1f);
+        InspectorEditing.PrepareField(label);
         string id = $"##{member.Name}";
         Func<Component, object> read = ReferenceEquals(target, component)
             ? current => MemberValue(current, member)!
@@ -442,9 +438,7 @@ public static class ComponentPropertyInspector
             Transform transform => transform.Owner,
             _ => null,
         };
-        ImGui.PushStyleColor(ImGuiCol.Button, new NumericsVector4(0.10f, 0.16f, 0.25f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new NumericsVector4(0.13f, 0.20f, 0.30f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new NumericsVector4(0.17f, 0.29f, 0.46f, 1f));
+        EditorTheme.PushFieldButton();
         bool pressed = ImGui.Button(gameObject is null ? $"None{id}" : $"{gameObject.Name}{id}", new NumericsVector2(-1f, 0f));
         ImGui.PopStyleColor(3);
         if (pressed && gameObject is not null)
@@ -483,9 +477,7 @@ public static class ComponentPropertyInspector
     {
         var value = (EntityReference)read(component)!;
         GameObject? gameObject = value.IsEmpty ? null : context.Document.Scene.FindById(value.Id);
-        ImGui.PushStyleColor(ImGuiCol.Button, new NumericsVector4(0.10f, 0.16f, 0.25f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, new NumericsVector4(0.13f, 0.20f, 0.30f, 1f));
-        ImGui.PushStyleColor(ImGuiCol.ButtonActive, new NumericsVector4(0.17f, 0.29f, 0.46f, 1f));
+        EditorTheme.PushFieldButton();
         bool pressed = ImGui.Button(gameObject is null ? $"None{id}" : $"{gameObject.Name}{id}", new NumericsVector2(-1f, 0f));
         ImGui.PopStyleColor(3);
         if (pressed && gameObject is not null)

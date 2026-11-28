@@ -117,6 +117,7 @@ internal static unsafe class VulkanHelpers
         Engine.RHI.ImageLayout.General => VkImageLayout.General,
         Engine.RHI.ImageLayout.ColorAttachmentOptimal => VkImageLayout.ColorAttachmentOptimal,
         Engine.RHI.ImageLayout.DepthAttachmentOptimal => VkImageLayout.DepthAttachmentOptimal,
+        Engine.RHI.ImageLayout.DepthStencilAttachmentOptimal => VkImageLayout.DepthStencilAttachmentOptimal,
         Engine.RHI.ImageLayout.DepthReadOnly => VkImageLayout.DepthReadOnlyOptimal,
         Engine.RHI.ImageLayout.DepthStencilReadOnlyOptimal => VkImageLayout.DepthStencilReadOnlyOptimal,
         Engine.RHI.ImageLayout.ShaderReadOnlyOptimal => VkImageLayout.ShaderReadOnlyOptimal,

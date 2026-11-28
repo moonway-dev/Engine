@@ -74,6 +74,46 @@ public sealed class BuildPipelineTests : IDisposable
     }
 
     [Fact]
+    public void PlayerOutput_KeepsUiAssetsOnlyInDataPacks()
+    {
+        WriteFile("Interface/Nested/Hud.xaml", "<Grid />");
+        WriteFile("Interface/Nested/Fonts/Custom.ttf", [1, 2, 3]);
+        WriteFile("Engine/Engine.UI/Fonts/Default.ttf", [4, 5, 6]);
+        WriteFile("Engine/Engine.UI/Shaders/UiComposite.slang", "void psMain() {}\n");
+        WriteFile("Engine/Engine.Editor/Icons/logo.png", [7, 8, 9]);
+        WriteFile("Shaders/Splash.slang", "void psMain() {}\n");
+        WriteFile(".publish/Branding/logo.png", [7, 8, 9]);
+        WriteFile(".publish/TestGame.exe", [10]);
+        WriteFile(".publish/runtimes/win-x64/native/Noesis.dll", [11]);
+        WriteFile(".publish/runtimes/linux-x64/native/libsample.so.1", [12]);
+        WriteFile(".publish/content/Fonts/Default.TTF", [13]);
+        WriteFile(".publish/content/Shaders/UiComposite.slang", [14]);
+        WriteFile(".publish/content/Hud.xaml", "<Grid />");
+
+        AssetBundler.BundleResult bundle = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"),
+            includeScriptAssembly: false, additionalShaderDirectories: [Path.Combine(_root, "Engine", "Engine.UI", "Shaders")]);
+        string output = Path.Combine(_root, "Builds", "TestGame");
+        AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(output, "Data"), bundle.Entries, null);
+        string executable = BuildRunner.Organize(Path.Combine(_root, ".publish"), output, "TestGame");
+
+        using AssetPackSet set = AssetPackSet.Load(packed.ManifestPath);
+        Assert.Equal([1, 2, 3], ReadAll(set.OpenRead("Interface/Nested/Fonts/Custom.ttf")));
+        Assert.Equal([4, 5, 6], ReadAll(set.OpenRead("Fonts/Default.ttf")));
+        Assert.True(set.Exists("Interface/Nested/Hud.xaml"));
+        Assert.True(set.Exists("Shaders/UiComposite.slang"));
+        Assert.True(set.Exists("Shaders/Splash.slang"));
+        Assert.Equal([7, 8, 9], ReadAll(set.OpenRead("Branding/logo.png")));
+        Assert.False(Directory.Exists(Path.Combine(output, "Branding")));
+        Assert.DoesNotContain(set.ListFiles(), path => path.StartsWith(".publish/", StringComparison.Ordinal));
+        Assert.True(File.Exists(executable));
+        Assert.True(File.Exists(Path.Combine(output, "runtimes", "win-x64", "native", "Noesis.dll")));
+        Assert.True(File.Exists(Path.Combine(output, "runtimes", "linux-x64", "native", "libsample.so.1")));
+        Assert.False(Directory.Exists(Path.Combine(output, "content")));
+        Assert.All(Directory.GetFiles(Path.Combine(output, "Data")), path =>
+            Assert.True(Path.GetFileName(path) == "manifest.bin" || Path.GetExtension(path) == ".pack"));
+    }
+
+    [Fact]
     public void Collect_CompilesScriptAssemblyForManagedBuilds()
     {
         AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"), includeScriptAssembly: true);

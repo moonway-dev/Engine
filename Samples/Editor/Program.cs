@@ -13,7 +13,7 @@ using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
 
-namespace Basic3D;
+namespace Editor;
 
 internal static class Program
 {
@@ -30,25 +30,32 @@ internal static class Program
     AssetsRoot = projectRoot,
 };
         SceneBehavioursModule behaviours = new();
-        Basic3DModule module = new(options, rhiModule, renderer, physics, scripting, behaviours, projectRoot);
+        bool uiEnabled = Environment.GetEnvironmentVariable("ENGINE_NOUI") != "1";
+        Engine.UI.UiModule uiModule = new(rhiModule, renderer, projectRoot) { Enabled = uiEnabled, PlayMode = !options.Editor };
+        EditorAppModule module = new(options, rhiModule, renderer, physics, scripting, behaviours, uiModule, projectRoot);
         renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
         renderer.CloudsCacheDirectory = Path.Combine(projectRoot, "Cache", "Clouds");
 
         ApplicationBuilder builder = ApplicationBuilder
             .Create()
             .AddLoggerSink(new ConsoleLogSink(LogLevel.Debug))
-            .AddLoggerSink(new FileLogSink(Path.Combine("Logs"), "basic3d"))
+            .AddLoggerSink(new FileLogSink(Path.Combine("Logs"), "editor"))
             .AddModule(new PlatformModule(new WindowDescription
             {
-                Title = "Engine",
-                Width = options.Width,
-                Height = options.Height,
+                Title = "Editor",
+                Icon = EditorBranding.LoadWindowIcon(),
+                TitleBarIcon = OperatingSystem.IsWindows() ? EditorBranding.LoadTitleBarIcon() : null,
+                Width = options.Width > 0 ? options.Width : 1280,
+                Height = options.Height > 0 ? options.Height : 720,
+                Maximized = options.Width <= 0 && options.Height <= 0,
+                MonitorIndex = -1,
             }))
             .AddModule(rhiModule)
             .AddModule(scripting)
             .AddModule(physics)
             .AddModule(behaviours)
             .AddModule(module)
+            .AddModule(uiModule)
             .AddModule(renderer);
         if (options.Editor)
         {
@@ -59,6 +66,7 @@ internal static class Program
                 projectRoot);
             editor.ScriptRuntime = scripting;
         editor.Behaviours = behaviours;
+            editor.Ui = uiEnabled ? uiModule : null;
             editor.EngineRoot = ResolveEngineRoot();
             builder.AddModule(editor);
             module.SetEditor(editor);
@@ -127,7 +135,7 @@ internal static class Program
     {
         RHIConfiguration configuration = new()
         {
-            ApplicationName = "Basic3D",
+            ApplicationName = "Editor",
             EnableValidation = options.Validation,
             VSync = options.VSync,
         };
@@ -142,8 +150,8 @@ internal static class Program
 
 internal sealed class SampleOptions
 {
-    public int Width { get; private set; } = 1600;
-    public int Height { get; private set; } = 900;
+    public int Width { get; private set; }
+    public int Height { get; private set; }
     public int Frames { get; private set; }
     public GraphicsBackend RequestedBackend { get; private set; } = GraphicsBackend.Vulkan;
     public bool Validation { get; private set; }
@@ -209,13 +217,14 @@ internal sealed class SampleOptions
     }
 }
 
-internal sealed class Basic3DModule(
+internal sealed class EditorAppModule(
     SampleOptions options,
     RhiModule rhiModule,
     RendererModule renderer,
     PhysicsModule physics,
     ScriptingModule scripting,
     SceneBehavioursModule behaviours,
+    Engine.UI.UiModule ui,
     string projectRoot) : IUpdatableModule
 {
     private IEngineContext? _context;
@@ -237,8 +246,6 @@ internal sealed class Basic3DModule(
     private Vector3 _flyPosition;
     private float _orbitDistance = float.Parse(Environment.GetEnvironmentVariable("ENGINE_ORBIT") ?? "9", System.Globalization.CultureInfo.InvariantCulture);
     private readonly List<GameObject> _rotatingObjects = [];
-    private readonly Dictionary<string, Mesh> _meshes = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, PhysicsMeshData> _physicsMeshes = new(StringComparer.OrdinalIgnoreCase);
     private AssetDatabase? _assets;
     private Scene? _scene;
     private GameObject? _cameraObject;
@@ -255,7 +262,7 @@ internal sealed class Basic3DModule(
     private int _benchmarkGpuFrames;
     private int _lastLoggedLodLevels = -1;
 
-    public string Name => "Basic3D";
+    public string Name => "Editor";
 
     public void SetEditor(EditorModule editor)
     {
@@ -268,6 +275,7 @@ internal sealed class Basic3DModule(
             {
                 _scene = args.Current;
                 _cameraObject = null;
+                EnsureHudDocument(args.Current);
                 physics.AttachScene(args.Current);
                 behaviours.AttachScene(args.Current);
                 scripting.AttachScene(args.Current);
@@ -321,6 +329,22 @@ internal sealed class Basic3DModule(
         behaviours.SimulationActive = !options.Editor;
     }
 
+    private void EnsureHudDocument(Scene scene)
+    {
+        if (scene.EnumerateHierarchy().Any(gameObject => gameObject.GetComponent<Engine.Scene.UIDocument>() is not null))
+            return;
+        GameObject hudObject = scene.CreateObject("HUD");
+        Engine.Scene.UIDocument hudDocument = hudObject.AddComponent<Engine.Scene.UIDocument>();
+        hudDocument.XamlSource = "Ui/HUD.xaml";
+        if (scene.ComponentRegistry.Contains("HudController") && hudObject.AddComponent("HudController") is Engine.Scene.Script hudScript && hudScript.Instance is not null)
+        {
+            GameObject? carObject = scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.Name == "Car");
+            Type scriptType = hudScript.Instance.GetType();
+            scriptType.GetField("Car")?.SetValue(hudScript.Instance, new Engine.Scene.EntityReference(carObject is null ? Guid.Empty : carObject.Id));
+            scriptType.GetField("Ui")?.SetValue(hudScript.Instance, new Engine.Scene.EntityReference(hudObject.Id));
+        }
+    }
+
     private void EnsureScene()
     {
         if (_scene is not null)
@@ -330,24 +354,9 @@ internal sealed class Basic3DModule(
             return;
         IDevice device = _rhi.Device;
 
-        (Vertex[] groundVertices, uint[] groundIndices) = MeshPrimitives.Plane(24f, 24f);
-        _meshes["ground"] = new Mesh(device, groundVertices, groundIndices, "Ground");
-        _physicsMeshes["ground"] = ToPhysicsMeshData(groundVertices, groundIndices);
         _assets = new AssetDatabase(device, ResolveAssetsDirectory());
         if (Environment.GetEnvironmentVariable("ENGINE_NOLOD") == "1")
             _assets.LodOptions = _assets.LodOptions with { MinTriangles = int.MaxValue };
-        (Vertex[] cubeVertices, uint[] cubeIndices) = ObjModelLoader.Load(_assets.ResolvePath(Path.Combine("Models", "cube.obj")));
-        Vertex[] cubeScaled = [.. cubeVertices.Select(static v => new Vertex { Position = v.Position * 1.4f, Normal = v.Normal, UV = v.UV, Tangent = v.Tangent })];
-        _meshes["cube"] = new Mesh(device, cubeScaled, cubeIndices, "Cube");
-        _physicsMeshes["cube"] = ToPhysicsMeshData(cubeScaled, cubeIndices);
-        foreach (string key in PrimitiveMeshRegistry.Keys)
-        {
-            if (key == "ground")
-                continue;
-            (Vertex[] primitiveVertices, uint[] primitiveIndices) = PrimitiveMeshRegistry.TryGet(key, out (Vertex[], uint[]) primitive) ? primitive : default;
-            _meshes[key] = new Mesh(device, primitiveVertices, primitiveIndices, key);
-            _physicsMeshes[key] = ToPhysicsMeshData(primitiveVertices, primitiveIndices);
-        }
 
         string? scenePath = options.ScenePath;
         if (scenePath is null || !File.Exists(scenePath))
@@ -363,8 +372,9 @@ internal sealed class Basic3DModule(
             _scene = new Scene("Untitled");
         }
 
+        EnsureHudDocument(_scene);
         _cameraObject = _scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.GetComponent<Engine.Scene.Camera>() is not null);
-        renderer.MeshResolver = ResolveMesh;
+        renderer.MeshResolver = _assets.LoadMesh;
         if (Environment.GetEnvironmentVariable("ENGINE_NOGI") == "1")
             renderer.GiMode = GlobalIlluminationMode.Off;
         if (Environment.GetEnvironmentVariable("ENGINE_SSGI") == "1")
@@ -389,11 +399,11 @@ internal sealed class Basic3DModule(
             renderer.RayTracingAdaptiveQualityEnabled = false;
         if (int.TryParse(Environment.GetEnvironmentVariable("ENGINE_RTSAMPLES"), out int rtSamples))
             renderer.RayTracingSamples = rtSamples;
-        renderer.MeshRequestResolver = key => _meshes.TryGetValue(key, out Mesh? mesh) ? mesh : _assets.RequestMesh(key);
-        renderer.MeshImportFailedResolver = key => !_meshes.ContainsKey(key) && _assets.IsMeshImportFailed(key);
+        renderer.MeshRequestResolver = _assets.RequestMesh;
+        renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
         renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
         _assets.Diagnostic += message => _log!.Warning(message);
-        physics.MeshDataResolver = ResolvePhysicsMesh;
+        physics.MeshDataResolver = _assets.RequestPhysicsMesh;
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
@@ -406,6 +416,7 @@ internal sealed class Basic3DModule(
         physics.AttachScene(_scene);
         behaviours.AttachScene(_scene);
         scripting.AttachScene(_scene);
+        ui.AttachScene(_scene);
         _editor?.AttachScene(_scene, scenePath);
     }
 
@@ -426,31 +437,6 @@ internal sealed class Basic3DModule(
         {
             return null;
         }
-    }
-
-    private Mesh ResolveMesh(string key)
-    {
-        if (_meshes.TryGetValue(key, out Mesh? mesh))
-            return mesh;
-        if (_assets is null)
-            throw new InvalidOperationException("Asset database is not initialized.");
-        return _assets.LoadMesh(key);
-    }
-
-    private PhysicsMeshData? ResolvePhysicsMesh(string key)
-    {
-        if (_physicsMeshes.TryGetValue(key, out PhysicsMeshData? primitive))
-            return primitive;
-        Mesh? assetMesh = _assets?.RequestMesh(key);
-        return assetMesh?.GetPhysicsData();
-    }
-
-    private static PhysicsMeshData ToPhysicsMeshData(Vertex[] vertices, uint[] indices)
-    {
-        Vector3[] positions = new Vector3[vertices.Length];
-        for (int i = 0; i < vertices.Length; i++)
-            positions[i] = vertices[i].Position;
-        return new PhysicsMeshData(positions, indices);
     }
 
     private ITexture? ResolveTexture(AssetReference reference, MaterialTextureSlot slot)
@@ -753,11 +739,8 @@ internal sealed class Basic3DModule(
         _rhi?.WaitIdle();
         if (_assets is { } assets)
             _log?.Information($"LOD final: chains {assets.LodChainCount}, generating {assets.GeneratingLodChains}, pending {assets.PendingLodUploads}, uploaded {assets.UploadedLodLevels}, generation {assets.LastLodGenerationMilliseconds:F0} ms ({(assets.LastLodCacheHit ? "cache" : "source")})");
-        foreach (Mesh mesh in _meshes.Values)
-            mesh.Dispose();
-        _meshes.Clear();
         _assets?.Dispose();
         _assets = null;
-        _log?.Information("Basic3D stopped");
+        _log?.Information("Editor stopped");
     }
 }

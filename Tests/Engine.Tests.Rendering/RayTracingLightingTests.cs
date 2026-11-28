@@ -19,12 +19,12 @@ public sealed class RayTracingLightingTests
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            string path = Path.Combine(directory.FullName, "Samples", "Basic3D", "Shaders");
+            string path = Path.Combine(directory.FullName, "Samples", "Editor", "Shaders");
             if (File.Exists(Path.Combine(path, "PBR.slang")))
                 return path;
             directory = directory.Parent;
         }
-        throw new DirectoryNotFoundException("Basic3D shaders were not found.");
+        throw new DirectoryNotFoundException("Editor shaders were not found.");
     }
 
     private static IEnumerable<uint[]> Instructions(byte[] spirV)

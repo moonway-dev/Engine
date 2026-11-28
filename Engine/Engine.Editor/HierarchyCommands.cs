@@ -13,7 +13,9 @@ public sealed class HierarchyCommands
         _document = document ?? throw new ArgumentNullException(nameof(document));
     }
 
-    public GameObject Create(string name = "GameObject", GameObject? parent = null)
+    public GameObject Create(string name = "GameObject", GameObject? parent = null) => Create(name, parent, null);
+
+    internal GameObject Create(string name, GameObject? parent, Action<GameObject>? initialize)
     {
         ValidateParent(parent);
         Guid? parentId = parent?.Id;
@@ -22,6 +24,7 @@ public sealed class HierarchyCommands
         {
             GameObject? currentParent = parentId is Guid id ? _document.Scene.FindById(id) : null;
             GameObject created = _document.Scene.CreateObject(UniqueName(name), currentParent);
+            initialize?.Invoke(created);
             createdId = created.Id;
             _document.Select(created);
         }), allowMerge: false);

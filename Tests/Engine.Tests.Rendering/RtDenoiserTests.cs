@@ -17,12 +17,12 @@ public sealed class RtDenoiserTests
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null)
         {
-            string path = Path.Combine(directory.FullName, "Samples", "Basic3D", "Shaders");
+            string path = Path.Combine(directory.FullName, "Samples", "Editor", "Shaders");
             if (File.Exists(Path.Combine(path, "PBR.slang")))
                 return path;
             directory = directory.Parent;
         }
-        throw new DirectoryNotFoundException("Basic3D shaders were not found.");
+        throw new DirectoryNotFoundException("Editor shaders were not found.");
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class RtDenoiserTests
             RenderGraphResource moments = Assert.Single(temporal.Accesses, access => access.Resource.Name.EndsWith("MomentsWrite")).Resource;
             Assert.DoesNotContain(prefilter.Accesses, access => access.Resource == moments);
             Assert.Single(graph.Passes, pass => pass.Accesses.Any(access => access.Resource == moments && access.Usage == ResourceUsageKind.StorageWrite));
-            Assert.Equal(effect == 0 ? 0 : 3, graph.Passes.Count(pass => pass.Accesses.Any(access => access.Resource == moments && access.Usage == ResourceUsageKind.Sampled)));
+            Assert.Equal(effect == 2 ? 4 : 0, graph.Passes.Count(pass => pass.Accesses.Any(access => access.Resource == moments && access.Usage == ResourceUsageKind.Sampled)));
             Assert.Equal(new Size2D(32, 16), output.Description.Extent);
         }
         finally

@@ -15,7 +15,7 @@ public static class AssetBundler
 
     public sealed record BundleResult(Dictionary<string, byte[]> Entries, List<string> Scenes, List<string> ReferencedAssets, int ScriptCount);
 
-    public static BundleResult Collect(BuildRequest request, string shaderDirectory, bool includeScriptAssembly, Action<string>? log = null)
+    public static BundleResult Collect(BuildRequest request, string shaderDirectory, bool includeScriptAssembly, Action<string>? log = null, params string[] additionalShaderDirectories)
     {
         string projectRoot = Path.GetFullPath(request.ProjectRoot);
         Dictionary<string, byte[]> entries = new(StringComparer.OrdinalIgnoreCase);
@@ -30,7 +30,7 @@ public static class AssetBundler
                 pendingScenes.Add(Path.GetRelativePath(projectRoot, file).Replace(Path.DirectorySeparatorChar, '/'));
         }
 
-        AssetCatalog catalog = new(projectRoot);
+        AssetCatalog catalog = new(projectRoot, request.Profile.OutputDirectory);
         Queue<string> toScan = new();
         List<string> referenced = [];
         List<string> bundledScenes = [];
@@ -104,6 +104,13 @@ public static class AssetBundler
         }
 
         AddShaderSources(entries, shaderDirectory, log);
+        foreach (string additionalDirectory in additionalShaderDirectories)
+            AddShaderSources(entries, additionalDirectory, log);
+        AddEngineFonts(entries, request.EngineRoot, log);
+        string logoPath = Path.Combine(request.EngineRoot, "Engine", "Engine.Editor", "Icons", "logo.png");
+        if (File.Exists(logoPath))
+            entries["Branding/logo.png"] = File.ReadAllBytes(logoPath);
+        AddProjectSources(entries, projectRoot, request.Profile.OutputDirectory, log);
         AddShaderCache(entries, projectRoot);
 
         return new BundleResult(entries, bundledScenes, referenced, scriptCount);
@@ -178,6 +185,43 @@ public static class AssetBundler
             string key = "Shaders/" + Path.GetRelativePath(shaderDirectory, file).Replace(Path.DirectorySeparatorChar, '/');
             entries[key] = File.ReadAllBytes(file);
         }
+    }
+
+    private static void AddEngineFonts(Dictionary<string, byte[]> entries, string engineRoot, Action<string>? log)
+    {
+        string fontsRoot = Path.Combine(Path.GetFullPath(engineRoot), "Engine", "Engine.UI", "Fonts");
+        if (!Directory.Exists(fontsRoot))
+            return;
+        int count = 0;
+        foreach (string file in Directory.EnumerateFiles(fontsRoot))
+        {
+            string key = "Fonts/" + Path.GetFileName(file);
+            if (!entries.ContainsKey(key))
+            {
+                entries[key] = File.ReadAllBytes(file);
+                count++;
+            }
+        }
+        if (count > 0)
+            log?.Invoke($"fonts: {count} engine font(s) bundled");
+    }
+
+    private static void AddProjectSources(Dictionary<string, byte[]> entries, string projectRoot, string outputDirectory, Action<string>? log)
+    {
+        int count = 0;
+        foreach (string file in AssetCatalog.EnumerateProjectFiles(projectRoot, outputDirectory))
+        {
+            string extension = Path.GetExtension(file);
+            if (extension.Equals(".meta", StringComparison.OrdinalIgnoreCase)
+                || SkippedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+                continue;
+            string key = Path.GetRelativePath(projectRoot, file).Replace(Path.DirectorySeparatorChar, '/');
+            if (entries.ContainsKey(key))
+                continue;
+            AddFile(entries, projectRoot, file);
+            count++;
+        }
+        log?.Invoke($"project: {count} file(s) bundled");
     }
 
     private static void AddShaderCache(Dictionary<string, byte[]> entries, string projectRoot)

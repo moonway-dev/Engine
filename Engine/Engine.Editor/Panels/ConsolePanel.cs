@@ -7,6 +7,7 @@ namespace Engine.Editor.Panels;
 public sealed class ConsolePanel : EditorPanel
 {
     private readonly MemoryLogSink _sink;
+    private readonly EditorIcons _icons;
     private readonly ConsoleFilterModel _filter = new();
     private bool _autoScroll = true;
     private int _lastEntryCount;
@@ -15,9 +16,10 @@ public sealed class ConsolePanel : EditorPanel
 
     public ConsoleFilterModel Filter => _filter;
 
-    public ConsolePanel(MemoryLogSink sink)
+    public ConsolePanel(MemoryLogSink sink, Func<string, IntPtr>? icons = null)
     {
         _sink = sink ?? throw new ArgumentNullException(nameof(sink));
+        _icons = new EditorIcons(icons);
     }
 
     public override void Draw()
@@ -32,6 +34,7 @@ public sealed class ConsolePanel : EditorPanel
             return;
         }
         IsOpen = open;
+        _icons.Inline("ios-console");
         if (ImGui.Button("Clear"))
         {
             _sink.Clear();
@@ -61,6 +64,7 @@ public sealed class ConsolePanel : EditorPanel
             _filter.Category = category;
         ImGui.SameLine();
         string text = _filter.Text;
+        _icons.Inline("ios-search");
         ImGui.SetNextItemWidth(-1f);
         if (ImGui.InputTextWithHint("##ConsoleFilter", "Search", ref text, 512))
             _filter.Text = text;
@@ -69,26 +73,41 @@ public sealed class ConsolePanel : EditorPanel
         IReadOnlyList<LogEntry> entries = _sink.GetEntries();
         bool hasNewEntries = entries.Count > _lastEntryCount;
         _lastEntryCount = entries.Count;
-        if (ImGui.BeginChild("ConsoleEntries", new System.Numerics.Vector2(0f, 0f), ImGuiChildFlags.None, ImGuiWindowFlags.HorizontalScrollbar))
+        System.Numerics.Vector2 size = ImGui.GetContentRegionAvail();
+        ImGuiTableFlags flags = ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.ScrollY | ImGuiTableFlags.Resizable;
+        if (ImGui.BeginTable("ConsoleEntries", 3, flags, size))
         {
+            ImGui.TableSetupColumn("Time", ImGuiTableColumnFlags.WidthFixed, 98f);
+            ImGui.TableSetupColumn("Source", ImGuiTableColumnFlags.WidthFixed, 120f);
+            ImGui.TableSetupColumn("Message", ImGuiTableColumnFlags.WidthStretch);
+            ImGui.TableSetupScrollFreeze(0, 1);
+            ImGui.TableHeadersRow();
             foreach (LogEntry entry in entries)
             {
                 if (!_filter.Matches(entry))
                     continue;
+                ImGui.TableNextRow();
+                ImGui.TableSetColumnIndex(0);
+                ImGui.TextDisabled($"{entry.Timestamp:HH:mm:ss.fff}");
+                ImGui.TableSetColumnIndex(1);
                 ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.LogColor(entry.Level));
-                ImGui.TextUnformatted($"{entry.Timestamp:HH:mm:ss.fff} [{entry.Level}] [{entry.Category}] {entry.Message}");
+                ImGui.TextUnformatted(entry.Category);
                 ImGui.PopStyleColor();
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip($"{entry.Level} · {entry.Category}");
+                ImGui.TableSetColumnIndex(2);
+                ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.LogColor(entry.Level));
+                ImGui.PushTextWrapPos(0f);
+                ImGui.TextUnformatted(entry.Message);
                 if (entry.Exception is not null)
-                {
-                    ImGui.Indent();
-                    ImGui.TextWrapped(entry.Exception.ToString());
-                    ImGui.Unindent();
-                }
+                    ImGui.TextUnformatted(entry.Exception.ToString());
+                ImGui.PopTextWrapPos();
+                ImGui.PopStyleColor();
             }
             if (_autoScroll && hasNewEntries)
                 ImGui.SetScrollHereY(1f);
+            ImGui.EndTable();
         }
-        ImGui.EndChild();
         ImGui.End();
     }
 

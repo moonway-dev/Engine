@@ -7,6 +7,7 @@ using VkPolygonMode = Silk.NET.Vulkan.PolygonMode;
 using VkCullModeFlags = Silk.NET.Vulkan.CullModeFlags;
 using VkFrontFace = Silk.NET.Vulkan.FrontFace;
 using VkCompareOp = Silk.NET.Vulkan.CompareOp;
+using VkStencilOp = Silk.NET.Vulkan.StencilOp;
 using VkFormat = Silk.NET.Vulkan.Format;
 
 namespace Engine.Backends.Vulkan;
@@ -56,8 +57,9 @@ internal unsafe sealed class VulkanGraphicsPipeline : IGraphicsPipeline
                         VertexFormat.Float2 => Format.R32G32Sfloat,
                         VertexFormat.Float3 => Format.R32G32B32Sfloat,
                         VertexFormat.Float4 => Format.R32G32B32A32Sfloat,
-                        VertexFormat.UByte4Norm => Format.A8B8G8R8UnormPack32,
-                        _ => throw new NotSupportedException($"Vertex format '{attribute.Format}' is not supported."),
+                    VertexFormat.UByte4Norm => Format.A8B8G8R8UnormPack32,
+                    VertexFormat.UShort4Norm => Format.R16G16B16A16Unorm,
+                    _ => throw new NotSupportedException($"Vertex format '{attribute.Format}' is not supported."),
                     },
                 });
             }
@@ -154,6 +156,9 @@ internal unsafe sealed class VulkanGraphicsPipeline : IGraphicsPipeline
             },
             MinDepthBounds = 0f,
             MaxDepthBounds = 1f,
+            StencilTestEnable = description.StencilTest,
+            Front = ToStencilOpState(description.StencilFront),
+            Back = ToStencilOpState(description.StencilBack),
         };
 
         PipelineColorBlendAttachmentState blendAttachment = description.BlendMode switch
@@ -190,6 +195,39 @@ internal unsafe sealed class VulkanGraphicsPipeline : IGraphicsPipeline
                 BlendEnable = true,
                 SrcColorBlendFactor = BlendFactor.One,
                 DstColorBlendFactor = BlendFactor.OneMinusSrcAlpha,
+                ColorBlendOp = BlendOp.Add,
+                SrcAlphaBlendFactor = BlendFactor.One,
+                DstAlphaBlendFactor = BlendFactor.OneMinusSrcAlpha,
+                AlphaBlendOp = BlendOp.Add,
+                ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit,
+            },
+            BlendMode.Overwrite => new PipelineColorBlendAttachmentState
+            {
+                BlendEnable = true,
+                SrcColorBlendFactor = BlendFactor.Zero,
+                DstColorBlendFactor = BlendFactor.One,
+                ColorBlendOp = BlendOp.Add,
+                SrcAlphaBlendFactor = BlendFactor.Zero,
+                DstAlphaBlendFactor = BlendFactor.One,
+                AlphaBlendOp = BlendOp.Add,
+                ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit,
+            },
+            BlendMode.Multiply => new PipelineColorBlendAttachmentState
+            {
+                BlendEnable = true,
+                SrcColorBlendFactor = BlendFactor.DstColor,
+                DstColorBlendFactor = BlendFactor.OneMinusSrcAlpha,
+                ColorBlendOp = BlendOp.Add,
+                SrcAlphaBlendFactor = BlendFactor.One,
+                DstAlphaBlendFactor = BlendFactor.OneMinusSrcAlpha,
+                AlphaBlendOp = BlendOp.Add,
+                ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit | ColorComponentFlags.BBit | ColorComponentFlags.ABit,
+            },
+            BlendMode.Screen => new PipelineColorBlendAttachmentState
+            {
+                BlendEnable = true,
+                SrcColorBlendFactor = BlendFactor.One,
+                DstColorBlendFactor = BlendFactor.OneMinusSrcColor,
                 ColorBlendOp = BlendOp.Add,
                 SrcAlphaBlendFactor = BlendFactor.One,
                 DstAlphaBlendFactor = BlendFactor.OneMinusSrcAlpha,
@@ -248,11 +286,12 @@ internal unsafe sealed class VulkanGraphicsPipeline : IGraphicsPipeline
         {
             DynamicState.Viewport,
             DynamicState.Scissor,
+            DynamicState.StencilReference,
         };
         PipelineDynamicStateCreateInfo dynamicState = new()
         {
             SType = StructureType.PipelineDynamicStateCreateInfo,
-            DynamicStateCount = 2,
+            DynamicStateCount = 3,
             PDynamicStates = dynamicStates,
         };
 
@@ -300,6 +339,44 @@ internal unsafe sealed class VulkanGraphicsPipeline : IGraphicsPipeline
         Marshal.FreeHGlobal((nint)stages[0].PName);
         Marshal.FreeHGlobal((nint)stages[1].PName);
     }
+
+    private static StencilOpState ToStencilOpState(StencilFaceState face) => new()
+    {
+        FailOp = face.Fail switch
+        {
+            Engine.RHI.StencilOp.Keep => VkStencilOp.Keep,
+            Engine.RHI.StencilOp.Zero => VkStencilOp.Zero,
+            Engine.RHI.StencilOp.Replace => VkStencilOp.Replace,
+            Engine.RHI.StencilOp.IncrementSaturate => VkStencilOp.IncrementAndClamp,
+            Engine.RHI.StencilOp.DecrementSaturate => VkStencilOp.DecrementAndClamp,
+            _ => VkStencilOp.Keep,
+        },
+        PassOp = face.Pass switch
+        {
+            Engine.RHI.StencilOp.Keep => VkStencilOp.Keep,
+            Engine.RHI.StencilOp.Zero => VkStencilOp.Zero,
+            Engine.RHI.StencilOp.Replace => VkStencilOp.Replace,
+            Engine.RHI.StencilOp.IncrementSaturate => VkStencilOp.IncrementAndClamp,
+            Engine.RHI.StencilOp.DecrementSaturate => VkStencilOp.DecrementAndClamp,
+            _ => VkStencilOp.Keep,
+        },
+        DepthFailOp = VkStencilOp.Keep,
+        CompareOp = face.Compare switch
+        {
+            Engine.RHI.CompareOp.Never => VkCompareOp.Never,
+            Engine.RHI.CompareOp.Less => VkCompareOp.Less,
+            Engine.RHI.CompareOp.Equal => VkCompareOp.Equal,
+            Engine.RHI.CompareOp.LessOrEqual => VkCompareOp.LessOrEqual,
+            Engine.RHI.CompareOp.Greater => VkCompareOp.Greater,
+            Engine.RHI.CompareOp.NotEqual => VkCompareOp.NotEqual,
+            Engine.RHI.CompareOp.GreaterOrEqual => VkCompareOp.GreaterOrEqual,
+            Engine.RHI.CompareOp.Always => VkCompareOp.Always,
+            _ => VkCompareOp.Always,
+        },
+        CompareMask = face.CompareMask,
+        WriteMask = face.WriteMask,
+        Reference = 0,
+    };
 
 
     public void Dispose()

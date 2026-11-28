@@ -45,6 +45,7 @@ public readonly record struct RenderGraphResourceState(
         ImageLayout.Undefined => Undefined,
         ImageLayout.ColorAttachmentOptimal => new(layout, PipelineStages.ColorOutput, ResourceAccess.ColorRead | ResourceAccess.ColorWrite),
         ImageLayout.DepthAttachmentOptimal => new(layout, PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthRead | ResourceAccess.DepthWrite),
+        ImageLayout.DepthStencilAttachmentOptimal => new(layout, PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthRead | ResourceAccess.DepthWrite),
         ImageLayout.DepthStencilReadOnlyOptimal or ImageLayout.DepthReadOnly => new(layout, PipelineStages.FragmentShader, ResourceAccess.ShaderRead),
         ImageLayout.ShaderReadOnlyOptimal => new(layout, PipelineStages.FragmentShader, ResourceAccess.ShaderRead),
         ImageLayout.TransferSrcOptimal => new(layout, PipelineStages.Transfer, ResourceAccess.TransferRead),

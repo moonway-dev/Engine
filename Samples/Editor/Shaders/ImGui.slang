@@ -28,6 +28,10 @@ ImGuiVertexOutput vsMain(ImGuiVertexInput input)
     ImGuiVertexOutput output;
     output.position = float4(input.position * 2.0 / frameData.displaySize - 1.0, 0.0, 1.0);
     output.color = input.color;
+#if defined(IMGUI_SRGB_TARGET)
+    float3 color = input.color.rgb;
+    output.color.rgb = lerp(color / 12.92, pow((color + 0.055) / 1.055, 2.4), step(0.04045, color));
+#endif
     output.uv = input.uv;
     return output;
 }

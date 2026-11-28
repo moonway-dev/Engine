@@ -37,6 +37,7 @@ public sealed class AssetDatabase : IDisposable
     private sealed record MeshImportResult(ModelData Model, double Milliseconds, bool CacheHit);
     private string ModelCacheDirectory => Path.Combine(_rootDirectory, "Cache", "Models");
     private readonly Dictionary<string, ModelData> _models = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PhysicsMeshData> _collisionMeshes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Path, string Part), Mesh> _partMeshes = [];
 
     public MeshLodChainOptions LodOptions { get; set; } = new();
@@ -223,11 +224,15 @@ public sealed class AssetDatabase : IDisposable
     public Mesh LoadMesh(string relativePath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        string path = NormalizeAssetPath(relativePath);
+        string path = NormalizeMeshPath(relativePath);
         if (_meshes.TryGetValue(path, out Mesh? mesh))
             return mesh;
-        ModelData data = ModelCache.Load(path, ModelCacheDirectory, out bool cacheHit);
-        LastMeshCacheHit = cacheHit;
+        if (!_models.TryGetValue(path, out ModelData? data))
+        {
+            data = ModelCache.Load(path, ModelCacheDirectory, out bool cacheHit);
+            LastMeshCacheHit = cacheHit;
+            _models[path] = data;
+        }
         mesh = new Mesh(_device, data.Vertices, data.Indices, Path.GetFileNameWithoutExtension(path));
         _meshes[path] = mesh;
         BeginLodChain(path, string.Empty, data, mesh);
@@ -239,12 +244,14 @@ public sealed class AssetDatabase : IDisposable
     public Mesh? RequestMesh(string relativePath, string partId)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        string path = NormalizeAssetPath(relativePath);
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return null;
+        string path = NormalizeMeshPath(relativePath);
         if (string.IsNullOrEmpty(partId) && _meshes.TryGetValue(path, out Mesh? cached))
             return cached;
         if (!string.IsNullOrEmpty(partId) && _partMeshes.TryGetValue((path, partId), out cached))
             return cached;
-        ModelData? model = RequestModel(relativePath);
+        ModelData? model = RequestModelAtPath(path, relativePath);
         if (model is null)
             return null;
         try
@@ -271,7 +278,13 @@ public sealed class AssetDatabase : IDisposable
     public ModelData? RequestModel(string relativePath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        string path = NormalizeAssetPath(relativePath);
+        if (string.IsNullOrWhiteSpace(relativePath))
+            return null;
+        return RequestModelAtPath(NormalizeMeshPath(relativePath), relativePath);
+    }
+
+    private ModelData? RequestModelAtPath(string path, string relativePath)
+    {
         if (_models.TryGetValue(path, out ModelData? model))
             return model;
         if (_failedMeshes.Contains(path))
@@ -318,16 +331,35 @@ public sealed class AssetDatabase : IDisposable
         }
     }
 
+    public PhysicsMeshData? RequestPhysicsMesh(string key)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (string.IsNullOrWhiteSpace(key))
+            return null;
+        string path = NormalizeMeshPath(key);
+        if (_collisionMeshes.TryGetValue(path, out PhysicsMeshData? cached))
+            return cached;
+        ModelData? model = RequestModelAtPath(path, key);
+        if (model is null)
+            return null;
+        Vector3[] positions = new Vector3[model.Vertices.Length];
+        for (int i = 0; i < positions.Length; i++)
+            positions[i] = model.Vertices[i].Position;
+        PhysicsMeshData collision = new(positions, model.Indices);
+        _collisionMeshes[path] = collision;
+        return collision;
+    }
+
     public bool IsMeshImportFailed(string relativePath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _failedMeshes.Contains(NormalizeAssetPath(relativePath));
+        return !string.IsNullOrWhiteSpace(relativePath) && _failedMeshes.Contains(NormalizeMeshPath(relativePath));
     }
 
     public bool RetryMeshImport(string relativePath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return _failedMeshes.Remove(NormalizeAssetPath(relativePath));
+        return !string.IsNullOrWhiteSpace(relativePath) && _failedMeshes.Remove(NormalizeMeshPath(relativePath));
     }
 
     public string ResolvePath(AssetReference reference) => ResolvePath(reference.Key);
@@ -347,14 +379,17 @@ public sealed class AssetDatabase : IDisposable
 
     public void Refresh() => Refresh(false);
 
+    public bool HotReloadEnabled { get; set; } = true;
+
     public void Refresh(bool force)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        Materials.Refresh();
+        if (!force && !HotReloadEnabled)
+            return;
         DateTime now = DateTime.UtcNow;
         if (!force && now < _nextRefresh)
             return;
-        _nextRefresh = now + RefreshInterval;
+        Materials.Refresh();
         int count = force ? _textureRefreshQueue.Count : Math.Min(TextureRefreshBudget, _textureRefreshQueue.Count);
         for (int i = 0; i < count; i++)
         {
@@ -401,6 +436,7 @@ public sealed class AssetDatabase : IDisposable
                 Diagnostic?.Invoke($"Texture '{path}': {exception.Message}");
             }
         }
+        _nextRefresh = DateTime.UtcNow + RefreshInterval;
     }
 
     public ITexture LoadTexture(string relativePath, TextureSemantic semantic)
@@ -495,6 +531,7 @@ public sealed class AssetDatabase : IDisposable
             mesh.Dispose();
         _partMeshes.Clear();
         _models.Clear();
+        _collisionMeshes.Clear();
         foreach (ITexture texture in _textures.Values)
             texture.Dispose();
         foreach (ITexture texture in _retiredTextures)
@@ -518,6 +555,8 @@ public sealed class AssetDatabase : IDisposable
         using Stream stream = Core.VirtualFileSystem.OpenRead(path);
         return Convert.ToHexString(SHA256.HashData(stream));
     }
+
+    private string NormalizeMeshPath(string key) => NormalizeAssetPath(PrimitiveMeshAssets.ResolveAlias(_rootDirectory, key));
 
     private string NormalizeAssetPath(string relativePath)
     {

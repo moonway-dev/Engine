@@ -47,7 +47,8 @@ public static class PlayerApplication
         };
         LoadScriptAssembly(packs, buildInfo, scripting);
         SceneBehavioursModule behaviours = new();
-        PlayerRuntimeModule player = new(options, rhiModule, renderer, physics, scripting, behaviours, projectRoot);
+        Engine.UI.UiModule ui = new(rhiModule, renderer, projectRoot);
+        PlayerRuntimeModule player = new(options, rhiModule, renderer, physics, scripting, behaviours, ui, projectRoot);
 
         ApplicationBuilder builder = ApplicationBuilder
             .Create()
@@ -58,13 +59,17 @@ public static class PlayerApplication
             .AddModule(new PlatformModule(new WindowDescription
             {
                 Title = string.IsNullOrWhiteSpace(buildInfo.ProductName) ? "Engine Player" : buildInfo.ProductName,
-                Width = options.Width,
-                Height = options.Height,
+                Width = options.Width > 0 ? options.Width : 1280,
+                Height = options.Height > 0 ? options.Height : 720,
+                Fullscreen = options.Width <= 0 && options.Height <= 0 ? FullscreenMode.Borderless : FullscreenMode.Windowed,
+                MonitorIndex = -1,
             }))
             .AddModule(rhiModule)
+            .AddModule(new SplashScreenModule(projectRoot))
             .AddModule(scripting)
             .AddModule(physics)
             .AddModule(behaviours)
+            .AddModule(ui)
             .AddModule(player)
             .AddModule(renderer);
         Application application = builder.Build();
