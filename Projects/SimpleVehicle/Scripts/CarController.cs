@@ -6,60 +6,51 @@ using Engine.Scripting;
 
 public sealed class CarController : ScriptBehaviour
 {
-    [InspectorTooltip("Torque applied to each driven wheel.")]
     public float MotorTorque = 1800f;
-    [InspectorTooltip("Reverse motor torque applied to each driven wheel.")]
     public float ReverseTorque = 1200f;
     [InspectorRange(20f, 260f)]
-    [InspectorTooltip("Speed at which the motor cuts out, in km/h.")]
     public float MaxSpeedKmh = 190f;
     [InspectorRange(100f, 20000f)]
-    [InspectorTooltip("Brake torque per wheel when braking.")]
     public float BrakeTorque = 5200f;
     [InspectorRange(0f, 1f)]
-    [InspectorTooltip("Share of braking torque given to the front axle.")]
     public float FrontBrakeBias = 0.62f;
     [InspectorRange(100f, 20000f)]
-    [InspectorTooltip("Brake torque per rear wheel while the handbrake is held.")]
     public float HandbrakeTorque = 6800f;
     [InspectorRange(0f, 1f)]
-    [InspectorTooltip("Share of the service brake the front axle keeps while the handbrake is held.")]
     public float HandbrakeFrontBrakeFraction = 0.12f;
     [InspectorRange(0.05f, 1f)]
-    [InspectorTooltip("Rear lateral grip multiplier while the handbrake is held; lower values let the tail slide.")]
     public float HandbrakeRearGrip = 0.28f;
     [InspectorRange(5f, 45f)]
-    [InspectorTooltip("Steering lock at standstill, in degrees.")]
     public float MaxSteerDegrees = 38f;
     [InspectorRange(2f, 30f)]
-    [InspectorTooltip("Steering lock at high speed, in degrees.")]
     public float HighSpeedSteerDegrees = 9f;
     [InspectorRange(20f, 260f)]
-    [InspectorTooltip("Speed in km/h at which the steering lock reaches its high-speed value.")]
     public float SteerFadeSpeedKmh = 170f;
     [InspectorRange(1f, 12f)]
-    [InspectorTooltip("How fast the steering wheel moves toward the target angle.")]
     public float SteeringRate = 6.5f;
     [InspectorRange(0f, 20f)]
-    [InspectorTooltip("Downforce coefficient; pushes the body into the road with speed, in newtons per (m/s) squared.")]
     public float Downforce = 2.2f;
     [InspectorRange(0f, 5f)]
-    [InspectorTooltip("Aerodynamic drag coefficient, in newtons per (m/s) squared.")]
     public float DragCoefficient = 0.65f;
     [InspectorRange(0f, 3f)]
-    [InspectorTooltip("How quickly airborne rotation settles, per second; keeps ramp jumps controllable.")]
     public float AirStabilization = 2.5f;
     [InspectorRange(0f, 6f)]
-    [InspectorTooltip("Mid-air pitch control authority from the throttle axis, in rad/s squared.")]
     public float AirPitchAuthority = 2.6f;
     [InspectorRange(0f, 6f)]
-    [InspectorTooltip("Mid-air roll control authority from the steering axis, in rad/s squared.")]
     public float AirRollAuthority = 2.6f;
     [InspectorRange(0f, 1f)]
-    [InspectorTooltip("Share of brake torque that keeps dragging on driven wheels when the throttle is released.")]
     public float EngineBrakingFraction = 0.05f;
     public bool AllWheelDrive;
-    [InspectorTooltip("Key used as a handbrake.")]
+    [InspectorRange(1f, 15f)]
+    public float BurnoutTorqueMultiplier = 8f;
+    [InspectorRange(0.2f, 10f)]
+    public float BurnoutBuildupTime = 2.5f;
+    [InspectorRange(0f, 10f)]
+    public float BurnoutYawAuthority = 3.2f;
+    [InspectorRange(100f, 30000f)]
+    public float BurnoutHoldBrakeTorque = 20000f;
+    [InspectorRange(0.5f, 10f)]
+    public float BurnoutEntrySpeedKmh = 4f;
     public KeyCode HandbrakeKey = KeyCode.Space;
 
     private WheelCollider[] _wheels = [];
@@ -68,6 +59,9 @@ public sealed class CarController : ScriptBehaviour
     private float _throttle;
     private float _steeringInput;
     private bool _handbrake;
+    private bool _burnoutComboWasActive;
+    private bool _stationaryBurnout;
+    private float _burnoutCharge;
 
     public override void OnStart()
     {
@@ -86,6 +80,9 @@ public sealed class CarController : ScriptBehaviour
         _throttle = 0f;
         _steeringInput = 0f;
         _handbrake = false;
+        _burnoutComboWasActive = false;
+        _stationaryBurnout = false;
+        _burnoutCharge = 0f;
         _steer = 0f;
         foreach (WheelCollider wheel in _wheels)
         {
@@ -93,6 +90,7 @@ public sealed class CarController : ScriptBehaviour
             wheel.BrakeTorque = 0f;
             wheel.SteerAngle = 0f;
             wheel.LateralGrip = 1f;
+            wheel.SpinInPlace = false;
         }
     }
 
@@ -110,6 +108,27 @@ public sealed class CarController : ScriptBehaviour
         Vector3 velocity = ScriptPhysics.GetLinearVelocity(Owner);
         float forwardSpeed = Vector3.Dot(velocity, Transform.Forward);
         float speedKmh = MathF.Abs(forwardSpeed) * 3.6f;
+        bool burnoutRequested = handbrake && throttle > 0.1f;
+        if (!burnoutRequested)
+        {
+            _stationaryBurnout = false;
+        }
+        else if (!_burnoutComboWasActive)
+        {
+            _stationaryBurnout = speedKmh <= BurnoutEntrySpeedKmh;
+        }
+        _burnoutComboWasActive = burnoutRequested;
+        bool burnout = _stationaryBurnout;
+
+        if (burnout)
+        {
+            float buildupRate = 1f / MathF.Max(BurnoutBuildupTime, 0.05f);
+            _burnoutCharge = MathUtil.MoveTowards(_burnoutCharge, 1f, buildupRate * throttle * deltaTime);
+        }
+        else
+        {
+            _burnoutCharge = MathUtil.MoveTowards(_burnoutCharge, 0f, 2.5f * deltaTime);
+        }
 
         float steerFade = MathUtil.Clamp(speedKmh / MathF.Max(SteerFadeSpeedKmh, 1f), 0f, 1f);
         float steerLock = MathUtil.Lerp(MaxSteerDegrees, HighSpeedSteerDegrees, steerFade);
@@ -123,6 +142,9 @@ public sealed class CarController : ScriptBehaviour
         float frontBrake = braking ? BrakeTorque * FrontBrakeBias : 0f;
         float rearBrake = braking ? BrakeTorque * (1f - FrontBrakeBias) : 0f;
 
+        float currentBurnoutMultiplier = MathUtil.Lerp(1f, BurnoutTorqueMultiplier, _burnoutCharge);
+        float currentBurnoutRearGrip = MathUtil.Lerp(0.6f, HandbrakeRearGrip * 0.4f, _burnoutCharge);
+
         foreach (WheelCollider wheel in _wheels)
         {
             bool front = wheel.LocalAnchor.Z < 0f;
@@ -130,6 +152,32 @@ public sealed class CarController : ScriptBehaviour
             wheel.LateralGrip = 1f;
             wheel.MotorTorque = 0f;
             wheel.BrakeTorque = 0f;
+            wheel.SpinInPlace = false;
+            if (burnoutRequested)
+            {
+                if (burnout)
+                {
+                    if (front)
+                    {
+                        wheel.BrakeTorque = BurnoutHoldBrakeTorque;
+                    }
+                    else
+                    {
+                        wheel.MotorTorque = driveTorque * currentBurnoutMultiplier;
+                        wheel.SpinInPlace = true;
+                        wheel.LateralGrip = currentBurnoutRearGrip;
+                    }
+                }
+                else
+                {
+                    bool burnoutDriven = AllWheelDrive || !front;
+                    if (burnoutDriven)
+                        wheel.MotorTorque = driveTorque;
+                    if (!front)
+                        wheel.LateralGrip = HandbrakeRearGrip;
+                }
+                continue;
+            }
             if (handbrake)
             {
                 if (front)
@@ -161,6 +209,15 @@ public sealed class CarController : ScriptBehaviour
             {
                 wheel.BrakeTorque = BrakeTorque * 0.08f;
             }
+        }
+
+        if (burnout && _wheels.Any(w => w.IsGrounded))
+        {
+            float inertiaEstimate = ScriptPhysics.GetMass(Owner) * 1.8f;
+            float spinFactor = MathUtil.Lerp(0.35f, 1f, _burnoutCharge);
+            float yawDirection = -steerInput;
+            Vector3 yawImpulse = Transform.Up * (yawDirection * BurnoutYawAuthority * spinFactor * inertiaEstimate * deltaTime);
+            ScriptPhysics.AddAngularImpulse(Owner, yawImpulse);
         }
 
         float speed = velocity.Length;

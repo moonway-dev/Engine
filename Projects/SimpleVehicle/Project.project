@@ -23,7 +23,7 @@
   "GiMode": 2,
   "ScreenSpaceGiIntensity": 0.988,
   "ScreenSpaceGiRadius": 1.2,
-  "RayTracingEnabled": true,
+  "RayTracingEnabled": false,
   "RayTracingReflectionsEnabled": true,
   "RayTracingReflectionStrength": 1,
   "RayTracingSamples": 8,

@@ -11,7 +11,7 @@ internal enum SuspensionProbeState
     Blocked,
 }
 
-[InspectorTooltip("Unity-style sphere-cast suspension wheel. Place on a child object of the vehicle, one per wheel; drives the wheel mesh rotation and travel.")]
+[InspectorTooltip("Sphere-cast suspension wheel. Place on a child object of the vehicle, one per wheel; drives the wheel mesh rotation and travel.")]
 public sealed class WheelCollider : Component
 {
     [InspectorTooltip("Wheel rest position relative to the vehicle body; suspension compresses upward and droops downward from here.")]
@@ -66,6 +66,9 @@ public sealed class WheelCollider : Component
     [InspectorTooltip("Brake torque; set from scripts.")]
     public float BrakeTorque { get; set; }
 
+    [InspectorTooltip("When enabled, motor torque spins the wheel visually without applying forward drive force to the chassis.")]
+    public bool SpinInPlace { get; set; }
+
     [SceneIgnore]
     [InspectorHidden]
     public bool IsGrounded { get; internal set; }
@@ -79,6 +82,7 @@ public sealed class WheelCollider : Component
     public float Compression { get; internal set; }
 
     private float _rollAngle;
+    private float _spinAngularVelocity;
     private float _smoothedCompression;
     private Vector3 _smoothedNormal = Vector3.Up;
     internal float LastTravel { get; set; }
@@ -326,7 +330,9 @@ public sealed class WheelCollider : Component
 
         float load = MathF.Max(force, 0f);
         Load = load;
-        float driveImpulse = MotorTorque / MathF.Max(Radius, MathUtil.Epsilon) * deltaTime * ForwardGrip;
+        float driveImpulse = SpinInPlace
+            ? 0f
+            : MotorTorque / MathF.Max(Radius, MathUtil.Epsilon) * deltaTime * ForwardGrip;
         float brakeImpulse = MathF.Min(
             MathF.Min(BrakeTorque / MathF.Max(Radius, MathUtil.Epsilon) * deltaTime, sprungMass * MathF.Abs(world.Gravity.Y) * deltaTime),
             MathF.Abs(forwardSpeed) * sprungMass);
@@ -349,7 +355,36 @@ public sealed class WheelCollider : Component
         lateralImpulse = MathUtil.Clamp(lateralImpulse, -maxLateralImpulse, maxLateralImpulse);
         world.ApplyImpulseAtPoint(chassisBody, planeForward * forwardImpulse + lateral * lateralImpulse, anchor);
 
-        _rollAngle -= forwardSpeed / MathF.Max(Radius, MathUtil.Epsilon) * deltaTime;
+        if (SpinInPlace)
+        {
+            const float wheelSpinInertia = 4.5f;
+            const float maxWheelSpinSpeed = 220f;
+            const float rollingResistanceTorque = 4f;
+
+            float nextSpinSpeed = _spinAngularVelocity
+                + (MotorTorque / wheelSpinInertia) * deltaTime;
+
+            if (BrakeTorque > 0f)
+            {
+                float brakeStep = (BrakeTorque / wheelSpinInertia) * deltaTime;
+                nextSpinSpeed = MathUtil.MoveTowards(nextSpinSpeed, 0f, brakeStep);
+            }
+            else if (MathF.Abs(MotorTorque) <= MathUtil.Epsilon)
+            {
+                float resistanceStep = (rollingResistanceTorque / wheelSpinInertia) * deltaTime;
+                nextSpinSpeed = MathUtil.MoveTowards(nextSpinSpeed, 0f, resistanceStep);
+            }
+
+            _spinAngularVelocity = MathUtil.Clamp(nextSpinSpeed, -maxWheelSpinSpeed, maxWheelSpinSpeed);
+            _rollAngle -= _spinAngularVelocity * deltaTime;
+            if (MathF.Abs(_spinAngularVelocity) > 1f)
+                SlipFraction = 1f;
+        }
+        else
+        {
+            _spinAngularVelocity = forwardSpeed / MathF.Max(Radius, MathUtil.Epsilon);
+            _rollAngle -= _spinAngularVelocity * deltaTime;
+        }
         float groundedTravel = SuspensionDistance - _smoothedCompression;
         RecordVisual(groundedTravel);
         UpdateVisual(wheelTransform, chassisRotation, anchor, down, groundedTravel, up, steerRotation, LastRoll);
