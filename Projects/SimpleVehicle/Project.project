@@ -1,6 +1,6 @@
 {
   "Exposure": 1,
-  "Antialiasing": 3,
+  "Antialiasing": 8,
   "SmaaQuality": 3,
   "LodPixelBudget": 320,
   "Shadows": {

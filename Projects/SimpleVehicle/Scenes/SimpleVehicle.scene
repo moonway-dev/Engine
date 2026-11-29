@@ -155,7 +155,7 @@
           "type": "Camera",
           "enabled": true,
           "properties": {
-            "FarPlane": 900,
+            "FarPlane": 2000,
             "FieldOfViewY": 1,
             "NearPlane": 0.1
           }
@@ -3613,7 +3613,7 @@
             "Pitch": 1,
             "PlayOnAwake": true,
             "RolloffFactor": 1,
-            "RolloffMode": "Linear",
+            "RolloffMode": "Exponential",
             "SpatialBlend": 1,
             "Volume": 0.2
           }
