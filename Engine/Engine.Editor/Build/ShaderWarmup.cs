@@ -1,3 +1,5 @@
+using System.Globalization;
+using Engine.Rendering;
 using Engine.RHI;
 using Engine.Shaders;
 using Engine.UI;
@@ -49,6 +51,14 @@ public static class ShaderWarmup
         log?.Invoke("shaders: compiling pipeline variants…");
         Compile("Shadow.slang", vsPs);
         Compile("Tonemap.slang", vsPs);
+        foreach (string entry in new[] { "fxaaMain", "blendMain", "smaaResolveMain" })
+            Compile("Antialiasing.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, entry)], required: true);
+        foreach (SmaaQuality quality in Enum.GetValues<SmaaQuality>())
+        {
+            Dictionary<string, string?> defines = new() { ["SMAA_QUALITY"] = ((int)quality).ToString(CultureInfo.InvariantCulture) };
+            foreach (string entry in new[] { "edgesMain", "weightsMain" })
+                Compile("Antialiasing.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, entry)], defines, required: true);
+        }
         Compile("DebugLines.slang", vsPs);
         Compile("Sky.slang", vsPs);
         Compile("Clouds.slang", vsPs);
@@ -75,6 +85,7 @@ public static class ShaderWarmup
         }
 
         Compile("RtPrepass.slang", vsPs);
+        Compile("RtPrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);
         Compile("RtShadows.slang", raySet);
         Compile("RtFilter.slang", cs);
         Compile("RtTemporal.slang", cs);

@@ -85,6 +85,7 @@ public sealed record GraphicsPipelineDescription
     public bool DepthBiasEnabled { get; init; }
     public float DepthBiasConstant { get; init; }
     public float DepthBiasSlope { get; init; }
+    public uint SampleCount { get; init; } = 1;
     public CompareOp DepthCompare { get; init; } = CompareOp.Less;
     public bool StencilTest { get; init; }
     public StencilFaceState StencilFront { get; init; } = new();

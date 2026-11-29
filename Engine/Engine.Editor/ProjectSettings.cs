@@ -9,6 +9,8 @@ namespace Engine.Editor;
 public sealed class ProjectSettings
 {
     public float Exposure = 1f;
+    public AntialiasingMode Antialiasing = AntialiasingMode.Taa;
+    public SmaaQuality SmaaQuality = SmaaQuality.High;
     public float LodPixelBudget = 320f;
     public CascadedShadowSettings Shadows = new();
     public float ShadowIntensity = 1f;
@@ -74,6 +76,10 @@ public sealed class ProjectSettings
             ?? throw new InvalidOperationException($"Project settings file '{path}' is empty or invalid.");
         settings.ApplyLegacyFields(json);
         settings.Shadows.Validate();
+        if (!Enum.IsDefined(settings.Antialiasing))
+            settings.Antialiasing = AntialiasingMode.Taa;
+        if (!Enum.IsDefined(settings.SmaaQuality))
+            settings.SmaaQuality = SmaaQuality.High;
         return settings;
     }
 
@@ -151,6 +157,8 @@ public sealed class ProjectSettings
     {
         ArgumentNullException.ThrowIfNull(renderer);
         renderer.Exposure = Exposure;
+        renderer.Antialiasing = Antialiasing;
+        renderer.SmaaQuality = SmaaQuality;
         renderer.LodPixelBudget = LodPixelBudget;
         renderer.ShadowSettings = Shadows;
         renderer.ShadowIntensity = ShadowIntensity;
@@ -180,6 +188,8 @@ public sealed class ProjectSettings
         return new ProjectSettings
         {
             Exposure = renderer.Exposure,
+            Antialiasing = renderer.Antialiasing,
+            SmaaQuality = renderer.SmaaQuality,
             LodPixelBudget = renderer.LodPixelBudget,
             Shadows = renderer.ShadowSettings,
             ShadowIntensity = renderer.ShadowIntensity,

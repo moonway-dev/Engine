@@ -1,5 +1,9 @@
 import Common;
 
+#ifdef RT_GI_SURFACE
+#include "RtGiSurface.slang"
+#endif
+
 [[vk::binding(0, 0)]] ConstantBuffer<CameraData> camera;
 [[vk::binding(0, 1)]] ConstantBuffer<MaterialData> material;
 [[vk::binding(3, 1)]] Texture2D roughnessTexture;
@@ -23,6 +27,9 @@ struct FragmentOutput
 {
     float4 normalRoughness : SV_Target0;
     float4 motion : SV_Target1;
+#ifdef RT_GI_SURFACE
+    float4 giSurface : SV_Target2;
+#endif
 };
 
 [shader("vertex")]
@@ -67,7 +74,16 @@ FragmentOutput psMain(FragmentInput input)
     output.normalRoughness = float4(normal, roughness);
     float2 currentNdc = input.currentClipPosition.xy / max(abs(input.currentClipPosition.w), 1e-6);
     float2 previousNdc = input.previousClipPosition.xy / max(abs(input.previousClipPosition.w), 1e-6);
-    float previousDepth = input.previousClipPosition.z / max(abs(input.previousClipPosition.w), 1e-6);
+    float previousW = input.previousClipPosition.w;
+    float previousDepth = previousW > 0.0 ? (previousW - input.previousClipPosition.z) / previousW : -1.0;
     output.motion = float4((currentNdc - previousNdc) * 0.5, previousDepth, length(camera.cameraPosition - input.worldPosition));
+#ifdef RT_GI_SURFACE
+    float3 faceNormal = cross(ddx(input.worldPosition), ddy(input.worldPosition));
+    float normalLengthSquared = dot(faceNormal, faceNormal);
+    faceNormal = normalLengthSquared > 1e-24 ? faceNormal * rsqrt(normalLengthSquared) : geometryNormal;
+    if (dot(faceNormal, camera.cameraPosition - input.worldPosition) < 0.0)
+        faceNormal = -faceNormal;
+    output.giSurface = float4(input.worldPosition, giPackFaceNormal(faceNormal));
+#endif
     return output;
 }

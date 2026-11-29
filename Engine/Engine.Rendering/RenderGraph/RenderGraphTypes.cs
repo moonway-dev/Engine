@@ -31,6 +31,9 @@ public enum ResourceUsageKind
     Present = 8,
     ColorAttachmentRead = 9,
     DepthAttachmentRead = 10,
+    ColorResolveWrite = 11,
+    DepthResolveWrite = 12,
+    SampledDepthAttachmentRead = 13,
 }
 
 public readonly record struct RenderGraphResourceState(
@@ -132,6 +135,7 @@ public readonly record struct RenderResourceAccess
     public bool ClearOnLoad { get; init; }
     public Vector4 ClearColor { get; init; }
     public float ClearDepth { get; init; }
+    public RenderGraphResource? ResolveTarget { get; init; }
 }
 
 public sealed class RenderGraphCompiledAccess

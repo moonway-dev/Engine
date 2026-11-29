@@ -236,6 +236,7 @@ public sealed class Material : IDisposable
     internal IDescriptorSet? TransparentSet { get; set; }
     internal IDescriptorSet? RtTransparentSet { get; set; }
     internal IDescriptorSet? RtPrepassSet { get; set; }
+    internal IDescriptorSet? RtGiPrepassSet { get; set; }
     internal bool ParamsDirty { get; set; } = true;
 
     public MaterialData ToData()
@@ -272,6 +273,7 @@ public sealed class Material : IDisposable
         TransparentSet?.Dispose();
         RtTransparentSet?.Dispose();
         RtPrepassSet?.Dispose();
+        RtGiPrepassSet?.Dispose();
         ParamsBuffer?.Dispose();
     }
 }

@@ -12,6 +12,8 @@ public interface IDevice : IDisposable
 
     ITexture CreateTexture(in TextureDescription description);
 
+    bool SupportsMultisampling(TextureFormat format, uint sampleCount) => sampleCount == 1;
+
     ITextureView CreateTextureView(ITexture texture, TextureViewType type);
 
     ITextureView CreateTextureView(ITexture texture, in TextureViewDescription description);

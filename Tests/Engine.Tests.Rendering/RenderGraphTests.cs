@@ -32,6 +32,36 @@ public class RenderGraphTests
             Usage = usage,
         });
 
+    [Theory]
+    [InlineData(TextureFormat.R16G16B16A16Float, ResourceUsageKind.ColorResolveWrite)]
+    [InlineData(TextureFormat.D32Float, ResourceUsageKind.DepthResolveWrite)]
+    public void ResolveAttachmentsAreWrittenBeforeShaderReads(TextureFormat format, ResourceUsageKind usage)
+    {
+        (RenderGraph graph, NullDevice device, NullCommandBuffer commandBuffer) = CreateGraph();
+        using (device)
+        using (graph)
+        using (commandBuffer)
+        {
+            TextureDescription description = new() { Extent = new Size2D(32, 16), Format = format };
+            RenderGraphResource multisampled = graph.DeclareTransientTexture("MSAA", description with { SampleCount = 4 });
+            RenderGraphResource resolved = graph.DeclareTransientTexture("Resolved", description);
+            RenderGraphPass forward = graph.AddGraphicsPass("Forward", (_, _) => { });
+            if (format == TextureFormat.D32Float)
+                graph.WritesDepth(forward, multisampled, resolve: resolved);
+            else
+                graph.WritesColor(forward, multisampled, resolve: resolved);
+            RenderGraphPass post = graph.AddComputePass("Post", (_, _) => { });
+            graph.ReadsSampled(post, resolved);
+
+            graph.Execute(commandBuffer);
+
+            Assert.Contains(forward.Accesses, access => access.Resource == resolved && access.Usage == usage);
+            Assert.Equal(4u, multisampled.CompiledDescription.SampleCount);
+            Assert.Equal(1u, resolved.CompiledDescription.SampleCount);
+            Assert.NotSame(graph.GetTexture(multisampled), graph.GetTexture(resolved));
+        }
+    }
+
     [Fact]
     public void Execute_TimestampsOnlyExecutedPasses()
     {

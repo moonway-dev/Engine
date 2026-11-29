@@ -1,3 +1,5 @@
+#include "RtGiReconstruction.slang"
+
 [[vk::binding(0, 0)]] Texture2D<float4> currentColor;
 [[vk::binding(1, 0)]] Texture2D<float4> motionDepth;
 [[vk::binding(2, 0)]] Texture2D<float> currentDepth;
@@ -39,6 +41,148 @@ float depthTolerance(float depth)
     return max(0.025 * max(1.0 - depth, 1e-5), 2e-6);
 }
 
+void gatherGiHistory(int2 tap, float weight, float depth, float2 offset, float2 gradient, float3 normal,
+    inout float4 color, inout float4 moments, inout float total)
+{
+    if (weight <= 0.0 || any(tap < 0) || any(tap >= int2(constants.extent)))
+        return;
+    float4 geometry = previousGeometry.Load(int3(tap, 0));
+    float similarity = dot(normal, geometry.xyz);
+    if (similarity < 0.91)
+        return;
+    weight *= giPlaneWeight(depth, geometry.w, gradient, offset);
+    if (weight < 1e-4)
+        return;
+    float4 sample = previousColor.Load(int3(tap, 0));
+    if (sample.a < 0.0)
+        return;
+    float4 statistics = previousMoments.Load(int3(tap, 0));
+    if (statistics.z < 1.0)
+        return;
+    color += sample * weight;
+    moments += statistics * weight;
+    total += weight;
+}
+
+void resolveGi(uint2 pixel, float4 current, float3 normal, float depth, float4 motion)
+{
+    float reversedDepth = 1.0 - depth;
+    if (reversedDepth <= 0.0 || dot(normal, normal) < 1e-6)
+    {
+        outputColor[pixel] = float4(0.0, 0.0, 0.0, -1.0);
+        outputMoments[pixel] = 0.0;
+        outputGeometry[pixel] = 0.0;
+        return;
+    }
+    normal = normalize(normal);
+    outputGeometry[pixel] = float4(normal, reversedDepth);
+    int2 extent = int2(constants.extent);
+    float2 gradient = giSurfaceGradient(currentDepth, int2(pixel), extent, reversedDepth);
+    float4 history = float4(0.0);
+    float4 moments = float4(0.0);
+    float coverage = 0.0;
+    float reliability = 1.0;
+    float2 previousPixel = float2(pixel) - motion.xy * float2(extent);
+    if (constants.historyValid != 0u && motion.z > 0.0 && motion.z <= 1.0
+        && all(previousPixel >= -0.5) && all(previousPixel < float2(extent) - 0.5))
+    {
+        int2 origin = int2(floor(previousPixel));
+        float2 fraction = frac(previousPixel);
+        float2 previousGradient = gradient * (motion.z / reversedDepth);
+        for (int y = 0; y <= 1; y++)
+        for (int x = 0; x <= 1; x++)
+        {
+            int2 tap = origin + int2(x, y);
+            float weight = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
+            gatherGiHistory(tap, weight, motion.z, float2(tap) - previousPixel, previousGradient, normal, history, moments, coverage);
+        }
+        reliability = saturate(coverage * 2.0);
+        if (coverage < 0.15)
+        {
+            history = 0.0;
+            moments = 0.0;
+            coverage = 0.0;
+            int2 nearest = int2(floor(previousPixel + 0.5));
+            for (int y = -1; y <= 1; y++)
+            for (int x = -1; x <= 1; x++)
+            {
+                int2 tap = nearest + int2(x, y);
+                float2 offset = float2(tap) - previousPixel;
+                gatherGiHistory(tap, 1.0 / (1.0 + dot(offset, offset)), motion.z, offset, previousGradient, normal, history, moments, coverage);
+            }
+            reliability = 0.25 * saturate(coverage);
+        }
+        if (coverage > 1e-4)
+        {
+            history /= coverage;
+            moments /= coverage;
+        }
+    }
+    if (current.a < 0.0)
+    {
+        outputColor[pixel] = moments.z >= 1.0 ? history : current;
+        outputMoments[pixel] = moments * float4(1.0, 1.0, 0.5 * reliability, 1.0);
+        return;
+    }
+    float4 minimum = current;
+    float4 maximum = current;
+    float2 sum = 0.0;
+    float2 squaredSum = 0.0;
+    float highest = 0.0;
+    float secondHighest = 0.0;
+    float samples = 0.0;
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
+    {
+        int2 offset = int2(x, y);
+        int2 tap = int2(pixel) + offset;
+        if (any(tap < 0) || any(tap >= extent))
+            continue;
+        float4 sample = currentColor.Load(int3(tap, 0));
+        if (sample.a < 0.0 || dot(normal, currentNormals.Load(int3(tap, 0)).xyz) < 0.9)
+            continue;
+        float tapDepth = 1.0 - currentDepth.Load(int3(tap, 0));
+        if (giPlaneWeight(reversedDepth, tapDepth, gradient, float2(offset)) < 0.2)
+            continue;
+        minimum = min(minimum, sample);
+        maximum = max(maximum, sample);
+        float2 signal = float2(giLuminance(sample.rgb), sample.a);
+        sum += signal;
+        squaredSum += signal * signal;
+        secondHighest = max(secondHighest, min(highest, signal.x));
+        highest = max(highest, signal.x);
+        samples++;
+    }
+    float2 signal = float2(giLuminance(current.rgb), current.a);
+    float2 mean = sum / max(samples, 1.0);
+    float2 spread = sqrt(max(squaredSum / max(samples, 1.0) - mean * mean, 0.0));
+    if (samples >= 5.0)
+    {
+        float limit = secondHighest * 2.0 + 0.003;
+        if (signal.x > limit)
+        {
+            current.rgb *= limit / signal.x;
+            signal.x = limit;
+        }
+    }
+    float2 historySignal = float2(giLuminance(history.rgb), history.a);
+    float2 error = min(abs(signal - historySignal), abs(mean - historySignal));
+    float2 tolerance = float2(0.002, 0.04) + mean * float2(0.08, 0.0) + spread * 0.85;
+    float2 mismatch = error / tolerance;
+    float change = smoothstep(1.2, 2.8, max(mismatch.x, mismatch.y));
+    float speed = length(motion.xy * float2(extent));
+    float count = min(moments.z, lerp(31.0, 11.0, saturate(speed / 32.0))) * reliability * (1.0 - change);
+    float margin = tolerance.x + 0.5 * moments.w * rsqrt(max(count, 1.0));
+    history.rgb = clamp(history.rgb, max(0.0, minimum.rgb - margin), maximum.rgb + margin);
+    history.a = clamp(history.a, minimum.a - tolerance.y, maximum.a + tolerance.y);
+    float weight = count / (1.0 + count);
+    float noise = max(spread.x + 0.2 * spread.y, 0.45 * (error.x + 0.2 * error.y) * saturate(count));
+    outputColor[pixel] = lerp(current, history, weight);
+    outputMoments[pixel] = float4(lerp(signal.x, moments.x, weight),
+        lerp(min(signal.x * signal.x, 65000.0), moments.y, weight), count + 1.0,
+        lerp(noise, moments.w, weight * 0.85));
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
@@ -51,13 +195,17 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float4 geometry = currentNormals.Load(int3(pixel, 0));
     float depth = currentDepth.Load(int3(pixel, 0));
     float4 motion = motionDepth.Load(int3(pixel, 0));
+    if (constants.effect == 2u)
+    {
+        resolveGi(pixel, sample, geometry.xyz, depth, motion);
+        return;
+    }
     float hitDistance = constants.effect == 1u ? validity.Load(int3(sampledPixel, 0)).y : 0.0;
     float3 current = sample.rgb;
-    bool gi = constants.effect == 2u;
     bool shadow = constants.effect == 0u;
-    if (depth >= 1.0 || dot(geometry.xyz, geometry.xyz) < 1e-6 || (gi && sample.a < 0.0) || (constants.effect == 1u && sample.a <= 0.0))
+    if (depth >= 1.0 || dot(geometry.xyz, geometry.xyz) < 1e-6 || (constants.effect == 1u && sample.a <= 0.0))
     {
-        outputColor[pixel] = float4(current, gi ? -1.0 : depth);
+        outputColor[pixel] = float4(current, depth);
         outputMoments[pixel] = float4(0.0);
         outputGeometry[pixel] = geometry;
         return;
@@ -67,10 +215,8 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 maximumColor = current;
     float sum = 0.0;
     float sumSquared = 0.0;
-    float minimumLuminance = 1e20;
     float maximumLuminance = -1e20;
     float neighbors = 0.0;
-    float noiseSquared = 0.0;
     int radius = shadow ? 2 : 1;
     for (int y = -radius; y <= radius; y++)
     for (int x = -radius; x <= radius; x++)
@@ -85,18 +231,13 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             || abs(currentDepth.Load(int3(surface, 0)) - depth) > depthTolerance(depth) * 2.0)
             continue;
         float4 tapColor = currentColor.Load(int3(tap, 0));
-        if (gi && tapColor.a < 0.0)
-            continue;
         float3 color = tapColor.rgb;
         float value = shadow ? color.r : luminance(color);
         minimumColor = min(minimumColor, color);
         maximumColor = max(maximumColor, color);
         sum += value;
         sumSquared += value * value;
-        minimumLuminance = min(minimumLuminance, value);
         maximumLuminance = max(maximumLuminance, value);
-        if (gi)
-            noiseSquared += tapColor.a * tapColor.a;
         neighbors += 1.0;
     }
     float mean = sum / max(neighbors, 1.0);
@@ -107,7 +248,10 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float2 previousCoordinate = (float2(pixel) + 0.5 - motion.xy * float2(constants.extent)) - 0.5;
     int2 previousOrigin = int2(floor(previousCoordinate));
     float2 fraction = frac(previousCoordinate);
-    if (constants.historyValid != 0u && motion.z >= 0.0 && motion.z <= 1.0)
+    float expectedDepth = saturate(1.0 - motion.z);
+    float depthStep = exp2(floor(log2(max(expectedDepth, 0.00006103515625))) - 10.0);
+    expectedDepth = round(expectedDepth / depthStep) * depthStep;
+    if (constants.historyValid != 0u && motion.z > 0.0 && motion.z <= 1.0)
     {
         for (int y = 0; y <= 1; y++)
         for (int x = 0; x <= 1; x++)
@@ -118,7 +262,7 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             float4 oldColor = previousColor.Load(int3(tap, 0));
             float4 oldGeometry = previousGeometry.Load(int3(tap, 0));
             float4 oldMoments = previousMoments.Load(int3(tap, 0));
-            if (oldMoments.z < 1.0 || abs(oldColor.a - motion.z) > depthTolerance(motion.z)
+            if (oldMoments.z < 1.0 || abs(oldColor.a - expectedDepth) > depthTolerance(expectedDepth)
                 || dot(oldGeometry.xyz, oldGeometry.xyz) < 1e-6 || dot(normal, normalize(oldGeometry.xyz)) < 0.9
                 || (constants.effect != 0u && abs(oldGeometry.w - geometry.w) > 0.1))
                 continue;
@@ -153,20 +297,7 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     float currentLuminance = luminance(current);
-    if (gi && neighbors >= 7.0)
-    {
-        float count = neighbors - 2.0;
-        float trimmedMean = (sum - minimumLuminance - maximumLuminance) / count;
-        float trimmedSquared = sumSquared - minimumLuminance * minimumLuminance - maximumLuminance * maximumLuminance;
-        float variance = max(trimmedSquared / count - trimmedMean * trimmedMean, 0.0);
-        float margin = 3.0 * sqrt(variance) + max(0.001, abs(trimmedMean) * 0.15);
-        float target = clamp(currentLuminance, trimmedMean - margin, trimmedMean + margin);
-        float dark = 1.0 - smoothstep(0.04, 0.12, abs(trimmedMean));
-        float attenuation = abs(currentLuminance) > 1e-5 ? saturate(target / currentLuminance) : 1.0;
-        current *= lerp(1.0, attenuation, dark);
-        currentLuminance = luminance(current);
-    }
-    if (gi || (constants.effect == 1u && geometry.w >= 0.15))
+    if (geometry.w >= 0.15)
     {
         float trimmedMean = (sum - maximumLuminance) / max(neighbors - 1.0, 1.0);
         float trimmedVariance = max((sumSquared - maximumLuminance * maximumLuminance) / max(neighbors - 1.0, 1.0) - trimmedMean * trimmedMean, 0.0);
@@ -181,45 +312,22 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             currentLuminance = target;
         }
     }
-    float maximumFrames = gi ? 64.0 : 64.0;
-    float count = historyValid ? min(historyMoments.z, maximumFrames - 1.0) : 0.0;
-    float currentNoise = gi ? max(sample.a, sqrt(noiseSquared / max(neighbors, 1.0))) : 0.0;
+    float count = historyValid ? min(historyMoments.z, 63.0) : 0.0;
     if (historyValid)
     {
-        if (gi)
-        {
-            float oldLuminance = luminance(history);
-            float temporalNoise = max(currentNoise, historyMoments.w * rsqrt(max(count, 1.0)));
-            float signal = max(mean, oldLuminance);
-            float threshold = 0.004 + 0.06 * signal + max(temporalNoise, 0.5 * sqrt(variance));
-            float delta = min(abs(mean - oldLuminance), abs(currentLuminance - oldLuminance));
-            float change = smoothstep(1.25, 2.75, delta / threshold);
-            float margin = max(1.5 * temporalNoise, sqrt(variance) + 0.05 * signal + 0.0005) * lerp(1.0, 0.5, change);
-            float3 clipped = clamp(history, minimumColor - margin, maximumColor + margin);
-            float3 clipDelta = abs(history - clipped);
-            float clipChange = smoothstep(1.0, 2.5, max(max(clipDelta.r, clipDelta.g), clipDelta.b) / threshold);
-            count = max(count * (1.0 - max(change, clipChange)) * saturate(1.0 - velocity / 40.0), min(count, 3.0));
-            history = clipped;
-        }
-        else
-        {
-            float deviation = abs(mean - historyMoments.x) / (3.0 * sqrt(variance / max(neighbors, 1.0) + historyVariance / max(count, 1.0)) + 0.02 * abs(mean) + 1e-4);
-            if (deviation > 0.6)
-                count = min(count, 2.0);
-            if (deviation > 1.5)
-                count = 0.0;
-            float margin = sqrt(max(historyVariance, variance)) + 0.02;
-            history = clamp(history, minimumColor - margin, maximumColor + margin);
-        }
+        float deviation = abs(mean - historyMoments.x) / (3.0 * sqrt(variance / max(neighbors, 1.0) + historyVariance / max(count, 1.0)) + 0.02 * abs(mean) + 1e-4);
+        if (deviation > 0.6)
+            count = min(count, 2.0);
+        if (deviation > 1.5)
+            count = 0.0;
+        float margin = sqrt(max(historyVariance, variance)) + 0.02;
+        history = clamp(history, minimumColor - margin, maximumColor + margin);
     }
-    float weight = count / (count + 1.0);
-    if (!gi)
-        weight *= saturate(1.0 - velocity / 48.0);
+    float weight = count / (count + 1.0) * saturate(1.0 - velocity / 48.0);
     float3 result = lerp(current, history, weight);
     float moment1 = lerp(currentLuminance, historyMoments.x, weight);
     float moment2 = lerp(currentLuminance * currentLuminance, historyMoments.y, weight);
     outputColor[pixel] = float4(result, depth);
-    float noise = lerp(currentNoise, historyMoments.w, weight * 0.8);
-    outputMoments[pixel] = float4(moment1, min(moment2, 65000.0), count + 1.0, gi ? noise : hitDistance);
+    outputMoments[pixel] = float4(moment1, min(moment2, 65000.0), count + 1.0, hitDistance);
     outputGeometry[pixel] = geometry;
 }

@@ -506,18 +506,23 @@ public sealed class RenderGraph : IDisposable
         RenderGraphPass pass,
         RenderGraphResource resource,
         bool clear = true,
-        in Vector4 clearColor = default)
+        in Vector4 clearColor = default,
+        RenderGraphResource? resolve = null)
     {
         ValidatePassResource(pass, resource);
         if (resource.IsDepth)
             throw new InvalidOperationException($"Resource '{resource.Name}' is a depth texture and cannot be used as a color attachment.");
+        ValidateResolve(pass, resource, resolve);
         AddAccess(pass, new RenderResourceAccess
         {
             Resource = resource,
             Usage = ResourceUsageKind.ColorAttachmentWrite,
             ClearOnLoad = clear,
             ClearColor = clearColor,
+            ResolveTarget = resolve,
         });
+        if (resolve is not null)
+            AddAccess(pass, resolve, ResourceUsageKind.ColorResolveWrite);
     }
 
     public void SetColorClear(RenderGraphPass pass, RenderGraphResource resource, in Vector4 clearColor)
@@ -542,26 +547,43 @@ public sealed class RenderGraph : IDisposable
         RenderGraphPass pass,
         RenderGraphResource resource,
         bool clear = true,
-        float clearDepth = 1f)
+        float clearDepth = 1f,
+        RenderGraphResource? resolve = null)
     {
         ValidatePassResource(pass, resource);
         if (!resource.IsDepth)
             throw new InvalidOperationException($"Resource '{resource.Name}' is not a depth texture.");
+        ValidateResolve(pass, resource, resolve);
         AddAccess(pass, new RenderResourceAccess
         {
             Resource = resource,
             Usage = ResourceUsageKind.DepthAttachmentWrite,
             ClearOnLoad = clear,
             ClearDepth = clearDepth,
+            ResolveTarget = resolve,
         });
+        if (resolve is not null)
+            AddAccess(pass, resolve, ResourceUsageKind.DepthResolveWrite);
     }
 
-    public void ReadsDepth(RenderGraphPass pass, RenderGraphResource resource)
+    private void ValidateResolve(RenderGraphPass pass, RenderGraphResource source, RenderGraphResource? target)
+    {
+        if (target is null)
+            return;
+        ValidatePassResource(pass, target);
+        if (source.Description.SampleCount <= 1 || target.Description.SampleCount != 1
+            || source.Description.Format != target.Description.Format || source.Description.Extent != target.Description.Extent
+            || source.Description.Dimension != TextureDimension.Texture2D || target.Description.Dimension != TextureDimension.Texture2D
+            || source.Description.Format is TextureFormat.D24UnormS8Uint or TextureFormat.D32FloatS8Uint)
+            throw new ArgumentException("Resolve requires matching 2D formats and extents and a single-sample destination.", nameof(target));
+    }
+
+    public void ReadsDepth(RenderGraphPass pass, RenderGraphResource resource, bool sampled = false)
     {
         ValidatePassResource(pass, resource);
         if (!resource.IsDepth)
             throw new InvalidOperationException($"Resource '{resource.Name}' is not a depth texture.");
-        AddAccess(pass, resource, ResourceUsageKind.DepthAttachmentRead);
+        AddAccess(pass, resource, sampled ? ResourceUsageKind.SampledDepthAttachmentRead : ResourceUsageKind.DepthAttachmentRead);
     }
 
     public void Realize(RenderGraphResource resource)
@@ -1394,8 +1416,9 @@ public sealed class RenderGraph : IDisposable
                     {
                         Texture = resource.Texture!,
                         LoadOp = access.Declaration.ClearOnLoad ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
-                        StoreOp = AttachmentStoreOp.Store,
+                        StoreOp = access.Declaration.ResolveTarget is null ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
                         ClearColor = access.Declaration.ClearColor,
+                        ResolveTexture = access.Declaration.ResolveTarget?.Texture,
                     });
                     areaWidth = Math.Max(areaWidth, resource.CompiledDescription.Extent.Width);
                     areaHeight = Math.Max(areaHeight, resource.CompiledDescription.Extent.Height);
@@ -1415,13 +1438,15 @@ public sealed class RenderGraph : IDisposable
                     {
                         Texture = resource.Texture!,
                         LoadOp = access.Declaration.ClearOnLoad ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load,
-                        StoreOp = AttachmentStoreOp.Store,
+                        StoreOp = access.Declaration.ResolveTarget is null ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
                         ClearDepth = access.Declaration.ClearDepth,
+                        ResolveTexture = access.Declaration.ResolveTarget?.Texture,
                         Layout = DepthWriteLayout(resource),
                     };
                     areaWidth = Math.Max(areaWidth, resource.CompiledDescription.Extent.Width);
                     areaHeight = Math.Max(areaHeight, resource.CompiledDescription.Extent.Height);
                     break;
+                case ResourceUsageKind.SampledDepthAttachmentRead:
                 case ResourceUsageKind.DepthAttachmentRead:
                     depthAttachment = new DepthAttachmentInfo
                     {
@@ -1518,11 +1543,14 @@ public sealed class RenderGraph : IDisposable
             case ResourceUsageKind.Present:
             case ResourceUsageKind.ColorAttachmentRead:
             case ResourceUsageKind.DepthAttachmentRead:
+            case ResourceUsageKind.SampledDepthAttachmentRead:
                 reads = true;
                 writes = false;
                 break;
             case ResourceUsageKind.ColorAttachmentWrite:
             case ResourceUsageKind.DepthAttachmentWrite:
+            case ResourceUsageKind.ColorResolveWrite:
+            case ResourceUsageKind.DepthResolveWrite:
             case ResourceUsageKind.StorageWrite:
             case ResourceUsageKind.TransferWrite:
                 reads = false;
@@ -1536,7 +1564,7 @@ public sealed class RenderGraph : IDisposable
                 throw new RenderGraphValidationException($"Pass '{pass.Name}' uses unsupported access '{access.Usage}'.");
         }
 
-        if (pass.Kind != RenderPassKind.Graphics && access.Usage is ResourceUsageKind.ColorAttachmentWrite or ResourceUsageKind.ColorAttachmentRead or ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead)
+        if (pass.Kind != RenderPassKind.Graphics && access.Usage is ResourceUsageKind.ColorAttachmentWrite or ResourceUsageKind.ColorAttachmentRead or ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead or ResourceUsageKind.SampledDepthAttachmentRead or ResourceUsageKind.ColorResolveWrite or ResourceUsageKind.DepthResolveWrite)
         {
             throw new RenderGraphValidationException(
                 $"Pass '{pass.Name}' is {pass.Kind} and cannot declare attachment access '{access.Usage}'.");
@@ -1548,7 +1576,7 @@ public sealed class RenderGraph : IDisposable
         }
         if (access.Resource.IsDepth && access.Usage is ResourceUsageKind.ColorAttachmentWrite or ResourceUsageKind.ColorAttachmentRead)
             throw new RenderGraphValidationException($"Depth resource '{access.Resource.Name}' cannot be a color attachment.");
-        if (!access.Resource.IsDepth && access.Usage is ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead)
+        if (!access.Resource.IsDepth && access.Usage is ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead or ResourceUsageKind.SampledDepthAttachmentRead)
             throw new RenderGraphValidationException($"Color resource '{access.Resource.Name}' cannot be a depth attachment.");
         if (access.Resource.IsDepth && access.Usage is ResourceUsageKind.StorageRead or ResourceUsageKind.StorageWrite or ResourceUsageKind.StorageReadWrite)
             throw new RenderGraphValidationException($"Depth resource '{access.Resource.Name}' cannot be used as a storage texture.");
@@ -1562,9 +1590,16 @@ public sealed class RenderGraph : IDisposable
         PipelineStages requestedStages = declaration.Access.Stages;
         return declaration.Access.Usage switch
         {
-            ResourceUsageKind.ColorAttachmentWrite => new(ImageLayout.ColorAttachmentOptimal, PipelineStages.ColorOutput, ResourceAccess.ColorWrite),
+            ResourceUsageKind.ColorAttachmentWrite when declaration.Access.ResolveTarget is not null && !declaration.Access.ClearOnLoad =>
+                new(ImageLayout.ColorAttachmentOptimal, PipelineStages.ColorOutput, ResourceAccess.ColorRead | ResourceAccess.ColorWrite),
+            ResourceUsageKind.ColorAttachmentWrite or ResourceUsageKind.ColorResolveWrite => new(ImageLayout.ColorAttachmentOptimal, PipelineStages.ColorOutput, ResourceAccess.ColorWrite),
             ResourceUsageKind.ColorAttachmentRead => new(ImageLayout.ColorAttachmentOptimal, PipelineStages.ColorOutput, ResourceAccess.ColorRead),
+            ResourceUsageKind.DepthAttachmentWrite when declaration.Access.ResolveTarget is not null && !declaration.Access.ClearOnLoad =>
+                new(DepthWriteLayout(declaration.Access.Resource), PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthRead | ResourceAccess.DepthWrite),
             ResourceUsageKind.DepthAttachmentWrite => new(DepthWriteLayout(declaration.Access.Resource), PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthWrite),
+            ResourceUsageKind.DepthResolveWrite => new(DepthWriteLayout(declaration.Access.Resource), PipelineStages.ColorOutput | PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthWrite | ResourceAccess.ColorWrite),
+            ResourceUsageKind.SampledDepthAttachmentRead => new(ImageLayout.DepthStencilReadOnlyOptimal,
+                PipelineStages.EarlyDepth | PipelineStages.LateDepth | PipelineStages.FragmentShader, ResourceAccess.DepthRead | ResourceAccess.ShaderRead),
             ResourceUsageKind.DepthAttachmentRead => new(ImageLayout.DepthStencilReadOnlyOptimal, PipelineStages.EarlyDepth | PipelineStages.LateDepth, ResourceAccess.DepthRead),
             ResourceUsageKind.ShaderRead => new(
                 declaration.Access.Resource.IsDepth ? ImageLayout.DepthStencilReadOnlyOptimal : ImageLayout.ShaderReadOnlyOptimal,
@@ -1615,8 +1650,9 @@ public sealed class RenderGraph : IDisposable
 
     private static TextureUsage UsageFlag(ResourceUsageKind usage) => usage switch
     {
-        ResourceUsageKind.ColorAttachmentWrite or ResourceUsageKind.ColorAttachmentRead => TextureUsage.ColorAttachment,
-        ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead => TextureUsage.DepthAttachment,
+        ResourceUsageKind.ColorAttachmentWrite or ResourceUsageKind.ColorAttachmentRead or ResourceUsageKind.ColorResolveWrite => TextureUsage.ColorAttachment,
+        ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead or ResourceUsageKind.DepthResolveWrite => TextureUsage.DepthAttachment,
+        ResourceUsageKind.SampledDepthAttachmentRead => TextureUsage.DepthAttachment | TextureUsage.Sampled,
         ResourceUsageKind.ShaderRead => TextureUsage.Sampled,
         ResourceUsageKind.StorageRead or ResourceUsageKind.StorageWrite or ResourceUsageKind.StorageReadWrite => TextureUsage.Storage,
         ResourceUsageKind.TransferRead => TextureUsage.TransferSource,
@@ -1633,6 +1669,8 @@ public sealed class RenderGraph : IDisposable
         MipLevels = description.MipLevels,
         ArrayLayers = description.ArrayLayers,
         Dimension = description.Dimension,
+        Depth = description.Depth,
+        SampleCount = description.SampleCount,
     };
 
     private static TextureDescription NormalizeDescription(in TextureDescription description) => new()
@@ -1645,6 +1683,8 @@ public sealed class RenderGraph : IDisposable
             ? (description.Dimension == TextureDimension.Cube ? 6u : 1u)
             : description.ArrayLayers,
         Dimension = description.Dimension,
+        Depth = description.Depth,
+        SampleCount = description.SampleCount,
     };
 
     private static void ValidateTextureDescription(in TextureDescription description, string parameterName)
@@ -1814,7 +1854,8 @@ public sealed class RenderGraph : IDisposable
         TextureUsage Usage,
         uint MipLevels,
         uint ArrayLayers,
-        TextureDimension Dimension)
+        TextureDimension Dimension,
+        uint SampleCount)
     {
         public static TextureDescriptionKey From(in TextureDescription description) => new(
             description.Extent.Width,
@@ -1825,6 +1866,7 @@ public sealed class RenderGraph : IDisposable
             description.ArrayLayers == 0
                 ? (description.Dimension == TextureDimension.Cube ? 6u : 1u)
                 : description.ArrayLayers,
-            description.Dimension);
+            description.Dimension,
+            description.SampleCount);
     }
 }

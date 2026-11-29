@@ -235,6 +235,8 @@ internal unsafe sealed class GlfwWindow : IWindow
             Position = description.Position ?? _savedWindowedPosition;
 
         AttachCallbacks();
+        if (OperatingSystem.IsWindows() && description.TaskbarIdentity is { } identity)
+            Win32Taskbar.SetIdentity(GlfwNativeInterop.GetWin32Window((nint)_handle), identity, description.Title);
 
         if (description.Visible)
             _glfw.ShowWindow(_handle);

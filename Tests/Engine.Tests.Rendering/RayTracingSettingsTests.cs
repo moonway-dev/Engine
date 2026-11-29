@@ -28,6 +28,41 @@ public sealed class RayTracingSettingsTests
     }
 
     [Theory]
+    [InlineData(AntialiasingMode.Off)]
+    [InlineData(AntialiasingMode.Taa)]
+    [InlineData(AntialiasingMode.Fxaa)]
+    [InlineData(AntialiasingMode.Smaa)]
+    [InlineData(AntialiasingMode.Msaa)]
+    [InlineData(AntialiasingMode.Msaa2x)]
+    [InlineData(AntialiasingMode.Msaa8x)]
+    [InlineData(AntialiasingMode.Msaa16x)]
+    [InlineData(AntialiasingMode.SmaaT2x)]
+    public void ProjectSettings_RoundTripAndApplyPreserveAntialiasing(AntialiasingMode mode)
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "{}");
+            Assert.Equal(AntialiasingMode.Taa, ProjectSettings.Load(path).Antialiasing);
+            Assert.Equal(SmaaQuality.High, ProjectSettings.Load(path).SmaaQuality);
+            new ProjectSettings { Antialiasing = mode, SmaaQuality = SmaaQuality.Ultra }.Save(path);
+            RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
+            ProjectSettings.Load(path).ApplyTo(renderer);
+            ProjectSettings captured = ProjectSettings.FromRenderer(renderer, false);
+            Assert.Equal(mode, captured.Antialiasing);
+            Assert.Equal(SmaaQuality.Ultra, captured.SmaaQuality);
+            if (RendererModule.MsaaSamples(mode) > 1)
+                Assert.Equal(AntialiasingMode.Fxaa, renderer.EffectiveAntialiasing);
+            if (mode == AntialiasingMode.SmaaT2x)
+                Assert.Equal(AntialiasingMode.Smaa, renderer.EffectiveAntialiasing);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
     [InlineData(0.25f, 1)]
     [InlineData(0.5f, 4)]
     [InlineData(1f, 8)]

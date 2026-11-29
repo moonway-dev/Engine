@@ -18,6 +18,8 @@ public readonly record struct TextureDescription
     public uint ArrayLayers { get; init; }
     public TextureDimension Dimension { get; init; }
     public uint Depth { get; init; }
+    private readonly uint _sampleCount;
+    public uint SampleCount { get => _sampleCount == 0 ? 1 : _sampleCount; init => _sampleCount = value; }
 }
 
 public readonly record struct TextureViewDescription

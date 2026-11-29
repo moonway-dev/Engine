@@ -168,6 +168,33 @@ public sealed class RtDenoiserTests
     }
 
     [Fact]
+    public void GiTraceAndReconstructionDescriptorsAgree()
+    {
+        string cache = Path.Combine(Path.GetTempPath(), "EngineRtDenoiserTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            SlangShaderCompiler compiler = new(cacheDirectory: cache);
+            string shaders = ShaderDirectory();
+            ShaderProgramDescription trace = compiler.CompileProgram(Path.Combine(shaders, "RtGi.slang"),
+                [(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.ClosestHit, "closestHitMain"), (ShaderStage.Miss, "missMain")]);
+            DescriptorSetLayout traceSet = trace.Reflection.DescriptorSets[0];
+            Assert.Contains(traceSet.Bindings, binding => binding.Binding == 2 && binding.Type == DescriptorType.SampledImage);
+            Assert.Contains(traceSet.Bindings, binding => binding.Binding == 4 && binding.Type == DescriptorType.StorageImage);
+            Assert.Contains(traceSet.Bindings, binding => binding.Binding == 7 && binding.Type == DescriptorType.StorageImage);
+
+            ShaderProgramDescription filter = compiler.CompileProgram(Path.Combine(shaders, "RtFilter.slang"), [(ShaderStage.Compute, "csMain")]);
+            Assert.Equal((uint)Marshal.SizeOf<RtFilterConstants>(), Assert.Single(filter.Reflection.PushConstants).Size);
+            Assert.Contains(Assert.Single(filter.Reflection.DescriptorSets).Bindings,
+                binding => binding.Binding == 7 && binding.Type == DescriptorType.SampledImage);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+                Directory.Delete(cache, true);
+        }
+    }
+
+    [Fact]
     public void TemporalDenoiserShaderAndHostConstantsAgree()
     {
         string cache = Path.Combine(Path.GetTempPath(), "EngineRtDenoiserTests", Guid.NewGuid().ToString("N"));
@@ -186,6 +213,12 @@ public sealed class RtDenoiserTests
             ShaderProgramDescription prepass = compiler.CompileProgram(Path.Combine(ShaderDirectory(), "RtPrepass.slang"),
                 [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
             Assert.Equal(128u, Assert.Single(prepass.Reflection.PushConstants).Size);
+            ShaderProgramDescription giPrepass = compiler.CompileProgram(Path.Combine(ShaderDirectory(), "RtPrepass.slang"),
+                [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+                new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" });
+            Assert.Equal(prepass.Reflection.PushConstants, giPrepass.Reflection.PushConstants);
+            foreach (DescriptorSetLayout setLayout in prepass.Reflection.DescriptorSets)
+                Assert.Equal(setLayout.Bindings, Assert.Single(giPrepass.Reflection.DescriptorSets, candidate => candidate.SetIndex == setLayout.SetIndex).Bindings);
         }
         finally
         {

@@ -45,6 +45,7 @@ internal static class Program
                 Title = "Editor",
                 Icon = EditorBranding.LoadWindowIcon(),
                 TitleBarIcon = OperatingSystem.IsWindows() ? EditorBranding.LoadTitleBarIcon() : null,
+                TaskbarIdentity = EditorBranding.GetTaskbarIdentity(projectRoot),
                 Width = options.Width > 0 ? options.Width : 1280,
                 Height = options.Height > 0 ? options.Height : 720,
                 Maximized = options.Width <= 0 && options.Height <= 0,

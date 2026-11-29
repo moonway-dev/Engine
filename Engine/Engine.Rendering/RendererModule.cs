@@ -187,9 +187,13 @@ public sealed partial class RendererModule : IUpdatableModule
     private FrameAllocation _rtSceneControlAllocation;
     private FrameAllocation _rtGameControlAllocation;
     private IShaderProgram? _rtPrepassProgram;
+    private IShaderProgram? _rtGiPrepassProgram;
     private IShaderProgram? _rtShadowProgram;
     private IShaderProgram? _pbrRtProgram;
     private IGraphicsPipeline? _rtPrepassPipeline;
+    private IGraphicsPipeline? _rtGiPrepassPipeline;
+    private RenderGraphResource? _rtGiSurface;
+    private RenderGraphResource? _gameRtGiSurface;
     private IGraphicsPipeline? _pbrRtPipeline;
     private IGraphicsPipeline? _pbrRtTransparentPipeline;
     private IRayTracingPipeline? _rtShadowPipeline;
@@ -319,11 +323,15 @@ public sealed partial class RendererModule : IUpdatableModule
             _skyColor = value;
             if (_graph is null)
                 return;
-            if (_forwardPass is not null)
+            if (_sceneMsaaClear is { } sceneClear)
+                _graph.SetColorClear(sceneClear.Pass, sceneClear.Color, _skyColor);
+            else if (_forwardPass is not null)
                 _graph.SetColorClear(_forwardPass, _hdrTarget!, _skyColor);
             if (_tonemapPass is not null)
-                _graph.SetColorClear(_tonemapPass, _viewTarget ?? _tonemapTarget!, _skyColor);
-            if (_gameForwardPass is not null)
+                _graph.SetColorClear(_tonemapPass, _sceneToneOutput!, _skyColor);
+            if (_gameMsaaClear is { } gameClear)
+                _graph.SetColorClear(gameClear.Pass, gameClear.Color, _skyColor);
+            else if (_gameForwardPass is not null)
                 _graph.SetColorClear(_gameForwardPass, _gameHdrTarget!, _skyColor);
         }
     }
@@ -525,6 +533,8 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public (int Stage, RayTracingQualityProfile Profile, double GpuMilliseconds) GetRayTracingQuality(RayTracingQualityCamera camera, RayTracingQualityEffect effect)
     {
+        if (!_editorMode)
+            camera = RayTracingQualityCamera.Game;
         RayTracingQualityPreset preset = effect switch
         {
             RayTracingQualityEffect.Shadows => _rtShadowPreset,
@@ -794,13 +804,9 @@ public sealed partial class RendererModule : IUpdatableModule
         material.Set.WriteSampler(6, _linearSampler!);
         material.Set.WriteTexture(7, textures[MaterialTextureSlot.Emission]);
         if (_rtPrepassProgram is not null)
-        {
-            material.RtPrepassSet = _rtPrepassProgram.CreateDescriptorSet(1);
-            material.RtPrepassSet.WriteUniformBuffer(0, material.ParamsBuffer);
-            material.RtPrepassSet.WriteTexture(3, textures.Roughness);
-            material.RtPrepassSet.WriteTexture(4, textures.Normal);
-            material.RtPrepassSet.WriteSampler(6, _linearSampler!);
-        }
+            material.RtPrepassSet = CreateRtPrepassSet(_rtPrepassProgram, material, textures);
+        if (_rtGiPrepassProgram is not null)
+            material.RtGiPrepassSet = CreateRtPrepassSet(_rtGiPrepassProgram, material, textures);
         if (_pbrRtProgram is not null)
         {
             material.RtSet = _pbrRtProgram.CreateDescriptorSet(1);
@@ -825,6 +831,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _rhi = _rhiModule.Instance ?? throw new InvalidOperationException("RHI module must be initialized before Renderer.");
         _rhiModule.RenderFrames = false;
         _device = _rhi.Device;
+        DetectMsaaSupport();
         _rayTracingEnabled = RayTracingPolicy.ShouldEnable(_rhiModule.RayTracingMode, _device.Features);
         if (_rhiModule.RayTracingMode != RayTracingMode.Off && !_rayTracingEnabled)
         {
@@ -865,7 +872,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Usage = TextureUsage.Sampled | TextureUsage.TransferDestination,
         });
         _device.UploadTextureData(_bloomFallbackTexture, BlackHalfPixel());
-        _temporalEnabled = _device.Features.SupportsCompute && Environment.GetEnvironmentVariable("ENGINE_NOTAA") != "1";
+        _temporalEnabled = _device.Features.SupportsCompute;
         CompilePipelines();
         _iblResources = ImageBasedLightingResources.Create(
             _device,
@@ -915,7 +922,7 @@ public sealed partial class RendererModule : IUpdatableModule
         SceneSyncMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (_rhi!.LatestGpuFrameTiming is { } completedTiming && completedTiming.FrameNumber != _lastReportedTimingFrame)
         {
-            _rtQualityController.Update(completedTiming, _rhi.SupportsGpuTimestamps);
+            _rtQualityController.Update(completedTiming, _rhi.SupportsGpuTimestamps, standalone: !_editorMode);
             _lastReportedTimingFrame = completedTiming.FrameNumber;
             for (int cameraIndex = 0; cameraIndex < 2; cameraIndex++)
             for (int effectIndex = 0; effectIndex < 3; effectIndex++)
@@ -945,10 +952,12 @@ public sealed partial class RendererModule : IUpdatableModule
         {
             _sceneHistory.Invalidate();
             _sceneGiHistory.Invalidate();
+            _sceneJitterIndex = 0;
             _scenePreviousModels.Clear();
         }
-        if (_editorMode && !GameViewVisible)
+        if (_editorMode && (!GameViewVisible || !_gameCameraPresent))
         {
+            _gameJitterIndex = 0;
             _gameHistory.Invalidate();
             _gameGiHistory.Invalidate();
             _gamePreviousModels.Clear();
@@ -1019,8 +1028,8 @@ public sealed partial class RendererModule : IUpdatableModule
     {
         Size2D extent = _lastTargetExtent;
         Camera sceneCamera = _editorMode ? EditorCamera : Camera;
-        _sceneJitter = _temporalEnabled ? TemporalJitter.Sample(_sceneJitterIndex) : Vector2.Zero;
-        _gameJitter = _temporalEnabled ? TemporalJitter.Sample(_gameJitterIndex) : Vector2.Zero;
+        _sceneJitter = AntialiasingJitter(_sceneJitterIndex);
+        _gameJitter = AntialiasingJitter(_gameJitterIndex);
         Matrix4x4 sceneViewProjection = sceneCamera.CreateJitteredViewProjection(_sceneJitter, extent);
         Size2D gameProjectionExtent = _editorMode && _gameRenderExtent.Width > 8 && _gameRenderExtent.Height > 8 ? _gameRenderExtent : extent;
         if (_editorMode && _gameCameraPresent)
@@ -1031,12 +1040,12 @@ public sealed partial class RendererModule : IUpdatableModule
         Matrix4x4 gameViewProjection = Camera.CreateJitteredViewProjection(_gameJitter, gameProjectionExtent);
         _sceneCurrentViewProjection = sceneViewProjection;
         _gameCurrentViewProjection = gameViewProjection;
-        if (!_sceneHistory.IsValid)
+        if (_sceneJitterIndex == 0 || ((TaaActive || SmaaTemporalActive) && !_sceneHistory.IsValid))
         {
             _scenePreviousViewProjection = sceneViewProjection;
             _scenePreviousJitter = _sceneJitter;
         }
-        if (!_gameHistory.IsValid)
+        if (_gameJitterIndex == 0 || ((TaaActive || SmaaTemporalActive) && !_gameHistory.IsValid))
         {
             _gamePreviousViewProjection = gameViewProjection;
             _gamePreviousJitter = _gameJitter;
@@ -1231,16 +1240,15 @@ public sealed partial class RendererModule : IUpdatableModule
         _graph.WritesDepth(shadowPass, _shadowDepth!, clear: true, 1f);
 
         _forwardPass = _graph.AddGraphicsPass("ForwardPass", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, sceneExtent));
-        _graph.WritesColor(_forwardPass, _hdrTarget!, clear: true, SkyColor);
+        AddForwardHdr(_forwardPass, _hdrTarget!, _mainDepth!, gameView: false);
         if (_temporalEnabled)
-            _graph.WritesColor(_forwardPass, _motionTarget!, clear: true, Vector4.Zero);
+            AddForwardColor(_forwardPass, _motionTarget!);
         if (_rayTracingEnabled && _rtSpecular is not null)
         {
-            _graph.WritesColor(_forwardPass, _rtSpecular!, clear: true, Vector4.Zero);
-            _graph.WritesColor(_forwardPass, _rtSpecularResponse!, clear: true, Vector4.Zero);
-            _graph.WritesColor(_forwardPass, _rtDiffuseResponse!, clear: true, Vector4.Zero);
+            AddForwardColor(_forwardPass, _rtSpecular!);
+            AddForwardColor(_forwardPass, _rtSpecularResponse!);
+            AddForwardColor(_forwardPass, _rtDiffuseResponse!);
         }
-        _graph.WritesDepth(_forwardPass, _mainDepth!, clear: true, 1f);
         _graph.ReadsShader(_forwardPass, _shadowDepth!, PipelineStages.FragmentShader);
         if (_rayTracingEnabled && _rtNormalRoughness is not null)
             AddRtShadowChain(gameView: false, sceneExtent, _forwardPass);
@@ -1251,14 +1259,22 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderGraphResource sceneBloom = _bloomFallback!;
         if (_temporalEnabled)
         {
-            temporalPass = _graph.AddComputePass("TemporalResolve", (commandBuffer, graph) =>
-                ExecuteTemporalPass(commandBuffer, graph, _hdrTarget!, _motionTarget!, _mainDepth!, _historyRead!, _historyWrite!, _sceneHistory));
-            _graph.ReadsShader(temporalPass, _hdrTarget!, PipelineStages.ComputeShader);
-            _graph.ReadsShader(temporalPass, _motionTarget!, PipelineStages.ComputeShader);
-            _graph.ReadsShader(temporalPass, _mainDepth!, PipelineStages.ComputeShader);
-            _graph.ReadsShader(temporalPass, _historyRead!, PipelineStages.ComputeShader);
-            _graph.WritesStorage(temporalPass, _historyWrite!, PipelineStages.ComputeShader);
-            sceneColor = _historyWrite!;
+            RenderGraphResource sceneTemporalInput = _hdrTarget!;
+            if (TaaActive)
+            {
+                temporalPass = _graph.AddComputePass("TemporalResolve", (commandBuffer, graph) =>
+                    ExecuteTemporalPass(commandBuffer, graph, sceneTemporalInput, _motionTarget!, _mainDepth!, _historyRead!, _historyWrite!, _sceneHistory));
+                _graph.ReadsShader(temporalPass, _motionTarget!, PipelineStages.ComputeShader);
+                _graph.ReadsShader(temporalPass, _mainDepth!, PipelineStages.ComputeShader);
+                _graph.ReadsShader(temporalPass, _historyRead!, PipelineStages.ComputeShader);
+                _graph.WritesStorage(temporalPass, _historyWrite!, PipelineStages.ComputeShader);
+                sceneColor = _historyWrite!;
+            }
+            else
+            {
+                temporalPass = _graph.AddComputePass("ScenePostAnchor", (_, _) => { });
+                temporalPass.ShouldExecute = static () => false;
+            }
 
             RenderGraphPass? giCompositePass = null;
             if (_giTarget is not null)
@@ -1272,7 +1288,7 @@ public sealed partial class RendererModule : IUpdatableModule
                     _graph.WritesColor(clearGi, _giTarget!, clear: true, Vector4.Zero);
                     _graph.WritesColor(clearGi, _rtGiValidity!, clear: true, Vector4.Zero);
                     clearGi.ShouldExecute = sceneVisible;
-                    _graph.ReadsSampled(_rtSceneGiPass, _rtDepth!);
+                    _graph.ReadsSampled(_rtSceneGiPass, _rtGiSurface!);
                     _graph.ReadsSampled(_rtSceneGiPass, _rtNormalRoughness!);
                     _graph.ReadsShaderBindingTable(_rtSceneGiPass, _rtGiSbtResource!);
                     _graph.WritesStorage(_rtSceneGiPass, _giTarget!);
@@ -1292,9 +1308,13 @@ public sealed partial class RendererModule : IUpdatableModule
                 }
 
                 RenderGraphResource resolvedGi = _sceneGiHistoryWrite!;
-                _giCompositePass = giCompositePass = _graph.AddComputePass("GiComposite", (commandBuffer, graph) =>
-                    ExecuteGiCompositePass(commandBuffer, graph, _historyWrite!, resolvedGi, _compositeTarget!,
-                        gameView: false, rtTrace: giViaRt ? _rtSceneGiPass : null));
+                RenderGraphResource giInput = giViaRt ? _hdrTarget! : sceneColor;
+                void CompositeGi(ICommandBuffer commandBuffer, RenderGraph graph) =>
+                    ExecuteGiCompositePass(commandBuffer, graph, giInput, resolvedGi, _compositeTarget!,
+                        gameView: false, rtTrace: giViaRt ? _rtSceneGiPass : null);
+                _giCompositePass = giCompositePass = giViaRt
+                    ? _graph.AddComputePassBefore(temporalPass, "GiComposite", CompositeGi)
+                    : _graph.AddComputePass("GiComposite", CompositeGi);
                 if (giViaRt)
                     resolvedGi = AddRtDenoiseChain(false, 2, _giTarget!, _rtSceneGiPass!, _giCompositePass, out _giTemporalPass);
                 else
@@ -1307,13 +1327,22 @@ public sealed partial class RendererModule : IUpdatableModule
                     _graph.ReadsShader(_giTemporalPass, _sceneGiHistoryRead!, PipelineStages.ComputeShader);
                     _graph.WritesStorage(_giTemporalPass, _sceneGiHistoryWrite!, PipelineStages.ComputeShader);
                 }
-                _graph.ReadsShader(_giCompositePass, _historyWrite!, PipelineStages.ComputeShader);
+                _graph.ReadsShader(_giCompositePass, giInput, PipelineStages.ComputeShader);
                 _graph.ReadsShader(_giCompositePass, resolvedGi, PipelineStages.ComputeShader);
                 if (giViaRt)
+                {
                     _graph.ReadsSampled(_giCompositePass, _rtDiffuseResponse!);
+                    _graph.ReadsSampled(_giCompositePass, _rtNormalRoughness!);
+                }
                 _graph.WritesStorage(_giCompositePass, _compositeTarget!, PipelineStages.ComputeShader);
-                sceneColor = _compositeTarget!;
+                if (giViaRt && TaaActive)
+                    sceneTemporalInput = _compositeTarget!;
+                else
+                    sceneColor = _compositeTarget!;
             }
+
+            if (TaaActive)
+                _graph.ReadsShader(temporalPass, sceneTemporalInput, PipelineStages.ComputeShader);
 
             RenderGraphResource bloomSource = sceneColor;
             bloomPass = _graph.AddComputePass("Bloom", (commandBuffer, graph) => ExecuteBloomPass(commandBuffer, graph, bloomSource, _bloomTarget!));
@@ -1331,8 +1360,9 @@ public sealed partial class RendererModule : IUpdatableModule
         }
 
         RenderGraphResource tonemapOutput = _viewTarget ?? _tonemapTarget!;
+        _sceneToneOutput = ToneOutput("SceneToneColor", tonemapOutput);
         _tonemapPass = _graph.AddGraphicsPass("TonemapPass", (commandBuffer, _) => ExecuteTonemapPass(commandBuffer, tonemapOutput.Description.Extent, sceneColor, sceneBloom));
-        _graph.WritesColor(_tonemapPass, tonemapOutput, clear: true, SkyColor);
+        _graph.WritesColor(_tonemapPass, _sceneToneOutput, clear: true, SkyColor);
         _graph.ReadsShader(_tonemapPass, sceneColor, PipelineStages.FragmentShader);
         _graph.ReadsShader(_tonemapPass, sceneBloom, PipelineStages.FragmentShader);
         if (!_temporalEnabled)
@@ -1340,17 +1370,21 @@ public sealed partial class RendererModule : IUpdatableModule
             sceneColor = AddTransparentPass(false, sceneColor, _tonemapPass);
             _graph.ReadsShader(_tonemapPass, sceneColor, PipelineStages.FragmentShader);
         }
+        AddPostAntialiasing(_tonemapPass, _sceneToneOutput, tonemapOutput, gameView: false);
         if (!_editorMode)
             AddUiPasses(_tonemapPass, tonemapOutput);
 
-        Func<bool> sceneSkyVisible = () => (_forwardPass!.ShouldExecute?.Invoke() ?? true)
-            && _skyPipeline is not null
-            && _skyboxMode == SkyboxMode.Procedural;
-        RenderGraphPass sceneSkyPass = _graph.AddGraphicsPassBefore(temporalPass ?? _graph.Passes.Single(pass => pass.Name == "SceneTransparencyCopy"), "ProceduralSky",
-            (commandBuffer, _) => ExecuteSkyPass(commandBuffer, sceneExtent, gameView: false));
-        sceneSkyPass.ShouldExecute = sceneSkyVisible;
-        _graph.WritesColor(sceneSkyPass, _hdrTarget!, clear: false);
-        _graph.ReadsDepth(sceneSkyPass, _mainDepth!);
+        if (!MsaaActive)
+        {
+            Func<bool> sceneSkyVisible = () => (_forwardPass!.ShouldExecute?.Invoke() ?? true)
+                && _skyPipeline is not null
+                && _skyboxMode == SkyboxMode.Procedural;
+            RenderGraphPass sceneSkyPass = _graph.AddGraphicsPassBefore(_rtSceneGiPass ?? temporalPass ?? _graph.Passes.Single(pass => pass.Name == "SceneTransparencyCopy"), "ProceduralSky",
+                (commandBuffer, _) => ExecuteSkyPass(commandBuffer, sceneExtent, gameView: false));
+            sceneSkyPass.ShouldExecute = sceneSkyVisible;
+            _graph.WritesColor(sceneSkyPass, _hdrTarget!, clear: false);
+            _graph.ReadsDepth(sceneSkyPass, _mainDepth!);
+        }
 
         RenderGraphPass gizmoPass = _graph.AddGraphicsPassBefore(_tonemapPass, "ColliderGizmos",
             (commandBuffer, _) => ExecuteColliderGizmoPass(commandBuffer, sceneExtent));
@@ -1361,11 +1395,11 @@ public sealed partial class RendererModule : IUpdatableModule
         Func<bool> sceneCloudsVisible = () => (_forwardPass!.ShouldExecute?.Invoke() ?? true)
             && CloudsEnabled
             && _cloudShapeTexture is not null;
-        RenderGraphPass sceneCloudsPass = _graph.AddGraphicsPassBefore(temporalPass ?? _graph.Passes.Single(pass => pass.Name == "SceneTransparencyCopy"), "VolumetricClouds",
+        RenderGraphPass sceneCloudsPass = _graph.AddGraphicsPassBefore(_rtSceneGiPass ?? temporalPass ?? _graph.Passes.Single(pass => pass.Name == "SceneTransparencyCopy"), "VolumetricClouds",
             (commandBuffer, _) => ExecuteCloudsPass(commandBuffer, sceneExtent, gameView: false));
         sceneCloudsPass.ShouldExecute = sceneCloudsVisible;
         _graph.WritesColor(sceneCloudsPass, _hdrTarget!, clear: false);
-        _graph.ReadsDepth(sceneCloudsPass, _mainDepth!);
+        _graph.ReadsDepth(sceneCloudsPass, _mainDepth!, sampled: true);
 
         if (_editorMode)
         {
@@ -1373,16 +1407,15 @@ public sealed partial class RendererModule : IUpdatableModule
             _graph.WritesDepth(gameShadowPass, _gameShadowDepth!, clear: true, 1f);
             gameShadowPass.ShouldExecute = () => GameViewVisible && _gameCameraPresent && EffectiveShadowMode == ShadowMode.Cascaded;
             _gameForwardPass = _graph.AddGraphicsPass("GameForward", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, _gameRenderExtent.Width > 8 ? _gameRenderExtent : sceneExtent, _gameCameraAllocation));
-            _graph.WritesColor(_gameForwardPass, _gameHdrTarget!, clear: true, SkyColor);
+            AddForwardHdr(_gameForwardPass, _gameHdrTarget!, _gameDepth!, gameView: true);
             if (_temporalEnabled)
-                _graph.WritesColor(_gameForwardPass, _gameMotionTarget!, clear: true, Vector4.Zero);
+                AddForwardColor(_gameForwardPass, _gameMotionTarget!);
             if (_rayTracingEnabled && _gameRtSpecular is not null)
             {
-                _graph.WritesColor(_gameForwardPass, _gameRtSpecular!, clear: true, Vector4.Zero);
-                _graph.WritesColor(_gameForwardPass, _gameRtSpecularResponse!, clear: true, Vector4.Zero);
-                _graph.WritesColor(_gameForwardPass, _gameRtDiffuseResponse!, clear: true, Vector4.Zero);
+                AddForwardColor(_gameForwardPass, _gameRtSpecular!);
+                AddForwardColor(_gameForwardPass, _gameRtSpecularResponse!);
+                AddForwardColor(_gameForwardPass, _gameRtDiffuseResponse!);
             }
-            _graph.WritesDepth(_gameForwardPass, _gameDepth!, clear: true, 1f);
             _graph.ReadsShader(_gameForwardPass, _gameShadowDepth!, PipelineStages.FragmentShader);
             if (_rayTracingEnabled && _gameRtNormalRoughness is not null)
                 AddRtShadowChain(gameView: true, _gameDepth!.Description.Extent, _gameForwardPass);
@@ -1393,14 +1426,22 @@ public sealed partial class RendererModule : IUpdatableModule
             RenderGraphResource gameBloom = _bloomFallback!;
             if (_temporalEnabled)
             {
-                gameTemporalPass = _graph.AddComputePass("GameTemporal", (commandBuffer, graph) =>
-                    ExecuteTemporalPass(commandBuffer, graph, _gameHdrTarget!, _gameMotionTarget!, _gameDepth!, _gameHistoryRead!, _gameHistoryWrite!, _gameHistory));
-                _graph.ReadsShader(gameTemporalPass, _gameHdrTarget!, PipelineStages.ComputeShader);
-                _graph.ReadsShader(gameTemporalPass, _gameMotionTarget!, PipelineStages.ComputeShader);
-                _graph.ReadsShader(gameTemporalPass, _gameDepth!, PipelineStages.ComputeShader);
-                _graph.ReadsShader(gameTemporalPass, _gameHistoryRead!, PipelineStages.ComputeShader);
-                _graph.WritesStorage(gameTemporalPass, _gameHistoryWrite!, PipelineStages.ComputeShader);
-                gameColor = _gameHistoryWrite!;
+                RenderGraphResource gameTemporalInput = _gameHdrTarget!;
+                if (TaaActive)
+                {
+                    gameTemporalPass = _graph.AddComputePass("GameTemporal", (commandBuffer, graph) =>
+                        ExecuteTemporalPass(commandBuffer, graph, gameTemporalInput, _gameMotionTarget!, _gameDepth!, _gameHistoryRead!, _gameHistoryWrite!, _gameHistory));
+                    _graph.ReadsShader(gameTemporalPass, _gameMotionTarget!, PipelineStages.ComputeShader);
+                    _graph.ReadsShader(gameTemporalPass, _gameDepth!, PipelineStages.ComputeShader);
+                    _graph.ReadsShader(gameTemporalPass, _gameHistoryRead!, PipelineStages.ComputeShader);
+                    _graph.WritesStorage(gameTemporalPass, _gameHistoryWrite!, PipelineStages.ComputeShader);
+                    gameColor = _gameHistoryWrite!;
+                }
+                else
+                {
+                    gameTemporalPass = _graph.AddComputePass("GamePostAnchor", (_, _) => { });
+                    gameTemporalPass.ShouldExecute = static () => false;
+                }
 
                 if (_gameGiTarget is not null)
                 {
@@ -1413,7 +1454,7 @@ public sealed partial class RendererModule : IUpdatableModule
                         _graph.WritesColor(clearGi, _gameGiTarget!, clear: true, Vector4.Zero);
                         _graph.WritesColor(clearGi, _gameRtGiValidity!, clear: true, Vector4.Zero);
                         clearGi.ShouldExecute = gameVisible;
-                        _graph.ReadsSampled(_rtGameGiPass, _gameRtDepth!);
+                        _graph.ReadsSampled(_rtGameGiPass, _gameRtGiSurface!);
                         _graph.ReadsSampled(_rtGameGiPass, _gameRtNormalRoughness!);
                         _graph.ReadsShaderBindingTable(_rtGameGiPass, _rtGiSbtResource!);
                         _graph.WritesStorage(_rtGameGiPass, _gameGiTarget!);
@@ -1433,9 +1474,13 @@ public sealed partial class RendererModule : IUpdatableModule
                     }
 
                     RenderGraphResource resolvedGi = _gameGiHistoryWrite!;
-                    _gameGiCompositePass = _graph.AddComputePass("GameGiComposite", (commandBuffer, graph) =>
-                        ExecuteGiCompositePass(commandBuffer, graph, _gameHistoryWrite!, resolvedGi, _gameCompositeTarget!,
-                            gameView: true, rtTrace: giViaRt ? _rtGameGiPass : null));
+                    RenderGraphResource giInput = giViaRt ? _gameHdrTarget! : gameColor;
+                    void CompositeGi(ICommandBuffer commandBuffer, RenderGraph graph) =>
+                        ExecuteGiCompositePass(commandBuffer, graph, giInput, resolvedGi, _gameCompositeTarget!,
+                            gameView: true, rtTrace: giViaRt ? _rtGameGiPass : null);
+                    _gameGiCompositePass = giViaRt
+                        ? _graph.AddComputePassBefore(gameTemporalPass, "GameGiComposite", CompositeGi)
+                        : _graph.AddComputePass("GameGiComposite", CompositeGi);
                     if (giViaRt)
                         resolvedGi = AddRtDenoiseChain(true, 2, _gameGiTarget!, _rtGameGiPass!, _gameGiCompositePass, out _gameGiTemporalPass);
                     else
@@ -1448,13 +1493,22 @@ public sealed partial class RendererModule : IUpdatableModule
                         _graph.ReadsShader(_gameGiTemporalPass, _gameGiHistoryRead!, PipelineStages.ComputeShader);
                         _graph.WritesStorage(_gameGiTemporalPass, _gameGiHistoryWrite!, PipelineStages.ComputeShader);
                     }
-                    _graph.ReadsShader(_gameGiCompositePass, _gameHistoryWrite!, PipelineStages.ComputeShader);
+                    _graph.ReadsShader(_gameGiCompositePass, giInput, PipelineStages.ComputeShader);
                     _graph.ReadsShader(_gameGiCompositePass, resolvedGi, PipelineStages.ComputeShader);
                     if (giViaRt)
+                    {
                         _graph.ReadsSampled(_gameGiCompositePass, _gameRtDiffuseResponse!);
+                        _graph.ReadsSampled(_gameGiCompositePass, _gameRtNormalRoughness!);
+                    }
                     _graph.WritesStorage(_gameGiCompositePass, _gameCompositeTarget!, PipelineStages.ComputeShader);
-                    gameColor = _gameCompositeTarget!;
+                    if (giViaRt && TaaActive)
+                        gameTemporalInput = _gameCompositeTarget!;
+                    else
+                        gameColor = _gameCompositeTarget!;
                 }
+
+                if (TaaActive)
+                    _graph.ReadsShader(gameTemporalPass, gameTemporalInput, PipelineStages.ComputeShader);
 
                 RenderGraphResource gameBloomSource = gameColor;
                 gameBloomPass = _graph.AddComputePass("GameBloom", (commandBuffer, graph) => ExecuteBloomPass(commandBuffer, graph, gameBloomSource, _gameBloomTarget!));
@@ -1471,8 +1525,9 @@ public sealed partial class RendererModule : IUpdatableModule
                 gameBloom = _gameBloomTarget!;
             }
 
+            RenderGraphResource gameToneOutput = ToneOutput("GameToneColor", _gameTarget!);
             _gameTonemapPass = _graph.AddGraphicsPass("GameTonemap", (commandBuffer, _) => ExecuteTonemapPass(commandBuffer, _gameTarget!.Description.Extent, gameColor, gameBloom, renderContent: _gameCameraPresent));
-            _graph.WritesColor(_gameTonemapPass, _gameTarget!, clear: true, Vector4.Zero);
+            _graph.WritesColor(_gameTonemapPass, gameToneOutput, clear: true, Vector4.Zero);
             _graph.ReadsShader(_gameTonemapPass, gameColor, PipelineStages.FragmentShader);
             _graph.ReadsShader(_gameTonemapPass, gameBloom, PipelineStages.FragmentShader);
             if (!_temporalEnabled)
@@ -1481,23 +1536,27 @@ public sealed partial class RendererModule : IUpdatableModule
                 _graph.ReadsShader(_gameTonemapPass, gameColor, PipelineStages.FragmentShader);
             }
 
-            Func<bool> gameSkyVisible = () => (_gameForwardPass!.ShouldExecute?.Invoke() ?? true)
-                && _skyPipeline is not null
-                && _skyboxMode == SkyboxMode.Procedural;
-            RenderGraphPass gameSkyPass = _graph.AddGraphicsPassBefore(gameTemporalPass ?? _graph.Passes.Single(pass => pass.Name == "GameTransparencyCopy"), "GameProceduralSky",
-                (commandBuffer, _) => ExecuteSkyPass(commandBuffer, _gameRenderExtent.Width > 8 ? _gameRenderExtent : sceneExtent, gameView: true));
-            gameSkyPass.ShouldExecute = gameSkyVisible;
-            _graph.WritesColor(gameSkyPass, _gameHdrTarget!, clear: false);
-            _graph.ReadsDepth(gameSkyPass, _gameDepth!);
+            if (!MsaaActive)
+            {
+                Func<bool> gameSkyVisible = () => (_gameForwardPass!.ShouldExecute?.Invoke() ?? true)
+                    && _skyPipeline is not null
+                    && _skyboxMode == SkyboxMode.Procedural;
+                RenderGraphPass gameSkyPass = _graph.AddGraphicsPassBefore(_rtGameGiPass ?? gameTemporalPass ?? _graph.Passes.Single(pass => pass.Name == "GameTransparencyCopy"), "GameProceduralSky",
+                    (commandBuffer, _) => ExecuteSkyPass(commandBuffer, _gameRenderExtent.Width > 8 ? _gameRenderExtent : sceneExtent, gameView: true));
+                gameSkyPass.ShouldExecute = gameSkyVisible;
+                _graph.WritesColor(gameSkyPass, _gameHdrTarget!, clear: false);
+                _graph.ReadsDepth(gameSkyPass, _gameDepth!);
+            }
 
-            RenderGraphPass gameCloudsPass = _graph.AddGraphicsPassBefore(gameTemporalPass ?? _graph.Passes.Single(pass => pass.Name == "GameTransparencyCopy"), "GameVolumetricClouds",
+            RenderGraphPass gameCloudsPass = _graph.AddGraphicsPassBefore(_rtGameGiPass ?? gameTemporalPass ?? _graph.Passes.Single(pass => pass.Name == "GameTransparencyCopy"), "GameVolumetricClouds",
                 (commandBuffer, _) => ExecuteCloudsPass(commandBuffer, _gameRenderExtent.Width > 8 ? _gameRenderExtent : sceneExtent, gameView: true));
-            gameCloudsPass.ShouldExecute = () => gameSkyVisible() && CloudsEnabled && _cloudShapeTexture is not null;
+            gameCloudsPass.ShouldExecute = () => (_gameForwardPass!.ShouldExecute?.Invoke() ?? true)
+                && _skyboxMode == SkyboxMode.Procedural && CloudsEnabled && _cloudShapeTexture is not null;
             _graph.WritesColor(gameCloudsPass, _gameHdrTarget!, clear: false);
-            _graph.ReadsDepth(gameCloudsPass, _gameDepth!);
+            _graph.ReadsDepth(gameCloudsPass, _gameDepth!, sampled: true);
 
             _gameForwardPass.ShouldExecute = () => GameViewVisible && _gameCameraPresent;
-            if (gameTemporalPass is not null)
+            if (TaaActive && gameTemporalPass is not null)
                 gameTemporalPass.ShouldExecute = _gameForwardPass.ShouldExecute;
             if (_gameSsgiPass is not null)
                 _gameSsgiPass.ShouldExecute = _gameForwardPass.ShouldExecute;
@@ -1509,8 +1568,8 @@ public sealed partial class RendererModule : IUpdatableModule
                 gameBloomPass.ShouldExecute = _gameForwardPass.ShouldExecute;
             _gameTonemapPass.ShouldExecute = () => GameViewVisible;
 
-            if (_gameTarget is not null)
-                AddUiPasses(_gameTonemapPass, _gameTarget);
+            AddPostAntialiasing(_gameTonemapPass, gameToneOutput, _gameTarget!, gameView: true);
+            AddUiPasses(_gameTonemapPass, _gameTarget!);
 
             RenderGraphPass overlayPass = _graph.AddGraphicsPass("EditorOverlay", (commandBuffer, _) =>
             {
@@ -1533,7 +1592,7 @@ public sealed partial class RendererModule : IUpdatableModule
         });
         shadowPass.ShouldExecute = () => (!_editorMode || SceneViewVisible) && EffectiveShadowMode == ShadowMode.Cascaded;
         _forwardPass.ShouldExecute = () => !_editorMode || SceneViewVisible;
-        if (temporalPass is not null)
+        if (TaaActive && temporalPass is not null)
             temporalPass.ShouldExecute = _forwardPass.ShouldExecute;
         if (_ssgiPass is not null)
             _ssgiPass.ShouldExecute = _forwardPass.ShouldExecute;
@@ -1587,6 +1646,7 @@ public sealed partial class RendererModule : IUpdatableModule
         bool rtActive = _lastRtMasterEnabled;
         commandBuffer.BindGraphicsPipeline(transparent
             ? (rtActive ? _pbrRtTransparentPipeline! : _pbrTransparentPipeline!)
+            : MsaaActive ? (rtActive ? _msaaRtForwardPipeline! : _msaaForwardPipeline!)
             : (rtActive ? _pbrRtPipeline! : _pbrPipeline!));
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
@@ -1772,6 +1832,8 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderGraphPass prepass = _graph!.AddGraphicsPassBefore(forward, $"Rt{prefix}Prepass", (commandBuffer, _) => ExecuteRtPrepassPass(commandBuffer, extent, gameView));
         _graph.WritesColor(prepass, normalRoughness, clear: true, Vector4.Zero);
         _graph.WritesColor(prepass, (gameView ? _gameRtMotion : _rtMotion)!, clear: true, Vector4.Zero);
+        if ((gameView ? _gameRtGiSurface : _rtGiSurface) is { } giSurface)
+            _graph.WritesColor(prepass, giSurface, clear: true);
         _graph.WritesDepth(prepass, depth, clear: true, 1f);
         prepass.ShouldExecute = traceReady;
 
@@ -1927,11 +1989,12 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private void ExecuteRtPrepassPass(ICommandBuffer commandBuffer, Size2D extent, bool gameView)
     {
-        commandBuffer.BindGraphicsPipeline(_rtPrepassPipeline!);
+        bool giSurface = (gameView ? _gameRtGiSurface : _rtGiSurface) is not null;
+        commandBuffer.BindGraphicsPipeline((giSurface ? _rtGiPrepassPipeline : _rtPrepassPipeline)!);
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
         FrameAllocation cameraAllocation = gameView ? _gameCameraAllocation : _cameraAllocation;
-        IDescriptorSet cameraSet = _rtPrepassProgram!.CreateDescriptorSet(0);
+        IDescriptorSet cameraSet = (giSurface ? _rtGiPrepassProgram : _rtPrepassProgram)!.CreateDescriptorSet(0);
         cameraSet.WriteUniformBuffer(0, _uniformRing!.Buffer, cameraAllocation.Offset, (ulong)CameraData.SizeInBytes);
         _frameSets[_activeFrameSlot].Add(cameraSet);
         commandBuffer.BindDescriptorSet(cameraSet, 0);
@@ -1946,8 +2009,9 @@ public sealed partial class RendererModule : IUpdatableModule
                 _device!.UploadBufferData(renderItem.Material.ParamsBuffer, StructuredBytes(renderItem.Material.ToData()));
                 renderItem.Material.ParamsDirty = false;
             }
-            if (renderItem.Material.RtPrepassSet is not null)
-                commandBuffer.BindDescriptorSet(renderItem.Material.RtPrepassSet, 1);
+            IDescriptorSet? materialSet = giSurface ? renderItem.Material.RtGiPrepassSet : renderItem.Material.RtPrepassSet;
+            if (materialSet is not null)
+                commandBuffer.BindDescriptorSet(materialSet, 1);
             Dictionary<RenderItem, Matrix4x4> models = gameView ? _gamePreviousModels : _scenePreviousModels;
             Matrix4x4 previous = models.TryGetValue(renderItem, out Matrix4x4 previousModel) ? previousModel : renderItem.ModelMatrix;
             commandBuffer.PushConstants(StructuredBytes(ModelConstants.FromModel(renderItem.ModelMatrix, previous)), _rtPrepassPushStages);
@@ -2042,14 +2106,14 @@ public sealed partial class RendererModule : IUpdatableModule
         if (frame.TopLevel is null || frame.Surfaces is null || frame.Vertices is null || frame.Indices is null)
             throw new InvalidOperationException("RT GI scene buffers are not prepared.");
         FrameAllocation viewAllocation = gameView ? _rtGameViewAllocation : _rtSceneViewAllocation;
-        RenderGraphResource depth = (gameView ? _gameRtDepth : _rtDepth)!;
+        RenderGraphResource giSurface = (gameView ? _gameRtGiSurface : _rtGiSurface)!;
         RenderGraphResource normalRoughness = (gameView ? _gameRtNormalRoughness : _rtNormalRoughness)!;
         RenderGraphResource giTarget = gameView ? _gameGiTarget! : _giTarget!;
         RenderGraphResource validity = (gameView ? _gameRtGiValidity : _rtGiValidity)!;
         IDescriptorSet set = _rtGiProgram!.CreateDescriptorSet(0);
         set.WriteUniformBuffer(0, _uniformRing!.Buffer, viewAllocation.Offset, (ulong)RtViewData.SizeInBytes);
         set.WriteAccelerationStructure(1, frame.TopLevel);
-        set.WriteTexture(2, graph.GetTexture(depth));
+        set.WriteTexture(2, graph.GetTexture(giSurface));
         set.WriteTexture(3, graph.GetTexture(normalRoughness));
         set.WriteStorageImage(4, graph.GetTexture(giTarget));
         set.WriteStorageImage(7, graph.GetTexture(validity));
@@ -2367,6 +2431,9 @@ public sealed partial class RendererModule : IUpdatableModule
         set.WriteTexture(1, rtTrace is null || rtActive ? graph.GetTexture(giColor) : color);
         set.WriteStorageImage(2, graph.GetTexture(destination));
         set.WriteTexture(3, rtActive ? graph.GetTexture((gameView ? _gameRtDiffuseResponse : _rtDiffuseResponse)!) : color);
+        set.WriteTexture(4, rtActive ? graph.GetTexture((gameView ? _gameRtNormalRoughness : _rtNormalRoughness)!) : color);
+        set.WriteTexture(5, _iblResources!.Irradiance);
+        set.WriteSampler(6, _iblResources.Sampler);
         _frameSets[_activeFrameSlot].Add(set);
         commandBuffer.BindComputePipeline(_giCompositePipeline!);
         commandBuffer.BindDescriptorSet(set, 0);
@@ -2552,7 +2619,7 @@ public sealed partial class RendererModule : IUpdatableModule
         }
     }
 
-    private void ExecuteSkyPass(ICommandBuffer commandBuffer, Size2D extent, bool gameView)
+    private void ExecuteSkyPass(ICommandBuffer commandBuffer, Size2D extent, bool gameView, IGraphicsPipeline? pipeline = null)
     {
         if (_skyPipeline is null || _skyboxMode != SkyboxMode.Procedural)
             return;
@@ -2566,7 +2633,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Extent = new Vector2(extent.Width, extent.Height),
             SunDiscIntensity = 1f,
         };
-        commandBuffer.BindGraphicsPipeline(_skyPipeline);
+        commandBuffer.BindGraphicsPipeline(pipeline ?? _skyPipeline);
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, (int)extent.Width, (int)extent.Height));
         commandBuffer.PushConstants(StructuredBytes(constants), ShaderStages.Fragment);
@@ -2703,7 +2770,8 @@ public sealed partial class RendererModule : IUpdatableModule
             state.History.Commit();
         if (_sceneViewRendered)
         {
-            _sceneHistory.Commit();
+            if (TaaActive || SmaaTemporalActive)
+                _sceneHistory.Commit();
             if (RayTracingReflectionsEnabled && _sceneRtCanTraceThisFrame)
                 _sceneReflectionHistory.Commit();
             else
@@ -2717,7 +2785,8 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         if (_gameViewRendered)
         {
-            _gameHistory.Commit();
+            if (TaaActive || SmaaTemporalActive)
+                _gameHistory.Commit();
             if (RayTracingReflectionsEnabled && _gameRtCanTraceThisFrame)
                 _gameReflectionHistory.Commit();
             else
@@ -2769,7 +2838,8 @@ public sealed partial class RendererModule : IUpdatableModule
             : _giMode;
         bool rtGiActive = rtMaster && effectiveGiMode == GlobalIlluminationMode.RayTraced;
         bool giEnabled = _temporalEnabled && effectiveGiMode != GlobalIlluminationMode.Off;
-        if (_swapchainTarget is not null && sceneExtent == _lastTargetExtent && gameExtent == _lastGameExtent && _editorMode == _lastEditorMode && _presentExtent == rhi.Swapchain.Extent && giEnabled == _lastGiEnabled && ShadowMapSize == _lastShadowResolution && rtMaster == _lastRtMasterEnabled && rtGiActive == _lastRtGiActive && _rtResolutionScale == _lastRtResolutionScale)
+        AntialiasingMode antialiasing = EffectiveAntialiasing;
+        if (_swapchainTarget is not null && antialiasing == _activeAntialiasing && (!UsesSmaa(antialiasing) || SmaaQuality == _activeSmaaQuality) && sceneExtent == _lastTargetExtent && gameExtent == _lastGameExtent && _editorMode == _lastEditorMode && _presentExtent == rhi.Swapchain.Extent && giEnabled == _lastGiEnabled && ShadowMapSize == _lastShadowResolution && rtMaster == _lastRtMasterEnabled && rtGiActive == _lastRtGiActive && _rtResolutionScale == _lastRtResolutionScale)
             return;
 
         rhi.WaitIdle();
@@ -2780,6 +2850,10 @@ public sealed partial class RendererModule : IUpdatableModule
             sets.Clear();
         }
         _graph!.Dispose();
+        _activeAntialiasing = antialiasing;
+        _activeSmaaQuality = SmaaQuality;
+        EnsureAntialiasingResources();
+        _sceneMsaaClear = _gameMsaaClear = null;
         Size2D rtExtent = new(Math.Max(1, (int)MathF.Ceiling(sceneExtent.Width * _rtResolutionScale)), Math.Max(1, (int)MathF.Ceiling(sceneExtent.Height * _rtResolutionScale)));
         Size2D gameRtExtent = new(Math.Max(1, (int)MathF.Ceiling(gameExtent.Width * _rtResolutionScale)), Math.Max(1, (int)MathF.Ceiling(gameExtent.Height * _rtResolutionScale)));
         _gameRenderExtent = gameExtent;
@@ -2792,11 +2866,11 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         if (_temporalEnabled)
         {
-            _sceneHistory.Recreate(_device!, sceneExtent);
+            _sceneHistory.Recreate(_device!, sceneExtent, additionalUsage: SmaaTemporalActive ? TextureUsage.ColorAttachment : TextureUsage.None);
             _sceneReflectionHistory.Recreate(_device!, sceneExtent);
             if (_editorMode)
             {
-                _gameHistory.Recreate(_device!, gameExtent);
+                _gameHistory.Recreate(_device!, gameExtent, additionalUsage: SmaaTemporalActive ? TextureUsage.ColorAttachment : TextureUsage.None);
                 _gameReflectionHistory.Recreate(_device!, gameExtent);
             }
             else
@@ -2833,6 +2907,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _gamePreviousModels.Clear();
         _rtBuildGraphSlots.Clear();
         _graph = new RenderGraph(_device!, _log!);
+        _rtGiSurface = giViaRt ? DeclareGiSurface("RtGiSurface", sceneExtent) : null;
+        _gameRtGiSurface = giViaRt && _editorMode ? DeclareGiSurface("GameRtGiSurface", gameExtent) : null;
         _swapchainTarget = _graph.ImportTexture(
             "SwapchainTarget",
             rhi.Swapchain.GetRenderTarget(0),
@@ -3582,11 +3658,10 @@ public sealed partial class RendererModule : IUpdatableModule
         material.Set.WriteTexture(4, textures.Normal);
         material.Set.WriteTexture(5, textures.AmbientOcclusion);
         material.Set.WriteTexture(7, textures[MaterialTextureSlot.Emission]);
-        if (material.RtPrepassSet is not null)
-        {
-            material.RtPrepassSet.WriteTexture(3, textures.Roughness);
-            material.RtPrepassSet.WriteTexture(4, textures.Normal);
-        }
+        if (material.RtPrepassSet is { } prepassSet)
+            WriteRtPrepassTextures(prepassSet, textures);
+        if (material.RtGiPrepassSet is { } giPrepassSet)
+            WriteRtPrepassTextures(giPrepassSet, textures);
         if (material.RtSet is not null)
         {
             material.RtSet.WriteTexture(1, textures.Albedo);
@@ -3662,6 +3737,39 @@ public sealed partial class RendererModule : IUpdatableModule
         });
     }
 
+    private IDescriptorSet CreateRtPrepassSet(IShaderProgram program, Material material, MaterialTextureSet textures)
+    {
+        IDescriptorSet set = program.CreateDescriptorSet(1);
+        set.WriteUniformBuffer(0, material.ParamsBuffer);
+        WriteRtPrepassTextures(set, textures);
+        set.WriteSampler(6, _linearSampler!);
+        return set;
+    }
+
+    private static void WriteRtPrepassTextures(IDescriptorSet set, MaterialTextureSet textures)
+    {
+        set.WriteTexture(3, textures.Roughness);
+        set.WriteTexture(4, textures.Normal);
+    }
+
+    private RenderGraphResource DeclareGiSurface(string name, Size2D extent) => _graph!.DeclareTransientTexture(name, new TextureDescription
+    {
+        Extent = extent,
+        Format = TextureFormat.R32G32B32A32Float,
+    });
+
+    private IGraphicsPipeline CreateRtPrepassPipeline(IShaderProgram program, bool giSurface) => _device!.CreateGraphicsPipeline(new GraphicsPipelineDescription
+    {
+        Name = giSurface ? "RtGiPrepass" : "RtPrepass",
+        ShaderProgram = program,
+        VertexLayouts = [Vertex.Layout],
+        CullMode = CullMode.None,
+        ColorAttachmentFormats = giSurface
+            ? [TextureFormat.R16G16B16A16Float, TextureFormat.R16G16B16A16Float, TextureFormat.R32G32B32A32Float]
+            : [TextureFormat.R16G16B16A16Float, TextureFormat.R16G16B16A16Float],
+        DepthAttachmentFormat = TextureFormat.D32Float,
+    });
+
     private void CreateRayTracingPipelines()
     {
         Dictionary<string, string?> rtDefines = PbrDefines();
@@ -3693,17 +3801,12 @@ public sealed partial class RendererModule : IUpdatableModule
         _pbrRtTransparentProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
             Path.Combine(_shaderDirectory, "PBR.slang"),
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], rtDefines));
-        _rtPrepassPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
-        {
-            Name = "RtPrepass",
-            ShaderProgram = _rtPrepassProgram,
-            VertexLayouts = [Vertex.Layout],
-            CullMode = CullMode.None,
-            DepthTest = true,
-            DepthWrite = true,
-            ColorAttachmentFormats = [TextureFormat.R16G16B16A16Float, TextureFormat.R16G16B16A16Float],
-            DepthAttachmentFormat = TextureFormat.D32Float,
-        });
+        _rtPrepassPipeline = CreateRtPrepassPipeline(_rtPrepassProgram, giSurface: false);
+        _rtGiPrepassProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
+            Path.Combine(_shaderDirectory, "RtPrepass.slang"),
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+            new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }));
+        _rtGiPrepassPipeline = CreateRtPrepassPipeline(_rtGiPrepassProgram, giSurface: true);
         _rtShadowPipeline = _device.CreateRayTracingPipeline(new RayTracingPipelineDescription
         {
             Name = "RtShadows",
@@ -3985,6 +4088,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtReflectionPipeline = null;
         _rtGiPipeline?.Dispose();
         _rtGiPipeline = null;
+        _rtGiPrepassPipeline?.Dispose();
+        _rtGiPrepassPipeline = null;
         _rtPrepassPipeline?.Dispose();
         _rtPrepassPipeline = null;
         _rtFilterPipeline?.Dispose();
@@ -4004,6 +4109,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtFilterProgram = null;
         _rtCompositeProgram?.Dispose();
         _rtCompositeProgram = null;
+        _rtGiPrepassProgram?.Dispose();
+        _rtGiPrepassProgram = null;
         _rtPrepassProgram?.Dispose();
         _rtPrepassProgram = null;
         _pbrRtProgram?.Dispose();
@@ -4013,6 +4120,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameRayTracingScene?.Dispose();
         _gameRayTracingScene = null;
         _shadowPipeline?.Dispose();
+        DisposeAntialiasingResources();
         _pbrPipeline?.Dispose();
         _pbrTransparentProgram?.Dispose();
         _pbrRtTransparentProgram?.Dispose();

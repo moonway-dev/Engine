@@ -1,3 +1,5 @@
+#include "RtGiReconstruction.slang"
+
 [[vk::binding(0, 0)]] Texture2D<float4> currentEffect;
 [[vk::binding(1, 0)]] Texture2D<float> currentDepth;
 [[vk::binding(2, 0)]] Texture2D<float4> currentNormals;
@@ -70,18 +72,79 @@ float3 temporalFilter(uint2 pixel, float3 current, float4 normal)
     return lerp(current, history.rgb, weight);
 }
 
-float giLuminance(float3 color)
+float4 filterGi(uint2 pixel)
 {
-    return dot(color, float3(0.2126, 0.7152, 0.0722));
+    int2 extent = int2(constants.extent);
+    float depth = 1.0 - currentDepth.Load(int3(pixel, 0));
+    float3 normal = currentNormals.Load(int3(pixel, 0)).xyz;
+    if (depth <= 0.0 || dot(normal, normal) < 1e-6)
+        return float4(0.0, 0.0, 0.0, -1.0);
+    normal = normalize(normal);
+    float2 gradient = giSurfaceGradient(currentDepth, int2(pixel), extent, depth);
+    bool raw = constants.validityEnabled != 0u;
+    int2 filterExtent = raw ? int2(constants.sourceExtent) : extent;
+    int2 center = raw ? int2(sourcePixel(pixel)) : int2(pixel);
+    float4 centerValue = currentEffect.Load(int3(center, 0));
+    float4 moments = raw ? float4(0.0) : previousHistory.Load(int3(pixel, 0));
+    float centerLuminance = giLuminance(centerValue.rgb);
+    float confidence = saturate((moments.z - 1.0) / 12.0);
+    float4 sum = float4(0.0);
+    float weightSum = 0.0;
+    int radius = raw ? 2 : 1;
+    for (int y = -radius; y <= radius; y++)
+    for (int x = -radius; x <= radius; x++)
+    {
+        if (raw && abs(x) + abs(y) > 2)
+            continue;
+        int2 tap = center + int2(x, y) * int(constants.stepWidth);
+        if (any(tap < 0) || any(tap >= filterExtent))
+            continue;
+        int2 surface = tap;
+        if (raw)
+        {
+            float4 metadata = validityInput.Load(int3(tap, 0));
+            if (metadata.x < 0.5)
+                continue;
+            surface = int2(sourceSurfacePixel(uint2(tap))) + int2(metadata.yz);
+        }
+        float4 sample = currentEffect.Load(int3(tap, 0));
+        if (sample.a < 0.0)
+            continue;
+        float3 sampleNormal = currentNormals.Load(int3(surface, 0)).xyz;
+        if (dot(sampleNormal, sampleNormal) < 1e-6)
+            continue;
+        float similarity = dot(normal, normalize(sampleNormal));
+        if (similarity < 0.85)
+            continue;
+        float2 offset = float2(surface - int2(pixel));
+        float sampleDepth = 1.0 - currentDepth.Load(int3(surface, 0));
+        float weight = giPlaneWeight(depth, sampleDepth, gradient, offset);
+        if (weight <= 0.0)
+            continue;
+        float2 filterOffset = raw ? offset * float2(constants.sourceExtent) / float2(constants.extent) : float2(x, y);
+        weight *= exp(-0.6 * dot(filterOffset, filterOffset)) * pow(saturate(similarity), 24.0);
+        if (!raw && centerValue.a >= 0.0)
+        {
+            float4 tapMoments = previousHistory.Load(int3(surface, 0));
+            float noise = moments.w * rsqrt(max(moments.z, 1.0)) + tapMoments.w * rsqrt(max(tapMoments.z, 1.0));
+            float tapLuminance = giLuminance(sample.rgb);
+            float signal = max(centerLuminance, tapLuminance);
+            float tolerance = 0.002 + 0.10 * signal + 3.0 * noise;
+            float difference = abs(tapLuminance - centerLuminance) + 0.2 * abs(sample.a - centerValue.a);
+            weight *= lerp(0.2 * (1.0 - confidence), 1.0, exp(-difference / tolerance));
+        }
+        sum += weight * sample;
+        weightSum += weight;
+    }
+    return weightSum > 1e-6 ? sum / weightSum : float4(0.0, 0.0, 0.0, -1.0);
 }
 
-float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool reconstructed, out float noise)
+float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool reconstructed)
 {
     reconstructed = false;
-    noise = 0.0;
     if (dot(normal.xyz, normal.xyz) < 1e-6)
         return current;
-    bool diffuse = constants.mode == 2u || constants.mode == 4u;
+    bool diffuse = constants.mode == 4u;
     bool useSceneDepth = constants.useSceneDepth != 0u;
     float3 centerNormal = normalize(normal.xyz);
     float linearDepth = useSceneDepth
@@ -91,40 +154,23 @@ float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool recons
         return current;
     float3 sum = float3(0.0);
     float totalWeight = 0.0;
-    float4 centerMoments = constants.varianceEnabled != 0u ? previousHistory.Load(int3(surfacePixel(pixel), 0)) : float4(0.0);
-    float centerNoise = centerMoments.w / sqrt(max(centerMoments.z, 1.0));
-    float confidence = constants.varianceEnabled != 0u ? saturate((centerMoments.z - 1.0) / 8.0) : 1.0;
     int stepWidth = int(clamp(constants.stepWidth, 1u, 16u));
     float depthScale = useSceneDepth
         ? max(constants.depthThreshold * max(1.0 - linearDepth, 1e-4), 1e-6)
         : (diffuse ? max(constants.depthThreshold * 32.0, 0.01) : max(constants.depthThreshold * 4.0, 0.002)) * max(linearDepth, 0.01);
-    bool gi = constants.mode == 2u;
-    float inputVariance = !gi && constants.varianceEnabled == 0u
-        ? inputNoiseVariance(pixel, normal, linearDepth, diffuse, depthScale, current)
-        : 0.0;
-    int filterStep = gi ? stepWidth : stepWidth * int(1.0 + saturate(sqrt(inputVariance) * 1.5) * 3.0);
-    bool rawGi = gi && constants.validityEnabled != 0u;
-    int2 center = rawGi ? int2(sourcePixel(pixel)) : int2(pixel);
-    int2 tapExtent = int2(rawGi ? constants.sourceExtent : constants.extent);
-    float2 luminanceMoments = float2(0.0);
-    float squaredWeights = 0.0;
+    float inputVariance = inputNoiseVariance(pixel, normal, linearDepth, diffuse, depthScale, current);
+    int filterStep = stepWidth * int(1.0 + saturate(sqrt(inputVariance) * 1.5) * 3.0);
     for (int y = -2; y <= 2; y++)
     for (int x = -2; x <= 2; x++)
     {
-        if (rawGi && abs(x) + abs(y) > 2)
+        int2 tap = int2(pixel) + int2(x, y) * filterStep;
+        if (any(tap < 0) || any(tap >= int2(constants.extent)))
             continue;
-        if (!rawGi && gi && abs(x) + abs(y) > 1)
-            continue;
-        int2 tap = center + int2(x, y) * filterStep;
-        if (any(tap < 0) || any(tap >= tapExtent))
-            continue;
-        uint2 samplePixel = rawGi ? sourceSurfacePixel(uint2(tap)) : uint2(tap);
-        uint2 inputPixel = rawGi ? uint2(tap) : sourcePixel(samplePixel);
+        uint2 samplePixel = uint2(tap);
+        uint2 inputPixel = sourcePixel(samplePixel);
         if (constants.validityEnabled != 0u && validityInput.Load(int3(inputPixel, 0)).x <= 0.5)
             continue;
         float4 sampleValue = currentEffect.Load(int3(inputPixel, 0));
-        if (gi && sampleValue.a < 0.0)
-            continue;
         uint2 geometryPixel = surfacePixel(samplePixel);
         float4 sampleNormal = currentNormals.Load(int3(geometryPixel, 0));
         if (dot(sampleNormal.xyz, sampleNormal.xyz) < 1e-6 || (!diffuse && abs(sampleNormal.w - normal.w) > 0.15))
@@ -140,42 +186,14 @@ float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool recons
         float depthDifference = abs(sampleDepth - linearDepth);
         if (depthDifference > depthScale * float(filterStep) * 2.0)
             continue;
-        float kernelX = x == 0 ? 6.0 : abs(x) == 1 ? 4.0 : rawGi ? 3.0 : 1.0;
-        float kernelY = y == 0 ? 6.0 : abs(y) == 1 ? 4.0 : rawGi ? 3.0 : 1.0;
+        float kernelX = x == 0 ? 6.0 : abs(x) == 1 ? 4.0 : 1.0;
+        float kernelY = y == 0 ? 6.0 : abs(y) == 1 ? 4.0 : 1.0;
         float roughnessTolerance = diffuse ? 16.0 : lerp(48.0, 6.0, saturate((normal.w - 0.15) * 4.0));
         float weight = kernelX * kernelY * exp(-depthDifference / max(depthScale * float(filterStep), 1e-5)) * pow(saturate(similarity), roughnessTolerance);
-        if (rawGi)
-        {
-            float value = giLuminance(sampleValue.rgb);
-            luminanceMoments += float2(value, value * value) * weight;
-            squaredWeights += weight * weight;
-        }
-        else if (constants.varianceEnabled != 0u)
-        {
-            float4 sampleMoments = previousHistory.Load(int3(geometryPixel, 0));
-            float sampleNoise = sampleMoments.w / sqrt(max(sampleMoments.z, 1.0));
-            float centerLuminance = giLuminance(current);
-            float tapLuminance = giLuminance(sampleValue.rgb);
-            float luminanceScale = max(abs(centerLuminance), abs(tapLuminance));
-            float tolerance = (centerNoise + sampleNoise) * lerp(4.0, 2.0, confidence)
-                + lerp(0.10, 0.035, confidence) * luminanceScale
-                + min(0.01, 0.25 * luminanceScale);
-            tolerance = max(tolerance, 1e-4);
-            tolerance *= (1.0 + 8.0 * saturate(1.0 - luminanceScale * 8.0)) * (1.0 + 6.0 * (1.0 - confidence));
-            float difference = abs(tapLuminance - centerLuminance);
-            weight *= lerp(0.55 * (1.0 - confidence), 1.0, exp(-difference / tolerance));
-        }
         sum += sampleValue.rgb * weight;
         totalWeight += weight;
     }
     reconstructed = totalWeight > 1e-6;
-    if (rawGi && reconstructed)
-    {
-        float2 moments = luminanceMoments / totalWeight;
-        float invTaps = squaredWeights / (totalWeight * totalWeight);
-        float variance = max(moments.y - moments.x * moments.x, 0.0);
-        noise = max(sqrt(variance * invTaps / max(1.0 - invTaps, 0.25)), (min(0.01, 0.25 * abs(moments.x)) + 0.08 * abs(moments.x)) * sqrt(invTaps));
-    }
     return reconstructed ? sum / totalWeight : current;
 }
 
@@ -333,6 +351,11 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     uint2 pixel = dispatchThreadId.xy;
     if (any(pixel >= constants.extent))
         return;
+    if (constants.mode == 2u)
+    {
+        filteredOutput[pixel] = filterGi(pixel);
+        return;
+    }
     uint2 sampledPixel = sourcePixel(pixel);
     float4 currentSample = currentEffect.Load(int3(sampledPixel, 0));
     float3 current = currentSample.rgb;
@@ -344,12 +367,8 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     bool reconstructed = false;
-    float noise = 0.0;
     float3 result = valid && (constants.mode == 3u || (constants.mode == 1u && normal.w < 0.15)) ? current
         : valid && constants.mode == 0u ? temporalFilter(pixel, current, normal)
-        : spatialFilter(pixel, current, normal, reconstructed, noise);
-    float auxiliary = currentSample.a;
-    if (constants.mode == 2u)
-        auxiliary = !reconstructed ? -1.0 : constants.validityEnabled != 0u ? noise : currentDepth.Load(int3(surfacePixel(pixel), 0));
-    filteredOutput[pixel] = float4(result, auxiliary);
+        : spatialFilter(pixel, current, normal, reconstructed);
+    filteredOutput[pixel] = float4(result, currentSample.a);
 }

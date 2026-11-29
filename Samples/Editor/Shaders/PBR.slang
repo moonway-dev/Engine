@@ -262,13 +262,11 @@ FragmentOutput psMain(FragmentInput input)
         1.0);
 #endif
 
-    float3 color = indirect + emissive + direct;
+    float ambientShadowFactor = 1.0;
     float shadowAmount = shadow.lightDirectionAndStrength.w;
     if (shadow.lightIndex >= 0 && shadowAmount > 1.0)
-    {
-        float ambientShadowFactor = saturate(1.0 - (shadowAmount - 1.0) * (1.0 - shadowVisibility) * 0.6);
-        color = indirect * ambientShadowFactor + emissive + direct;
-    }
+        ambientShadowFactor = saturate(1.0 - (shadowAmount - 1.0) * (1.0 - shadowVisibility) * 0.6);
+    float3 color = indirect * ambientShadowFactor + emissive + direct;
     if (shadow.debugCascades != 0u && shadowViewDepth(input.worldPosition) < shadow.cameraForwardAndDistance.w)
     {
         uint cascade = shadowCascade(shadowViewDepth(input.worldPosition));
@@ -287,7 +285,7 @@ FragmentOutput psMain(FragmentInput input)
 #if defined(SPECULAR_MRT) && SPECULAR_MRT && !defined(TRANSPARENT_PASS)
     output.specular = float4(specularIndirect, linearDepth);
     output.specularResponse = float4(fresnelBase * brdf.x + brdf.y, baseAlpha);
-    output.diffuseResponse = float4(albedo * (1.0 - metallic) * ambientOcclusion, baseAlpha);
+    output.diffuseResponse = float4(albedo * (1.0 - metallic) * ambientOcclusion, ambientShadowFactor);
 #endif
     return output;
 }

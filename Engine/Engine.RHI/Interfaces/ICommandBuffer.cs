@@ -94,6 +94,7 @@ public readonly record struct ColorAttachmentInfo
     public AttachmentLoadOp LoadOp { get; init; }
     public AttachmentStoreOp StoreOp { get; init; }
     public Vector4 ClearColor { get; init; }
+    public ITexture? ResolveTexture { get; init; }
 }
 
 public readonly record struct DepthAttachmentInfo
@@ -103,6 +104,7 @@ public readonly record struct DepthAttachmentInfo
     public AttachmentStoreOp StoreOp { get; init; }
     public float ClearDepth { get; init; }
     public uint ClearStencil { get; init; }
+    public ITexture? ResolveTexture { get; init; }
     public ImageLayout Layout { get; init; }
 }
 

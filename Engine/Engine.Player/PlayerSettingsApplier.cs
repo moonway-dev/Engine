@@ -22,6 +22,10 @@ internal static class PlayerSettingsApplier
         JsonElement root = document.RootElement;
 
         renderer.Exposure = GetFloat(root, "Exposure", renderer.Exposure);
+        if (TryGetInt(root, "Antialiasing", out int antialiasing))
+            renderer.Antialiasing = (AntialiasingMode)antialiasing;
+        if (TryGetInt(root, "SmaaQuality", out int smaaQuality))
+            renderer.SmaaQuality = (SmaaQuality)smaaQuality;
         renderer.LodPixelBudget = GetFloat(root, "LodPixelBudget", renderer.LodPixelBudget);
         renderer.ShadowIntensity = GetFloat(root, "ShadowIntensity", renderer.ShadowIntensity);
         renderer.ShadowConstantBias = GetFloat(root, "ShadowConstantBias", renderer.ShadowConstantBias);

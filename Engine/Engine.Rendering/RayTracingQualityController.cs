@@ -70,7 +70,7 @@ public sealed class RayTracingQualityController
         Array.Clear(_states);
     }
 
-    public void Update(GpuFrameTiming? timing, bool timestampsSupported)
+    public void Update(GpuFrameTiming? timing, bool timestampsSupported, bool standalone = false)
     {
         if (!timestampsSupported)
         {
@@ -88,6 +88,8 @@ public sealed class RayTracingQualityController
         {
             if (!TryClassify(pass.Name, out int camera, out int effect))
                 continue;
+            if (standalone)
+                camera = (int)RayTracingQualityCamera.Game;
             _latestMilliseconds[camera, effect] += Math.Max(0, pass.Milliseconds);
             found[camera, effect] = true;
         }

@@ -80,6 +80,27 @@ public sealed class RayTracingQualityControllerTests
     }
 
     [Fact]
+    public void StandaloneScenePassesUseTheSameGiBudgetAsTheEditorGameView()
+    {
+        RayTracingQualityController standalone = new();
+        RayTracingQualityController editor = new();
+        const RayTracingQualityEffect effect = RayTracingQualityEffect.Gi;
+        for (int frame = 1; frame <= 10; frame++)
+        {
+            standalone.Update(new GpuFrameTiming(frame,
+                [new GpuPassTiming("RtSceneGi", 2.25), new GpuPassTiming("RtSceneGiTemporal", 1)]), true, standalone: true);
+            editor.Update(new GpuFrameTiming(frame,
+                [new GpuPassTiming("RtSceneGi", 2.25), new GpuPassTiming("RtSceneGiTemporal", 1), new GpuPassTiming("RtGameGi", 3.25)]), true);
+        }
+
+        Assert.Equal(2, editor.GetStage(RayTracingQualityCamera.Scene, effect, RayTracingQualityPreset.Ultra, true, true, true));
+        Assert.Equal(3, editor.GetStage(RayTracingQualityCamera.Game, effect, RayTracingQualityPreset.Ultra, true, true, true));
+        Assert.Equal(3, standalone.GetStage(RayTracingQualityCamera.Game, effect, RayTracingQualityPreset.Ultra, true, false, true));
+        Assert.Equal(0d, standalone.GetLastMilliseconds(RayTracingQualityCamera.Scene, effect));
+        Assert.Equal(3.25d, standalone.GetLastMilliseconds(RayTracingQualityCamera.Game, effect));
+    }
+
+    [Fact]
     public void Update_ReducesAfterTenOverBudgetFramesAndStopsAtStageZero()
     {
         RayTracingQualityController controller = new();

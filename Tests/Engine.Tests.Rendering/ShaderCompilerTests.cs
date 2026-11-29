@@ -372,6 +372,21 @@ public class ShaderCompilerTests : IDisposable
         Assert.Empty(program.Reflection.PushConstants);
     }
 
+    [Theory]
+    [InlineData("fxaaMain", new uint[] { 0, 1 })]
+    [InlineData("edgesMain", new uint[] { 0, 2 })]
+    [InlineData("weightsMain", new uint[] { 0, 1, 4, 5 })]
+    [InlineData("blendMain", new uint[] { 0, 1, 3 })]
+    [InlineData("smaaResolveMain", new uint[] { 0, 3, 6, 7 })]
+    public void Compile_PostAntialiasing_ReflectsOnlyUsedBindings(string fragment, uint[] bindings)
+    {
+        string path = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "Antialiasing.slang");
+        ShaderProgramDescription program = CreateCompiler().CompileProgram(path,
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, fragment)]);
+        Assert.Equal(bindings, Assert.Single(program.Reflection.DescriptorSets).Bindings.Select(binding => binding.Binding).Order());
+        Assert.Equal(32u, Assert.Single(program.Reflection.PushConstants).Size);
+    }
+
     [Fact]
     public void Compile_GiComposite_ReflectsBindingsAndConstants()
     {
@@ -381,11 +396,11 @@ public class ShaderCompilerTests : IDisposable
         ShaderProgramDescription program = compiler.CompileProgram(shaderPath, [(ShaderStage.Compute, "csMain")]);
 
         DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets);
-        Assert.Equal(4, set.Bindings.Count);
-        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 0).Type);
-        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(7, set.Bindings.Count);
+        foreach (uint binding in new uint[] { 0, 1, 3, 4, 5 })
+            Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, item => item.Binding == binding).Type);
         Assert.Equal(DescriptorType.StorageImage, Assert.Single(set.Bindings, binding => binding.Binding == 2).Type);
-        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 3).Type);
+        Assert.Equal(DescriptorType.Sampler, Assert.Single(set.Bindings, binding => binding.Binding == 6).Type);
         Assert.Equal(16u, Assert.Single(program.Reflection.PushConstants).Size);
     }
 

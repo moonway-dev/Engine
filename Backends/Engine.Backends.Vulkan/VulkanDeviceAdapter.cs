@@ -53,6 +53,15 @@ internal unsafe sealed class VulkanDeviceAdapter : IDevice
     public ITexture CreateTexture(in TextureDescription description) =>
         new VulkanTexture(_vk, _device, _memory, description, $"Texture {description.Extent.Width}x{description.Extent.Height}");
 
+    public bool SupportsMultisampling(TextureFormat format, uint sampleCount)
+    {
+        bool depth = format == TextureFormat.D32Float;
+        ImageUsageFlags usage = depth ? ImageUsageFlags.DepthStencilAttachmentBit : ImageUsageFlags.ColorAttachmentBit;
+        return _vk.GetPhysicalDeviceImageFormatProperties(_physical.Handle, VulkanHelpers.ToVulkanFormat(format),
+            ImageType.Type2D, ImageTiling.Optimal, usage, 0, out ImageFormatProperties properties) == Result.Success
+            && (properties.SampleCounts & (SampleCountFlags)sampleCount) != 0;
+    }
+
     public ITextureView CreateTextureView(ITexture texture, TextureViewType type) =>
         CreateTextureView(texture, new TextureViewDescription { Type = type });
 

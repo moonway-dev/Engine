@@ -22,7 +22,7 @@ public sealed class TemporalHistory : IDisposable
 
     public bool WriteInitialized => _initialized[1 - _readIndex];
 
-    public void Recreate(IDevice device, Size2D extent, TextureFormat format = TextureFormat.R16G16B16A16Float)
+    public void Recreate(IDevice device, Size2D extent, TextureFormat format = TextureFormat.R16G16B16A16Float, TextureUsage additionalUsage = TextureUsage.None)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(device);
@@ -36,7 +36,7 @@ public sealed class TemporalHistory : IDisposable
             {
                 Extent = extent,
                 Format = format,
-                Usage = TextureUsage.Sampled | TextureUsage.Storage,
+                Usage = TextureUsage.Sampled | TextureUsage.Storage | additionalUsage,
             };
             _textures[0] = device.CreateTexture(description);
             _textures[1] = device.CreateTexture(description);

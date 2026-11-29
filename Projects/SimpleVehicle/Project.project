@@ -1,5 +1,7 @@
 {
   "Exposure": 1,
+  "Antialiasing": 8,
+  "SmaaQuality": 3,
   "LodPixelBudget": 320,
   "Shadows": {
     "Resolution": 2048,
@@ -19,7 +21,7 @@
   "ShadowConstantBias": 1.25,
   "ShadowSlopeBias": 1.75,
   "GiMode": 2,
-  "ScreenSpaceGiIntensity": 0.602,
+  "ScreenSpaceGiIntensity": 0.988,
   "ScreenSpaceGiRadius": 1.2,
   "RayTracingEnabled": true,
   "RayTracingReflectionsEnabled": true,
@@ -59,6 +61,6 @@
     "Mode": "Managed",
     "Configuration": "Release",
     "OutputDirectory": "Builds",
-    "PackKey": "A6706A77600320D3DB7DBDAB8DD33B91C9821CC9831AAC294640138148D0BEEB"
+    "PackKey": "BC245FE8A92F05964B584BBF4449063E880131CFC3DAE48DD39749FB734D630C"
   }
 }

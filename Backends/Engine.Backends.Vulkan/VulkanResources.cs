@@ -242,7 +242,7 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
             MipLevels = MipLevels,
             ArrayLayers = ArrayLayers,
             Format = VulkanHelpers.ToVulkanFormat(description.Format),
-            Samples = SampleCountFlags.Count1Bit,
+            Samples = (SampleCountFlags)description.SampleCount,
             Tiling = ImageTiling.Optimal,
             Usage = VulkanHelpers.ToVulkanTextureUsage(description.Usage, description.Format),
             SharingMode = SharingMode.Exclusive,
@@ -865,6 +865,9 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
                 LoadOp = (VkAttachmentLoadOp)attachmentInfo.LoadOp,
                 StoreOp = (VkAttachmentStoreOp)attachmentInfo.StoreOp,
                 ClearValue = clearValues[i],
+                ResolveMode = attachmentInfo.ResolveTexture is null ? ResolveModeFlags.None : ResolveModeFlags.AverageBit,
+                ResolveImageView = attachmentInfo.ResolveTexture is { } resolveColor ? ResolveTexture(resolveColor).View : default,
+                ResolveImageLayout = VkImageLayout.ColorAttachmentOptimal,
             };
         }
 
@@ -881,6 +884,9 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
                 LoadOp = (VkAttachmentLoadOp)depthInfo.LoadOp,
                 StoreOp = (VkAttachmentStoreOp)depthInfo.StoreOp,
                 ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(depthInfo.ClearDepth, depthInfo.ClearStencil) },
+                ResolveMode = depthInfo.ResolveTexture is null ? ResolveModeFlags.None : ResolveModeFlags.SampleZeroBit,
+                ResolveImageView = depthInfo.ResolveTexture is { } resolveDepth ? ResolveTexture(resolveDepth).View : default,
+                ResolveImageLayout = VulkanHelpers.ToVulkanLayout(depthInfo.Layout),
             };
             depthPointer = &depthAttachment;
         }

@@ -359,6 +359,19 @@ public sealed class StatsPanel : EditorPanel
 public sealed class ProjectSettingsPanel : EditorPanel
 {
     private readonly RendererModule _renderer;
+    private static readonly (AntialiasingMode Mode, string Label)[] AntialiasingModes =
+    [
+        (AntialiasingMode.Off, "Off"),
+        (AntialiasingMode.Taa, "TAA"),
+        (AntialiasingMode.Fxaa, "FXAA"),
+        (AntialiasingMode.Smaa, "SMAA 1x"),
+        (AntialiasingMode.SmaaT2x, "SMAA T2x"),
+        (AntialiasingMode.Msaa2x, "MSAA 2x"),
+        (AntialiasingMode.Msaa, "MSAA 4x"),
+        (AntialiasingMode.Msaa8x, "MSAA 8x"),
+        (AntialiasingMode.Msaa16x, "MSAA 16x"),
+    ];
+
     private readonly ProjectSettings _settings;
     private readonly string _path;
     private bool _dirty;
@@ -397,6 +410,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
         {
             ImGui.TextDisabled("Rendering and post-processing quality.");
             ImGui.Separator();
+            DrawAntialiasingSettings();
             if (ImGui.SliderFloat("Exposure", ref _settings.Exposure, 0.1f, 4f))
         {
             _renderer.Exposure = _settings.Exposure;
@@ -435,6 +449,43 @@ public sealed class ProjectSettingsPanel : EditorPanel
         Save();
         ImGui.End();
     }
+
+    private void DrawAntialiasingSettings()
+    {
+        AntialiasingMode selected = _settings.Antialiasing;
+        if (ImGui.BeginCombo("Antialiasing", AntialiasingLabel(selected)))
+        {
+            foreach (var (mode, label) in AntialiasingModes)
+            {
+                bool available = _renderer.SupportsAntialiasing(mode);
+                if (ImGui.Selectable(available ? label : $"{label} (unavailable)", selected == mode,
+                    available ? ImGuiSelectableFlags.None : ImGuiSelectableFlags.Disabled))
+                {
+                    _settings.Antialiasing = selected = mode;
+                    _renderer.Antialiasing = mode;
+                    _dirty = true;
+                }
+                if (selected == mode)
+                    ImGui.SetItemDefaultFocus();
+            }
+            ImGui.EndCombo();
+        }
+        AntialiasingMode effective = _renderer.EffectiveAntialiasing;
+        if (effective != selected)
+            ImGui.TextDisabled($"Using {AntialiasingLabel(effective)} on this device.");
+        if (RendererModule.UsesSmaa(selected))
+        {
+            int quality = (int)_settings.SmaaQuality;
+            if (ImGui.Combo("SMAA quality", ref quality, "Low\0Medium\0High\0Ultra\0"))
+            {
+                _settings.SmaaQuality = (SmaaQuality)quality;
+                _renderer.SmaaQuality = _settings.SmaaQuality;
+                _dirty = true;
+            }
+        }
+    }
+
+    private static string AntialiasingLabel(AntialiasingMode mode) => AntialiasingModes.First(option => option.Mode == mode).Label;
 
     private void DrawPhysicsLayerSettings()
     {

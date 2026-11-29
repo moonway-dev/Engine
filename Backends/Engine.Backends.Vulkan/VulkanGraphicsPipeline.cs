@@ -239,7 +239,7 @@ internal unsafe sealed class VulkanGraphicsPipeline : IGraphicsPipeline
         PipelineMultisampleStateCreateInfo multisample = new()
         {
             SType = StructureType.PipelineMultisampleStateCreateInfo,
-            RasterizationSamples = SampleCountFlags.Count1Bit,
+            RasterizationSamples = (SampleCountFlags)description.SampleCount,
             MinSampleShading = 1f,
         };
         uint colorFormatCount = (uint)description.ColorAttachmentFormats.Count;
