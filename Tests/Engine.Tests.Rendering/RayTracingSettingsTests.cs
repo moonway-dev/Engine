@@ -209,6 +209,33 @@ public sealed class RayTracingSettingsTests
     }
 
     [Fact]
+    public void SceneSyncRequestsAllMeshPartsOnAnObjectAndHonorsTheirPlacement()
+    {
+        RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
+        Engine.Scene.Scene scene = new("Multiple Mesh Parts");
+        GameObject owner = scene.CreateObject("Owner");
+        GameObject geometry = scene.CreateObject("Geometry", owner);
+        MeshRenderer first = owner.AddComponent<MeshRenderer>();
+        first.ResourceKey = "door.fbx";
+        first.PartId = "frame";
+        MeshRenderer second = owner.AddComponent<MeshRenderer>();
+        second.ResourceKey = first.ResourceKey;
+        second.PartId = "glass";
+        second.MeshTransform = geometry.Id;
+        List<string> requests = [];
+        renderer.ModelPartRequestResolver = (_, part) => { requests.Add(part); return null; };
+        renderer.AttachScene(scene);
+        MethodInfo sync = typeof(RendererModule).GetMethod("SyncScene", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        sync.Invoke(renderer, null);
+        Assert.Equal(new[] { "frame", "glass" }, requests);
+        requests.Clear();
+        geometry.Active = false;
+        sync.Invoke(renderer, null);
+        Assert.Equal("frame", Assert.Single(requests));
+    }
+
+    [Fact]
     public void SceneSync_ResolvesSharedMaterialsAndTextureRevisionsOncePerFrame()
     {
         RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());

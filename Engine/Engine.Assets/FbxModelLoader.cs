@@ -24,93 +24,117 @@ public static class FbxModelLoader
             throw new InvalidDataException($"FBX file '{path}' contains no meshes.");
 
         List<Vertex> vertices = [];
+        List<Vertex> localVertices = [];
         List<uint> indices = [];
         List<ModelPart> parts = [];
-        ImportNode(scene.RootNode, AssimpMatrix4x4.Identity, scene, vertices, indices, parts, cancellationToken);
+        List<ModelPart> mirroredParts = [];
+        List<ModelNode> nodes = [];
+        Node root = scene.RootNode;
+        if (!root.HasMeshes && root.Transform == AssimpMatrix4x4.Identity)
+        {
+            foreach (Node child in root.Children)
+                ImportNode(child, -1, AssimpMatrix4x4.Identity);
+        }
+        else
+        {
+            ImportNode(root, -1, AssimpMatrix4x4.Identity);
+        }
         if (vertices.Count == 0 || indices.Count == 0)
             throw new InvalidDataException($"FBX file '{path}' contains no triangle geometry.");
 
         Vertex[] result = [.. vertices];
+        Vertex[] localResult = [.. localVertices];
         uint[] resultIndices = [.. indices];
+        GenerateMissingNormals(localResult, resultIndices, cancellationToken);
+        MeshTangents.Generate(localResult, resultIndices, cancellationToken);
+        foreach (ModelPart part in mirroredParts)
+        {
+            for (int i = part.FirstIndex; i < part.FirstIndex + part.IndexCount; i += 3)
+                (resultIndices[i + 1], resultIndices[i + 2]) = (resultIndices[i + 2], resultIndices[i + 1]);
+        }
         GenerateMissingNormals(result, resultIndices, cancellationToken);
         MeshTangents.Generate(result, resultIndices, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return new ModelData(result, resultIndices, [.. parts]);
-    }
+        return new ModelData(result, resultIndices, [.. parts]) { Nodes = [.. nodes], LocalVertices = localResult };
 
-    private static void ImportNode(
-        Node node,
-        AssimpMatrix4x4 parentTransform,
-        AssimpScene scene,
-        List<Vertex> vertices,
-        List<uint> indices,
-        List<ModelPart> parts,
-        CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        AssimpMatrix4x4 transform = node.Transform * parentTransform;
-        foreach (int meshIndex in node.MeshIndices)
+        void ImportNode(Node node, int parentIndex, AssimpMatrix4x4 parentTransform)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (meshIndex < 0 || meshIndex >= scene.MeshCount)
-                continue;
-            AssimpMesh mesh = scene.Meshes[meshIndex];
-            if (mesh.VertexCount == 0 || mesh.FaceCount == 0)
-                continue;
-            int firstIndex = indices.Count;
-            uint vertexBase = checked((uint)vertices.Count);
-            bool hasNormals = mesh.HasNormals;
-            bool hasUv = mesh.TextureCoordinateChannelCount > 0;
-            AssimpMatrix4x4 normalTransform = transform;
-            normalTransform.Inverse();
-            normalTransform.Transpose();
-            for (int vertexIndex = 0; vertexIndex < mesh.VertexCount; vertexIndex++)
+            AssimpMatrix4x4 localTransform = node.Transform;
+            AssimpMatrix4x4 transform = localTransform * parentTransform;
+            System.Numerics.Matrix4x4 matrix = new(
+                localTransform.A1, localTransform.B1, localTransform.C1, localTransform.D1,
+                localTransform.A2, localTransform.B2, localTransform.C2, localTransform.D2,
+                localTransform.A3, localTransform.B3, localTransform.C3, localTransform.D3,
+                localTransform.A4, localTransform.B4, localTransform.C4, localTransform.D4);
+            System.Numerics.Matrix4x4.Decompose(matrix, out var scale, out var rotation, out var position);
+            int nodeIndex = nodes.Count;
+            nodes.Add(new ModelNode(
+                string.IsNullOrWhiteSpace(node.Name) ? $"Node_{nodeIndex}" : node.Name,
+                parentIndex,
+                new EngineVector3(position.X, position.Y, position.Z),
+                new Engine.Mathematics.Quaternion(rotation.X, rotation.Y, rotation.Z, rotation.W),
+                new EngineVector3(scale.X, scale.Y, scale.Z)));
+            foreach (int meshIndex in node.MeshIndices)
             {
-                if ((vertexIndex & 4095) == 0)
-                    cancellationToken.ThrowIfCancellationRequested();
-                Assimp.Vector3D position = mesh.Vertices[vertexIndex];
-                Assimp.Vector3D normal = hasNormals ? mesh.Normals[vertexIndex] : default;
-                Assimp.Vector3D uv = hasUv ? mesh.TextureCoordinateChannels[0][vertexIndex] : default;
-                EngineVector3 transformedPosition = TransformPosition(transform, position);
-                EngineVector3 transformedNormal = hasNormals
-                    ? TransformDirection(normalTransform, normal).Normalized
-                    : EngineVector3.Zero;
-                vertices.Add(new Vertex
-                {
-                    Position = transformedPosition,
-                    Normal = transformedNormal,
-                    UV = hasUv ? new EngineVector2(uv.X, 1f - uv.Y) : EngineVector2.Zero,
-                });
-            }
-            foreach (Face face in mesh.Faces)
-            {
-                if (face.IndexCount != 3)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (meshIndex < 0 || meshIndex >= scene.MeshCount)
                     continue;
-                if (transform.Determinant() < 0f)
+                AssimpMesh mesh = scene.Meshes[meshIndex];
+                if (mesh.VertexCount == 0 || mesh.FaceCount == 0)
+                    continue;
+                int firstIndex = indices.Count;
+                uint vertexBase = checked((uint)vertices.Count);
+                bool hasNormals = mesh.HasNormals;
+                bool hasUv = mesh.TextureCoordinateChannelCount > 0;
+                bool mirrored = transform.Determinant() < 0f;
+                AssimpMatrix4x4 normalTransform = transform;
+                normalTransform.Inverse();
+                normalTransform.Transpose();
+                for (int vertexIndex = 0; vertexIndex < mesh.VertexCount; vertexIndex++)
                 {
-                    indices.Add(checked(vertexBase + (uint)face.Indices[0]));
-                    indices.Add(checked(vertexBase + (uint)face.Indices[2]));
-                    indices.Add(checked(vertexBase + (uint)face.Indices[1]));
+                    if ((vertexIndex & 4095) == 0)
+                        cancellationToken.ThrowIfCancellationRequested();
+                    Assimp.Vector3D meshPosition = mesh.Vertices[vertexIndex];
+                    Assimp.Vector3D normal = hasNormals ? mesh.Normals[vertexIndex] : default;
+                    Assimp.Vector3D uv = hasUv ? mesh.TextureCoordinateChannels[0][vertexIndex] : default;
+                    Vertex vertex = new()
+                    {
+                        Position = ToEngine(meshPosition),
+                        Normal = ToEngine(normal).Normalized,
+                        UV = hasUv ? new EngineVector2(uv.X, 1f - uv.Y) : EngineVector2.Zero,
+                    };
+                    localVertices.Add(vertex);
+                    vertex.Position = TransformPosition(transform, meshPosition);
+                    vertex.Normal = TransformDirection(normalTransform, normal).Normalized;
+                    vertices.Add(vertex);
                 }
-                else
+                foreach (Face face in mesh.Faces)
                 {
+                    if (face.IndexCount != 3)
+                        continue;
                     indices.Add(checked(vertexBase + (uint)face.Indices[0]));
                     indices.Add(checked(vertexBase + (uint)face.Indices[1]));
                     indices.Add(checked(vertexBase + (uint)face.Indices[2]));
                 }
+                int indexCount = indices.Count - firstIndex;
+                if (indexCount == 0)
+                    continue;
+                string name = string.IsNullOrWhiteSpace(node.Name)
+                    ? string.IsNullOrWhiteSpace(mesh.Name) ? $"Mesh_{meshIndex}" : mesh.Name
+                    : node.Name;
+                string id = UniqueId($"{name}#{meshIndex}", parts);
+                ModelPart part = new(id, name, firstIndex, indexCount) { NodeIndex = nodeIndex };
+                parts.Add(part);
+                if (mirrored)
+                    mirroredParts.Add(part);
             }
-            int indexCount = indices.Count - firstIndex;
-            if (indexCount == 0)
-                continue;
-            string name = string.IsNullOrWhiteSpace(node.Name)
-                ? string.IsNullOrWhiteSpace(mesh.Name) ? $"Mesh_{meshIndex}" : mesh.Name
-                : node.Name;
-            string id = UniqueId($"{name}#{meshIndex}", parts);
-            parts.Add(new ModelPart(id, name, firstIndex, indexCount));
+            foreach (Node child in node.Children)
+                ImportNode(child, nodeIndex, transform);
         }
-        foreach (Node child in node.Children)
-            ImportNode(child, transform, scene, vertices, indices, parts, cancellationToken);
     }
+
+    private static EngineVector3 ToEngine(Assimp.Vector3D value) => new(value.X, value.Y, value.Z);
 
     private static EngineVector3 TransformPosition(AssimpMatrix4x4 matrix, Assimp.Vector3D value) => new(
         matrix.A1 * value.X + matrix.A2 * value.Y + matrix.A3 * value.Z + matrix.A4,

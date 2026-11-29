@@ -293,13 +293,12 @@ public sealed class RenderItem
     internal readonly MeshLodState ShadowLodState = new();
 
     internal Transform? BoundTransform { get; set; }
+    internal Transform? MeshTransform { get; set; }
+    internal MeshRenderer? SourceRenderer { get; set; }
 
     internal float RenderInterpolationAlpha { get; set; } = 1f;
 
-    public Matrix4x4 ModelMatrix
-    {
-        get => BoundTransform is null
-            ? Matrix4x4.CreateTRS(Position, Rotation, Scale)
-            : BoundTransform.GetInterpolatedWorldMatrix(RenderInterpolationAlpha);
-    }
+    public Matrix4x4 ModelMatrix => (MeshTransform ?? BoundTransform) is { } transform
+        ? transform.GetInterpolatedWorldMatrix(RenderInterpolationAlpha)
+        : Matrix4x4.CreateTRS(Position, Rotation, Scale);
 }

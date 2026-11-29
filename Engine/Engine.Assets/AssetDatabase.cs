@@ -87,13 +87,16 @@ public sealed class AssetDatabase : IDisposable
             try
             {
                 long start = System.Diagnostics.Stopwatch.GetTimestamp();
-                IReadOnlyList<MeshLodData>? chain = MeshLodChainCache.TryLoad(sourcePath, partId, state.Options, ModelCacheDirectory, token);
+                bool cacheable = !PrimitiveMeshAssets.IsEngineKey(sourcePath);
+                IReadOnlyList<MeshLodData>? chain = cacheable
+                    ? MeshLodChainCache.TryLoad(sourcePath, partId, state.Options, ModelCacheDirectory, token)
+                    : null;
                 bool cacheHit = chain is not null;
                 if (chain is null)
                 {
                     (Vertex[] vertices, uint[] indices) = model.ExtractPart(partId);
                     chain = MeshLodChainGenerator.Generate(vertices, indices, state.Options, token);
-                    if (chain.Count > 0)
+                    if (cacheable && chain.Count > 0)
                         MeshLodChainCache.Save(sourcePath, partId, state.Options, ModelCacheDirectory, chain, token);
                 }
                 double milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
@@ -368,14 +371,14 @@ public sealed class AssetDatabase : IDisposable
     public ITexture LoadTexture(AssetReference reference, TextureSemantic semantic) => LoadTexture(reference.Key, semantic);
     public ITexture LoadTexture(string relativePath) => LoadTexture(relativePath, TextureSemantic.Albedo);
 
-    public long GetTextureRevision(AssetReference reference) => GetTextureRevision(reference.Key);
-
-    public long GetTextureRevision(string reference)
+    public long GetTextureRevision(AssetReference reference)
     {
         Refresh();
-        string path = NormalizeAssetPath(reference);
+        string path = Catalog.ResolvePathForLookup(reference);
         return _textureRevisions.GetValueOrDefault(path);
     }
+
+    public long GetTextureRevision(string reference) => GetTextureRevision(new AssetReference(reference));
 
     public void Refresh() => Refresh(false);
 
@@ -402,6 +405,7 @@ public sealed class AssetDatabase : IDisposable
                 if (!force && stamp == state.Stamp)
                     continue;
                 state.Stamp = stamp;
+                Catalog.Contain(path);
                 string hash = HashTextureFile(path);
                 if (hash == state.Hash)
                     continue;
@@ -556,7 +560,11 @@ public sealed class AssetDatabase : IDisposable
         return Convert.ToHexString(SHA256.HashData(stream));
     }
 
-    private string NormalizeMeshPath(string key) => NormalizeAssetPath(PrimitiveMeshAssets.ResolveAlias(_rootDirectory, key));
+    private string NormalizeMeshPath(string key)
+    {
+        string resolved = PrimitiveMeshAssets.ResolveAlias(_rootDirectory, key);
+        return PrimitiveMeshAssets.IsEngineKey(resolved) ? resolved : NormalizeAssetPath(resolved);
+    }
 
     private string NormalizeAssetPath(string relativePath)
     {

@@ -152,27 +152,116 @@ public sealed class NoesisUiView : IDisposable
     }
 }
 
-internal sealed class UiDocumentBackend(NoesisUiView view) : IUIDocumentBackend
+internal sealed class UiDocumentBackend(Noesis.FrameworkElement content) : IUIDocumentBackend
 {
     public bool HasElement(string id) => Find(id) is not null;
 
-    public string? GetText(string id) => (Find(id) as Noesis.TextBlock)?.Text;
+    public string? GetText(string id) => Find(id) switch
+    {
+        Noesis.TextBlock text => text.Text,
+        Noesis.TextBox input => input.Text,
+        _ => null,
+    };
 
     public void SetText(string id, string value)
     {
-        if (Find(id) is Noesis.TextBlock text)
-            text.Text = value;
+        switch (Find(id))
+        {
+            case Noesis.TextBlock text: text.Text = value; break;
+            case Noesis.TextBox input: input.Text = value; break;
+        }
     }
 
     public void SetVisible(string id, bool visible)
     {
-        if (Find(id) is Noesis.FrameworkElement element)
+        if (Find(id) is { } element)
             element.Visibility = visible ? Noesis.Visibility.Visible : Noesis.Visibility.Collapsed;
     }
 
-    public bool IsVisible(string id) => (Find(id) as Noesis.FrameworkElement)?.Visibility == Noesis.Visibility.Visible;
+    public bool IsVisible(string id) => Find(id)?.Visibility == Noesis.Visibility.Visible;
 
-    private Noesis.FrameworkElement? Find(string id) => view.View.Content?.FindName(id) as Noesis.FrameworkElement;
+    public float? GetWidth(string id) => Find(id) is { } element && float.IsFinite(element.Width) ? element.Width : null;
+
+    public float? GetHeight(string id) => Find(id) is { } element && float.IsFinite(element.Height) ? element.Height : null;
+
+    public float? GetActualWidth(string id) => Find(id)?.ActualWidth;
+
+    public float? GetActualHeight(string id) => Find(id)?.ActualHeight;
+
+    public void SetWidth(string id, float width)
+    {
+        if (IsLayoutSize(width) && Find(id) is { } element)
+            element.Width = width;
+    }
+
+    public void SetHeight(string id, float height)
+    {
+        if (IsLayoutSize(height) && Find(id) is { } element)
+            element.Height = height;
+    }
+
+    public void SetSize(string id, float width, float height)
+    {
+        if (!IsLayoutSize(width) || !IsLayoutSize(height) || Find(id) is not { } element)
+            return;
+        element.Width = width;
+        element.Height = height;
+    }
+
+    public void SetPosition(string id, float x, float y)
+    {
+        if (!float.IsFinite(x) || !float.IsFinite(y) || Find(id) is not { } element)
+            return;
+        Noesis.Canvas.SetLeft(element, x);
+        Noesis.Canvas.SetTop(element, y);
+    }
+
+    public void SetMargin(string id, float left, float top, float right, float bottom)
+    {
+        if (float.IsFinite(left) && float.IsFinite(top) && float.IsFinite(right) && float.IsFinite(bottom)
+            && Find(id) is { } element)
+            element.Margin = new Noesis.Thickness(left, top, right, bottom);
+    }
+
+    public float? GetOpacity(string id) => Find(id)?.Opacity;
+
+    public void SetOpacity(string id, float opacity)
+    {
+        if (float.IsFinite(opacity) && Find(id) is { } element)
+            element.Opacity = Math.Clamp(opacity, 0f, 1f);
+    }
+
+    public bool IsEnabled(string id) => Find(id)?.IsEnabled ?? false;
+
+    public void SetEnabled(string id, bool enabled)
+    {
+        if (Find(id) is { } element)
+            element.IsEnabled = enabled;
+    }
+
+    public void SetFontSize(string id, float size)
+    {
+        if (!float.IsFinite(size) || size <= 0f)
+            return;
+        switch (Find(id))
+        {
+            case Noesis.TextBlock text: text.FontSize = size; break;
+            case Noesis.Control control: control.FontSize = size; break;
+        }
+    }
+
+    public float? GetValue(string id) => (Find(id) as Noesis.RangeBase)?.Value;
+
+    public void SetValue(string id, float value)
+    {
+        if (float.IsFinite(value) && Find(id) is Noesis.RangeBase range)
+            range.Value = Math.Clamp(value, range.Minimum, range.Maximum);
+    }
+
+    private static bool IsLayoutSize(float size) => float.IsNaN(size) || (float.IsFinite(size) && size >= 0f);
+
+    private Noesis.FrameworkElement? Find(string id) =>
+        string.IsNullOrEmpty(id) ? null : content.Name == id ? content : content.FindName(id) as Noesis.FrameworkElement;
 }
 
 public sealed class DirectoryXamlProvider(string root) : Noesis.XamlProvider

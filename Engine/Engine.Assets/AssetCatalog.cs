@@ -40,12 +40,14 @@ public sealed class AssetCatalog
         return new AssetReference("guid:" + id);
     }
 
-    public string ResolvePath(AssetReference reference)
+    public string ResolvePath(AssetReference reference) => CheckReparsePoints(ResolvePathForLookup(reference));
+
+    internal string ResolvePathForLookup(AssetReference reference)
     {
         if (reference.IsEmpty)
             throw new ArgumentException("Asset reference is empty.", nameof(reference));
         if (!reference.Key.StartsWith("guid:", StringComparison.OrdinalIgnoreCase))
-            return Contain(reference.Key);
+            return NormalizePath(reference.Key);
         string id = ParseId(reference.Key[5..]);
         if (!_paths.TryGetValue(id, out string? path))
         {
@@ -53,7 +55,7 @@ public sealed class AssetCatalog
             if (!_paths.TryGetValue(id, out path))
                 throw new FileNotFoundException($"Unknown asset GUID '{id}'.");
         }
-        return Contain(path);
+        return NormalizePath(path);
     }
 
     internal void RefreshForMissingAsset()
@@ -159,19 +161,26 @@ public sealed class AssetCatalog
         }
     }
 
-    internal string Contain(string path)
+    internal string Contain(string path) => CheckReparsePoints(NormalizePath(path));
+
+    private string NormalizePath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         string fullPath = Path.GetFullPath(Path.Combine(RootDirectory, path));
         string prefix = Path.TrimEndingDirectorySeparator(RootDirectory) + Path.DirectorySeparatorChar;
         if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Asset path must be inside the asset root.", nameof(path));
-        for (string? current = fullPath; current is not null && !current.Equals(RootDirectory, StringComparison.OrdinalIgnoreCase); current = Path.GetDirectoryName(current))
+        return fullPath;
+    }
+
+    private string CheckReparsePoints(string path)
+    {
+        for (string? current = path; current is not null && !current.Equals(RootDirectory, StringComparison.OrdinalIgnoreCase); current = Path.GetDirectoryName(current))
         {
             if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                 throw new ArgumentException("Asset paths cannot traverse symbolic links or junctions.", nameof(path));
         }
-        return fullPath;
+        return path;
     }
 
     private static string ReadOrCreateId(string path, bool allowCreate)

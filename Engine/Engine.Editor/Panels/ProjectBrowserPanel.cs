@@ -460,6 +460,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
         AssetKind.Shader => "shader",
         AssetKind.Script => "ios-script",
         AssetKind.Xaml => "ios-ui",
+        AssetKind.Audio => "ios-audio",
         _ => "document",
     };
 

@@ -1,3 +1,4 @@
+using Engine.Assets;
 using Engine.Core;
 using Engine.Editor;
 using Engine.Editor.Build;
@@ -114,6 +115,20 @@ public sealed class BuildPipelineTests : IDisposable
     }
 
     [Fact]
+    public void Collect_BundlesAudioAssetsAndReferences()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "Audio"));
+        WriteFile("Audio/tone.wav", [1, 2, 3, 4]);
+        WriteFile("Scenes/Main.scene",
+            """{ "objects": [ { "name": "Speaker", "components": [ { "type": "AudioSource", "properties": { "Clip": "Audio/tone.wav" } } ] } ] }""");
+
+        AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"), includeScriptAssembly: false);
+
+        Assert.True(result.Entries.ContainsKey("Audio/tone.wav"));
+        Assert.Contains("Audio/tone.wav", result.ReferencedAssets);
+    }
+
+    [Fact]
     public void Collect_CompilesScriptAssemblyForManagedBuilds()
     {
         AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"), includeScriptAssembly: true);
@@ -201,10 +216,15 @@ public sealed class BuildPipelineTests : IDisposable
         AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(_root, "data"), entries, null);
         try
         {
-            VirtualFileSystem.Mount(_root, AssetPackSet.Load(packed.ManifestPath));
+            using AssetPackSet pack = AssetPackSet.Load(packed.ManifestPath);
+            VirtualFileSystem.Mount(_root, pack);
             Assert.True(VirtualFileSystem.Exists(Path.Combine(_root, "Only", "This.asset")));
             Assert.False(VirtualFileSystem.Exists(Path.Combine(_root, "Project.project")));
             Assert.Null(VirtualFileSystem.TryOpenRead(Path.Combine(_root, "Project.project")));
+            Assert.DoesNotContain("Models/Primitives/unit_box.obj", pack.ListFiles());
+            ModelData primitive = ModelCache.Load(PrimitiveMeshAssets.EngineKey("unit_box"), _root, out bool cacheHit);
+            Assert.False(cacheHit);
+            Assert.Equal(36, primitive.Indices.Length);
         }
         finally
         {

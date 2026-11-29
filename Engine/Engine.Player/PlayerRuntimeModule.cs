@@ -24,6 +24,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private readonly PhysicsModule _physics;
     private readonly ScriptingModule _scripting;
     private readonly SceneBehavioursModule _behaviours;
+    private readonly Engine.Audio.AudioModule _audio;
     private readonly Engine.UI.UiModule? _ui;
     private readonly string _projectRoot;
     private AssetDatabase? _assets;
@@ -43,6 +44,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         PhysicsModule physics,
         ScriptingModule scripting,
         SceneBehavioursModule behaviours,
+        Engine.Audio.AudioModule audio,
         Engine.UI.UiModule? ui,
         string projectRoot)
     {
@@ -52,6 +54,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _physics = physics;
         _scripting = scripting;
         _behaviours = behaviours;
+        _audio = audio;
         _ui = ui;
         _projectRoot = Path.GetFullPath(projectRoot);
     }
@@ -64,6 +67,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _scripting.AlwaysPlay = true;
         _physics.SimulationActive = true;
         _behaviours.SimulationActive = true;
+        _audio.SimulationActive = true;
     }
 
     public void Shutdown()
@@ -109,6 +113,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _physics.AttachScene(_scene);
         _behaviours.AttachScene(_scene);
         _scripting.AttachScene(_scene);
+        _audio.AttachScene(_scene);
         _ui?.AttachScene(_scene);
         if (_ui is not null)
             _ui.PlayMode = true;

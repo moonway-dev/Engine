@@ -1,18 +1,24 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Engine.Mathematics;
 using Engine.Rendering;
 
 namespace Engine.Assets;
 
 public static class ModelCache
 {
-    private const int Version = 5;
+    private const int Version = 6;
     private const int Magic = 0x454D444C;
 
     public static ModelData Load(string source, string directory, out bool cacheHit, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (PrimitiveMeshAssets.IsEngineKey(source))
+        {
+            cacheHit = false;
+            return ModelImporter.LoadModel(source, cancellationToken);
+        }
         (long Length, long LastWriteTicks)? info = Core.VirtualFileSystem.TryGetStamp(source);
         if (info is null)
             throw new FileNotFoundException("Model source not found.", source);
@@ -42,10 +48,24 @@ public static class ModelCache
                 int vertexCount = reader.ReadInt32();
                 int indexCount = reader.ReadInt32();
                 int partCount = reader.ReadInt32();
-                long bytes = checked((long)vertexCount * Marshal.SizeOf<Vertex>() + (long)indexCount * sizeof(uint));
-                if (vertexCount < 0 || indexCount < 0 || indexCount % 3 != 0 || partCount < 0
-                    || partCount > 65536 || bytes > stream.Length - stream.Position)
+                int nodeCount = reader.ReadInt32();
+                long vertexBytes = (long)vertexCount * Marshal.SizeOf<Vertex>();
+                long bytes = vertexBytes * (nodeCount == 0 ? 1 : 2) + (long)indexCount * sizeof(uint);
+                if (vertexCount < 0 || indexCount < 0 || indexCount % 3 != 0 || partCount is < 0 or > 65536
+                    || nodeCount is < 0 or > 65536 || bytes > stream.Length - stream.Position)
                     throw new InvalidDataException("Invalid model cache dimensions.");
+                ModelNode[] nodes = new ModelNode[nodeCount];
+                for (int i = 0; i < nodes.Length; i++)
+                {
+                    string name = ReadName(reader);
+                    int parent = reader.ReadInt32();
+                    if (parent < -1 || parent >= i)
+                        throw new InvalidDataException("Invalid model cache parent.");
+                    Vector3 position = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    Quaternion rotation = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    Vector3 scale = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    nodes[i] = new ModelNode(name, parent, position, rotation, scale);
+                }
                 ModelPart[] parts = new ModelPart[partCount];
                 for (int i = 0; i < parts.Length; i++)
                 {
@@ -53,16 +73,21 @@ public static class ModelCache
                     string name = ReadName(reader);
                     int first = reader.ReadInt32();
                     int count = reader.ReadInt32();
-                    if (first < 0 || count < 0 || first % 3 != 0 || count % 3 != 0 || (long)first + count > indexCount)
+                    int node = reader.ReadInt32();
+                    if (first < 0 || count < 0 || first % 3 != 0 || count % 3 != 0 || (long)first + count > indexCount
+                        || (nodeCount == 0 ? node != -1 : node < 0 || node >= nodeCount))
                         throw new InvalidDataException("Invalid model cache part.");
-                    parts[i] = new ModelPart(id, name, first, count);
+                    parts[i] = new ModelPart(id, name, first, count) { NodeIndex = node };
                 }
                 if (bytes != stream.Length - stream.Position)
                     throw new InvalidDataException("Invalid model cache length.");
                 cancellationToken.ThrowIfCancellationRequested();
                 Vertex[] vertices = new Vertex[vertexCount];
+                Vertex[]? localVertices = nodeCount == 0 ? null : new Vertex[vertexCount];
                 uint[] indices = new uint[indexCount];
                 ReadBlocks(stream, MemoryMarshal.AsBytes(vertices.AsSpan()), cancellationToken);
+                if (localVertices is not null)
+                    ReadBlocks(stream, MemoryMarshal.AsBytes(localVertices.AsSpan()), cancellationToken);
                 ReadBlocks(stream, MemoryMarshal.AsBytes(indices.AsSpan()), cancellationToken);
                 for (int i = 0; i < indices.Length; i++)
                 {
@@ -72,7 +97,7 @@ public static class ModelCache
                         throw new InvalidDataException("Invalid model cache index.");
                 }
                 cacheHit = true;
-                return new ModelData(vertices, indices, parts);
+                return new ModelData(vertices, indices, parts) { Nodes = nodes, LocalVertices = localVertices };
             }
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or OverflowException)
@@ -99,14 +124,33 @@ public static class ModelCache
                     writer.Write(model.Vertices.Length);
                     writer.Write(model.Indices.Length);
                     writer.Write(model.Parts.Length);
+                    writer.Write(model.Nodes.Length);
+                    foreach (ModelNode node in model.Nodes)
+                    {
+                        WriteName(writer, node.Name);
+                        writer.Write(node.ParentIndex);
+                        writer.Write(node.Position.X);
+                        writer.Write(node.Position.Y);
+                        writer.Write(node.Position.Z);
+                        writer.Write(node.Rotation.X);
+                        writer.Write(node.Rotation.Y);
+                        writer.Write(node.Rotation.Z);
+                        writer.Write(node.Rotation.W);
+                        writer.Write(node.Scale.X);
+                        writer.Write(node.Scale.Y);
+                        writer.Write(node.Scale.Z);
+                    }
                     foreach (ModelPart part in model.Parts)
                     {
                         WriteName(writer, part.Id);
                         WriteName(writer, part.Name);
                         writer.Write(part.FirstIndex);
                         writer.Write(part.IndexCount);
+                        writer.Write(part.NodeIndex);
                     }
                     WriteBlocks(stream, MemoryMarshal.AsBytes(model.Vertices.AsSpan()), cancellationToken);
+                    if (model.LocalVertices is { } localVertices)
+                        WriteBlocks(stream, MemoryMarshal.AsBytes(localVertices.AsSpan()), cancellationToken);
                     WriteBlocks(stream, MemoryMarshal.AsBytes(model.Indices.AsSpan()), cancellationToken);
                     stream.Flush(true);
                 }

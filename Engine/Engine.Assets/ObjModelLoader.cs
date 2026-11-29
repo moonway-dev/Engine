@@ -38,7 +38,11 @@ public static class ObjModelLoader
             partStart = indices.Count;
         }
         int lineNumber = 0;
-        string contents = Core.VirtualFileSystem.ReadAllText(path);
+        using Stream source = PrimitiveMeshAssets.IsEngineKey(path)
+            ? PrimitiveMeshAssets.OpenRead(path)
+            : Core.VirtualFileSystem.OpenRead(path);
+        using StreamReader reader = new(source);
+        string contents = reader.ReadToEnd();
         foreach (ReadOnlySpan<char> lineRaw in contents.AsSpan().EnumerateLines())
         {
             if ((lineNumber++ & 4095) == 0)

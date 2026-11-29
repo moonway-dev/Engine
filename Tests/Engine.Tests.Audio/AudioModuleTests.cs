@@ -1,0 +1,329 @@
+using System.Buffers.Binary;
+using System.Text;
+using Engine.Audio;
+using Engine.Core;
+using Engine.Mathematics;
+using Engine.Scene;
+using Xunit;
+
+namespace Engine.Tests.Audio;
+
+public sealed class AudioModuleTests : IDisposable
+{
+    private readonly string _root;
+    private readonly FakeAudioBackend _backend = new();
+    private readonly AudioModule _module;
+    private readonly Scene.Scene _scene = new("Audio");
+    private readonly FrameTime _frame = new(1f / 60f, 1f / 60f, 0f, 1f / 60f, 1);
+
+    public AudioModuleTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "engine-audio-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(_root, "Audio"));
+        WriteTone("Audio/tone.wav", 440f, 0.25f);
+        WriteTone("Audio/other.wav", 220f, 0.25f);
+        _module = new AudioModule(_root, _backend);
+        _module.Initialize(ApplicationBuilder.Create().Build().Context);
+        _module.AttachScene(_scene);
+    }
+
+    public void Dispose()
+    {
+        _module.Dispose();
+        try
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private AudioSource AddSource(string clip = "Audio/tone.wav")
+    {
+        GameObject gameObject = _scene.CreateObject("Speaker");
+        AudioSource source = gameObject.AddComponent<AudioSource>();
+        source.Clip = clip;
+        return source;
+    }
+
+    private FakeVoice SingleVoice() => Assert.Single(_backend.Voices).Value;
+
+    [Fact]
+    public void RegistersComponentsAndStartsPlayOnAwakeOnce()
+    {
+        Assert.True(_scene.ComponentRegistry.Contains("AudioSource"));
+        Assert.True(_scene.ComponentRegistry.Contains("AudioListener"));
+
+        AudioSource source = AddSource();
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        _module.Update(_frame);
+
+        FakeVoice voice = SingleVoice();
+        Assert.Equal(AudioPlaybackState.Playing, voice.State);
+        Assert.True(source.IsPlaying);
+        Assert.Single(_backend.Uploads);
+    }
+
+    [Fact]
+    public void AppliesVolumePitchAndLoop()
+    {
+        AudioSource source = AddSource();
+        source.Volume = 0.5f;
+        source.Pitch = 0.75f;
+        source.Loop = true;
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+
+        FakeVoice voice = SingleVoice();
+        Assert.Equal(0.5f, voice.Gain, 3);
+        Assert.Equal(0.75f, voice.Pitch, 3);
+        Assert.True(voice.Loop);
+    }
+
+    [Fact]
+    public void PauseAndResumeFollowSimulationState()
+    {
+        AddSource();
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        FakeVoice voice = SingleVoice();
+
+        _module.SimulationActive = false;
+        Assert.Equal(AudioPlaybackState.Paused, voice.State);
+
+        _module.SimulationActive = true;
+        Assert.Equal(AudioPlaybackState.Playing, voice.State);
+    }
+
+    [Fact]
+    public void StopAllRemovesVoicesAndState()
+    {
+        AudioSource source = AddSource();
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        Assert.True(source.IsPlaying);
+
+        _module.StopAll();
+        Assert.Empty(_backend.Voices);
+        Assert.False(source.IsPlaying);
+        Assert.False(source.IsPaused);
+        Assert.Null(source.Module);
+    }
+
+    [Fact]
+    public void StopDoesNotRestartPlayOnAwake()
+    {
+        AudioSource source = AddSource();
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        source.Stop();
+        _module.Update(_frame);
+        Assert.Equal(AudioPlaybackState.Stopped, SingleVoice().State);
+        Assert.False(source.IsPlaying);
+    }
+
+    [Fact]
+    public void ExplicitPlayIgnoresPlayOnAwakeSetting()
+    {
+        AudioSource source = AddSource();
+        source.PlayOnAwake = false;
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        Assert.Empty(_backend.Voices);
+
+        source.Play();
+        Assert.Equal(AudioPlaybackState.Playing, SingleVoice().State);
+        Assert.True(source.IsPlaying);
+    }
+
+    [Fact]
+    public void DisableReleasesVoiceAndEnableStartsAgain()
+    {
+        AudioSource source = AddSource();
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        Assert.Single(_backend.Voices);
+
+        source.Enabled = false;
+        _module.Update(_frame);
+        Assert.Empty(_backend.Voices);
+        Assert.False(source.IsPlaying);
+
+        source.Enabled = true;
+        _module.Update(_frame);
+        Assert.Equal(AudioPlaybackState.Playing, SingleVoice().State);
+    }
+
+    [Fact]
+    public void ChangingClipRebindsAndRestartsPlayingSource()
+    {
+        AudioSource source = AddSource();
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        uint firstBuffer = SingleVoice().Buffer;
+
+        source.Clip = "Audio/other.wav";
+        _module.Update(_frame);
+
+        FakeVoice voice = SingleVoice();
+        Assert.NotEqual(firstBuffer, voice.Buffer);
+        Assert.Equal(AudioPlaybackState.Playing, voice.State);
+        Assert.Equal(2, _backend.Uploads.Count);
+    }
+
+    [Fact]
+    public void MissingClipDoesNotThrow()
+    {
+        AudioSource source = AddSource("Audio/missing.wav");
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        Assert.Empty(_backend.Voices);
+        source.Play();
+        Assert.Empty(_backend.Voices);
+    }
+
+    [Fact]
+    public void ListenerFallsBackToCameraAndExplicitListenerWins()
+    {
+        AudioSource source = AddSource();
+        source.Owner.Transform.Position = new Vector3(10f, 0f, 0f);
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        FakeVoice voice = SingleVoice();
+        Assert.True(voice.Gain < 0.2f);
+
+        GameObject listenerObject = _scene.CreateObject("Listener");
+        listenerObject.Transform.Position = new Vector3(10f, 0f, 0f);
+        listenerObject.AddComponent<AudioListener>();
+        _module.Update(_frame);
+        Assert.Equal(1f, SingleVoice().Gain, 3);
+
+        GameObject cameraObject = _scene.CreateObject("Camera");
+        cameraObject.Transform.Position = new Vector3(10f, 0f, 0f);
+        cameraObject.AddComponent<Engine.Scene.Camera>();
+        _module.Update(_frame);
+        Assert.Equal(1f, SingleVoice().Gain, 3);
+    }
+
+    [Fact]
+    public void ListenerAndMasterVolumeScaleListenerGain()
+    {
+        GameObject listenerObject = _scene.CreateObject("Listener");
+        AudioListener listener = listenerObject.AddComponent<AudioListener>();
+        listener.Volume = 0.5f;
+        _module.MasterVolume = 0.25f;
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        Assert.Equal(0.125f, _backend.ListenerGain, 3);
+    }
+
+    [Fact]
+    public void SwitchingBlendModeUpdatesSpatialPlaybackWithoutRestarting()
+    {
+        AudioSource source = AddSource();
+        source.Volume = 0.6f;
+        source.MaxDistance = 5f;
+        source.Owner.Transform.Position = new Vector3(8f, 0f, 0f);
+        source.BlendMode = AudioBlendMode.TwoD;
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        FakeVoice voice = SingleVoice();
+        uint buffer = voice.Buffer;
+        voice.Seconds = 0.1f;
+        Assert.True(voice.Relative);
+        Assert.Equal(Vector3.Zero, voice.Position);
+        Assert.Equal(0.6f, voice.Gain);
+
+        source.BlendMode = AudioBlendMode.ThreeD;
+        _module.Update(_frame);
+        Assert.False(voice.Relative);
+        Assert.Equal(source.Owner.Transform.Position, voice.Position);
+        Assert.Equal(0f, voice.Gain);
+
+        source.Owner.Transform.Position = new Vector3(1f, 0f, 0f);
+        _module.Update(_frame);
+        Assert.Equal(0.6f, voice.Gain);
+
+        source.BlendMode = AudioBlendMode.TwoD;
+        source.Owner.Transform.Position = new Vector3(9f, 0f, 0f);
+        _module.Update(_frame);
+        Assert.True(voice.Relative);
+        Assert.Equal(Vector3.Zero, voice.Position);
+        Assert.Equal(Vector3.Zero, voice.Velocity);
+        Assert.Equal(0.6f, voice.Gain);
+        Assert.Same(voice, SingleVoice());
+        Assert.Equal(buffer, voice.Buffer);
+        Assert.True(source.IsPlaying);
+        Assert.Equal(0.1f, source.PlaybackTime);
+    }
+
+    [Fact]
+    public void SceneRoundTripKeepsSettingsAndDropsRuntimeState()
+    {
+        AudioSource source = AddSource();
+        source.Volume = 0.4f;
+        source.Pitch = 1.5f;
+        source.Loop = true;
+        source.PlayOnAwake = false;
+        source.BlendMode = AudioBlendMode.TwoD;
+        source.SpatialBlend = 0.75f;
+        source.MinDistance = 2f;
+        source.MaxDistance = 80f;
+        source.RolloffMode = AudioRolloffMode.Exponential;
+        source.RolloffFactor = 2f;
+        GameObject listenerObject = _scene.CreateObject("Listener");
+        listenerObject.AddComponent<AudioListener>().Volume = 0.6f;
+
+        string json = _scene.ToJson();
+        Scene.Scene restored = Scene.Scene.FromJson(json, _scene.ComponentRegistry);
+        AudioSource restoredSource = restored.EnumerateHierarchy().Single(gameObject => gameObject.Name == "Speaker").GetComponent<AudioSource>()!;
+        AudioListener restoredListener = restored.EnumerateHierarchy().Single(gameObject => gameObject.Name == "Listener").GetComponent<AudioListener>()!;
+
+        Assert.Equal("Audio/tone.wav", restoredSource.Clip);
+        Assert.Equal(0.4f, restoredSource.Volume, 3);
+        Assert.Equal(1.5f, restoredSource.Pitch, 3);
+        Assert.True(restoredSource.Loop);
+        Assert.False(restoredSource.PlayOnAwake);
+        Assert.Equal(AudioBlendMode.TwoD, restoredSource.BlendMode);
+        Assert.Equal(0.75f, restoredSource.SpatialBlend, 3);
+        Assert.Equal(2f, restoredSource.MinDistance, 3);
+        Assert.Equal(80f, restoredSource.MaxDistance, 3);
+        Assert.Equal(AudioRolloffMode.Exponential, restoredSource.RolloffMode);
+        Assert.Equal(2f, restoredSource.RolloffFactor, 3);
+        Assert.Equal(0.6f, restoredListener.Volume, 3);
+        Assert.False(restoredSource.IsPlaying);
+    }
+
+    private void WriteTone(string relativePath, float frequency, float seconds)
+    {
+        const int sampleRate = 44100;
+        int count = (int)(sampleRate * seconds);
+        short[] samples = new short[count];
+        for (int i = 0; i < count; i++)
+            samples[i] = (short)(MathF.Sin(2f * MathF.PI * frequency * i / sampleRate) * 12000f);
+        byte[] data = new byte[count * 2];
+        for (int i = 0; i < count; i++)
+            BinaryPrimitives.WriteInt16LittleEndian(data.AsSpan(i * 2), samples[i]);
+
+        using MemoryStream stream = new();
+        using BinaryWriter writer = new(stream, Encoding.ASCII, leaveOpen: true);
+        writer.Write("RIFF"u8);
+        writer.Write(36 + data.Length);
+        writer.Write("WAVE"u8);
+        writer.Write("fmt "u8);
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write((short)1);
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * 2);
+        writer.Write((short)2);
+        writer.Write((short)16);
+        writer.Write("data"u8);
+        writer.Write(data.Length);
+        writer.Write(data);
+        writer.Flush();
+        File.WriteAllBytes(Path.Combine(_root, relativePath.Replace('/', Path.DirectorySeparatorChar)), stream.ToArray());
+    }
+}

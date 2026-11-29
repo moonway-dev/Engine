@@ -195,7 +195,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         }
         NoesisUiView previous = entry.View;
         entry.View = replacement;
-        entry.Backend = new UiDocumentBackend(replacement);
+        entry.Backend = new UiDocumentBackend(replacement.View.Content!);
         entry.Document.Backend = entry.Backend;
         replacement.Visible = entry.Document.IsActiveInHierarchy;
         replacement.View.SetSize((int)width, (int)height);
@@ -267,7 +267,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             DocumentEntry entry = new(document, source)
             {
                 View = view,
-                Backend = new UiDocumentBackend(view),
+                Backend = new UiDocumentBackend(view.View.Content!),
             };
             entry.View.Visible = document.IsActiveInHierarchy;
             document.Backend = entry.Backend;

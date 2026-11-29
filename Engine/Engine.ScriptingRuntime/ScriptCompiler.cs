@@ -48,6 +48,7 @@ public sealed class ScriptCompiler
         "global using Engine.Mathematics;",
         "global using Engine.Platform;",
         "global using Engine.Scene;",
+        "global using Engine.Audio;",
         "global using Engine.Scripting;",
     ];
 
@@ -253,6 +254,7 @@ public sealed class ScriptCompiler
         foreach (Assembly assembly in new[]
         {
             typeof(Script).Assembly,
+            typeof(Engine.Audio.AudioSource).Assembly,
             typeof(Engine.Physics.Rigidbody).Assembly,
             typeof(BepuPhysics.BodyHandle).Assembly,
             typeof(ScriptBehaviour).Assembly,

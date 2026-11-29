@@ -15,6 +15,7 @@
     <Using Include="Engine.Mathematics" />
     <Using Include="Engine.Platform" />
     <Using Include="Engine.Scene" />
+    <Using Include="Engine.Audio" />
     <Using Include="Engine.Scripting" />
   </ItemGroup>
   <ItemGroup Condition="'$(GameGeneratedRoot)' != ''">

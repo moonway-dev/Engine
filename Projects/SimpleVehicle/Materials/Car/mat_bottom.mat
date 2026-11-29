@@ -1,0 +1,19 @@
+{
+  "Version": 1,
+  "Shader": "PBR Lit",
+  "Parent": "",
+  "Overrides": {
+    "AlbedoColor": {
+      "X": 1,
+      "Y": 1,
+      "Z": 1
+    },
+    "AlbedoTexture": "guid:2288b2c3bf8d43c6aec974e873f5aad1",
+    "AmbientOcclusionTexture": "guid:41b70facbb3d4b72be1185c5569d1e98",
+    "MetallicTexture": "guid:053eb217c7ad44048d061e8a50bed3a1",
+    "NormalTexture": "guid:992606fdcc4f4704818f97b7d3fdbdea",
+    "RoughnessTexture": "guid:210f59b3de704398bed52dd5a4c48a03",
+    "Roughness": 1,
+    "Metallic": 1
+  }
+}

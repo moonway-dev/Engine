@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\Engine\Engine.Editor\Engine.Editor.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.ScriptingRuntime\Engine.ScriptingRuntime.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Physics\Engine.Physics.csproj" />
+    <ProjectReference Include="..\..\Engine\Engine.Audio\Engine.Audio.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Shaders\Engine.Shaders.csproj" />
     <ProjectReference Include="..\..\SDK\Engine.Mathematics\Engine.Mathematics.csproj" />
   </ItemGroup>

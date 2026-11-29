@@ -4,6 +4,7 @@ using Engine.Editor.Documents;
 using Engine.Editor.Inspection;
 using Engine.Editor.Models;
 using Engine.Mathematics;
+using Engine.Rendering;
 using Engine.Scene;
 using ImGuiNET;
 using NumericsVector2 = System.Numerics.Vector2;
@@ -95,7 +96,10 @@ public sealed class InspectorPanel : EditorPanel
             foreach (Component component in gameObject.Components.ToArray())
             {
                 ImGui.PushID(component.Id.ToString("N"));
-                if (DrawComponentRow(component.ComponentTypeName, EditorIcons.ForComponent(component), _selectedComponent == component.Id, component.Enabled))
+                string label = component is MeshRenderer { PartId.Length: > 0 } mesh
+                    ? $"{component.ComponentTypeName} ({mesh.PartId.Replace("@local", string.Empty, StringComparison.Ordinal)})"
+                    : component.ComponentTypeName;
+                if (DrawComponentRow(label, EditorIcons.ForComponent(component), _selectedComponent == component.Id, component.Enabled))
                     _selectedComponent = component.Id;
                 bool remove = false;
                 if (ImGui.BeginPopupContextItem("ComponentActions"))

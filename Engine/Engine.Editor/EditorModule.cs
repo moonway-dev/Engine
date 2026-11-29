@@ -60,6 +60,8 @@ public sealed class EditorModule : IUpdatableModule
 
     public Engine.Scene.SceneBehavioursModule? Behaviours { get; set; }
 
+    public Engine.Audio.AudioModule? Audio { get; set; }
+
     public Engine.UI.UiModule? Ui { get; set; }
 
     public PlayModeController? PlayMode { get; private set; }
@@ -107,6 +109,7 @@ public sealed class EditorModule : IUpdatableModule
         {
             _renderer.AttachScene(scene);
             Ui?.AttachScene(scene);
+            Audio?.AttachScene(scene);
             if (scenePath is not null)
             {
                 try
@@ -241,7 +244,7 @@ public sealed class EditorModule : IUpdatableModule
         PlayMode?.Dispose();
         PlayMode = null;
         PlayMode = new PlayModeController(editorContext, ScriptRuntime, Physics, Behaviours,
-            () => projectSettings.LayerCollisionMasks);
+            () => projectSettings.LayerCollisionMasks, Audio);
         _overlay = new EditorOverlay(
             _renderer,
             editorContext,
@@ -343,6 +346,8 @@ public sealed class EditorModule : IUpdatableModule
         _scene = args.Current;
         _renderer.AttachScene(args.Current);
         Ui?.AttachScene(args.Current);
+        if (args.Current is not null)
+            Audio?.AttachScene(args.Current);
         string? openedScene = _overlay?.Context.Document.Path;
         if (openedScene is not null)
         {

@@ -1,6 +1,7 @@
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using Engine.Assets;
+using Engine.Audio;
 using Engine.Backends.Null;
 using Engine.Physics;
 using Engine.Backends.Vulkan;
@@ -30,9 +31,10 @@ internal static class Program
     AssetsRoot = projectRoot,
 };
         SceneBehavioursModule behaviours = new();
+        AudioModule audio = new(projectRoot);
         bool uiEnabled = Environment.GetEnvironmentVariable("ENGINE_NOUI") != "1";
         Engine.UI.UiModule uiModule = new(rhiModule, renderer, projectRoot) { Enabled = uiEnabled, PlayMode = !options.Editor };
-        EditorAppModule module = new(options, rhiModule, renderer, physics, scripting, behaviours, uiModule, projectRoot);
+        EditorAppModule module = new(options, rhiModule, renderer, physics, scripting, behaviours, audio, uiModule, projectRoot);
         renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
         renderer.CloudsCacheDirectory = Path.Combine(projectRoot, "Cache", "Clouds");
 
@@ -57,6 +59,7 @@ internal static class Program
             .AddModule(behaviours)
             .AddModule(module)
             .AddModule(uiModule)
+            .AddModule(audio)
             .AddModule(renderer);
         if (options.Editor)
         {
@@ -66,7 +69,8 @@ internal static class Program
                 Path.Combine(AppContext.BaseDirectory, "Shaders"),
                 projectRoot);
             editor.ScriptRuntime = scripting;
-        editor.Behaviours = behaviours;
+            editor.Behaviours = behaviours;
+            editor.Audio = audio;
             editor.Ui = uiEnabled ? uiModule : null;
             editor.EngineRoot = ResolveEngineRoot();
             builder.AddModule(editor);
@@ -225,6 +229,7 @@ internal sealed class EditorAppModule(
     PhysicsModule physics,
     ScriptingModule scripting,
     SceneBehavioursModule behaviours,
+    AudioModule audio,
     Engine.UI.UiModule ui,
     string projectRoot) : IUpdatableModule
 {
@@ -328,6 +333,7 @@ internal sealed class EditorAppModule(
         scripting.AlwaysPlay = !options.Editor;
         physics.SimulationActive = !options.Editor;
         behaviours.SimulationActive = !options.Editor;
+        audio.SimulationActive = !options.Editor;
     }
 
     private void EnsureHudDocument(Scene scene)
@@ -417,6 +423,7 @@ internal sealed class EditorAppModule(
         physics.AttachScene(_scene);
         behaviours.AttachScene(_scene);
         scripting.AttachScene(_scene);
+        audio.AttachScene(_scene);
         ui.AttachScene(_scene);
         _editor?.AttachScene(_scene, scenePath);
     }

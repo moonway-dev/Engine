@@ -7,6 +7,11 @@ namespace Engine.Rendering;
 [InspectorTooltip("Renders a mesh from the project assets with a PBR material.")]
 public sealed class MeshRenderer : Component
 {
+    public override bool AllowMultiplePerObject => true;
+
+    [InspectorGroup("Rendering")]
+    [InspectorTooltip("Optional object whose transform positions this mesh. Leave empty to use this object's transform.")]
+    public EntityReference MeshTransform { get; set; }
     [InspectorGroup("Rendering")]
     [InspectorTooltip("Full renders in cameras and casts shadows. Off disables rendering. Shadows Only hides the mesh from cameras but keeps shadows and reflections. Render Only renders without casting shadows.")]
     public MeshRenderingMode RenderingMode { get; set; } = MeshRenderingMode.Full;

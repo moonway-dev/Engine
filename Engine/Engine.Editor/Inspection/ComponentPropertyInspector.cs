@@ -1,6 +1,7 @@
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using System.Reflection;
+using Engine.Audio;
 using Engine.Editor.DragDrop;
 using Engine.Editor.Models;
 using Engine.Mathematics;
@@ -59,6 +60,8 @@ public static class ComponentPropertyInspector
         foreach (PropertyInfo property in GetProperties(component.GetType()))
         {
             string? group = property.GetCustomAttribute<InspectorGroupAttribute>()?.Name;
+            if (group == "3D" && component is AudioSource { BlendMode: AudioBlendMode.TwoD })
+                continue;
             if (!string.Equals(group, currentGroup, StringComparison.Ordinal))
             {
                 if (currentGroup is not null)
@@ -342,12 +345,11 @@ public static class ComponentPropertyInspector
             }
             return;
         }
-        string[] names = [.. Enum.GetNames(type).Select(Humanize)];
-        int index = Array.IndexOf(Enum.GetNames(type), Enum.GetName(type, value));
-        if (index < 0)
-            index = 0;
+        string[] enumNames = Enum.GetNames(type);
+        string[] names = [.. enumNames.Select(name => type.GetField(name)?.GetCustomAttribute<InspectorLabelAttribute>()?.Label ?? Humanize(name))];
+        int index = Math.Max(Array.IndexOf(enumNames, Enum.GetName(type, value)), 0);
         if (ImGui.Combo(id, ref index, names, names.Length))
-            Execute(context, component, member, read, write, Enum.ToObject(type, index), false);
+            Execute(context, component, member, read, write, Enum.Parse(type, enumNames[index]), false);
     }
 
     private static void DrawVector2(

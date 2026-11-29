@@ -116,6 +116,13 @@ public static class CascadedShadows
         };
         Vector3 up = MathF.Abs(Vector3.Dot(direction, Vector3.Up)) > 0.98f ? Vector3.Right : Vector3.Up;
         Matrix4x4 lightRotation = Matrix4x4.CreateLookAt(Vector3.Zero, direction, up);
+        ShadowCasterBounds[] lightCasters = new ShadowCasterBounds[casters.Count];
+        int lightCasterCount = 0;
+        foreach (ShadowCasterBounds caster in casters)
+        {
+            if (IsFinite(caster.Minimum) && IsFinite(caster.Maximum))
+                lightCasters[lightCasterCount++] = TransformBounds(caster.Minimum, caster.Maximum, lightRotation);
+        }
         for (int index = 0; index < CascadeCount; index++)
         {
             float nominalNear = index == 0 ? near : splits[index - 1];
@@ -139,22 +146,12 @@ public static class CascadedShadows
                 minimumZ = MathF.Min(minimumZ, z);
                 maximumZ = MathF.Max(maximumZ, z);
             }
-            foreach (ShadowCasterBounds caster in casters)
+            foreach (ShadowCasterBounds caster in lightCasters.AsSpan(0, lightCasterCount))
             {
-                if (!IsFinite(caster.Minimum) || !IsFinite(caster.Maximum))
+                if (caster.Maximum.X < lightCenter.X - radius || caster.Minimum.X > lightCenter.X + radius
+                    || caster.Maximum.Y < lightCenter.Y - radius || caster.Minimum.Y > lightCenter.Y + radius)
                     continue;
-                Vector3 minimum = new(float.PositiveInfinity);
-                Vector3 maximum = new(float.NegativeInfinity);
-                foreach (Vector3 corner in BoundsCorners(caster))
-                {
-                    Vector3 position = Vector3.TransformPoint(corner, lightRotation);
-                    minimum = Vector3.Min(minimum, position);
-                    maximum = Vector3.Max(maximum, position);
-                }
-                if (maximum.X < lightCenter.X - radius || minimum.X > lightCenter.X + radius
-                    || maximum.Y < lightCenter.Y - radius || minimum.Y > lightCenter.Y + radius)
-                    continue;
-                maximumZ = MathF.Max(maximumZ, maximum.Z);
+                maximumZ = MathF.Max(maximumZ, caster.Maximum.Z);
             }
             float padding = MathF.Max(0.1f, texelSize * 4f);
             maximumZ += padding;
@@ -196,21 +193,16 @@ public static class CascadedShadows
     {
         Vector3 worldMinimum = new(float.PositiveInfinity);
         Vector3 worldMaximum = new(float.NegativeInfinity);
-        foreach (Vector3 corner in BoundsCorners(new ShadowCasterBounds(minimum, maximum)))
+        for (int corner = 0; corner < 8; corner++)
         {
-            Vector3 world = Vector3.TransformPoint(corner, model);
+            Vector3 point = new((corner & 1) == 0 ? minimum.X : maximum.X,
+                (corner & 2) == 0 ? minimum.Y : maximum.Y,
+                (corner & 4) == 0 ? minimum.Z : maximum.Z);
+            Vector3 world = Vector3.TransformPoint(point, model);
             worldMinimum = Vector3.Min(worldMinimum, world);
             worldMaximum = Vector3.Max(worldMaximum, world);
         }
         return new ShadowCasterBounds(worldMinimum, worldMaximum);
-    }
-
-    private static IEnumerable<Vector3> BoundsCorners(ShadowCasterBounds bounds)
-    {
-        for (int corner = 0; corner < 8; corner++)
-            yield return new Vector3((corner & 1) == 0 ? bounds.Minimum.X : bounds.Maximum.X,
-                (corner & 2) == 0 ? bounds.Minimum.Y : bounds.Maximum.Y,
-                (corner & 4) == 0 ? bounds.Minimum.Z : bounds.Maximum.Z);
     }
 
     private static bool IsFinite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);

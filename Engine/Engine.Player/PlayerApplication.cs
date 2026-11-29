@@ -47,8 +47,9 @@ public static class PlayerApplication
         };
         LoadScriptAssembly(packs, buildInfo, scripting);
         SceneBehavioursModule behaviours = new();
+        Engine.Audio.AudioModule audio = new(projectRoot);
         Engine.UI.UiModule ui = new(rhiModule, renderer, projectRoot);
-        PlayerRuntimeModule player = new(options, rhiModule, renderer, physics, scripting, behaviours, ui, projectRoot);
+        PlayerRuntimeModule player = new(options, rhiModule, renderer, physics, scripting, behaviours, audio, ui, projectRoot);
 
         ApplicationBuilder builder = ApplicationBuilder
             .Create()
@@ -71,6 +72,7 @@ public static class PlayerApplication
             .AddModule(behaviours)
             .AddModule(ui)
             .AddModule(player)
+            .AddModule(audio)
             .AddModule(renderer);
         Application application = builder.Build();
         int exitCode;

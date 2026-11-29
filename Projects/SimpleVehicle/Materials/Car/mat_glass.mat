@@ -1,0 +1,15 @@
+{
+  "Version": 1,
+  "Shader": "PBR Lit",
+  "Parent": "",
+  "Overrides": {
+    "AlbedoColor": {
+      "X": 1,
+      "Y": 1,
+      "Z": 1
+    },
+    "AmbientOcclusionTexture": "guid:05bbd39a611e43b7ba79ab25d30d11b2",
+    "AlbedoTexture": "guid:a1a70908b87340059669785a3ef3a104",
+    "Transparent": true
+  }
+}

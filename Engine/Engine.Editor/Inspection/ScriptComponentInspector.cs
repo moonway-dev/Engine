@@ -19,7 +19,6 @@ internal static class ScriptComponentInspector
     private static bool Draw(EditorContext context, Script component)
     {
         ImGui.PushID(component.Id.ToString("N"));
-        DrawEnabled(context, component);
         DrawScriptSelector(context, component);
         if (component.Instance is { } instance)
         {
@@ -35,21 +34,6 @@ internal static class ScriptComponentInspector
         }
         ImGui.PopID();
         return true;
-    }
-
-    private static void DrawEnabled(EditorContext context, Script component)
-    {
-        bool enabled = component.Enabled;
-        if (ImGui.Checkbox("##scriptEnabled", ref enabled))
-            InspectorEditing.SetComponentProperty(
-                context,
-                component.Id,
-                nameof(Component.Enabled),
-                current => current.Enabled,
-                (current, value) => current.Enabled = value,
-                enabled,
-                false);
-        ImGui.SameLine();
     }
 
     private static void DrawScriptSelector(EditorContext context, Script component)

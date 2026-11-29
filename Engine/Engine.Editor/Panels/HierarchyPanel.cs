@@ -1,3 +1,4 @@
+using Engine.Assets;
 using Engine.Editor.Documents;
 using Engine.Editor.DragDrop;
 using Engine.Rendering;
@@ -20,7 +21,6 @@ public sealed class HierarchyPanel : EditorPanel
     ];
     private readonly EditorContext _context;
     private readonly EditorIcons _icons;
-    private readonly Action? _refreshAssets;
     private readonly HashSet<Guid> _matching = [];
     private string _search = string.Empty;
     private Guid? _renamingId;
@@ -31,11 +31,10 @@ public sealed class HierarchyPanel : EditorPanel
 
     public override string Title => "Hierarchy";
 
-    public HierarchyPanel(EditorContext context, Func<string, IntPtr>? icons = null, Action? refreshAssets = null)
+    public HierarchyPanel(EditorContext context, Func<string, IntPtr>? icons = null)
     {
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _icons = new EditorIcons(icons);
-        _refreshAssets = refreshAssets;
     }
 
     public override void Draw()
@@ -257,19 +256,8 @@ public sealed class HierarchyPanel : EditorPanel
         {
             foreach ((string name, string key) in Primitives)
             {
-                if (!ImGui.MenuItem(name))
-                    continue;
-                try
-                {
-                    string path = EditorPrimitiveAssets.Ensure(_context.Materials.Catalog, key, out bool installed);
-                    Create(parent, name, gameObject => gameObject.AddComponent<MeshRenderer>().ResourceKey = path);
-                    if (installed)
-                        _refreshAssets?.Invoke();
-                }
-                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-                {
-                    _context.Error = exception.Message;
-                }
+                if (ImGui.MenuItem(name))
+                    Create(parent, name, gameObject => gameObject.AddComponent<MeshRenderer>().ResourceKey = PrimitiveMeshAssets.EngineKey(key));
             }
             ImGui.EndMenu();
         }

@@ -1,6 +1,6 @@
 {
   "Exposure": 1,
-  "Antialiasing": 8,
+  "Antialiasing": 3,
   "SmaaQuality": 3,
   "LodPixelBudget": 320,
   "Shadows": {
@@ -14,7 +14,7 @@
     "NormalBias": 0.75,
     "AngularRadius": 0.00465,
     "FilterRadius": 6,
-    "Quality": 3,
+    "Quality": 2,
     "DebugCascades": false
   },
   "ShadowIntensity": 1,

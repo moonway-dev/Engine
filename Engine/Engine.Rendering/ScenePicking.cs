@@ -5,7 +5,10 @@ namespace Engine.Rendering;
 
 public readonly record struct PickingRay(Vector3 Origin, Vector3 Direction);
 
-public readonly record struct PickingHit(GameObject GameObject, float Distance);
+public readonly record struct PickingHit(GameObject GameObject, float Distance)
+{
+    public MeshRenderer? MeshRenderer { get; init; }
+}
 
 public static class ScenePicking
 {
@@ -37,7 +40,7 @@ public static class ScenePicking
             Vector3 worldHit = Vector3.TransformPoint(localHit, item.ModelMatrix);
             float distance = (worldHit - ray.Origin).Length;
             if (closest is null || distance < closest.Value.Distance)
-                closest = new PickingHit(gameObject, distance);
+                closest = new PickingHit(gameObject, distance) { MeshRenderer = item.SourceRenderer };
         }
         return closest;
     }

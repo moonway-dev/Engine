@@ -19,6 +19,7 @@ public sealed class PlayModeController : IDisposable
     private readonly ScriptingModule? _scripts;
     private readonly Engine.Physics.PhysicsModule? _physics;
     private readonly Engine.Scene.SceneBehavioursModule? _behaviours;
+    private readonly Engine.Audio.AudioModule? _audio;
     private SceneModel? _editScene;
     private SceneModel? _playScene;
     private bool _wasDirtyBeforePlay;
@@ -30,13 +31,14 @@ public sealed class PlayModeController : IDisposable
 
     private readonly Func<IReadOnlyList<long>?>? _layerMasksProvider;
 
-    public PlayModeController(EditorContext context, ScriptingModule? scripts, Engine.Physics.PhysicsModule? physics = null, Engine.Scene.SceneBehavioursModule? behaviours = null, Func<IReadOnlyList<long>?>? layerMasksProvider = null)
+    public PlayModeController(EditorContext context, ScriptingModule? scripts, Engine.Physics.PhysicsModule? physics = null, Engine.Scene.SceneBehavioursModule? behaviours = null, Func<IReadOnlyList<long>?>? layerMasksProvider = null, Engine.Audio.AudioModule? audio = null)
     {
         _layerMasksProvider = layerMasksProvider;
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _scripts = scripts;
         _physics = physics;
         _behaviours = behaviours;
+        _audio = audio;
         _context.Document.SceneChanged += OnDocumentSceneChanged;
     }
 
@@ -61,6 +63,11 @@ public sealed class PlayModeController : IDisposable
             _physics.SimulationActive = true;
         if (_behaviours is not null)
             _behaviours.SimulationActive = true;
+        if (_audio is not null)
+        {
+            _audio.StopAll();
+            _audio.SimulationActive = true;
+        }
         State = EditorPlayState.Playing;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -78,6 +85,11 @@ public sealed class PlayModeController : IDisposable
                 _physics.SimulationActive = false;
             if (_behaviours is not null)
                 _behaviours.SimulationActive = false;
+            if (_audio is not null)
+            {
+                _audio.StopAll();
+                _audio.SimulationActive = false;
+            }
         }
         finally
         {
@@ -100,6 +112,11 @@ public sealed class PlayModeController : IDisposable
             _physics.SimulationActive = false;
         if (_behaviours is not null)
             _behaviours.SimulationActive = false;
+        if (_audio is not null)
+        {
+            _audio.StopAll();
+            _audio.SimulationActive = false;
+        }
         _playScene = null;
         _editScene = null;
         State = EditorPlayState.Stopped;
@@ -131,6 +148,8 @@ public sealed class PlayModeController : IDisposable
             _physics.SimulationActive = false;
         if (_behaviours is not null)
             _behaviours.SimulationActive = false;
+        if (_audio is not null)
+            _audio.SimulationActive = false;
         State = EditorPlayState.Paused;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -144,6 +163,8 @@ public sealed class PlayModeController : IDisposable
             _physics.SimulationActive = true;
         if (_behaviours is not null)
             _behaviours.SimulationActive = true;
+        if (_audio is not null)
+            _audio.SimulationActive = true;
         State = EditorPlayState.Playing;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }

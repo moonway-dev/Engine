@@ -1,3 +1,4 @@
+using Engine.Audio;
 using Engine.Physics;
 using Engine.Rendering;
 using Engine.Scene;
@@ -28,6 +29,8 @@ internal sealed class EditorIcons(Func<string, IntPtr>? resolve)
         UIDocument => "ios-ui",
         WheelCollider => "ios-vehicle",
         MeshRenderer => "ios-mesh",
+        AudioSource => "ios-audio",
+        AudioListener => "ios-audio",
         ScriptBase => "ios-script",
         _ => "ios-object",
     };

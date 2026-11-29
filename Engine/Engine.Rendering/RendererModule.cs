@@ -1070,7 +1070,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameSkyCameraPosition = Camera.Position;
         ShadowCasterBounds[] casterBounds = _sceneItems.Values.Where(item => item.RenderingMode.CastsShadows()).Select(item => CascadedShadows.TransformBounds(item.Mesh.BoundsMin, item.Mesh.BoundsMax, item.ModelMatrix)).ToArray();
         _currentShadowData = BuildShadowData(sceneCamera, casterBounds);
-        _currentGameShadowData = BuildShadowData(Camera, casterBounds);
+        _currentGameShadowData = _editorMode ? BuildShadowData(Camera, casterBounds) : _currentShadowData;
         _cameraAllocation = _uniformRing!.Allocate(CameraData.SizeInBytes);
         _uniformRing.Write(_cameraAllocation, StructuredBytes(cameraData));
         _gameCameraAllocation = _uniformRing.Allocate(CameraData.SizeInBytes);
@@ -3453,7 +3453,7 @@ public sealed partial class RendererModule : IUpdatableModule
         FailedMeshCount = 0;
         if (_attachedScene is null)
             return;
-        HashSet<MeshRenderer> activeComponents = [];
+        Dictionary<MeshRenderer, Transform?> activeComponents = [];
         Engine.Scene.Camera? sceneCamera = null;
         List<Light> sceneLights = [];
         _skyboxMode = _attachedScene.SkyboxMode;
@@ -3486,10 +3486,16 @@ public sealed partial class RendererModule : IUpdatableModule
                     ? Light.Directional(gameObject.Transform.Forward, light.Color, light.Intensity)
                     : Light.Point(gameObject.Transform.Position, light.Color, light.Intensity, light.Range));
             }
-            MeshRenderer? meshRenderer = gameObject.GetComponent<MeshRenderer>();
-            if (meshRenderer is { Enabled: true } && meshRenderer.RenderingMode != MeshRenderingMode.Off
-                && (meshRenderer.Mesh is not null || !string.IsNullOrWhiteSpace(meshRenderer.ResourceKey)))
-                activeComponents.Add(meshRenderer);
+            foreach (Component component in gameObject.Components)
+            {
+                if (component is not MeshRenderer { Enabled: true } meshRenderer || meshRenderer.RenderingMode == MeshRenderingMode.Off
+                    || (meshRenderer.Mesh is null && string.IsNullOrWhiteSpace(meshRenderer.ResourceKey)))
+                    continue;
+                GameObject? meshObject = meshRenderer.MeshTransform.Resolve(_attachedScene);
+                if (!meshRenderer.MeshTransform.IsEmpty && meshObject is not { IsActiveInHierarchy: true })
+                    continue;
+                activeComponents.Add(meshRenderer, meshObject?.Transform);
+            }
         }
         if (!sunFound)
         {
@@ -3522,7 +3528,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _lights.AddRange(sceneLights);
         foreach ((MeshRenderer component, RenderItem item) in _sceneItems.ToList())
         {
-            if (!activeComponents.Contains(component) || component.Mesh is null)
+            if (!activeComponents.ContainsKey(component) || component.Mesh is null)
             {
                 ResetTemporalHistory();
                 _items.Remove(item);
@@ -3536,7 +3542,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 _sceneMaterialStates.Remove(component);
             }
         }
-        foreach (MeshRenderer component in activeComponents)
+        foreach ((MeshRenderer component, Transform? meshTransform) in activeComponents)
         {
             bool created = !_sceneItems.TryGetValue(component, out RenderItem? item);
             if (created)
@@ -3554,9 +3560,11 @@ public sealed partial class RendererModule : IUpdatableModule
                 _sceneMaterials[component] = material;
                 item = AddMesh(mesh, material, component.Transform.Position);
                 item.BoundTransform = component.Transform;
+                item.SourceRenderer = component;
                 _sceneItems[component] = item;
             }
-            item!.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias);
+            item!.MeshTransform = meshTransform;
+            item.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias);
             if (item.RenderingMode != component.RenderingMode)
                 ResetTemporalHistory();
             item.RenderingMode = component.RenderingMode;

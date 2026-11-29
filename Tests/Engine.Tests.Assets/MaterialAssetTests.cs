@@ -188,6 +188,28 @@ public sealed class MaterialAssetTests : IDisposable
     }
 
     [Fact]
+    public void TextureRevision_TracksGuidRenamesAndRejectsPathsOutsideTheRoot()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "texture.png"), ImageLoaderTests.CreatePng(1, 1));
+        using Engine.Backends.Null.NullDevice device = new();
+        using AssetDatabase database = new(device, _root) { HotReloadEnabled = false };
+        AssetReference reference = database.Catalog.GetReference("texture.png");
+        database.LoadTexture(reference);
+        long before = database.GetTextureRevision(reference);
+        Assert.True(before > 0);
+        Assert.Equal(before, database.GetTextureRevision("texture.png"));
+        Assert.Throws<ArgumentException>(() => database.GetTextureRevision("../texture.png"));
+
+        database.Catalog.Rename(reference, "nested/renamed.png");
+        Assert.Equal(0, database.GetTextureRevision(reference));
+        database.LoadTexture(reference);
+        long after = database.GetTextureRevision(reference);
+        Assert.True(after > before);
+        Assert.Equal(after, database.GetTextureRevision("nested/renamed.png"));
+    }
+
+    [Fact]
     public void TextureReload_UnchangedBrokenFileIsNotRetriedUntilForced()
     {
         Directory.CreateDirectory(_root);

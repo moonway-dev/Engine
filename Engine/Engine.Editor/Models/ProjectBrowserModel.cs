@@ -12,6 +12,7 @@ public enum AssetKind
     Material,
     Script,
     Xaml,
+    Audio,
 }
 
 public sealed record AssetEntry(
@@ -153,6 +154,7 @@ public sealed class ProjectBrowserModel
             ".mat" or ".material" => AssetKind.Material,
             ".cs" => AssetKind.Script,
             ".xaml" => AssetKind.Xaml,
+            ".wav" or ".ogg" => AssetKind.Audio,
             _ => AssetKind.Unknown,
         };
     }

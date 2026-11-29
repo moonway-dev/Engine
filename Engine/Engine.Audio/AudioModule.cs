@@ -1,0 +1,621 @@
+using Engine.Core;
+using Engine.Mathematics;
+using Engine.Scene;
+
+namespace Engine.Audio;
+
+public sealed class AudioModule : IUpdatableModule, IDisposable
+{
+    public const string LogCategory = "Audio";
+
+    private sealed class Voice
+    {
+        public AudioSource Source = null!;
+        public uint Handle;
+        public uint Buffer;
+        public string ClipPath = string.Empty;
+        public bool Started;
+        public bool Woken;
+        public bool SimulationPaused;
+        public bool UserPaused;
+        public bool HasPose;
+        public Vector3 PreviousPosition;
+    }
+
+    private sealed class ClipEntry
+    {
+        public AudioClip? Clip;
+        public uint Buffer;
+        public bool Failed;
+        public string? Error;
+        public (long Length, long Ticks)? Stamp;
+        public int Users;
+    }
+
+    private readonly string _projectRoot;
+    private readonly IAudioBackend? _injectedBackend;
+    private readonly Dictionary<AudioSource, Voice> _voices = [];
+    private readonly Dictionary<string, ClipEntry> _clips = new(StringComparer.OrdinalIgnoreCase);
+    private IAudioBackend? _backend;
+    private ILogger? _log;
+    private Scene.Scene? _scene;
+    private bool _initialized;
+    private bool _disposed;
+    private bool _enabled = true;
+    private bool _simulationActive;
+    private bool _listenerWarningIssued;
+    private bool _listenerVelocityValid;
+    private float _masterVolume = 1f;
+    private Vector3 _listenerPosition;
+
+    public AudioModule(string projectRoot = "")
+        : this(projectRoot, null)
+    {
+    }
+
+    internal AudioModule(string projectRoot, IAudioBackend? backend)
+    {
+        _projectRoot = Path.GetFullPath(projectRoot.Length == 0 ? Directory.GetCurrentDirectory() : projectRoot);
+        _injectedBackend = backend;
+    }
+
+    public string Name => "Audio";
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled == value)
+                return;
+            _enabled = value;
+            if (!value)
+                StopAll();
+        }
+    }
+
+    public bool SimulationActive
+    {
+        get => _simulationActive;
+        set
+        {
+            if (_simulationActive == value)
+                return;
+            _simulationActive = value;
+            ApplySimulationState();
+        }
+    }
+
+    public float MasterVolume
+    {
+        get => _masterVolume;
+        set => _masterVolume = Math.Clamp(value, 0f, 1f);
+    }
+
+    public bool IsAvailable => _backend is { IsAvailable: true };
+
+    public string? DeviceName => _backend?.DeviceName;
+
+    public int ActiveVoiceCount => _voices.Count;
+
+    public void Initialize(IEngineContext context)
+    {
+        _log = context.Logging.CreateLogger(LogCategory);
+        ComponentRegistry.RegisterGlobal(() => new AudioSource());
+        ComponentRegistry.RegisterGlobal(() => new AudioListener());
+
+        if (_injectedBackend is not null)
+        {
+            _backend = _injectedBackend;
+        }
+        else if (Environment.GetEnvironmentVariable("ENGINE_NOAUDIO") != "1")
+        {
+            OpenAlAudioBackend backend = new();
+            if (backend.IsAvailable)
+            {
+                _backend = backend;
+            }
+            else
+            {
+                string reason = backend.TakeError() ?? "unknown error";
+                _log.Warning($"Audio playback is disabled: {reason}");
+                backend.Dispose();
+            }
+        }
+
+        if (_backend is { IsAvailable: true })
+            _log.Information($"Audio initialized ({_backend.DeviceName})");
+        else
+            _log.Information("Audio playback is disabled");
+        _initialized = true;
+    }
+
+    public void AttachScene(Scene.Scene scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        if (ReferenceEquals(_scene, scene))
+            return;
+        StopAll();
+        _scene = scene;
+        _listenerWarningIssued = false;
+        _listenerVelocityValid = false;
+        int sources = scene.EnumerateHierarchy().Sum(gameObject => gameObject.Components.OfType<AudioSource>().Count());
+        _log?.Debug($"Audio attached scene '{scene.Name}' ({sources} source(s))");
+    }
+
+    public void DetachScene(Scene.Scene scene)
+    {
+        if (!ReferenceEquals(_scene, scene))
+            return;
+        StopAll();
+        _scene = null;
+    }
+
+    public void StopAll()
+    {
+        foreach (AudioSource source in _voices.Keys.ToArray())
+            ReleaseVoice(source, resetWake: true);
+        if (_scene is not null)
+        {
+            foreach (GameObject gameObject in _scene.EnumerateHierarchy())
+            {
+                foreach (AudioSource source in gameObject.Components.OfType<AudioSource>())
+                {
+                    source.IsPlaying = false;
+                    source.IsPaused = false;
+                    source.PlaybackTime = 0f;
+                    source.PlayRequested = false;
+                    source.Module = null;
+                }
+            }
+        }
+    }
+
+    public void Update(in FrameTime frameTime)
+    {
+        if (!_initialized || _disposed || !_enabled || _scene is null || _backend is not { IsAvailable: true })
+            return;
+
+        float deltaTime = Math.Clamp(frameTime.DeltaTime, 1e-4f, 0.1f);
+        SyncSources();
+        UpdateListener(deltaTime);
+        UpdateVoices(deltaTime);
+        string? error = _backend.TakeError();
+        if (error is not null)
+            _log?.Warning($"OpenAL error: {error}");
+    }
+
+    internal void Play(AudioSource source)
+    {
+        if (!_enabled || _disposed)
+            return;
+        Voice voice = GetOrCreateVoice(source);
+        source.PlayRequested = false;
+        if (!_simulationActive || _backend is not { IsAvailable: true })
+        {
+            source.PlayRequested = true;
+            return;
+        }
+        StopVoice(voice, resetWake: false);
+        StartVoice(voice, source);
+    }
+
+    internal void Stop(AudioSource source)
+    {
+        Voice voice = GetOrCreateVoice(source);
+        voice.Woken = true;
+        StopVoice(voice, resetWake: false);
+        source.PlayRequested = false;
+        source.IsPlaying = false;
+        source.IsPaused = false;
+        source.PlaybackTime = 0f;
+    }
+
+    internal void Pause(AudioSource source)
+    {
+        if (!_voices.TryGetValue(source, out Voice? voice) || !voice.Started)
+            return;
+        voice.UserPaused = true;
+        if (_simulationActive && !voice.SimulationPaused)
+            _backend?.Pause(voice.Handle);
+        source.IsPaused = true;
+    }
+
+    internal void Resume(AudioSource source)
+    {
+        if (!_voices.TryGetValue(source, out Voice? voice) || !voice.Started)
+            return;
+        voice.UserPaused = false;
+        if (_simulationActive && !voice.SimulationPaused)
+        {
+            _backend?.Play(voice.Handle);
+            source.IsPaused = false;
+        }
+        else
+        {
+            source.IsPaused = true;
+        }
+    }
+
+    private Voice GetOrCreateVoice(AudioSource source)
+    {
+        if (_voices.TryGetValue(source, out Voice? voice))
+            return voice;
+        voice = new Voice { Source = source };
+        _voices[source] = voice;
+        source.Module = this;
+        return voice;
+    }
+
+    private void SyncSources()
+    {
+        if (_scene is null)
+            return;
+        HashSet<AudioSource> active = [];
+        foreach (GameObject gameObject in _scene.EnumerateHierarchy())
+        {
+            foreach (Component component in gameObject.Components)
+            {
+                if (component is not AudioSource source)
+                    continue;
+                source.Module = this;
+                if (!gameObject.IsActiveInHierarchy || !source.Enabled)
+                {
+                    ReleaseVoice(source, resetWake: true);
+                    continue;
+                }
+
+                active.Add(source);
+                Voice voice = GetOrCreateVoice(source);
+                string clipPath = ResolveClipPath(source.Clip);
+                if (!string.Equals(voice.ClipPath, clipPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    bool wasStarted = voice.Started && !voice.SimulationPaused;
+                    StopVoice(voice, resetWake: false);
+                    voice.ClipPath = clipPath;
+                    if (wasStarted && _simulationActive)
+                        StartVoice(voice, source);
+                }
+
+                if (!_simulationActive || _backend is not { IsAvailable: true })
+                    continue;
+
+                if (source.PlayRequested)
+                {
+                    source.PlayRequested = false;
+                    StartVoice(voice, source);
+                }
+                else if (source.PlayOnAwake && !voice.Woken && !voice.Started)
+                {
+                    StartVoice(voice, source);
+                }
+            }
+        }
+
+        foreach (AudioSource source in _voices.Keys.ToArray())
+        {
+            if (!active.Contains(source))
+                ReleaseVoice(source, resetWake: true);
+        }
+    }
+
+    private void StartVoice(Voice voice, AudioSource source)
+    {
+        if (_backend is not { IsAvailable: true })
+            return;
+        string clipPath = voice.ClipPath.Length > 0 ? voice.ClipPath : ResolveClipPath(source.Clip);
+        if (clipPath.Length == 0)
+            return;
+
+        ClipEntry entry = GetClipEntry(clipPath);
+        if (entry.Clip is null)
+        {
+            voice.Woken = true;
+            return;
+        }
+        if (voice.Handle == 0)
+        {
+            voice.Handle = _backend.CreateSource();
+            if (voice.Handle == 0)
+                return;
+        }
+        if (entry.Buffer == 0)
+        {
+            entry.Buffer = _backend.CreateBuffer();
+            if (entry.Buffer == 0)
+                return;
+            _backend.UploadBuffer(entry.Buffer, entry.Clip);
+        }
+        if (voice.Buffer != entry.Buffer)
+        {
+            ReleaseBuffer(voice);
+            _backend.BindBuffer(voice.Handle, entry.Buffer);
+            voice.Buffer = entry.Buffer;
+            entry.Users++;
+        }
+
+        _backend.SetLooping(voice.Handle, source.Loop);
+        _backend.SetPitch(voice.Handle, Math.Clamp(source.Pitch, 0.1f, 4f));
+        Vector3 position = source.Owner.Transform.Position;
+        bool spatial = IsSpatial(source);
+        _backend.SetRelative(voice.Handle, !spatial);
+        _backend.SetPosition(voice.Handle, spatial ? position : Vector3.Zero);
+        _backend.SetVelocity(voice.Handle, Vector3.Zero);
+        _backend.SetGain(voice.Handle, ComputeGain(source, spatial, position));
+        _log?.Debug($"Playing '{clipPath}' ({entry.Clip.Duration.TotalSeconds:F2}s, {entry.Clip.SampleRate} Hz)");
+        voice.Started = true;
+        voice.Woken = true;
+        voice.SimulationPaused = false;
+        voice.UserPaused = false;
+        voice.HasPose = false;
+        source.IsPlaying = true;
+        source.IsPaused = false;
+        source.PlaybackTime = 0f;
+        _backend.Play(voice.Handle);
+    }
+
+    private void StopVoice(Voice voice, bool resetWake)
+    {
+        if (voice.Handle != 0)
+        {
+            _backend?.Stop(voice.Handle);
+            _backend?.Rewind(voice.Handle);
+            if (voice.Buffer != 0)
+                _backend?.UnbindBuffer(voice.Handle);
+        }
+        ReleaseBuffer(voice);
+        voice.Started = false;
+        voice.SimulationPaused = false;
+        voice.UserPaused = false;
+        if (resetWake)
+            voice.Woken = false;
+        voice.Source.IsPlaying = false;
+        voice.Source.IsPaused = false;
+        voice.Source.PlaybackTime = 0f;
+    }
+
+    private void ReleaseVoice(AudioSource source, bool resetWake)
+    {
+        if (!_voices.Remove(source, out Voice? voice))
+            return;
+        StopVoice(voice, resetWake);
+        if (voice.Handle != 0 && _backend is { IsAvailable: true })
+            _backend.DeleteSource(voice.Handle);
+        voice.Handle = 0;
+        source.IsPlaying = false;
+        source.IsPaused = false;
+        source.PlaybackTime = 0f;
+        source.PlayRequested = false;
+        source.Module = null;
+    }
+
+    private void ReleaseBuffer(Voice voice)
+    {
+        if (voice.Buffer == 0)
+            return;
+        if (_clips.TryGetValue(voice.ClipPath, out ClipEntry? entry) && entry.Users > 0)
+            entry.Users--;
+        voice.Buffer = 0;
+    }
+
+    private void UpdateListener(float deltaTime)
+    {
+        if (_scene is null || _backend is null)
+            return;
+        AudioListener? listener = null;
+        Engine.Scene.Camera? camera = null;
+        int listenerCount = 0;
+        foreach (GameObject gameObject in _scene.EnumerateHierarchy())
+        {
+            if (!gameObject.IsActiveInHierarchy)
+                continue;
+            foreach (Component component in gameObject.Components)
+            {
+                if (component is AudioListener candidate && candidate.Enabled)
+                {
+                    listenerCount++;
+                    listener ??= candidate;
+                }
+                else if (component is Engine.Scene.Camera candidateCamera && candidateCamera.Enabled)
+                {
+                    camera ??= candidateCamera;
+                }
+            }
+        }
+        if (listenerCount > 1 && !_listenerWarningIssued)
+        {
+            _listenerWarningIssued = true;
+            _log?.Warning("Multiple active AudioListener components found; only the first one is used.");
+        }
+
+        Component? source = listener is not null ? listener : camera;
+        Vector3 position = source?.Owner.Transform.Position ?? Vector3.Zero;
+        Vector3 forward = source?.Owner.Transform.Forward ?? Vector3.Forward;
+        Vector3 up = source?.Owner.Transform.Up ?? Vector3.Up;
+        if (forward.LengthSquared < 1e-8f)
+            forward = Vector3.Forward;
+        else
+            forward = forward.Normalized;
+        if (up.LengthSquared < 1e-8f)
+            up = Vector3.Up;
+        else
+            up = up.Normalized;
+
+        Vector3 velocity = Vector3.Zero;
+        if (_listenerVelocityValid && deltaTime > 0f)
+        {
+            velocity = (position - _listenerPosition) / deltaTime;
+            if (velocity.LengthSquared > 1_000_000f)
+                velocity = Vector3.Zero;
+        }
+        _listenerPosition = position;
+        _listenerVelocityValid = true;
+
+        float gain = Math.Clamp(MasterVolume * Math.Clamp(listener?.Volume ?? 1f, 0f, 1f), 0f, 1f);
+        _backend.SetListener(position, forward, up, velocity, gain);
+    }
+
+    private void UpdateVoices(float deltaTime)
+    {
+        if (_backend is not { IsAvailable: true })
+            return;
+        foreach (Voice voice in _voices.Values.ToArray())
+        {
+            AudioSource source = voice.Source;
+            if (!voice.Started || voice.Handle == 0)
+                continue;
+            Vector3 position = source.Owner.Transform.Position;
+            bool spatial = IsSpatial(source);
+            Vector3 velocity = Vector3.Zero;
+            if (spatial && voice.HasPose && deltaTime > 0f)
+            {
+                velocity = (position - voice.PreviousPosition) / deltaTime;
+                if (velocity.LengthSquared > 1_000_000f)
+                    velocity = Vector3.Zero;
+            }
+            voice.PreviousPosition = position;
+            voice.HasPose = spatial;
+
+            _backend.SetRelative(voice.Handle, !spatial);
+            _backend.SetPosition(voice.Handle, spatial ? position : Vector3.Zero);
+            _backend.SetVelocity(voice.Handle, velocity);
+            _backend.SetLooping(voice.Handle, source.Loop);
+            _backend.SetPitch(voice.Handle, Math.Clamp(source.Pitch, 0.1f, 4f));
+            _backend.SetGain(voice.Handle, ComputeGain(source, spatial, position));
+
+            if (!_simulationActive)
+                continue;
+
+            AudioPlaybackState state = _backend.GetState(voice.Handle);
+            source.PlaybackTime = _backend.GetPlaybackSeconds(voice.Handle);
+            if (state == AudioPlaybackState.Stopped)
+            {
+                if (voice.Buffer != 0)
+                {
+                    _backend.UnbindBuffer(voice.Handle);
+                    ReleaseBuffer(voice);
+                }
+                voice.Started = false;
+                voice.HasPose = false;
+                source.IsPlaying = false;
+                source.IsPaused = false;
+                source.PlaybackTime = 0f;
+            }
+            else
+            {
+                source.IsPlaying = true;
+                source.IsPaused = state == AudioPlaybackState.Paused || voice.UserPaused;
+            }
+        }
+    }
+
+    private static bool IsSpatial(AudioSource source) =>
+        source.BlendMode == AudioBlendMode.ThreeD && source.SpatialBlend > 0.001f;
+
+    private float ComputeGain(AudioSource source, bool spatial, Vector3 position)
+    {
+        float volume = Math.Clamp(source.Volume, 0f, 1f);
+        if (source.Mute)
+            return 0f;
+        if (!spatial)
+            return volume;
+        float distance = Vector3.Distance(_listenerPosition, position);
+        float minDistance = MathF.Max(source.MinDistance, 0.01f);
+        float attenuated = AudioAttenuation.Evaluate(
+            distance,
+            minDistance,
+            MathF.Max(source.MaxDistance, minDistance + 0.01f),
+            source.RolloffMode,
+            MathF.Max(source.RolloffFactor, 0f));
+        return volume * AudioAttenuation.Blend(attenuated, Math.Clamp(source.SpatialBlend, 0f, 1f));
+    }
+
+    private void ApplySimulationState()
+    {
+        if (_backend is not { IsAvailable: true })
+            return;
+        foreach (Voice voice in _voices.Values)
+        {
+            if (!voice.Started || voice.Handle == 0)
+                continue;
+            if (!_simulationActive && !voice.SimulationPaused)
+            {
+                _backend.Pause(voice.Handle);
+                voice.SimulationPaused = true;
+                voice.Source.IsPaused = true;
+            }
+            else if (_simulationActive && voice.SimulationPaused)
+            {
+                voice.SimulationPaused = false;
+                if (!voice.UserPaused)
+                    _backend.Play(voice.Handle);
+                voice.Source.IsPaused = voice.UserPaused;
+            }
+        }
+    }
+
+    private ClipEntry GetClipEntry(string path)
+    {
+        (long Length, long Ticks)? stamp = VirtualFileSystem.TryGetStamp(path);
+        if (_clips.TryGetValue(path, out ClipEntry? entry))
+        {
+            if (entry.Stamp == stamp && (entry.Clip is not null || entry.Failed))
+                return entry;
+            if (entry.Users > 0)
+                return entry;
+            DeleteClipBuffer(entry);
+            _clips.Remove(path);
+        }
+
+        entry = new ClipEntry { Stamp = stamp };
+        if (stamp is null)
+        {
+            entry.Failed = true;
+            entry.Error = $"file '{path}' was not found";
+        }
+        else
+        {
+            entry.Clip = AudioClipLoader.Load(path, out string? error);
+            entry.Failed = entry.Clip is null;
+            entry.Error = error;
+        }
+        _clips[path] = entry;
+        if (entry.Failed)
+            _log?.Warning($"Audio clip '{path}': {entry.Error}");
+        return entry;
+    }
+
+    private void DeleteClipBuffer(ClipEntry entry)
+    {
+        if (entry.Buffer != 0 && _backend is { IsAvailable: true })
+            _backend.DeleteBuffer(entry.Buffer);
+        entry.Buffer = 0;
+    }
+
+    private string ResolveClipPath(string clip)
+    {
+        if (string.IsNullOrWhiteSpace(clip))
+            return string.Empty;
+        string path = clip.Replace('\\', '/');
+        return Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(_projectRoot, path));
+    }
+
+    public void Shutdown()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        StopAll();
+        if (_backend is { IsAvailable: true })
+        {
+            foreach (ClipEntry entry in _clips.Values)
+                DeleteClipBuffer(entry);
+        }
+        _clips.Clear();
+        _backend?.Dispose();
+        _backend = null;
+        _initialized = false;
+    }
+
+    public void Dispose() => Shutdown();
+}

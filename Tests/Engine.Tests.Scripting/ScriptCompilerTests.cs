@@ -75,6 +75,26 @@ public sealed class ScriptCompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_ResolvesAudioComponents()
+    {
+        File.WriteAllText(Path.Combine(_root, "AudioProbe.cs"),
+            """
+            using Engine.Scripting;
+
+            public sealed class AudioProbe : ScriptBehaviour
+            {
+                public override void OnStart()
+                {
+                    GetComponent<Engine.Audio.AudioSource>()?.Play();
+                }
+            }
+            """);
+        using ScriptingModule module = CreateModule();
+        Assert.True(module.LastCompileSuccessful, string.Join(" | ", module.LastErrors));
+        Assert.Single(module.Scripts);
+    }
+
+    [Fact]
     public void Serialize_RoundTripPreservesScriptAndInstanceProperties()
     {
         File.WriteAllText(Path.Combine(_root, "SpinTestB.cs"), SpinnerSource("SpinTestB", 1.5f));

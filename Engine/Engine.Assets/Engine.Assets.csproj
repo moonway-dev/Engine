@@ -9,6 +9,7 @@
     <ProjectReference Include="..\Engine.Rendering\Engine.Rendering.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Models\Primitives\*.obj" />
     <PackageReference Include="AssimpNet" />
     <PackageReference Include="Ultz.Native.Assimp" />
     <PackageReference Include="StbImageSharp" />

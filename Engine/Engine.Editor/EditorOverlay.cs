@@ -96,7 +96,7 @@ public sealed class EditorOverlay : IDisposable
         _toolbar = new ToolbarPanel(context, playMode, iconResolver, openProjectHandler);
         _toolbar.ConfigureBuild(projectSettings, projectSettingsPath, engineRoot);
         _projectBrowser = new ProjectBrowserPanel(context, iconResolver, previewResolver);
-        _hierarchy = new HierarchyPanel(context, iconResolver, _projectBrowser.Refresh);
+        _hierarchy = new HierarchyPanel(context, iconResolver);
         _inspector = new InspectorPanel(context, iconResolver);
         _console = new ConsolePanel(logSink, iconResolver);
         _stats = new StatsPanel(context, renderer, graphicsFeatures, rhi);
@@ -259,7 +259,7 @@ public sealed class EditorOverlay : IDisposable
     private void AssignMaterialUnderCursor(AssetDragPayload payload)
     {
         PickingHit? hit = _renderer.PickEditorView(new Vector2(_sceneView.MouseNormalized.X, _sceneView.MouseNormalized.Y));
-        MeshRenderer? renderer = hit?.GameObject.GetComponent<MeshRenderer>();
+        MeshRenderer? renderer = hit?.MeshRenderer;
         if (renderer is null)
         {
             _context.Error = "Drop materials onto an object with a MeshRenderer in the Scene View.";
@@ -348,27 +348,63 @@ public sealed class EditorOverlay : IDisposable
             {
                 GameObject root = _context.Document.Scene.CreateObject(Path.GetFileNameWithoutExtension(pending.Path));
                 root.Transform.Position = pending.Position;
-                if (model.Parts.Length is > 0 and <= 256)
-                {
-                    foreach (var part in model.Parts)
-                    {
-                        GameObject child = _context.Document.Scene.CreateObject(part.Name);
-                        child.SetParent(root);
-                        MeshRenderer renderer = child.AddComponent<MeshRenderer>();
-                        renderer.ResourceKey = pending.Path;
-                        renderer.PartId = part.Id;
-                    }
-                }
-                else
-                {
-                    root.AddComponent<MeshRenderer>().ResourceKey = pending.Path;
-                    if (model.Parts.Length > 256)
-                        _context.Error = "Model has more than 256 parts; kept combined to avoid excessive draw calls.";
-                }
+                InstantiateModel(_context.Document.Scene, root, pending.Path, model);
+                if (model.Nodes.Length == 0 && model.Parts.Length > 256)
+                    _context.Error = "Model has more than 256 parts; kept combined to avoid excessive draw calls.";
                 createdId = root.Id;
                 _context.Document.Select(root);
             }), false);
             _context.Document.Select(createdId);
+        }
+    }
+
+    internal static void InstantiateModel(Engine.Scene.Scene scene, GameObject root, string path, Engine.Assets.ModelData model)
+    {
+        if (model.Nodes.Length > 0)
+        {
+            GameObject[] objects = new GameObject[model.Nodes.Length];
+            for (int i = 0; i < objects.Length; i++)
+            {
+                var node = model.Nodes[i];
+                GameObject gameObject = scene.CreateObject(node.Name, node.ParentIndex < 0 ? root : objects[node.ParentIndex]);
+                gameObject.Transform.LocalPosition = node.Position;
+                gameObject.Transform.LocalRotation = node.Rotation;
+                gameObject.Transform.LocalScale = node.Scale;
+                objects[i] = gameObject;
+            }
+            foreach (var part in model.Parts)
+            {
+                int meshIndex = part.NodeIndex;
+                int ownerIndex = meshIndex;
+                string name = model.Nodes[meshIndex].Name;
+                if (name.StartsWith("mesh_", StringComparison.OrdinalIgnoreCase))
+                {
+                    string helperPrefix = name + "_$AssimpFbx$_";
+                    int parent = model.Nodes[meshIndex].ParentIndex;
+                    while (parent >= 0 && model.Nodes[parent].Name.StartsWith(helperPrefix, StringComparison.Ordinal))
+                        parent = model.Nodes[parent].ParentIndex;
+                    if (parent >= 0)
+                        ownerIndex = parent;
+                }
+                AddMesh(objects[ownerIndex], part.LocalId, ownerIndex == meshIndex ? default : objects[meshIndex].Id);
+            }
+        }
+        else if (model.Parts.Length is > 0 and <= 256)
+        {
+            foreach (var part in model.Parts)
+                AddMesh(root, part.Id);
+        }
+        else
+        {
+            AddMesh(root, string.Empty);
+        }
+
+        void AddMesh(GameObject gameObject, string partId, EntityReference meshTransform = default)
+        {
+            MeshRenderer renderer = gameObject.AddComponent<MeshRenderer>();
+            renderer.ResourceKey = path;
+            renderer.PartId = partId;
+            renderer.MeshTransform = meshTransform;
         }
     }
 

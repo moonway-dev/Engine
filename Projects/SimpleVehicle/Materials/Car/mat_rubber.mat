@@ -1,0 +1,14 @@
+{
+  "Version": 1,
+  "Shader": "PBR Lit",
+  "Parent": "",
+  "Overrides": {
+    "AlbedoColor": {
+      "X": 1,
+      "Y": 1,
+      "Z": 1
+    },
+    "AlbedoTexture": "guid:badf71ada2d1495a814916ae16efe1a6",
+    "NormalTexture": "guid:47d00716bf3548fdaf0ccd2b97392fe9"
+  }
+}
