@@ -32,14 +32,12 @@ internal sealed class RtDenoiserHistory : IDisposable
         Invalidate();
     }
 
-    public void Prepare(Size2D sourceExtent)
+    public void Prepare(Size2D sourceExtent, bool preserveOnSourceResize = false)
     {
         Recorded = false;
-        if (SourceExtent != sourceExtent)
-        {
+        if (SourceExtent != sourceExtent && !preserveOnSourceResize)
             Invalidate();
-            SourceExtent = sourceExtent;
-        }
+        SourceExtent = sourceExtent;
     }
 
     public void Commit()

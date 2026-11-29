@@ -63,19 +63,31 @@ public sealed class RtDenoiserTests
         Assert.Same(texture, history.Color.ReadTexture);
     }
 
-    [Fact]
-    public void AdaptiveResolutionChangeInvalidatesAccumulation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AdaptiveResolutionChangePreservesOnlyReconstructedHistory(bool preserveOnSourceResize)
     {
         using NullDevice device = new();
         using RtDenoiserHistory history = new();
-        history.Recreate(device, new Size2D(64, 64));
-        history.Prepare(new Size2D(64, 64));
+        Size2D extent = new(64, 64);
+        history.Recreate(device, extent);
+        history.Prepare(extent);
         history.Recorded = true;
         history.Commit();
-        history.Prepare(new Size2D(32, 32));
-        Assert.False(history.IsValid);
-        Assert.Equal(new Size2D(32, 32), history.SourceExtent);
-        Assert.Equal(new Size2D(64, 64), history.Extent);
+        ITexture color = history.Color.ReadTexture;
+        ITexture moments = history.Moments.ReadTexture;
+        ITexture geometry = history.Geometry.ReadTexture;
+        foreach (Size2D sourceExtent in new[] { new Size2D(32, 32), extent })
+        {
+            history.Prepare(sourceExtent, preserveOnSourceResize);
+            Assert.Equal(preserveOnSourceResize, history.IsValid);
+            Assert.Equal(sourceExtent, history.SourceExtent);
+            Assert.Equal(extent, history.Extent);
+            Assert.Same(color, history.Color.ReadTexture);
+            Assert.Same(moments, history.Moments.ReadTexture);
+            Assert.Same(geometry, history.Geometry.ReadTexture);
+        }
     }
 
     [Fact]

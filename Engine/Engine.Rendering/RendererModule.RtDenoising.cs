@@ -132,7 +132,8 @@ public sealed partial class RendererModule
     {
         foreach (var state in _rtDenoiserStates)
         {
-            state.History.Prepare(RayTracingLogicalExtent(state.GameView, (RayTracingQualityEffect)state.Effect));
+            RayTracingQualityEffect effect = (RayTracingQualityEffect)state.Effect;
+            state.History.Prepare(RayTracingLogicalExtent(state.GameView, effect), preserveOnSourceResize: effect == RayTracingQualityEffect.Gi);
             RebindDenoiserHistory(state.History.Color, state.ColorRead, state.ColorWrite);
             RebindDenoiserHistory(state.History.Moments, state.MomentsRead, state.MomentsWrite);
             RebindDenoiserHistory(state.History.Geometry, state.GeometryRead, state.GeometryWrite);

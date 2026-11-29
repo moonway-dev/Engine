@@ -1,6 +1,6 @@
 {
   "Exposure": 1,
-  "Antialiasing": 8,
+  "Antialiasing": 2,
   "SmaaQuality": 3,
   "LodPixelBudget": 320,
   "Shadows": {
@@ -20,10 +20,10 @@
   "ShadowIntensity": 1,
   "ShadowConstantBias": 1.25,
   "ShadowSlopeBias": 1.75,
-  "GiMode": 2,
+  "GiMode": 0,
   "ScreenSpaceGiIntensity": 0.988,
   "ScreenSpaceGiRadius": 1.2,
-  "RayTracingEnabled": true,
+  "RayTracingEnabled": false,
   "RayTracingReflectionsEnabled": true,
   "RayTracingReflectionStrength": 1,
   "RayTracingSamples": 8,
@@ -31,7 +31,7 @@
   "RayTracingRayBias": 0.0015,
   "RayTracingMaxDistance": 1000,
   "RayTracingReflectionRoughnessLimit": 0.5,
-  "ShadowMode": 2,
+  "ShadowMode": 1,
   "RayTracingShadowQuality": 3,
   "RayTracingReflectionQuality": 3,
   "RayTracingGiQuality": 3,
@@ -61,6 +61,6 @@
     "Mode": "Managed",
     "Configuration": "Release",
     "OutputDirectory": "Builds",
-    "PackKey": "BC245FE8A92F05964B584BBF4449063E880131CFC3DAE48DD39749FB734D630C"
+    "PackKey": "2B7210DAE96CC21735C5F34855F61B1E6369B65F56153DE7DB384EBC57802C45"
   }
 }

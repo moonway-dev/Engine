@@ -120,8 +120,12 @@ void resolveGi(uint2 pixel, float4 current, float3 normal, float depth, float4 m
     }
     if (current.a < 0.0)
     {
-        outputColor[pixel] = moments.z >= 1.0 ? history : current;
-        outputMoments[pixel] = moments * float4(1.0, 1.0, 0.5 * reliability, 1.0);
+        float age = moments.y + 1.0;
+        float fade = 1.0 - smoothstep(3.0, 7.0, age);
+        float previousFade = 1.0 - smoothstep(3.0, 7.0, moments.y);
+        bool keepHistory = moments.z >= 1.0 && fade > 0.0;
+        outputColor[pixel] = keepHistory ? history * (fade / max(previousFade, 1e-4)) : current;
+        outputMoments[pixel] = keepHistory ? float4(moments.x, age, max(1.0, moments.z * 0.75), moments.w) : float4(0.0);
         return;
     }
     float4 minimum = current;
@@ -168,18 +172,23 @@ void resolveGi(uint2 pixel, float4 current, float3 normal, float depth, float4 m
     float2 historySignal = float2(giLuminance(history.rgb), history.a);
     float2 error = min(abs(signal - historySignal), abs(mean - historySignal));
     float2 tolerance = float2(0.002, 0.04) + mean * float2(0.08, 0.0) + spread * 0.85;
-    float2 mismatch = error / tolerance;
-    float change = smoothstep(1.2, 2.8, max(mismatch.x, mismatch.y));
     float speed = length(motion.xy * float2(extent));
-    float count = min(moments.z, lerp(31.0, 11.0, saturate(speed / 32.0))) * reliability * (1.0 - change);
-    float margin = tolerance.x + 0.5 * moments.w * rsqrt(max(count, 1.0));
-    history.rgb = clamp(history.rgb, max(0.0, minimum.rgb - margin), maximum.rgb + margin);
-    history.a = clamp(history.a, minimum.a - tolerance.y, maximum.a + tolerance.y);
+    float count = min(moments.z, lerp(31.0, 11.0, saturate(speed / 32.0))) * reliability;
+    if (samples >= 3.0)
+    {
+        float2 mismatch = error / tolerance;
+        float change = smoothstep(1.2, 2.8, max(mismatch.x, mismatch.y));
+        count *= 1.0 - change;
+        float margin = tolerance.x + 0.5 * moments.w * rsqrt(max(count, 1.0));
+        history.rgb = clamp(history.rgb, max(0.0, minimum.rgb - margin), maximum.rgb + margin);
+        history.a = clamp(history.a, minimum.a - tolerance.y, maximum.a + tolerance.y);
+    }
+    else
+        count = min(count, 7.0);
     float weight = count / (1.0 + count);
     float noise = max(spread.x + 0.2 * spread.y, 0.45 * (error.x + 0.2 * error.y) * saturate(count));
     outputColor[pixel] = lerp(current, history, weight);
-    outputMoments[pixel] = float4(lerp(signal.x, moments.x, weight),
-        lerp(min(signal.x * signal.x, 65000.0), moments.y, weight), count + 1.0,
+    outputMoments[pixel] = float4(lerp(signal.x, moments.x, weight), 0.0, count + 1.0,
         lerp(noise, moments.w, weight * 0.85));
 }
 

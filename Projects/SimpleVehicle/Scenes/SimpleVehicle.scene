@@ -135,7 +135,7 @@
         "position": [
           0,
           4.2,
-          9
+          13.575066
         ],
         "rotation": [
           0,
@@ -168,14 +168,18 @@
             "Script": "ChaseCamera",
             "Enabled": true,
             "CollisionMargin": 0.25,
+            "CollisionProbeHeight": 2.2,
             "CollisionRadius": 0.35,
             "CollisionRecovery": 5,
-            "FollowTrail": 0,
             "LookOffset": [
               0,
               1,
               0
             ],
+            "MaxPitch": 1.25,
+            "MaxZoomDistance": 18,
+            "MinPitch": 0.05,
+            "MinZoomDistance": 3.5,
             "Offset": [
               0,
               1.5,
@@ -187,7 +191,9 @@
             "SpeedFovKick": 8,
             "SpeedFovKmh": 120,
             "Target": "e71c8394-2e1d-4c24-9a66-38973df568f0",
-            "YawFollowSpeed": 2.5
+            "YawFollowSpeed": 2.5,
+            "ZoomSmooth": 10,
+            "ZoomSpeed": 12
           },
           "referenceKinds": {
             "Target": "Entity"
@@ -3627,7 +3633,7 @@
       "active": true,
       "transform": {
         "position": [
-          -8.390054,
+          0,
           0,
           2.3169398
         ],
@@ -3672,11 +3678,16 @@
             "AirStabilization": 2.5,
             "AllWheelDrive": false,
             "BrakeTorque": 5200,
-            "BurnoutBuildupTime": 2.5,
             "BurnoutEntrySpeedKmh": 4,
+            "BurnoutForwardKey": "W",
+            "BurnoutFrontLateralGrip": 1.35,
             "BurnoutHoldBrakeTorque": 20000,
+            "BurnoutMaxYawRate": 1.15,
+            "BurnoutPivotForwardOffset": 0.85,
+            "BurnoutRearGrip": 0.09,
+            "BurnoutReverseKey": "S",
             "BurnoutTorqueMultiplier": 8,
-            "BurnoutYawAuthority": 3.2,
+            "BurnoutTurnTorque": 4.2,
             "Downforce": 2.2,
             "DragCoefficient": 0.65,
             "EngineBrakingFraction": 0.05,
@@ -3689,6 +3700,9 @@
             "MaxSpeedKmh": 190,
             "MaxSteerDegrees": 22.154,
             "MotorTorque": 1800,
+            "PostBurnoutLaunchAccel": 9.5,
+            "PostBurnoutLaunchDuration": 1.1,
+            "PostBurnoutLaunchMultiplier": 2.1,
             "ReverseTorque": 1200,
             "SteerFadeSpeedKmh": 170,
             "SteeringRate": 4.342
