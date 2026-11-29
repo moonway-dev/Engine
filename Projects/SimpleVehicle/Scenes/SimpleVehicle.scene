@@ -77,7 +77,7 @@
         },
         {
           "id": "0f1e2d3c-4b5a-6978-8798-aabbccdd0002",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -148,7 +148,7 @@
       "components": [
         {
           "id": "0f1e2d3c-4b5a-6978-8798-aabbccdd0011",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -174,6 +174,11 @@
             "AirStabilization": 2.5,
             "AllWheelDrive": false,
             "BrakeTorque": 5200,
+            "BurnoutBuildupTime": 2.5,
+            "BurnoutEntrySpeedKmh": 4,
+            "BurnoutHoldBrakeTorque": 20000,
+            "BurnoutTorqueMultiplier": 8,
+            "BurnoutYawAuthority": 3.2,
             "Downforce": 2.2,
             "DragCoefficient": 0.65,
             "EngineBrakingFraction": 0.05,
@@ -273,6 +278,7 @@
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.375,
+            "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.55,
             "Width": 0.2
@@ -360,6 +366,7 @@
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.375,
+            "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.55,
             "Width": 0.2
@@ -447,6 +454,7 @@
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.375,
+            "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.55,
             "Width": 0.2
@@ -534,6 +542,7 @@
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.375,
+            "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.55,
             "Width": 0.2
@@ -1287,7 +1296,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300003",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -1392,7 +1401,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300007",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -1497,7 +1506,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300011",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -1602,7 +1611,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300015",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -1707,7 +1716,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300019",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -1812,7 +1821,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300023",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -1917,7 +1926,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300027",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2022,7 +2031,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300035",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2123,7 +2132,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000109002",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2249,7 +2258,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300040",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2354,7 +2363,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300044",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2459,7 +2468,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300048",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2564,7 +2573,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300052",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2669,7 +2678,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300056",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2799,7 +2808,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300061",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -2904,7 +2913,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300065",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3009,7 +3018,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300069",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3114,7 +3123,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300073",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3219,7 +3228,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300077",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3324,7 +3333,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300081",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3429,7 +3438,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300085",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3534,7 +3543,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300089",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3639,7 +3648,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300093",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3744,7 +3753,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300097",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3849,7 +3858,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300101",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -3954,7 +3963,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300105",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -4059,7 +4068,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300109",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -4164,7 +4173,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300113",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -4269,7 +4278,7 @@
         },
         {
           "id": "e1a00000-0000-0000-0000-000000300117",
-          "type": "RigidBody",
+          "type": "Rigidbody",
           "enabled": true,
           "properties": {
             "AngularDamping": 0.05,
@@ -4310,6 +4319,57 @@
               1,
               1
             ]
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "8c30201b-cb1a-4d35-938c-aa5290379b53",
+      "name": "HUD",
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "d7712b8a-0af5-45b0-9f86-4765d4fb43b9",
+          "type": "UI Document",
+          "enabled": true,
+          "properties": {
+            "SortOrder": 0,
+            "XamlSource": "Ui/HUD.xaml"
+          }
+        },
+        {
+          "id": "4835bd09-8a6b-4edf-bf8f-9351860cb588",
+          "type": "HudController",
+          "enabled": true,
+          "properties": {
+            "Script": "HudController",
+            "Enabled": true,
+            "Car": "c3000000-0000-0000-0000-000000000010",
+            "MaxSpeedKmh": 240,
+            "Ui": "8c30201b-cb1a-4d35-938c-aa5290379b53"
+          },
+          "referenceKinds": {
+            "Car": "Entity",
+            "Ui": "Entity"
           }
         }
       ],
