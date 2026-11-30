@@ -3541,6 +3541,15 @@
             "Car": "Entity",
             "Ui": "Entity"
           }
+        },
+        {
+          "id": "ef9c938c-8042-4f3a-9c57-082b4c38f777",
+          "type": "QualityPresetCycler",
+          "enabled": true,
+          "properties": {
+            "Script": "QualityPresetCycler",
+            "Enabled": true
+          }
         }
       ],
       "unknownComponents": []

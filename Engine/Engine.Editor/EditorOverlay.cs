@@ -100,7 +100,7 @@ public sealed class EditorOverlay : IDisposable
         _inspector = new InspectorPanel(context, iconResolver);
         _console = new ConsolePanel(logSink, iconResolver);
         _stats = new StatsPanel(context, renderer, graphicsFeatures, rhi);
-        _projectSettings = new ProjectSettingsPanel(renderer, projectSettings, projectSettingsPath);
+        _projectSettings = new ProjectSettingsPanel(renderer, projectSettings, projectSettingsPath, playMode);
         _sceneSettings = new SceneSettingsPanel(context, renderer);
         _sceneView = new ViewportPanel("Scene View", tracksDesiredExtent: true, context);
         _gameView = new ViewportPanel("Game View", tracksDesiredExtent: false);

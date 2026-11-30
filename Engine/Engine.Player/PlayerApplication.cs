@@ -42,6 +42,7 @@ public static class PlayerApplication
         ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
         {
             Physics = physics,
+            Renderer = renderer,
             AssetsRoot = projectRoot,
             PrecompiledScripts = buildInfo.PrecompiledScripts,
         };

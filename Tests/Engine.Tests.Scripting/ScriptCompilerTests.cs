@@ -95,6 +95,31 @@ public sealed class ScriptCompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_ResolvesQualityApi()
+    {
+        File.WriteAllText(Path.Combine(_root, "QualityProbe.cs"),
+            """
+            using Engine.Scripting;
+
+            public sealed class QualityProbe : ScriptBehaviour
+            {
+                public override void OnStart()
+                {
+                    Quality.RayTracingEnabled = false;
+                    Quality.ShadowMode = QualityShadowMode.Cascaded;
+                    Quality.GiMode = QualityGiMode.ScreenSpace;
+                    Quality.Antialiasing = QualityAntialiasing.Taa;
+                    Quality.SmaaQuality = QualitySmaaQuality.High;
+                    Quality.ApplyPreset(QualityPreset.Medium);
+                }
+            }
+            """);
+        using ScriptingModule module = CreateModule();
+        Assert.True(module.LastCompileSuccessful, string.Join(" | ", module.LastErrors));
+        Assert.Single(module.Scripts);
+    }
+
+    [Fact]
     public void Serialize_RoundTripPreservesScriptAndInstanceProperties()
     {
         File.WriteAllText(Path.Combine(_root, "SpinTestB.cs"), SpinnerSource("SpinTestB", 1.5f));

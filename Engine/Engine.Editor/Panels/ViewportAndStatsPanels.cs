@@ -373,22 +373,32 @@ public sealed class ProjectSettingsPanel : EditorPanel
     ];
 
     private readonly ProjectSettings _settings;
+    private readonly PlayModeController? _playMode;
     private readonly string _path;
+    private readonly ProjectSettings _display = new();
+    private ProjectSettings _active;
+    private ProjectSettings? _settingsBeforePlay;
+    private ProjectSettings? _rendererBeforePlay;
     private bool _dirty;
+    private bool _playing;
+    private bool _lastPlaying;
 
     public override string Title => "Project Settings";
 
     public event Action<bool>? VSyncChanged;
 
-    public ProjectSettingsPanel(RendererModule renderer, ProjectSettings settings, string path)
+    public ProjectSettingsPanel(RendererModule renderer, ProjectSettings settings, string path, PlayModeController? playMode = null)
     {
         _renderer = renderer;
         _settings = settings;
         _path = path;
+        _playMode = playMode;
+        _active = settings;
     }
 
     public override void Draw()
     {
+        UpdatePlayModeState();
         if (!IsOpen)
             return;
         bool open = IsOpen;
@@ -411,19 +421,19 @@ public sealed class ProjectSettingsPanel : EditorPanel
             ImGui.TextDisabled("Rendering and post-processing quality.");
             ImGui.Separator();
             DrawAntialiasingSettings();
-            if (ImGui.SliderFloat("Exposure", ref _settings.Exposure, 0.1f, 4f))
-        {
-            _renderer.Exposure = _settings.Exposure;
-            _dirty = true;
-        }
-        if (ImGui.SliderFloat("LOD pixel budget", ref _settings.LodPixelBudget, 0.25f, 8f))
-        {
-            _renderer.LodPixelBudget = _settings.LodPixelBudget;
-            _dirty = true;
-        }
-        DrawRayTracingSettings(rtAvailable);
-        DrawShadowSettings(rtAvailable);
-        DrawGiSettings(rtAvailable);
+            if (ImGui.SliderFloat("Exposure", ref _active.Exposure, 0.1f, 4f))
+            {
+                _renderer.Exposure = _active.Exposure;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("LOD pixel budget", ref _active.LodPixelBudget, 0.25f, 8f))
+            {
+                _renderer.LodPixelBudget = _active.LodPixelBudget;
+                _dirty = true;
+            }
+            DrawRayTracingSettings(rtAvailable);
+            DrawShadowSettings(rtAvailable);
+            DrawGiSettings(rtAvailable);
             ImGui.EndTabItem();
         }
         if (ImGui.BeginTabItem("Physics"))
@@ -450,9 +460,41 @@ public sealed class ProjectSettingsPanel : EditorPanel
         ImGui.End();
     }
 
+    private void UpdatePlayModeState()
+    {
+        bool playing = _playMode is { State: not EditorPlayState.Stopped };
+        if (playing && !_lastPlaying)
+        {
+            _settingsBeforePlay = _settings.Clone();
+            _rendererBeforePlay = ProjectSettings.FromRenderer(_renderer, _settings.VSync);
+        }
+        else if (!playing && _lastPlaying)
+        {
+            if (_rendererBeforePlay is not null)
+                _rendererBeforePlay.ApplyTo(_renderer);
+            if (_settingsBeforePlay is not null)
+                _settings.CopyFrom(_settingsBeforePlay);
+            _rendererBeforePlay = null;
+            _settingsBeforePlay = null;
+            _dirty = false;
+        }
+        _playing = playing;
+        _lastPlaying = playing;
+        if (playing)
+        {
+            ProjectSettings snapshot = ProjectSettings.FromRenderer(_renderer, _settings.VSync);
+            _display.CopyFrom(snapshot);
+            _active = _display;
+        }
+        else
+        {
+            _active = _settings;
+        }
+    }
+
     private void DrawAntialiasingSettings()
     {
-        AntialiasingMode selected = _settings.Antialiasing;
+        AntialiasingMode selected = _active.Antialiasing;
         if (ImGui.BeginCombo("Antialiasing", AntialiasingLabel(selected)))
         {
             foreach (var (mode, label) in AntialiasingModes)
@@ -461,7 +503,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
                 if (ImGui.Selectable(available ? label : $"{label} (unavailable)", selected == mode,
                     available ? ImGuiSelectableFlags.None : ImGuiSelectableFlags.Disabled))
                 {
-                    _settings.Antialiasing = selected = mode;
+                    _active.Antialiasing = selected = mode;
                     _renderer.Antialiasing = mode;
                     _dirty = true;
                 }
@@ -475,11 +517,11 @@ public sealed class ProjectSettingsPanel : EditorPanel
             ImGui.TextDisabled($"Using {AntialiasingLabel(effective)} on this device.");
         if (RendererModule.UsesSmaa(selected))
         {
-            int quality = (int)_settings.SmaaQuality;
+            int quality = (int)_active.SmaaQuality;
             if (ImGui.Combo("SMAA quality", ref quality, "Low\0Medium\0High\0Ultra\0"))
             {
-                _settings.SmaaQuality = (SmaaQuality)quality;
-                _renderer.SmaaQuality = _settings.SmaaQuality;
+                _active.SmaaQuality = (SmaaQuality)quality;
+                _renderer.SmaaQuality = _active.SmaaQuality;
                 _dirty = true;
             }
         }
@@ -590,58 +632,58 @@ public sealed class ProjectSettingsPanel : EditorPanel
         ImGui.TextDisabled("Vulkan RT supported by the driver.");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Driver support does not imply dedicated RT cores. RTX branding is not required.");
-        if (ImGui.Checkbox("Ray Tracing", ref _settings.RayTracingEnabled))
+        if (ImGui.Checkbox("Ray Tracing", ref _active.RayTracingEnabled))
         {
-            _renderer.RayTracingEnabled = _settings.RayTracingEnabled;
+            _renderer.RayTracingEnabled = _active.RayTracingEnabled;
             _dirty = true;
         }
-        if (!_settings.RayTracingEnabled)
+        if (!_active.RayTracingEnabled)
             return;
-        if (ImGui.Checkbox("RT Reflections", ref _settings.RayTracingReflectionsEnabled))
+        if (ImGui.Checkbox("RT Reflections", ref _active.RayTracingReflectionsEnabled))
         {
-            _renderer.RayTracingReflectionsEnabled = _settings.RayTracingReflectionsEnabled;
+            _renderer.RayTracingReflectionsEnabled = _active.RayTracingReflectionsEnabled;
             _dirty = true;
         }
-        if (_settings.RayTracingReflectionsEnabled)
+        if (_active.RayTracingReflectionsEnabled)
         {
-            if (ImGui.SliderFloat("RT reflection strength", ref _settings.RayTracingReflectionStrength, 0f, 1f))
+            if (ImGui.SliderFloat("RT reflection strength", ref _active.RayTracingReflectionStrength, 0f, 1f))
             {
-                _renderer.RayTracingReflectionStrength = _settings.RayTracingReflectionStrength;
+                _renderer.RayTracingReflectionStrength = _active.RayTracingReflectionStrength;
                 _dirty = true;
             }
-            if (ImGui.SliderFloat("RT roughness limit", ref _settings.RayTracingReflectionRoughnessLimit, 0.045f, 1f))
+            if (ImGui.SliderFloat("RT roughness limit", ref _active.RayTracingReflectionRoughnessLimit, 0.045f, 1f))
             {
-                _renderer.RayTracingReflectionRoughnessLimit = _settings.RayTracingReflectionRoughnessLimit;
+                _renderer.RayTracingReflectionRoughnessLimit = _active.RayTracingReflectionRoughnessLimit;
                 _dirty = true;
             }
             DrawRtQualityCombo("RT reflection quality", RayTracingQualityEffect.Reflections);
         }
-        if (ImGui.SliderFloat("RT resolution scale", ref _settings.RayTracingResolutionScale, 0.25f, 1f, "%.2f"))
+        if (ImGui.SliderFloat("RT resolution scale", ref _active.RayTracingResolutionScale, 0.25f, 1f, "%.2f"))
         {
-            _renderer.RayTracingResolutionScale = _settings.RayTracingResolutionScale;
+            _renderer.RayTracingResolutionScale = _active.RayTracingResolutionScale;
             _dirty = true;
         }
-        if (ImGui.SliderFloat("RT ray bias", ref _settings.RayTracingRayBias, 0.0001f, 0.1f, "%.4f"))
+        if (ImGui.SliderFloat("RT ray bias", ref _active.RayTracingRayBias, 0.0001f, 0.1f, "%.4f"))
         {
-            _renderer.RayTracingRayBias = _settings.RayTracingRayBias;
+            _renderer.RayTracingRayBias = _active.RayTracingRayBias;
             _dirty = true;
         }
-        if (ImGui.SliderFloat("RT max distance", ref _settings.RayTracingMaxDistance, 1f, 1000f))
+        if (ImGui.SliderFloat("RT max distance", ref _active.RayTracingMaxDistance, 1f, 1000f))
         {
-            _renderer.RayTracingMaxDistance = _settings.RayTracingMaxDistance;
+            _renderer.RayTracingMaxDistance = _active.RayTracingMaxDistance;
             _dirty = true;
         }
-        int rtSamples = _settings.RayTracingSamples;
+        int rtSamples = _active.RayTracingSamples;
         if (ImGui.SliderInt("RT samples", ref rtSamples, 1, 8))
         {
-            _settings.RayTracingSamples = rtSamples;
+            _active.RayTracingSamples = rtSamples;
             _renderer.RayTracingSamples = rtSamples;
             _dirty = true;
         }
-        bool adaptive = _settings.RayTracingAdaptiveQuality;
+        bool adaptive = _active.RayTracingAdaptiveQuality;
         if (ImGui.Checkbox("RT adaptive quality", ref adaptive))
         {
-            _settings.RayTracingAdaptiveQuality = adaptive;
+            _active.RayTracingAdaptiveQuality = adaptive;
             _renderer.RayTracingAdaptiveQualityEnabled = adaptive;
             _dirty = true;
         }
@@ -651,23 +693,23 @@ public sealed class ProjectSettingsPanel : EditorPanel
     {
         ImGui.TextUnformatted("Shadows");
         ImGui.Separator();
-        bool rtActive = rtAvailable && _settings.RayTracingEnabled;
+        bool rtActive = rtAvailable && _active.RayTracingEnabled;
         ShadowMode mode = rtActive
-            ? _settings.ShadowMode
-            : _settings.ShadowMode == ShadowMode.RayTraced ? ShadowMode.Cascaded : _settings.ShadowMode;
+            ? _active.ShadowMode
+            : _active.ShadowMode == ShadowMode.RayTraced ? ShadowMode.Cascaded : _active.ShadowMode;
         if (DrawModeCombo("Shadow mode", mode, ["Off", "Cascaded", "Ray Traced"]) is { } picked)
         {
-            _settings.ShadowMode = picked;
+            _active.ShadowMode = picked;
             _renderer.ShadowMode = picked;
             _dirty = true;
             mode = rtActive ? picked : picked == ShadowMode.RayTraced ? ShadowMode.Cascaded : picked;
         }
         if (mode == ShadowMode.Off)
             return;
-        float shadowIntensity = _settings.ShadowIntensity;
+        float shadowIntensity = _active.ShadowIntensity;
         if (ImGui.SliderFloat("Shadow intensity", ref shadowIntensity, 0f, 3f))
         {
-            _settings.ShadowIntensity = shadowIntensity;
+            _active.ShadowIntensity = shadowIntensity;
             _renderer.ShadowIntensity = shadowIntensity;
             _dirty = true;
         }
@@ -676,11 +718,11 @@ public sealed class ProjectSettingsPanel : EditorPanel
             DrawRtQualityCombo("RT shadow quality", RayTracingQualityEffect.Shadows);
             return;
         }
-        CascadedShadowSettings shadows = _settings.Shadows;
+        CascadedShadowSettings shadows = _active.Shadows;
         float strength = shadows.Strength;
         if (ImGui.SliderFloat("Shadow strength", ref strength, 0f, 1f))
         {
-            _settings.Shadows = shadows = shadows with { Strength = strength };
+            _active.Shadows = shadows = shadows with { Strength = strength };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
@@ -688,53 +730,53 @@ public sealed class ProjectSettingsPanel : EditorPanel
         if (ImGui.Combo("Shadow quality", ref quality, "Low\0Medium\0High\0Soft (PCSS)\0"))
         {
             int resolution = quality == 0 ? 512 : quality == 1 ? 1024 : 2048;
-            _settings.Shadows = shadows = shadows with { Quality = (ShadowQuality)quality, Resolution = resolution };
+            _active.Shadows = shadows = shadows with { Quality = (ShadowQuality)quality, Resolution = resolution };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
         int resolutionIndex = shadows.Resolution == 128 ? 0 : shadows.Resolution == 256 ? 1 : shadows.Resolution == 512 ? 2 : shadows.Resolution == 1024 ? 3 : 4;
         if (ImGui.Combo("Cascade resolution", ref resolutionIndex, "128\0256\0512\01024\02048\0"))
         {
-            _settings.Shadows = shadows = shadows with { Resolution = 128 << resolutionIndex };
+            _active.Shadows = shadows = shadows with { Resolution = 128 << resolutionIndex };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
         float shadowDistance = shadows.Distance;
         if (ImGui.SliderFloat("Shadow distance", ref shadowDistance, 10f, 300f))
         {
-            _settings.Shadows = shadows = shadows with { Distance = shadowDistance };
+            _active.Shadows = shadows = shadows with { Distance = shadowDistance };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
         float splitLambda = shadows.SplitLambda;
         if (ImGui.SliderFloat("Cascade distribution", ref splitLambda, 0f, 1f))
         {
-            _settings.Shadows = shadows = shadows with { SplitLambda = splitLambda };
+            _active.Shadows = shadows = shadows with { SplitLambda = splitLambda };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
         float normalBias = shadows.NormalBias;
         if (ImGui.SliderFloat("Shadow normal bias", ref normalBias, 0f, 3f))
         {
-            _settings.Shadows = shadows = shadows with { NormalBias = normalBias };
+            _active.Shadows = shadows = shadows with { NormalBias = normalBias };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
         float receiverBias = shadows.ReceiverBias;
         if (ImGui.SliderFloat("Shadow receiver bias", ref receiverBias, 0f, 2f))
         {
-            _settings.Shadows = shadows = shadows with { ReceiverBias = receiverBias };
+            _active.Shadows = shadows = shadows with { ReceiverBias = receiverBias };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
-        if (ImGui.SliderFloat("Shadow depth bias", ref _settings.ShadowConstantBias, 0f, 4f))
+        if (ImGui.SliderFloat("Shadow depth bias", ref _active.ShadowConstantBias, 0f, 4f))
         {
-            _renderer.ShadowConstantBias = _settings.ShadowConstantBias;
+            _renderer.ShadowConstantBias = _active.ShadowConstantBias;
             _dirty = true;
         }
-        if (ImGui.SliderFloat("Shadow slope bias", ref _settings.ShadowSlopeBias, 0f, 4f))
+        if (ImGui.SliderFloat("Shadow slope bias", ref _active.ShadowSlopeBias, 0f, 4f))
         {
-            _renderer.ShadowSlopeBias = _settings.ShadowSlopeBias;
+            _renderer.ShadowSlopeBias = _active.ShadowSlopeBias;
             _dirty = true;
         }
         if (shadows.Quality == ShadowQuality.Soft)
@@ -742,7 +784,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
             float angularRadius = shadows.AngularRadius;
             if (ImGui.SliderFloat("Sun angular radius", ref angularRadius, 0f, 0.05f, "%.4f rad"))
             {
-                _settings.Shadows = shadows = shadows with { AngularRadius = angularRadius };
+                _active.Shadows = shadows = shadows with { AngularRadius = angularRadius };
                 _renderer.ShadowSettings = shadows;
                 _dirty = true;
             }
@@ -750,7 +792,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
         bool debugCascades = shadows.DebugCascades;
         if (ImGui.Checkbox("Show shadow cascades", ref debugCascades))
         {
-            _settings.Shadows = shadows = shadows with { DebugCascades = debugCascades };
+            _active.Shadows = shadows = shadows with { DebugCascades = debugCascades };
             _renderer.ShadowSettings = shadows;
             _dirty = true;
         }
@@ -760,13 +802,13 @@ public sealed class ProjectSettingsPanel : EditorPanel
     {
         ImGui.TextUnformatted("Global illumination");
         ImGui.Separator();
-        bool rtActive = rtAvailable && _settings.RayTracingEnabled;
+        bool rtActive = rtAvailable && _active.RayTracingEnabled;
         GlobalIlluminationMode mode = rtActive
-            ? _settings.GiMode
-            : _settings.GiMode == GlobalIlluminationMode.RayTraced ? GlobalIlluminationMode.ScreenSpace : _settings.GiMode;
+            ? _active.GiMode
+            : _active.GiMode == GlobalIlluminationMode.RayTraced ? GlobalIlluminationMode.ScreenSpace : _active.GiMode;
         if (DrawGiModeCombo(mode) is { } picked)
         {
-            _settings.GiMode = picked;
+            _active.GiMode = picked;
             _renderer.GiMode = picked;
             _dirty = true;
             mode = rtActive ? picked : picked == GlobalIlluminationMode.RayTraced ? GlobalIlluminationMode.ScreenSpace : picked;
@@ -779,16 +821,16 @@ public sealed class ProjectSettingsPanel : EditorPanel
                 DrawRtQualityCombo("RT GI quality", RayTracingQualityEffect.Gi);
                 break;
             default:
-                if (ImGui.SliderFloat("GI radius", ref _settings.ScreenSpaceGiRadius, 0.25f, 4f))
+                if (ImGui.SliderFloat("GI radius", ref _active.ScreenSpaceGiRadius, 0.25f, 4f))
                 {
-                    _renderer.ScreenSpaceGIRadius = _settings.ScreenSpaceGiRadius;
+                    _renderer.ScreenSpaceGIRadius = _active.ScreenSpaceGiRadius;
                     _dirty = true;
                 }
                 break;
         }
-        if (ImGui.SliderFloat("GI intensity", ref _settings.ScreenSpaceGiIntensity, 0f, 2f))
+        if (ImGui.SliderFloat("GI intensity", ref _active.ScreenSpaceGiIntensity, 0f, 2f))
         {
-            _renderer.ScreenSpaceGIIntensity = _settings.ScreenSpaceGiIntensity;
+            _renderer.ScreenSpaceGIIntensity = _active.ScreenSpaceGiIntensity;
             _dirty = true;
         }
     }
@@ -814,9 +856,9 @@ public sealed class ProjectSettingsPanel : EditorPanel
     {
         RayTracingQualityPreset current = effect switch
         {
-            RayTracingQualityEffect.Shadows => _settings.RayTracingShadowQuality,
-            RayTracingQualityEffect.Reflections => _settings.RayTracingReflectionQuality,
-            _ => _settings.RayTracingGiQuality,
+            RayTracingQualityEffect.Shadows => _active.RayTracingShadowQuality,
+            RayTracingQualityEffect.Reflections => _active.RayTracingReflectionQuality,
+            _ => _active.RayTracingGiQuality,
         };
         string[] names = ["Low", "Medium", "High", "Ultra"];
         int index = (int)current;
@@ -826,15 +868,15 @@ public sealed class ProjectSettingsPanel : EditorPanel
         switch (effect)
         {
             case RayTracingQualityEffect.Shadows:
-                _settings.RayTracingShadowQuality = preset;
+                _active.RayTracingShadowQuality = preset;
                 _renderer.RayTracingShadowQuality = preset;
                 break;
             case RayTracingQualityEffect.Reflections:
-                _settings.RayTracingReflectionQuality = preset;
+                _active.RayTracingReflectionQuality = preset;
                 _renderer.RayTracingReflectionQuality = preset;
                 break;
             default:
-                _settings.RayTracingGiQuality = preset;
+                _active.RayTracingGiQuality = preset;
                 _renderer.RayTracingGiQuality = preset;
                 break;
         }
@@ -843,7 +885,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
 
     private void Save()
     {
-        if (!_dirty)
+        if (_playing || !_dirty)
             return;
         _dirty = false;
         try

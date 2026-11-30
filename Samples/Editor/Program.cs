@@ -28,6 +28,7 @@ internal static class Program
         ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
 {
     Physics = physics,
+    Renderer = renderer,
     AssetsRoot = projectRoot,
 };
         SceneBehavioursModule behaviours = new();

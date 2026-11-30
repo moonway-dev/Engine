@@ -39,11 +39,23 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     public string ScriptsRoot => _scriptsRoot;
 
     private Engine.Physics.PhysicsModule? _physics;
+    private Engine.Rendering.RendererModule? _renderer;
+    private RendererQualityBackend? _qualityBackend;
 
     public Engine.Physics.PhysicsModule? Physics
     {
         get => _physics;
         set => _physics = value;
+    }
+
+    public Engine.Rendering.RendererModule? Renderer
+    {
+        get => _renderer;
+        set
+        {
+            _renderer = value;
+            ConfigureScriptQuality();
+        }
     }
 
     public bool AlwaysPlay { get; set; }
@@ -105,6 +117,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         ScriptHost.InstanceReleaser = ReleaseInstance;
         ScriptHost.ScriptsProvider = ListScripts;
         ConfigureScriptPhysics();
+        ConfigureScriptQuality();
         Recompile();
         StartWatcher();
     }
@@ -389,6 +402,19 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     }
 
     private static BodyHandle Endpoint(BodyHandle handle) => handle;
+
+    private void ConfigureScriptQuality()
+    {
+        if (_renderer is null)
+        {
+            if (_qualityBackend is not null && ReferenceEquals(Quality.Backend, _qualityBackend))
+                Quality.Backend = null;
+            _qualityBackend = null;
+            return;
+        }
+        _qualityBackend = new RendererQualityBackend(_renderer);
+        Quality.Backend = _qualityBackend;
+    }
 
     private void ConfigureScriptScene()
     {
@@ -735,6 +761,9 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         Scene.PrefabSpawner = null;
         Scene.Finder = null;
         Scene.Destroyer = null;
+        if (_qualityBackend is not null && ReferenceEquals(Quality.Backend, _qualityBackend))
+            Quality.Backend = null;
+        _qualityBackend = null;
         ClearJoints();
         Input.Window = null;
         Log.Sink = null;

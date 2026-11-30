@@ -153,6 +153,47 @@ public sealed class ProjectSettings
         File.WriteAllText(path, JsonSerializer.Serialize(this, SerializerOptions));
     }
 
+    public ProjectSettings Clone()
+    {
+        ProjectSettings copy = (ProjectSettings)MemberwiseClone();
+        copy.PhysicsLayers = [..PhysicsLayers];
+        copy.LayerCollisionMasks = [..LayerCollisionMasks];
+        return copy;
+    }
+
+    public void CopyFrom(ProjectSettings source)
+    {
+        Exposure = source.Exposure;
+        Antialiasing = source.Antialiasing;
+        SmaaQuality = source.SmaaQuality;
+        LodPixelBudget = source.LodPixelBudget;
+        Shadows = source.Shadows;
+        ShadowIntensity = source.ShadowIntensity;
+        ShadowConstantBias = source.ShadowConstantBias;
+        ShadowSlopeBias = source.ShadowSlopeBias;
+        GiMode = source.GiMode;
+        ScreenSpaceGiIntensity = source.ScreenSpaceGiIntensity;
+        ScreenSpaceGiRadius = source.ScreenSpaceGiRadius;
+        RayTracingEnabled = source.RayTracingEnabled;
+        RayTracingReflectionsEnabled = source.RayTracingReflectionsEnabled;
+        RayTracingReflectionStrength = source.RayTracingReflectionStrength;
+        RayTracingSamples = source.RayTracingSamples;
+        RayTracingResolutionScale = source.RayTracingResolutionScale;
+        RayTracingRayBias = source.RayTracingRayBias;
+        RayTracingMaxDistance = source.RayTracingMaxDistance;
+        RayTracingReflectionRoughnessLimit = source.RayTracingReflectionRoughnessLimit;
+        ShadowMode = source.ShadowMode;
+        RayTracingShadowQuality = source.RayTracingShadowQuality;
+        RayTracingReflectionQuality = source.RayTracingReflectionQuality;
+        RayTracingGiQuality = source.RayTracingGiQuality;
+        RayTracingAdaptiveQuality = source.RayTracingAdaptiveQuality;
+        LastScene = source.LastScene;
+        VSync = source.VSync;
+        PhysicsLayers = [..source.PhysicsLayers];
+        LayerCollisionMasks = [..source.LayerCollisionMasks];
+        Build = source.Build;
+    }
+
     public void ApplyTo(RendererModule renderer)
     {
         ArgumentNullException.ThrowIfNull(renderer);
