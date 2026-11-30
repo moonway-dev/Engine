@@ -161,7 +161,7 @@ public sealed class SceneBridge(string scriptsRoot) : Engine.Mcp.IMcpEngineBridg
 
     public Engine.Mcp.McpSceneInfo OpenScene(string path)
     {
-        SceneModel loaded = SceneModel.Load(path);
+        SceneModel loaded = SceneManager.Load(path);
         return new Engine.Mcp.McpSceneInfo(loaded.Name, Path.GetFullPath(path), false, _playState, loaded.AllObjects.Count, loaded.AllComponents.Count, GetSceneSettings(), null);
     }
 

@@ -140,7 +140,7 @@ public sealed class SceneDocumentEditorTests
             Assert.True(document.IsDirty);
             document.Save();
             Assert.False(document.IsDirty);
-            Assert.Equal("Changed", SceneModel.Load(path).FindById(gameObject.Id)!.Name);
+            Assert.Equal("Changed", SceneManager.Load(path).FindById(gameObject.Id)!.Name);
         }
         finally
         {

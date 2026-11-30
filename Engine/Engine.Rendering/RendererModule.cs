@@ -1677,7 +1677,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
         Dictionary<RenderItem, Matrix4x4> previousModels = gameView ? _gamePreviousModels : _scenePreviousModels;
         IReadOnlyList<RayTracingDrawItem> preparedDrawItems = gameView ? _gamePreparedDrawItems : _scenePreparedDrawItems;
-        List<(RayTracingDrawItem Draw, float Distance)> transparentItems = [];
+        List<(RayTracingDrawItem Draw, float Depth)> transparentItems = [];
         Vector3 sortOrigin = gameView ? _gameSkyCameraPosition : _sceneSkyCameraPosition;
         foreach (RayTracingDrawItem preparedDraw in preparedDrawItems)
         {
@@ -1700,7 +1700,8 @@ public sealed partial class RendererModule : IUpdatableModule
             }
             if (IsTransparentMaterial(renderItem.Material))
             {
-                transparentItems.Add((preparedDraw, Vector3.Distance(sortOrigin, renderItem.ModelMatrix.Translation)));
+                Vector3 center = Vector3.TransformPoint((drawMesh.BoundsMin + drawMesh.BoundsMax) * 0.5f, renderItem.ModelMatrix);
+                transparentItems.Add((preparedDraw, Vector3.DistanceSquared(sortOrigin, center)));
                 continue;
             }
             if (renderItem.Material.ParamsDirty)
@@ -1718,7 +1719,7 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         if (transparentItems.Count > 0)
         {
-            transparentItems.Sort((a, b) => b.Distance.CompareTo(a.Distance));
+            transparentItems.Sort((a, b) => b.Depth.CompareTo(a.Depth));
             commandBuffer.BindGraphicsPipeline(rtActive ? _pbrRtTransparentPipeline! : _pbrTransparentPipeline!);
             foreach ((RayTracingDrawItem preparedDraw, _) in transparentItems)
             {

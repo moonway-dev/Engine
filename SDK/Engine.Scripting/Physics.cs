@@ -3,7 +3,7 @@ namespace Engine.Scripting;
 using Engine.Mathematics;
 using Engine.Scene;
 
-public static class ScriptPhysics
+public static class Physics
 {
     public static Func<GameObject, Vector3>? LinearVelocityGetter { get; set; }
 

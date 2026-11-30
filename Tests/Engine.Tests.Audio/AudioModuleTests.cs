@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Text;
 using Engine.Audio;
 using Engine.Core;
@@ -277,7 +277,7 @@ public sealed class AudioModuleTests : IDisposable
         listenerObject.AddComponent<AudioListener>().Volume = 0.6f;
 
         string json = _scene.ToJson();
-        Scene.Scene restored = Scene.Scene.FromJson(json, _scene.ComponentRegistry);
+        Scene.Scene restored = SceneManager.FromJson(json, _scene.ComponentRegistry);
         AudioSource restoredSource = restored.EnumerateHierarchy().Single(gameObject => gameObject.Name == "Speaker").GetComponent<AudioSource>()!;
         AudioListener restoredListener = restored.EnumerateHierarchy().Single(gameObject => gameObject.Name == "Listener").GetComponent<AudioListener>()!;
 

@@ -12,7 +12,7 @@ public sealed class Spinner : ScriptBehaviour
     public override void OnUpdate()
     {
         Transform.LocalRotation =
-            Quaternion.FromAxisAngle(Axis, ScriptTime.TotalTime * MathUtil.DegToRad * DegreesPerSecond) *
-            Quaternion.FromAxisAngle(Vector3.UnitX, ScriptTime.TotalTime * 0.3f);
+            Quaternion.FromAxisAngle(Axis, Time.TotalTime * MathUtil.DegToRad * DegreesPerSecond) *
+            Quaternion.FromAxisAngle(Vector3.UnitX, Time.TotalTime * 0.3f);
     }
 }

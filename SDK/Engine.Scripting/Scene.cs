@@ -3,7 +3,7 @@ using Engine.Scene;
 
 namespace Engine.Scripting;
 
-public static class ScriptScene
+public static class Scene
 {
     public static Func<GameObject, AssetReference, Vector3?, Quaternion?, GameObject?>? PrefabSpawner { get; set; }
 

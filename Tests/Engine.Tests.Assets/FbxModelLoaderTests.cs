@@ -1,4 +1,4 @@
-using Engine.Assets;
+﻿using Engine.Assets;
 using Engine.Editor;
 using Engine.Mathematics;
 using Engine.Rendering;
@@ -113,7 +113,7 @@ public class FbxModelLoaderTests
         GameObject root = scene.CreateObject("Model");
         EditorOverlay.InstantiateModel(scene, root, "door.fbx", model);
 
-        Scene.Scene restored = Scene.Scene.FromJson(scene.ToJson(), scene.ComponentRegistry);
+        Scene.Scene restored = SceneManager.FromJson(scene.ToJson(), scene.ComponentRegistry);
         GameObject door = restored.FindByName("Door")!;
         GameObject geometry = restored.FindByName("mesh_Door")!;
         MeshRenderer[] renderers = door.Components.OfType<MeshRenderer>().ToArray();

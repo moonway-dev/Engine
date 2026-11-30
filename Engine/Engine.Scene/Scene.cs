@@ -219,16 +219,6 @@ public sealed class Scene
 
     public void Save(string path) => SceneSerializer.Save(this, path);
 
-    public static Scene Load(string path) => SceneSerializer.Load(path);
-
-    public static Scene Load(string path, ComponentRegistry componentRegistry) =>
-        SceneSerializer.Load(path, componentRegistry);
-
-    public static Scene FromJson(string json) => SceneSerializer.FromJson(json);
-
-    public static Scene FromJson(string json, ComponentRegistry componentRegistry) =>
-        SceneSerializer.FromJson(json, componentRegistry);
-
     public string ToJson() => SceneSerializer.ToJson(this);
 }
 

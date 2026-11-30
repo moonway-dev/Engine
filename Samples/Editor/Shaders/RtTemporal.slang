@@ -173,18 +173,19 @@ void resolveGi(uint2 pixel, float4 current, float3 normal, float depth, float4 m
     float2 error = min(abs(signal - historySignal), abs(mean - historySignal));
     float2 tolerance = float2(0.002, 0.04) + mean * float2(0.08, 0.0) + spread * 0.85;
     float speed = length(motion.xy * float2(extent));
-    float count = min(moments.z, lerp(31.0, 11.0, saturate(speed / 32.0))) * reliability;
+    float count = min(moments.z, lerp(63.0, 11.0, saturate(speed / 32.0))) * reliability;
+    float floorCount = min(moments.z, 6.0) * reliability * 0.35;
     if (samples >= 3.0)
     {
         float2 mismatch = error / tolerance;
-        float change = smoothstep(1.2, 2.8, max(mismatch.x, mismatch.y));
-        count *= 1.0 - change;
+        float change = smoothstep(2.0, 4.5, max(mismatch.x, mismatch.y));
+        count = max(count * (1.0 - 0.85 * change), floorCount);
         float margin = tolerance.x + 0.5 * moments.w * rsqrt(max(count, 1.0));
         history.rgb = clamp(history.rgb, max(0.0, minimum.rgb - margin), maximum.rgb + margin);
         history.a = clamp(history.a, minimum.a - tolerance.y, maximum.a + tolerance.y);
     }
     else
-        count = min(count, 7.0);
+        count = min(max(count, floorCount), 7.0);
     float weight = count / (1.0 + count);
     float noise = max(spread.x + 0.2 * spread.y, 0.45 * (error.x + 0.2 * error.y) * saturate(count));
     outputColor[pixel] = lerp(current, history, weight);

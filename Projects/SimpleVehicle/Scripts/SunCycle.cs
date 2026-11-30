@@ -35,7 +35,7 @@ public sealed class SunCycle : ScriptBehaviour
     public override void OnUpdate()
     {
         if (!Paused)
-            _elapsed += ScriptTime.DeltaTime;
+            _elapsed += Time.DeltaTime;
         Apply();
     }
 

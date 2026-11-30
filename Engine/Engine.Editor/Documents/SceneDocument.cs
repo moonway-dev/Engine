@@ -76,7 +76,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     public void Open(string path)
     {
         string normalized = RequirePath(path);
-        SceneModel loaded = SceneModel.Load(normalized, Scene.ComponentRegistry);
+        SceneModel loaded = SceneManager.Load(normalized, Scene.ComponentRegistry);
         Path = normalized;
         SetSelection(null);
         ReplaceScene(loaded);

@@ -1,4 +1,4 @@
-namespace Engine.Tests.Scripting;
+﻿namespace Engine.Tests.Scripting;
 
 using Engine.Core;
 using Engine.Mathematics;
@@ -53,8 +53,8 @@ public sealed class ScriptRuntimeTests : IDisposable
 
             public override void OnEnable() => EnableCount++;
             public override void OnStart() => StartCount++;
-            public override void OnUpdate() { UpdateCount++; LastDelta = ScriptTime.DeltaTime; }
-            public override void OnFixedUpdate() { FixedUpdateCount++; LastFixedDelta = ScriptTime.DeltaTime; }
+            public override void OnUpdate() { UpdateCount++; LastDelta = Time.DeltaTime; }
+            public override void OnFixedUpdate() { FixedUpdateCount++; LastFixedDelta = Time.DeltaTime; }
             public override void OnDisable() => DisableCount++;
             public override void OnDestroy() => DestroyCount++;
         }
@@ -183,32 +183,32 @@ public sealed class ScriptRuntimeTests : IDisposable
         scripting.AlwaysPlay = true;
         scripting.Update(time);
 
-        Assert.True(ScriptPhysics.HasBody(player));
-        Assert.Equal(2f, ScriptPhysics.GetMass(player), 2f);
-        ScriptPhysics.AddImpulse(player, Vector3.Up * 10f);
-        Assert.InRange(ScriptPhysics.GetLinearVelocity(player).Y, 4.9f, 5.1f);
-        Assert.True(ScriptPhysics.IsGrounded(player, 1.2f));
+        Assert.True(Physics.HasBody(player));
+        Assert.Equal(2f, Physics.GetMass(player), 2f);
+        Engine.Scripting.Physics.AddImpulse(player, Vector3.Up * 10f);
+        Assert.InRange(Physics.GetLinearVelocity(player).Y, 4.9f, 5.1f);
+        Assert.True(Physics.IsGrounded(player, 1.2f));
         Assert.True(script.HasInstance);
         ScriptBehaviour behaviour = Assert.IsAssignableFrom<ScriptBehaviour>(script.Instance)!;
         Assert.True((bool)behaviour.GetType().GetField("GroundedOnStart")!.GetValue(behaviour)!);
 
-        ScriptPhysics.Sleep(player);
-        Assert.True(ScriptPhysics.IsSleeping(player));
-        ScriptPhysics.Wake(player);
-        Assert.False(ScriptPhysics.IsSleeping(player));
+        Engine.Scripting.Physics.Sleep(player);
+        Assert.True(Physics.IsSleeping(player));
+        Engine.Scripting.Physics.Wake(player);
+        Assert.False(Physics.IsSleeping(player));
 
         rigidBody.Enabled = false;
-        Assert.False(ScriptPhysics.HasBody(player));
-        Assert.Equal(0f, ScriptPhysics.GetMass(player));
-        Assert.Equal(Vector3.Zero, ScriptPhysics.GetLinearVelocity(player));
-        ScriptPhysics.SetLinearVelocity(player, Vector3.Up);
-        ScriptPhysics.AddImpulse(player, Vector3.Up * 10f);
-        Assert.Equal(Vector3.Zero, ScriptPhysics.GetLinearVelocity(player));
+        Assert.False(Physics.HasBody(player));
+        Assert.Equal(0f, Physics.GetMass(player));
+        Assert.Equal(Vector3.Zero, Physics.GetLinearVelocity(player));
+        Engine.Scripting.Physics.SetLinearVelocity(player, Vector3.Up);
+        Engine.Scripting.Physics.AddImpulse(player, Vector3.Up * 10f);
+        Assert.Equal(Vector3.Zero, Physics.GetLinearVelocity(player));
 
         rigidBody.Enabled = true;
         physics.Update(time);
-        Assert.True(ScriptPhysics.HasBody(player));
-        Assert.Equal(Vector3.Zero, ScriptPhysics.GetLinearVelocity(player));
+        Assert.True(Physics.HasBody(player));
+        Assert.Equal(Vector3.Zero, Physics.GetLinearVelocity(player));
     }
 
     [Fact]
@@ -217,14 +217,14 @@ public sealed class ScriptRuntimeTests : IDisposable
         using ScriptingModule module = CreateModule();
         SceneModel scene = new("Facade");
         GameObject gameObject = scene.CreateObject("Actor");
-        Assert.Equal(Vector3.Zero, ScriptPhysics.GetLinearVelocity(gameObject));
-        Assert.Equal(0f, ScriptPhysics.GetMass(gameObject));
-        Assert.False(ScriptPhysics.HasBody(gameObject));
-        Assert.False(ScriptPhysics.IsGrounded(gameObject, 1f));
-        Assert.Null(ScriptPhysics.RayCast(Vector3.Up, Vector3.Down, 5f));
-        ScriptPhysics.SetLinearVelocity(gameObject, Vector3.Up);
-        ScriptPhysics.AddImpulse(gameObject, Vector3.Up);
-        ScriptPhysics.Wake(gameObject);
+        Assert.Equal(Vector3.Zero, Physics.GetLinearVelocity(gameObject));
+        Assert.Equal(0f, Physics.GetMass(gameObject));
+        Assert.False(Physics.HasBody(gameObject));
+        Assert.False(Physics.IsGrounded(gameObject, 1f));
+        Assert.Null(Physics.RayCast(Vector3.Up, Vector3.Down, 5f));
+        Engine.Scripting.Physics.SetLinearVelocity(gameObject, Vector3.Up);
+        Engine.Scripting.Physics.AddImpulse(gameObject, Vector3.Up);
+        Engine.Scripting.Physics.Wake(gameObject);
     }
 
     [Fact]

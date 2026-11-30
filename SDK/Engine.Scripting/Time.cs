@@ -1,6 +1,6 @@
 namespace Engine.Scripting;
 
-public static class ScriptTime
+public static class Time
 {
     public static float DeltaTime { get; internal set; } = 1f / 60f;
 

@@ -69,7 +69,7 @@ public class SceneSchemaV2Tests
         using System.Text.Json.JsonDocument document = System.Text.Json.JsonDocument.Parse(json);
         Assert.Equal(2, document.RootElement.GetProperty("version").GetInt32());
 
-        SceneModel restored = SceneModel.FromJson(json, registry);
+        SceneModel restored = SceneManager.FromJson(json, registry);
         GameObject restoredParent = restored.FindById(parent.Id)!;
         GameObject restoredChild = restored.FindById(child.Id)!;
         ReferenceComponent restoredReference = restoredParent.GetComponent<ReferenceComponent>()!;
@@ -107,13 +107,13 @@ public class SceneSchemaV2Tests
             [0f, 1f, 0f],
             document.RootElement.GetProperty("sunDirection").EnumerateArray().Select(value => value.GetSingle()).ToArray());
 
-        SceneModel restored = SceneModel.FromJson(json);
+        SceneModel restored = SceneManager.FromJson(json);
         Assert.Equal(SkyboxMode.Procedural, restored.SkyboxMode);
         Assert.Equal(0f, restored.SunDirection.X);
         Assert.Equal(1f, restored.SunDirection.Y);
         Assert.Equal(0f, restored.SunDirection.Z);
 
-        SceneModel withoutSkyboxFields = SceneModel.FromJson("""{"version":2,"name":"Legacy"}""");
+        SceneModel withoutSkyboxFields = SceneManager.FromJson("""{"version":2,"name":"Legacy"}""");
         Assert.Equal(SkyboxMode.SolidColor, withoutSkyboxFields.SkyboxMode);
         SceneModel defaults = new("Defaults");
         Assert.Equal(SkyboxMode.SolidColor, defaults.SkyboxMode);
@@ -152,8 +152,8 @@ public class SceneSchemaV2Tests
         }
         """;
 
-        SceneModel first = SceneModel.FromJson(v1);
-        SceneModel second = SceneModel.FromJson(v1);
+        SceneModel first = SceneManager.FromJson(v1);
+        SceneModel second = SceneManager.FromJson(v1);
         Engine.Scene.Camera firstCamera = first.FindById(objectId)!.GetComponent<Engine.Scene.Camera>()!;
         Engine.Scene.Camera secondCamera = second.FindById(objectId)!.GetComponent<Engine.Scene.Camera>()!;
 
@@ -202,7 +202,7 @@ public class SceneSchemaV2Tests
         }
         """;
 
-        SceneModel loaded = SceneModel.FromJson(json);
+        SceneModel loaded = SceneManager.FromJson(json);
         UnknownComponentPayload unknown = Assert.Single(loaded.UnknownComponents);
         Assert.Equal(objectId, unknown.OwnerId);
         Assert.Equal(componentId, unknown.ComponentId);
@@ -214,7 +214,7 @@ public class SceneSchemaV2Tests
             diagnostic.Code == SceneDiagnosticCode.UnknownComponent
             && diagnostic.ComponentId == componentId);
 
-        SceneModel roundTripped = SceneModel.FromJson(loaded.ToJson());
+        SceneModel roundTripped = SceneManager.FromJson(loaded.ToJson());
         UnknownComponentPayload preserved = Assert.Single(roundTripped.UnknownComponents);
         Assert.Equal(componentId, preserved.ComponentId);
         Assert.False(preserved.Enabled);
@@ -248,13 +248,13 @@ public class SceneSchemaV2Tests
         }
         """;
 
-        SceneModel loaded = SceneModel.FromJson(v1);
+        SceneModel loaded = SceneManager.FromJson(v1);
         UnknownComponentPayload unknown = Assert.Single(loaded.UnknownComponents);
         Assert.NotEqual(Guid.Empty, unknown.ComponentId);
         Assert.Equal("textures/a", unknown.Properties!["assetKey"].GetString());
         Assert.Equal(42, unknown.Properties["value"].GetInt32());
 
-        SceneModel again = SceneModel.FromJson(loaded.ToJson());
+        SceneModel again = SceneManager.FromJson(loaded.ToJson());
         Assert.Equal(unknown.ComponentId, Assert.Single(again.UnknownComponents).ComponentId);
     }
 
@@ -359,7 +359,7 @@ public class SceneSchemaV2Tests
         AttachStateComponent component = gameObject.AddComponent<AttachStateComponent>();
         component.Value = 42;
 
-        SceneModel restored = SceneModel.FromJson(scene.ToJson(), registry);
+        SceneModel restored = SceneManager.FromJson(scene.ToJson(), registry);
         AttachStateComponent restoredComponent = Assert.Single(restored.AllComponents.OfType<AttachStateComponent>());
 
         Assert.Equal(42, restoredComponent.Value);
@@ -538,7 +538,7 @@ public class PrefabV2Tests
         Assert.Equal(3, instanceRoot.PrefabInstance!.Overrides.Count);
 
         string sceneJson = target.ToJson();
-        SceneModel reloaded = SceneModel.FromJson(sceneJson, registry);
+        SceneModel reloaded = SceneManager.FromJson(sceneJson, registry);
         GameObject reloadedRoot = Assert.Single(reloaded.RootObjects);
         Assert.NotNull(reloadedRoot.PrefabInstance);
         Assert.Equal(3, reloadedRoot.PrefabInstance!.Overrides.Count);

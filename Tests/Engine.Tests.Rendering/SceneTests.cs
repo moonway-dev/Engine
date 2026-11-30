@@ -203,7 +203,7 @@ public class SceneSerializationTests
         Guid childId = child.Id;
         string json = original.ToJson();
 
-        SceneModel loaded = SceneModel.FromJson(json);
+        SceneModel loaded = SceneManager.FromJson(json);
         Assert.Equal("Main", loaded.Name);
         GameObject loadedParent = Assert.Single(loaded.RootObjects);
         Assert.Equal(parentId, loadedParent.Id);
@@ -235,7 +235,7 @@ public class SceneSerializationTests
         data.Kind = LightKind.Directional;
 
         string json = scene.ToJson();
-        SceneModel loaded = SceneModel.FromJson(json);
+        SceneModel loaded = SceneManager.FromJson(json);
         GameObject loadedObject = Assert.Single(loaded.RootObjects);
         TestDataComponent? restored = loadedObject.GetComponent<TestDataComponent>();
         Assert.NotNull(restored);
@@ -249,7 +249,7 @@ public class SceneSerializationTests
     public void FromJson_NewerVersion_Throws()
     {
         string json = """{"version": 99, "name": "Future", "objects": []}""";
-        Assert.Throws<InvalidOperationException>(() => SceneModel.FromJson(json));
+        Assert.Throws<InvalidOperationException>(() => SceneManager.FromJson(json));
     }
 }
 

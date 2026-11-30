@@ -39,13 +39,13 @@ public sealed class PlayerController : ScriptBehaviour
     public override void OnEnable()
     {
         if (LockCursor)
-            ScriptInput.SetCursorLocked(true);
+            Input.SetCursorLocked(true);
     }
 
     public override void OnDisable()
     {
         if (LockCursor)
-            ScriptInput.SetCursorLocked(false);
+            Input.SetCursorLocked(false);
     }
 
     public override void OnStart()
@@ -65,7 +65,7 @@ public sealed class PlayerController : ScriptBehaviour
 
     private void ApplyLook()
     {
-        Vector2 delta = ScriptInput.MouseDelta;
+        Vector2 delta = Input.MouseDelta;
         _yaw -= delta.X * MouseSensitivity;
         float maxPitch = MaxPitchDegrees * MathUtil.DegToRad;
         _pitch = MathUtil.Clamp(_pitch - delta.Y * MouseSensitivity, -maxPitch, maxPitch);
@@ -83,31 +83,31 @@ public sealed class PlayerController : ScriptBehaviour
             forward = Quaternion.FromAxisAngle(Vector3.Up, _yaw).Rotate(Vector3.Forward);
         forward = forward.Normalized;
         Vector3 right = Vector3.Cross(forward, Vector3.Up).Normalized;
-        float steer = ScriptInput.GetAxis("Horizontal");
-        float throttle = ScriptInput.GetAxis("Vertical");
+        float steer = Input.GetAxis("Horizontal");
+        float throttle = Input.GetAxis("Vertical");
         Vector3 wish = forward * throttle + right * steer;
         if (wish.Length > MathUtil.Epsilon)
             wish = wish.Normalized * MoveSpeed;
 
         bool grounded = IsGrounded();
-        if (grounded && ScriptInput.IsKeyPressed(KeyCode.Space))
+        if (grounded && Input.IsKeyPressed(KeyCode.Space))
         {
-            ScriptPhysics.AddImpulse(Owner, Vector3.Up * JumpImpulse);
-            ScriptPhysics.Wake(Owner);
+            Physics.AddImpulse(Owner, Vector3.Up * JumpImpulse);
+            Physics.Wake(Owner);
         }
 
-        Vector3 velocity = ScriptPhysics.GetLinearVelocity(Owner);
+        Vector3 velocity = Physics.GetLinearVelocity(Owner);
         Vector3 horizontal = new(velocity.X, 0f, velocity.Z);
         float blend = grounded ? 1f : MathUtil.Clamp(AirControl, 0f, 1f);
         Vector3 target = new(wish.X, 0f, wish.Z);
         Vector3 blended = horizontal + (target - horizontal) * blend;
-        ScriptPhysics.SetLinearVelocity(Owner, new Vector3(blended.X, velocity.Y, blended.Z));
+        Physics.SetLinearVelocity(Owner, new Vector3(blended.X, velocity.Y, blended.Z));
 
     }
 
     private bool IsGrounded()
     {
-        ScriptRayHit? hit = ScriptPhysics.RayCast(Transform.Position, Vector3.Down, GroundCheckDistance, Owner);
+        ScriptRayHit? hit = Physics.RayCast(Transform.Position, Vector3.Down, GroundCheckDistance, Owner);
         return hit is not null;
     }
 }

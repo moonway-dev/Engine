@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using Engine.Mathematics;
 using Engine.Physics;
 using Engine.Scene;
@@ -9,7 +9,7 @@ namespace Engine.Tests.Scripting;
 
 public sealed class VehicleScriptTests : IDisposable
 {
-    private readonly Scene.Scene _scene = new("Vehicle script tests");
+    private readonly Engine.Scene.Scene _scene = new("Vehicle script tests");
 
     private T Attach<T>(GameObject owner) where T : ScriptBehaviour, new()
     {
@@ -21,8 +21,8 @@ public sealed class VehicleScriptTests : IDisposable
 
     private static void SetTime(float delta, float fixedDelta = 1f / 60f)
     {
-        typeof(ScriptTime).GetProperty(nameof(ScriptTime.DeltaTime))!.SetValue(null, delta);
-        typeof(ScriptTime).GetProperty(nameof(ScriptTime.FixedDeltaTime))!.SetValue(null, fixedDelta);
+        typeof(Time).GetProperty(nameof(Time.DeltaTime))!.SetValue(null, delta);
+        typeof(Time).GetProperty(nameof(Time.FixedDeltaTime))!.SetValue(null, fixedDelta);
     }
 
     [Theory]
@@ -37,9 +37,9 @@ public sealed class VehicleScriptTests : IDisposable
         ChaseCamera camera = Attach<ChaseCamera>(owner);
         camera.Target = new EntityReference(target.Id);
         Vector3 position = Vector3.Zero;
-        ScriptPhysics.InterpolatedPoseGetter = _ => (position, Quaternion.Identity);
-        ScriptPhysics.LinearVelocityGetter = _ => new Vector3(20f, 0f, 0f);
-        ScriptPhysics.SphereCaster = (_, _, _, _, _) => null;
+        Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (position, Quaternion.Identity);
+        Engine.Scripting.Physics.LinearVelocityGetter = _ => new Vector3(20f, 0f, 0f);
+        Engine.Scripting.Physics.SphereCaster = (_, _, _, _, _) => null;
         camera.OnStart();
         camera.OnEnable();
         SetTime(1f / fps);
@@ -65,7 +65,7 @@ public sealed class VehicleScriptTests : IDisposable
         ChaseCamera camera = Attach<ChaseCamera>(owner);
         camera.Target = new EntityReference(target.Id);
         camera.OrbitIdleDelay = 0.3f;
-        ScriptPhysics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
+        Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
         camera.OnStart();
         typeof(ChaseCamera).GetField("_orbitYaw", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(camera, 1f);
         SetTime(1f / fps);
@@ -84,9 +84,9 @@ public sealed class VehicleScriptTests : IDisposable
         ChaseCamera camera = Attach<ChaseCamera>(owner);
         camera.Target = new EntityReference(target.Id);
         camera.CollisionMargin = 0.1f;
-        ScriptPhysics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
+        Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
         bool queried = false;
-        ScriptPhysics.SphereCaster = (origin, direction, distance, radius, ignore) =>
+        Engine.Scripting.Physics.SphereCaster = (origin, direction, distance, radius, ignore) =>
         {
             queried = true;
             Assert.Equal(camera.CollisionRadius, radius);
@@ -110,9 +110,9 @@ public sealed class VehicleScriptTests : IDisposable
         wheel.LocalAnchor = new Vector3(0.7f, -0.2f, 1.5f);
         CarController controller = Attach<CarController>(owner);
         List<Vector3> impulses = [];
-        ScriptPhysics.BodyChecker = _ => true;
-        ScriptPhysics.LinearVelocityGetter = _ => new Vector3(20f, 0f, 0f);
-        ScriptPhysics.ImpulseApplier = (_, impulse) => impulses.Add(impulse);
+        Engine.Scripting.Physics.BodyChecker = _ => true;
+        Engine.Scripting.Physics.LinearVelocityGetter = _ => new Vector3(20f, 0f, 0f);
+        Engine.Scripting.Physics.ImpulseApplier = (_, impulse) => impulses.Add(impulse);
         controller.OnStart();
         SetTime(1f / 144f, 0.02f);
         for (int frame = 0; frame < 10; frame++)
@@ -130,11 +130,11 @@ public sealed class VehicleScriptTests : IDisposable
 
     public void Dispose()
     {
-        ScriptPhysics.InterpolatedPoseGetter = null;
-        ScriptPhysics.LinearVelocityGetter = null;
-        ScriptPhysics.SphereCaster = null;
-        ScriptPhysics.ImpulseApplier = null;
-        ScriptPhysics.BodyChecker = null;
+        Engine.Scripting.Physics.InterpolatedPoseGetter = null;
+        Engine.Scripting.Physics.LinearVelocityGetter = null;
+        Engine.Scripting.Physics.SphereCaster = null;
+        Engine.Scripting.Physics.ImpulseApplier = null;
+        Engine.Scripting.Physics.BodyChecker = null;
         SetTime(1f / 60f);
     }
 }

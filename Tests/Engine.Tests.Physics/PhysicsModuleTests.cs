@@ -1,4 +1,4 @@
-using BepuPhysics;
+﻿using BepuPhysics;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Physics;
@@ -484,7 +484,7 @@ public sealed class PhysicsModuleTests : IDisposable
         string json = _scene.ToJson();
         Assert.DoesNotContain("isAwake", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("isSleeping", json, StringComparison.OrdinalIgnoreCase);
-        Scene.Scene restored = Scene.Scene.FromJson(json);
+        Scene.Scene restored = SceneManager.FromJson(json);
         Rigidbody restoredBody = Assert.IsType<Rigidbody>(restored.FindByName("Crate")!.GetComponent<Rigidbody>());
 
         Assert.Equal(RigidBodyKind.Kinematic, restoredBody.Kind);
@@ -503,7 +503,7 @@ public sealed class PhysicsModuleTests : IDisposable
     [Fact]
     public void LegacySceneKindPropertyRestoresRigidBodyKind()
     {
-        Scene.Scene restored = Scene.Scene.FromJson("""
+        Scene.Scene restored = SceneManager.FromJson("""
             {
               "version": 1,
               "name": "Legacy",

@@ -1,4 +1,4 @@
-namespace Engine.Tests.Scripting;
+﻿namespace Engine.Tests.Scripting;
 
 using System.Reflection;
 using Engine.Core;
@@ -46,7 +46,7 @@ public sealed class ScriptCompilerTests : IDisposable
 
             public override void OnUpdate()
             {
-                Transform.LocalRotation = Quaternion.FromAxisAngle(Vector3.UnitY, ScriptTime.TotalTime * Speed);
+                Transform.LocalRotation = Quaternion.FromAxisAngle(Vector3.UnitY, Time.TotalTime * Speed);
             }
         }
         """;
@@ -108,7 +108,7 @@ public sealed class ScriptCompilerTests : IDisposable
 
         string path = Path.Combine(_root, "scene.json");
         scene.Save(path);
-        SceneModel loaded = Scene.Load(path);
+        SceneModel loaded = Engine.Scene.SceneManager.Load(path);
         GameObject loadedObject = loaded.FindByName("Spinner")!;
         Script loadedScript = loadedObject.GetComponent<Script>()!;
         Assert.Equal("SpinTestB", loadedScript.Script);
@@ -158,7 +158,7 @@ public sealed class ScriptCompilerTests : IDisposable
 
                 public override void OnUpdate()
                 {
-                    Transform.Position += Offset * ScriptTime.DeltaTime * Speed;
+                    Transform.Position += Offset * Time.DeltaTime * Speed;
                 }
             }
             """);
@@ -171,7 +171,7 @@ public sealed class ScriptCompilerTests : IDisposable
         script.Instance!.GetType().GetField("Speed")!.SetValue(script.Instance, 5f);
         script.Instance!.GetType().GetField("Offset")!.SetValue(script.Instance, new Vector3(0f, 7f, 0f));
 
-        SceneModel loaded = SceneModel.FromJson(scene.ToJson());
+        SceneModel loaded = SceneManager.FromJson(scene.ToJson());
         Script loadedScript = loaded.FindByName("Actor")!.GetComponent<Script>()!;
         Assert.Equal(5f, (float)loadedScript.Instance!.GetType().GetField("Speed")!.GetValue(loadedScript.Instance)!);
         Assert.Equal(new Vector3(0f, 7f, 0f), (Vector3)loadedScript.Instance!.GetType().GetField("Offset")!.GetValue(loadedScript.Instance)!);
@@ -184,7 +184,7 @@ public sealed class ScriptCompilerTests : IDisposable
 
                 public override void OnUpdate()
                 {
-                    Transform.Position += Offset * ScriptTime.DeltaTime * Speed;
+                    Transform.Position += Offset * Time.DeltaTime * Speed;
                 }
             }
             """);
@@ -206,7 +206,7 @@ public sealed class ScriptCompilerTests : IDisposable
         script.Instance!.GetType().GetProperty("Speed")!.SetValue(script.Instance, 9f);
         string json = scene.ToJson();
 
-        SceneModel loaded = Scene.FromJson(json);
+        SceneModel loaded = Engine.Scene.SceneManager.FromJson(json);
         Script pending = loaded.FindByName("Spinner")!.GetComponent<Script>()!;
         Assert.Equal("SpinTestE", pending.Script);
 

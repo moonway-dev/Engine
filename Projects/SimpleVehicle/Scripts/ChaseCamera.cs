@@ -59,12 +59,12 @@ public sealed class ChaseCamera : ScriptBehaviour
     public override void OnEnable()
     {
         _initialized = false;
-        ScriptInput.SetCursorLocked(true);
+        Input.SetCursorLocked(true);
     }
 
     public override void OnDisable()
     {
-        ScriptInput.SetCursorLocked(false);
+        Input.SetCursorLocked(false);
         if (_camera is not null)
             _camera.FieldOfViewY = _baseFov;
         _initialized = false;
@@ -81,8 +81,8 @@ public sealed class ChaseCamera : ScriptBehaviour
         if (Scene.FindById(Target.Id) is not { } target)
             return;
 
-        float deltaTime = MathF.Max(ScriptTime.DeltaTime, 0f);
-        (Vector3 position, Quaternion rotation) = ScriptPhysics.GetInterpolatedPose(target);
+        float deltaTime = MathF.Max(Time.DeltaTime, 0f);
+        (Vector3 position, Quaternion rotation) = Physics.GetInterpolatedPose(target);
         Vector3 backward = rotation.Rotate(Vector3.Backward);
         float heading = MathF.Atan2(backward.X, backward.Z);
         bool reset = !_initialized || Vector3.Distance(position, _previousTarget) > 20f;
@@ -125,7 +125,7 @@ public sealed class ChaseCamera : ScriptBehaviour
 
         Vector3 direction = cameraVector / desiredDistance;
         float allowedDistance = desiredDistance;
-        if (ScriptPhysics.SphereCast(probeOrigin, direction, desiredDistance,
+        if (Physics.SphereCast(probeOrigin, direction, desiredDistance,
                 MathF.Max(CollisionRadius, 0.01f), target) is { } hit)
         {
             allowedDistance = MathUtil.Clamp(
@@ -147,7 +147,7 @@ public sealed class ChaseCamera : ScriptBehaviour
 
         if (_camera is not null)
         {
-            Vector3 velocity = ScriptPhysics.GetLinearVelocity(target);
+            Vector3 velocity = Physics.GetLinearVelocity(target);
             float speed = velocity.Length * 3.6f;
             float kick = MathUtil.Clamp(speed / MathF.Max(SpeedFovKmh, 1f), 0f, 1f);
             float fov = MathUtil.Clamp(
@@ -165,7 +165,7 @@ public sealed class ChaseCamera : ScriptBehaviour
 
     private void UpdateZoom(float deltaTime)
     {
-        float scroll = ScriptInput.GetAxis("Mouse ScrollWheel");
+        float scroll = Input.GetAxis("Mouse ScrollWheel");
         if (MathF.Abs(scroll) > 0.001f)
         {
             _targetZoomDistance = MathUtil.Clamp(
@@ -182,7 +182,7 @@ public sealed class ChaseCamera : ScriptBehaviour
 
     private void UpdateOrbit(float deltaTime)
     {
-        Vector2 mouse = ScriptInput.MouseDelta;
+        Vector2 mouse = Input.MouseDelta;
         if (mouse.LengthSquared > 0.01f)
         {
             _orbitIdleTime = 0f;

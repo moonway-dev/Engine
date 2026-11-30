@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Platform;
@@ -51,7 +51,7 @@ public sealed class PlayerControllerTests : IDisposable
         component.Instance!.GetType().GetField("LockCursor")!.SetValue(component.Instance, false);
         component.Instance!.GetType().GetField("AirControl")!.SetValue(component.Instance, 1f);
         Vector3 actual = Vector3.Zero;
-        ScriptPhysics.LinearVelocitySetter = (_, velocity) => actual = velocity;
+        Engine.Scripting.Physics.LinearVelocitySetter = (_, velocity) => actual = velocity;
         scripting.BeginPlay(scene);
         scripting.Update(new FrameTime(1f / 60f, 1f / 60f, 0f, 1f / 60f, 0));
         Assert.Equal(x, actual.X, 4);

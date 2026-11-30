@@ -18,7 +18,7 @@ public sealed class HoverBob : ScriptBehaviour
 
     public override void OnUpdate()
     {
-        float offset = MathF.Sin(ScriptTime.TotalTime * Frequency * MathF.PI) * Amplitude;
+        float offset = MathF.Sin(Time.TotalTime * Frequency * MathF.PI) * Amplitude;
         Transform.Position = _origin + Vector3.UnitY * offset;
     }
 }

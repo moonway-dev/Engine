@@ -11,8 +11,8 @@ public sealed class ScriptInputTests : IDisposable
 {
     public void Dispose()
     {
-        ScriptInput.RemoveAxis("Boost");
-        ScriptInput.Window = null;
+        Input.RemoveAxis("Boost");
+        Input.Window = null;
     }
 
     private static IWindow CreateWindow(HashSet<KeyCode> keys, Vector2 mouseDelta = default, Vector2 scroll = default)
@@ -35,8 +35,8 @@ public sealed class ScriptInputTests : IDisposable
     [InlineData(KeyCode.Left, -1f)]
     public void BuiltInHorizontalAxisFollowsBothKeyPairs(KeyCode key, float expected)
     {
-        ScriptInput.Window = CreateWindow([key]);
-        Assert.Equal(expected, ScriptInput.GetAxis("Horizontal"), 4);
+        Input.Window = CreateWindow([key]);
+        Assert.Equal(expected, Input.GetAxis("Horizontal"), 4);
     }
 
     [Theory]
@@ -46,53 +46,53 @@ public sealed class ScriptInputTests : IDisposable
     [InlineData(KeyCode.Down, -1f)]
     public void BuiltInVerticalAxisFollowsBothKeyPairs(KeyCode key, float expected)
     {
-        ScriptInput.Window = CreateWindow([key]);
-        Assert.Equal(expected, ScriptInput.GetAxis("Vertical"), 4);
+        Input.Window = CreateWindow([key]);
+        Assert.Equal(expected, Input.GetAxis("Vertical"), 4);
     }
 
     [Fact]
     public void MouseAxesScaleDeltas()
     {
-        ScriptInput.Window = CreateWindow([], new Vector2(25f, -10f), new Vector2(0f, 3f));
-        Assert.Equal(2.5f, ScriptInput.GetAxis("Mouse X"), 4);
-        Assert.Equal(-1f, ScriptInput.GetAxis("Mouse Y"), 4);
-        Assert.Equal(0.3f, ScriptInput.GetAxis("Mouse ScrollWheel"), 4);
+        Input.Window = CreateWindow([], new Vector2(25f, -10f), new Vector2(0f, 3f));
+        Assert.Equal(2.5f, Input.GetAxis("Mouse X"), 4);
+        Assert.Equal(-1f, Input.GetAxis("Mouse Y"), 4);
+        Assert.Equal(0.3f, Input.GetAxis("Mouse ScrollWheel"), 4);
     }
 
     [Fact]
     public void CustomAxisAppliesDeadZoneAndSensitivity()
     {
-        ScriptInput.DefineAxis("Boost", KeyCode.K, KeyCode.L, sensitivity: 2f, deadZone: 0.25f);
-        Assert.Equal(0f, ScriptInput.GetAxis("Boost"));
-        ScriptInput.Window = CreateWindow([KeyCode.L]);
-        Assert.Equal(2f, ScriptInput.GetAxis("Boost"), 4);
-        ScriptInput.RemoveAxis("Boost");
-        Assert.Equal(0f, ScriptInput.GetAxis("Boost"));
+        Input.DefineAxis("Boost", KeyCode.K, KeyCode.L, sensitivity: 2f, deadZone: 0.25f);
+        Assert.Equal(0f, Input.GetAxis("Boost"));
+        Input.Window = CreateWindow([KeyCode.L]);
+        Assert.Equal(2f, Input.GetAxis("Boost"), 4);
+        Input.RemoveAxis("Boost");
+        Assert.Equal(0f, Input.GetAxis("Boost"));
     }
 
     [Fact]
     public void TryGetAxisReportsKnownAndUnknownNames()
     {
-        Assert.True(ScriptInput.TryGetAxis("Horizontal", out float horizontal));
+        Assert.True(Input.TryGetAxis("Horizontal", out float horizontal));
         Assert.Equal(0f, horizontal, 4);
-        Assert.True(ScriptInput.TryGetAxis("Mouse X", out _));
-        Assert.False(ScriptInput.TryGetAxis("Missing", out _));
+        Assert.True(Input.TryGetAxis("Mouse X", out _));
+        Assert.False(Input.TryGetAxis("Missing", out _));
     }
 
     [Fact]
     public void CursorVisibilityPreservesLockState()
     {
         IWindow window = CreateWindow([]);
-        ScriptInput.Window = window;
-        ScriptInput.SetCursorLocked(true);
-        Assert.True(ScriptInput.IsCursorLocked);
-        Assert.False(ScriptInput.IsCursorVisible);
-        ScriptInput.SetCursorVisible(true);
-        Assert.True(ScriptInput.IsCursorLocked);
-        ScriptInput.SetCursorLocked(false);
-        ScriptInput.SetCursorVisible(false);
-        Assert.False(ScriptInput.IsCursorVisible);
-        ScriptInput.SetCursorVisible(true);
-        Assert.True(ScriptInput.IsCursorVisible);
+        Input.Window = window;
+        Input.SetCursorLocked(true);
+        Assert.True(Input.IsCursorLocked);
+        Assert.False(Input.IsCursorVisible);
+        Input.SetCursorVisible(true);
+        Assert.True(Input.IsCursorLocked);
+        Input.SetCursorLocked(false);
+        Input.SetCursorVisible(false);
+        Assert.False(Input.IsCursorVisible);
+        Input.SetCursorVisible(true);
+        Assert.True(Input.IsCursorVisible);
     }
 }

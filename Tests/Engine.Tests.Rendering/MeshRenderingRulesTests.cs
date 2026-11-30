@@ -1,4 +1,4 @@
-using Camera = Engine.Rendering.Camera;
+﻿using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using System.Reflection;
 using Engine.Backends.Null;
@@ -38,7 +38,7 @@ public sealed class MeshRenderingRulesTests
         Scene.Scene scene = new("Rendering rules", registry);
         MeshRenderer renderer = scene.CreateObject("Mesh").AddComponent<MeshRenderer>();
         renderer.RenderingMode = mode;
-        Assert.Equal(mode, Scene.Scene.FromJson(scene.ToJson(), registry).FindByName("Mesh")!.GetComponent<MeshRenderer>()!.RenderingMode);
+        Assert.Equal(mode, SceneManager.FromJson(scene.ToJson(), registry).FindByName("Mesh")!.GetComponent<MeshRenderer>()!.RenderingMode);
         Assert.Equal(mode, scene.Clone().FindByName("Mesh")!.GetComponent<MeshRenderer>()!.RenderingMode);
     }
 
@@ -49,7 +49,7 @@ public sealed class MeshRenderingRulesTests
         Assert.Equal(MeshRenderingMode.Full, new RenderItem { Mesh = null!, Material = null! }.RenderingMode);
         ComponentRegistry registry = new();
         registry.Register(() => new MeshRenderer());
-        Scene.Scene scene = Scene.Scene.FromJson("""
+        Scene.Scene scene = SceneManager.FromJson("""
             { "version": 1, "objects": [{ "name": "Mesh", "components": [{ "type": "MeshRenderer", "properties": { "ResourceKey": "cube" } }] }] }
             """, registry);
         Assert.Equal(MeshRenderingMode.Full, scene.FindByName("Mesh")!.GetComponent<MeshRenderer>()!.RenderingMode);

@@ -1,6 +1,6 @@
 namespace Engine.Scripting;
 
-public static class ScriptLog
+public static class Log
 {
     public static Action<string, string>? Sink { get; set; }
 

@@ -1,4 +1,4 @@
-using Camera = Engine.Rendering.Camera;
+﻿using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using Engine.Assets;
 using Engine.Audio;
@@ -253,7 +253,7 @@ internal sealed class EditorAppModule(
     private float _orbitDistance = float.Parse(Environment.GetEnvironmentVariable("ENGINE_ORBIT") ?? "9", System.Globalization.CultureInfo.InvariantCulture);
     private readonly List<GameObject> _rotatingObjects = [];
     private AssetDatabase? _assets;
-    private Scene? _scene;
+    private Engine.Scene.Scene? _scene;
     private GameObject? _cameraObject;
     private string? _screenshotPath;
     private long _benchmarkStart;
@@ -316,7 +316,7 @@ internal sealed class EditorAppModule(
         scripting.SetScriptsRoot(Path.Combine(projectRoot, "Scripts"));
         scripting.AssetsRoot = projectRoot;
         string? scenePath = FindLastOpenedScene(projectRoot) ?? FindFirstScene(projectRoot);
-        Scene scene = scenePath is not null ? Scene.Load(scenePath) : new Scene("Untitled");
+        Engine.Scene.Scene scene = scenePath is not null ? Engine.Scene.SceneManager.Load(scenePath) : new Engine.Scene.Scene("Untitled");
         if (scenePath is not null)
             WriteLastOpenedScene(projectRoot, scenePath);
         _scene = scene;
@@ -336,7 +336,7 @@ internal sealed class EditorAppModule(
         audio.SimulationActive = !options.Editor;
     }
 
-    private void EnsureHudDocument(Scene scene)
+    private void EnsureHudDocument(Engine.Scene.Scene scene)
     {
         if (scene.EnumerateHierarchy().Any(gameObject => gameObject.GetComponent<Engine.Scene.UIDocument>() is not null))
             return;
@@ -370,13 +370,13 @@ internal sealed class EditorAppModule(
             scenePath = FindLastOpenedScene(projectRoot) ?? FindFirstScene(projectRoot);
         if (scenePath is not null)
         {
-            _scene = Scene.Load(scenePath);
+            _scene = Engine.Scene.SceneManager.Load(scenePath);
             if (Environment.GetEnvironmentVariable("ENGINE_BENCH") != "1" && Environment.GetEnvironmentVariable("ENGINE_MESH_BENCHMARK") != "1")
                 WriteLastOpenedScene(projectRoot, scenePath);
         }
         else
         {
-            _scene = new Scene("Untitled");
+            _scene = new Engine.Scene.Scene("Untitled");
         }
 
         EnsureHudDocument(_scene);

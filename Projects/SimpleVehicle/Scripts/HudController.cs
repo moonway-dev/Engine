@@ -33,13 +33,13 @@ public sealed class HudController : ScriptBehaviour
         if (_document is null)
             return;
 
-        Vector3 velocity = _car is not null ? ScriptPhysics.GetLinearVelocity(_car) : Vector3.Zero;
+        Vector3 velocity = _car is not null ? Physics.GetLinearVelocity(_car) : Vector3.Zero;
         float speedKmh = velocity.Length * 3.6f;
         float displaySpeed = speedKmh < 0.5f ? 0f : speedKmh;
         _document.SetText("SpeedValue", ((int)MathF.Round(displaySpeed)).ToString());
 
-        float instant = ScriptTime.UnscaledDeltaTime > 0.0001f ? 1f / ScriptTime.UnscaledDeltaTime : _fps;
-        _fps = MathUtil.Lerp(_fps, instant, MathUtil.Clamp(ScriptTime.UnscaledDeltaTime * 8f, 0f, 1f));
+        float instant = Time.UnscaledDeltaTime > 0.0001f ? 1f / Time.UnscaledDeltaTime : _fps;
+        _fps = MathUtil.Lerp(_fps, instant, MathUtil.Clamp(Time.UnscaledDeltaTime * 8f, 0f, 1f));
         _document.SetText("FpsValue", ((int)MathF.Round(_fps)).ToString());
     }
 }

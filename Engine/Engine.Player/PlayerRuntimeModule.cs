@@ -98,7 +98,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             scenePath = ReadLastScene(_projectRoot) ?? FindFirstScene(_projectRoot);
         if (scenePath is not null)
         {
-            _scene = SceneModel.Load(scenePath);
+            _scene = SceneManager.Load(scenePath);
             WriteLastScene(_projectRoot, scenePath);
             _log?.Information($"Scene loaded: {Path.GetFileName(scenePath)}");
         }

@@ -2,6 +2,7 @@ namespace Engine.Editor.Inspection;
 
 using System.Reflection;
 using Engine.Scene;
+using Engine.Scripting;
 using ImGuiNET;
 
 internal static class ScriptComponentInspector
@@ -84,6 +85,8 @@ internal static class ScriptComponentInspector
             if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length != 0)
                 continue;
             if (property.GetCustomAttribute<InspectorHiddenAttribute>() is not null)
+                continue;
+            if (property.Name == nameof(ScriptBehaviour.Enabled) && property.DeclaringType == typeof(ScriptBehaviour))
                 continue;
             if (property.Name == nameof(Script.Script))
                 continue;

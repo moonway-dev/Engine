@@ -11,7 +11,7 @@ public abstract class ScriptBehaviour
 
     public Transform Transform => Owner.Transform;
 
-    public Scene Scene => Owner.Scene;
+    public Engine.Scene.Scene Scene => Owner.Scene;
 
     public string Name => Owner.Name;
 
@@ -60,28 +60,28 @@ public abstract class ScriptBehaviour
 
     public void Destroy(GameObject gameObject) => gameObject.Destroy();
 
-    public void Log(string message) => ScriptLog.Info(Name, message);
+    public void Log(string message) => Engine.Scripting.Log.Info(Name, message);
 
-    public Vector3 GetLinearVelocity() => ScriptPhysics.GetLinearVelocity(Owner);
+    public Vector3 GetLinearVelocity() => Physics.GetLinearVelocity(Owner);
 
-    public void SetLinearVelocity(Vector3 velocity) => ScriptPhysics.SetLinearVelocity(Owner, velocity);
+    public void SetLinearVelocity(Vector3 velocity) => Physics.SetLinearVelocity(Owner, velocity);
 
-    public Vector3 GetAngularVelocity() => ScriptPhysics.GetAngularVelocity(Owner);
+    public Vector3 GetAngularVelocity() => Physics.GetAngularVelocity(Owner);
 
-    public void SetAngularVelocity(Vector3 velocity) => ScriptPhysics.SetAngularVelocity(Owner, velocity);
+    public void SetAngularVelocity(Vector3 velocity) => Physics.SetAngularVelocity(Owner, velocity);
 
-    public void AddImpulse(Vector3 impulse) => ScriptPhysics.AddImpulse(Owner, impulse);
+    public void AddImpulse(Vector3 impulse) => Physics.AddImpulse(Owner, impulse);
 
-    public void AddImpulseAtPoint(Vector3 impulse, Vector3 point) => ScriptPhysics.AddImpulseAtPoint(Owner, impulse, point);
+    public void AddImpulseAtPoint(Vector3 impulse, Vector3 point) => Physics.AddImpulseAtPoint(Owner, impulse, point);
 
-    public void AddAngularImpulse(Vector3 impulse) => ScriptPhysics.AddAngularImpulse(Owner, impulse);
+    public void AddAngularImpulse(Vector3 impulse) => Physics.AddAngularImpulse(Owner, impulse);
 
-    public float GetMass() => ScriptPhysics.GetMass(Owner);
+    public float GetMass() => Physics.GetMass(Owner);
 
-    public bool HasRigidBody() => ScriptPhysics.HasBody(Owner);
+    public bool HasRigidBody() => Physics.HasBody(Owner);
 
-    public bool IsGrounded(float distance = 0.2f) => ScriptPhysics.IsGrounded(Owner, distance);
+    public bool IsGrounded(float distance = 0.2f) => Physics.IsGrounded(Owner, distance);
 
     public ScriptRayHit? RayCast(Vector3 direction, float maximumDistance, GameObject? ignore = null) =>
-        ScriptPhysics.RayCast(Transform.Position, direction, maximumDistance, ignore);
+        Physics.RayCast(Transform.Position, direction, maximumDistance, ignore);
 }

@@ -22,7 +22,7 @@ public sealed record InputAxis(
     }
 }
 
-public static class ScriptInput
+public static class Input
 {
     private const float MouseAxisScale = 0.1f;
     private static readonly Dictionary<string, KeyCode[]> Actions = new(StringComparer.OrdinalIgnoreCase);
@@ -30,7 +30,7 @@ public static class ScriptInput
 
     internal static IWindow? Window { get; set; }
 
-    static ScriptInput()
+    static Input()
     {
         Axes["Horizontal"] = new InputAxis(KeyCode.A, KeyCode.D, KeyCode.Left, KeyCode.Right);
         Axes["Vertical"] = new InputAxis(KeyCode.S, KeyCode.W, KeyCode.Down, KeyCode.Up);

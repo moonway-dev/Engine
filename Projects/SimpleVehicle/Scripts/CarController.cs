@@ -62,6 +62,8 @@ public sealed class CarController : ScriptBehaviour
     public float BurnoutRearGrip = 0.28f;
     [InspectorRange(0.2f, 2.5f)]
     public float BurnoutFrontLateralGrip = 1.85f;
+    [InspectorRange(0.2f, 5f)]
+    public float BurnoutSpinUpTime = 1.4f;
 
     [InspectorRange(1f, 4f)]
     public float PostBurnoutLaunchMultiplier = 2.1f;
@@ -83,6 +85,7 @@ public sealed class CarController : ScriptBehaviour
     private bool _burnoutInput;
     private bool _stationaryBurnout;
     private float _burnoutIntensity;
+    private float _burnoutSpin;
     private float _launchBoostTimer;
 
     public override void OnStart()
@@ -92,11 +95,11 @@ public sealed class CarController : ScriptBehaviour
 
     public override void OnUpdate()
     {
-        _burnoutInput = ScriptInput.IsKeyDown(BurnoutForwardKey) &&
-                        ScriptInput.IsKeyDown(BurnoutReverseKey);
-        _throttle = _burnoutInput ? 1f : MathUtil.Clamp(ScriptInput.GetAxis("Vertical"), -1f, 1f);
-        _steeringInput = MathUtil.Clamp(ScriptInput.GetAxis("Horizontal"), -1f, 1f);
-        _handbrake = ScriptInput.IsKeyDown(HandbrakeKey);
+        _burnoutInput = Input.IsKeyDown(BurnoutForwardKey) &&
+                        Input.IsKeyDown(BurnoutReverseKey);
+        _throttle = _burnoutInput ? 1f : MathUtil.Clamp(Input.GetAxis("Vertical"), -1f, 1f);
+        _steeringInput = MathUtil.Clamp(Input.GetAxis("Horizontal"), -1f, 1f);
+        _handbrake = Input.IsKeyDown(HandbrakeKey);
     }
 
     public override void OnDisable()
@@ -107,6 +110,7 @@ public sealed class CarController : ScriptBehaviour
         _burnoutInput = false;
         _stationaryBurnout = false;
         _burnoutIntensity = 0f;
+        _burnoutSpin = 0f;
         _launchBoostTimer = 0f;
         _steer = 0f;
 
@@ -122,18 +126,18 @@ public sealed class CarController : ScriptBehaviour
 
     public override void OnFixedUpdate()
     {
-        if (_wheels.Length == 0 || !ScriptPhysics.HasBody(Owner))
+        if (_wheels.Length == 0 || !Physics.HasBody(Owner))
             return;
 
-        float deltaTime = ScriptTime.FixedDeltaTime;
+        float deltaTime = Time.FixedDeltaTime;
         float throttle = _throttle;
         float steerInput = _steeringInput;
         bool handbrake = _handbrake;
 
         if (MathF.Abs(throttle) > MathUtil.Epsilon || handbrake || _burnoutInput || MathF.Abs(steerInput) > MathUtil.Epsilon || _launchBoostTimer > 0f)
-            ScriptPhysics.Wake(Owner);
+            Physics.Wake(Owner);
 
-        Vector3 velocity = ScriptPhysics.GetLinearVelocity(Owner);
+        Vector3 velocity = Physics.GetLinearVelocity(Owner);
         float forwardSpeed = Vector3.Dot(velocity, Transform.Forward);
         float speedKmh = MathF.Abs(forwardSpeed) * 3.6f;
 
@@ -148,6 +152,7 @@ public sealed class CarController : ScriptBehaviour
         if (burnout)
         {
             _burnoutIntensity = MathUtil.MoveTowards(_burnoutIntensity, 1f, 2.2f * deltaTime);
+            _burnoutSpin = MathUtil.MoveTowards(_burnoutSpin, 1f, deltaTime / MathF.Max(BurnoutSpinUpTime, 0.05f));
             _launchBoostTimer = PostBurnoutLaunchDuration * MathUtil.Lerp(0.45f, 1f, _burnoutIntensity);
         }
         else
@@ -158,6 +163,7 @@ public sealed class CarController : ScriptBehaviour
                 _launchBoostTimer = MathUtil.MoveTowards(_launchBoostTimer, 0f, 3f * deltaTime);
 
             _burnoutIntensity = MathUtil.MoveTowards(_burnoutIntensity, 0f, 4f * deltaTime);
+            _burnoutSpin = MathUtil.MoveTowards(_burnoutSpin, 0f, 3f * deltaTime);
         }
 
         float launchFactor = (!burnout && throttle > 0.1f && _launchBoostTimer > 0f)
@@ -203,7 +209,7 @@ public sealed class CarController : ScriptBehaviour
                 }
                 else
                 {
-                    wheel.MotorTorque = driveTorque * BurnoutTorqueMultiplier;
+                    wheel.MotorTorque = driveTorque * BurnoutTorqueMultiplier * _burnoutSpin;
                     wheel.SpinInPlace = true;
                     wheel.LateralGrip = BurnoutRearGrip;
                 }
@@ -241,22 +247,22 @@ public sealed class CarController : ScriptBehaviour
             }
         }
 
-        float mass = ScriptPhysics.GetMass(Owner);
+        float mass = Physics.GetMass(Owner);
 
         if (launchFactor > 0f && _wheels.Any(w => !w.SpinInPlace && w.IsGrounded))
         {
             float launchImpulse = PostBurnoutLaunchAccel * launchFactor * throttle * mass * deltaTime;
-            ScriptPhysics.AddImpulse(Owner, Transform.Forward * launchImpulse);
+            Physics.AddImpulse(Owner, Transform.Forward * launchImpulse);
         }
 
         if (burnout && _wheels.Any(w => w.IsGrounded))
         {
             float inertiaEstimate = mass * 2.1f;
             Vector3 up = Transform.Up;
-            float currentYawRate = Vector3.Dot(ScriptPhysics.GetAngularVelocity(Owner), up);
+            float currentYawRate = Vector3.Dot(Physics.GetAngularVelocity(Owner), up);
             float targetYawRate = -steerInput * BurnoutMaxYawRate;
             float desiredYawAccel = MathUtil.Clamp((targetYawRate - currentYawRate) * BurnoutTurnTorque, -BurnoutTurnTorque * 2f, BurnoutTurnTorque * 2f);
-            ScriptPhysics.AddAngularImpulse(Owner, up * (desiredYawAccel * inertiaEstimate * deltaTime));
+            Physics.AddAngularImpulse(Owner, up * (desiredYawAccel * inertiaEstimate * deltaTime));
 
             float pivotDistance = GetFrontAxleDistance() + BurnoutPivotForwardOffset;
             Vector3 pivotWorld = Transform.Position + Transform.Forward * pivotDistance;
@@ -268,21 +274,21 @@ public sealed class CarController : ScriptBehaviour
             if (lateralCenterError.Length > 3.5f && lateralCenterError.Length > MathUtil.Epsilon)
                 lateralCenterError = lateralCenterError.Normalized * 3.5f;
 
-            ScriptPhysics.AddImpulse(Owner, lateralCenterError * (mass * MathUtil.Clamp(deltaTime * 5f, 0f, 1f)));
+            Physics.AddImpulse(Owner, lateralCenterError * (mass * MathUtil.Clamp(deltaTime * 5f, 0f, 1f)));
         }
 
         float speed = velocity.Length;
         Vector3 extraForce = Transform.Up * (-speed * speed * Downforce) - velocity * (speed * DragCoefficient);
-        ScriptPhysics.AddImpulse(Owner, extraForce * deltaTime);
+        Physics.AddImpulse(Owner, extraForce * deltaTime);
 
         _airborneTime = _wheels.All(w => !w.IsGrounded) ? _airborneTime + deltaTime : 0f;
         if (_airborneTime > 0.2f)
         {
             float inertiaEstimate = mass * 1.8f;
-            Vector3 angularVelocity = ScriptPhysics.GetAngularVelocity(Owner);
-            ScriptPhysics.AddAngularImpulse(Owner, -angularVelocity * (inertiaEstimate * AirStabilization * deltaTime));
-            ScriptPhysics.AddAngularImpulse(Owner, Transform.Right * (-throttle * AirPitchAuthority * inertiaEstimate * deltaTime));
-            ScriptPhysics.AddAngularImpulse(Owner, Transform.Forward * (-steerInput * AirRollAuthority * inertiaEstimate * deltaTime));
+            Vector3 angularVelocity = Physics.GetAngularVelocity(Owner);
+            Physics.AddAngularImpulse(Owner, -angularVelocity * (inertiaEstimate * AirStabilization * deltaTime));
+            Physics.AddAngularImpulse(Owner, Transform.Right * (-throttle * AirPitchAuthority * inertiaEstimate * deltaTime));
+            Physics.AddAngularImpulse(Owner, Transform.Forward * (-steerInput * AirRollAuthority * inertiaEstimate * deltaTime));
         }
     }
 

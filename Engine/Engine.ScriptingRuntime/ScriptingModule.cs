@@ -1,4 +1,4 @@
-namespace Engine.Scripting;
+﻿namespace Engine.Scripting;
 
 using System.Reflection;
 using System.Text.Json;
@@ -78,7 +78,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     public void Initialize(IEngineContext context)
     {
         _log = context.Logging.CreateLogger(LogCategory);
-        ScriptLog.Sink = (severity, message) =>
+        Log.Sink = (severity, message) =>
         {
             switch (severity)
             {
@@ -95,11 +95,11 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         };
         try
         {
-            ScriptInput.Window = context.Services.Resolve<IWindow>();
+            Input.Window = context.Services.Resolve<IWindow>();
         }
         catch (Exception exception) when (exception is InvalidOperationException or KeyNotFoundException)
         {
-            ScriptInput.Window = null;
+            Input.Window = null;
         }
         ScriptHost.InstanceFactory = CreateInstance;
         ScriptHost.InstanceReleaser = ReleaseInstance;
@@ -348,25 +348,25 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void ConfigureScriptPhysics()
     {
-        ScriptPhysics.LinearVelocityGetter = gameObject => WithBody(gameObject, (world, handle) => world.GetBodyLinearVelocity(handle), Vector3.Zero);
-        ScriptPhysics.LinearVelocitySetter = (gameObject, velocity) => WithBodyVoid(gameObject, (world, handle) => world.SetBodyVelocity(handle, velocity));
-        ScriptPhysics.AngularVelocityGetter = gameObject => WithBody(gameObject, (world, handle) => world.GetBodyAngularVelocity(handle), Vector3.Zero);
-        ScriptPhysics.AngularVelocitySetter = (gameObject, velocity) => WithBodyVoid(gameObject, (world, handle) => world.SetBodyVelocity(handle, world.GetBodyLinearVelocity(handle), velocity));
-        ScriptPhysics.ImpulseApplier = (gameObject, impulse) => WithBodyVoid(gameObject, (world, handle) => world.ApplyImpulse(handle, impulse));
-        ScriptPhysics.ImpulseAtPointApplier = (gameObject, impulse, point) => WithBodyVoid(gameObject, (world, handle) => world.ApplyImpulseAtPoint(handle, impulse, point));
-        ScriptPhysics.AngularImpulseApplier = (gameObject, impulse) => WithBodyVoid(gameObject, (world, handle) => world.ApplyAngularImpulse(handle, impulse));
-        ScriptPhysics.MassGetter = gameObject => WithBody(gameObject, (world, handle) => world.GetBodyMass(handle), 0f);
-        ScriptPhysics.Waker = gameObject => WithBodyVoid(gameObject, (world, handle) => world.SetBodyAwake(handle, true));
-        ScriptPhysics.Sleeper = gameObject => WithBodyVoid(gameObject, (world, handle) => world.SetBodyAwake(handle, false));
-        ScriptPhysics.SleepingChecker = gameObject => WithBody(gameObject, (world, handle) => !world.IsBodyAwake(handle), false);
-        ScriptPhysics.BodyChecker = gameObject => _physics is not null && _physics.TryGetBodyHandle(gameObject, out _, synchronize: false);
-        ScriptPhysics.GroundedChecker = (gameObject, distance) =>
+        Engine.Scripting.Physics.LinearVelocityGetter = gameObject => WithBody(gameObject, (world, handle) => world.GetBodyLinearVelocity(handle), Vector3.Zero);
+        Engine.Scripting.Physics.LinearVelocitySetter = (gameObject, velocity) => WithBodyVoid(gameObject, (world, handle) => world.SetBodyVelocity(handle, velocity));
+        Engine.Scripting.Physics.AngularVelocityGetter = gameObject => WithBody(gameObject, (world, handle) => world.GetBodyAngularVelocity(handle), Vector3.Zero);
+        Engine.Scripting.Physics.AngularVelocitySetter = (gameObject, velocity) => WithBodyVoid(gameObject, (world, handle) => world.SetBodyVelocity(handle, world.GetBodyLinearVelocity(handle), velocity));
+        Engine.Scripting.Physics.ImpulseApplier = (gameObject, impulse) => WithBodyVoid(gameObject, (world, handle) => world.ApplyImpulse(handle, impulse));
+        Engine.Scripting.Physics.ImpulseAtPointApplier = (gameObject, impulse, point) => WithBodyVoid(gameObject, (world, handle) => world.ApplyImpulseAtPoint(handle, impulse, point));
+        Engine.Scripting.Physics.AngularImpulseApplier = (gameObject, impulse) => WithBodyVoid(gameObject, (world, handle) => world.ApplyAngularImpulse(handle, impulse));
+        Engine.Scripting.Physics.MassGetter = gameObject => WithBody(gameObject, (world, handle) => world.GetBodyMass(handle), 0f);
+        Engine.Scripting.Physics.Waker = gameObject => WithBodyVoid(gameObject, (world, handle) => world.SetBodyAwake(handle, true));
+        Engine.Scripting.Physics.Sleeper = gameObject => WithBodyVoid(gameObject, (world, handle) => world.SetBodyAwake(handle, false));
+        Engine.Scripting.Physics.SleepingChecker = gameObject => WithBody(gameObject, (world, handle) => !world.IsBodyAwake(handle), false);
+        Engine.Scripting.Physics.BodyChecker = gameObject => _physics is not null && _physics.TryGetBodyHandle(gameObject, out _, synchronize: false);
+        Engine.Scripting.Physics.GroundedChecker = (gameObject, distance) =>
         {
             Engine.Scene.ScriptRayHit? hit = RayCastInternal(gameObject.Transform.Position, Vector3.Down, distance, gameObject);
             return hit is not null;
         };
-        ScriptPhysics.RayCaster = (origin, direction, maximumDistance, ignore) => RayCastInternal(origin, direction, maximumDistance, ignore);
-        ScriptPhysics.SphereCaster = (origin, direction, maximumDistance, radius, ignore) =>
+        Engine.Scripting.Physics.RayCaster = (origin, direction, maximumDistance, ignore) => RayCastInternal(origin, direction, maximumDistance, ignore);
+        Engine.Scripting.Physics.SphereCaster = (origin, direction, maximumDistance, radius, ignore) =>
         {
             if (_physics is null)
                 return null;
@@ -376,15 +376,15 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
                 ? new Engine.Scene.ScriptRayHit(hit.Position, hit.Normal, hit.Distance)
                 : null;
         };
-        ScriptPhysics.InterpolatedPoseGetter = gameObject =>
+        Engine.Scripting.Physics.InterpolatedPoseGetter = gameObject =>
             _physics is not null && _physics.TryGetRenderPose(gameObject, out Vector3 position, out Quaternion rotation)
                 ? (position, rotation)
                 : (gameObject.Transform.Position, gameObject.Transform.Rotation);
-        ScriptPhysics.BallJointCreator = (a, b, anchorA, anchorB) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddBallJoint(Endpoint(handleA), Endpoint(handleB), anchorA, anchorB).Cast<object>().ToArray()));
-        ScriptPhysics.HingeJointCreator = (a, b, anchor, axis) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddHingeJoint(Endpoint(handleA), Endpoint(handleB), anchor, anchor, axis).Cast<object>().ToArray()));
-        ScriptPhysics.WeldJointCreator = (a, b) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddFixedJoint(Endpoint(handleA), Endpoint(handleB)).Cast<object>().ToArray()));
-        ScriptPhysics.DistanceJointCreator = (a, b, minimum, maximum) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddLinearLimit(Endpoint(handleA), Endpoint(handleB), (b.Transform.Position - a.Transform.Position).Normalized, a.Transform.Position, a.Transform.Position, minimum, maximum).Cast<object>().ToArray()));
-        ScriptPhysics.JointDestroyer = DestroyJointInternal;
+        Engine.Scripting.Physics.BallJointCreator = (a, b, anchorA, anchorB) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddBallJoint(Endpoint(handleA), Endpoint(handleB), anchorA, anchorB).Cast<object>().ToArray()));
+        Engine.Scripting.Physics.HingeJointCreator = (a, b, anchor, axis) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddHingeJoint(Endpoint(handleA), Endpoint(handleB), anchor, anchor, axis).Cast<object>().ToArray()));
+        Engine.Scripting.Physics.WeldJointCreator = (a, b) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddFixedJoint(Endpoint(handleA), Endpoint(handleB)).Cast<object>().ToArray()));
+        Engine.Scripting.Physics.DistanceJointCreator = (a, b, minimum, maximum) => WithBodies(a, b, (world, handleA, handleB) => new ScriptJoint(world.AddLinearLimit(Endpoint(handleA), Endpoint(handleB), (b.Transform.Position - a.Transform.Position).Normalized, a.Transform.Position, a.Transform.Position, minimum, maximum).Cast<object>().ToArray()));
+        Engine.Scripting.Physics.JointDestroyer = DestroyJointInternal;
         ConfigureScriptScene();
     }
 
@@ -392,15 +392,15 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void ConfigureScriptScene()
     {
-        ScriptScene.Finder = name => _scenes
+        Scene.Finder = name => _scenes
             .Select(scene => scene.FindByName(name))
             .FirstOrDefault(match => match is not null);
-        ScriptScene.Destroyer = gameObject =>
+        Scene.Destroyer = gameObject =>
         {
             if (gameObject is not null && !_pendingDestroy.Contains(gameObject))
                 _pendingDestroy.Add(gameObject);
         };
-        ScriptScene.PrefabSpawner = SpawnPrefab;
+        Scene.PrefabSpawner = SpawnPrefab;
     }
 
     private GameObject? SpawnPrefab(GameObject context, AssetReference prefab, Vector3? position, Quaternion? rotation)
@@ -586,15 +586,15 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     {
         if (_paused)
             return;
-        ScriptTime.FixedDeltaTime = frameTime.FixedDeltaTime;
+        Time.FixedDeltaTime = frameTime.FixedDeltaTime;
         RunFixedTick(frameTime);
     }
 
     private void RunUpdateTick(in FrameTime frameTime)
     {
-        ScriptTime.DeltaTime = frameTime.DeltaTime;
-        ScriptTime.UnscaledDeltaTime = frameTime.UnscaledDeltaTime;
-        ScriptTime.TotalTime = frameTime.TotalTime;
+        Time.DeltaTime = frameTime.DeltaTime;
+        Time.UnscaledDeltaTime = frameTime.UnscaledDeltaTime;
+        Time.TotalTime = frameTime.TotalTime;
         for (int index = 0; index < _activeInstances.Count; index++)
         {
             (Script component, ScriptBehaviour behaviour) = _activeInstances[index];
@@ -609,10 +609,10 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void RunFixedTick(in FrameTime frameTime)
     {
-        ScriptTime.DeltaTime = frameTime.FixedDeltaTime;
-        ScriptTime.FixedDeltaTime = frameTime.FixedDeltaTime;
-        ScriptTime.UnscaledDeltaTime = frameTime.FixedDeltaTime;
-        ScriptTime.TotalTime = frameTime.TotalTime;
+        Time.DeltaTime = frameTime.FixedDeltaTime;
+        Time.FixedDeltaTime = frameTime.FixedDeltaTime;
+        Time.UnscaledDeltaTime = frameTime.FixedDeltaTime;
+        Time.TotalTime = frameTime.TotalTime;
         for (int index = 0; index < _activeInstances.Count; index++)
         {
             (Script component, ScriptBehaviour behaviour) = _activeInstances[index];
@@ -711,33 +711,33 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         ScriptHost.InstanceFactory = null;
         ScriptHost.InstanceReleaser = null;
         ScriptHost.ScriptsProvider = null;
-        ScriptPhysics.LinearVelocityGetter = null;
-        ScriptPhysics.LinearVelocitySetter = null;
-        ScriptPhysics.AngularVelocityGetter = null;
-        ScriptPhysics.AngularVelocitySetter = null;
-        ScriptPhysics.ImpulseApplier = null;
-        ScriptPhysics.ImpulseAtPointApplier = null;
-        ScriptPhysics.AngularImpulseApplier = null;
-        ScriptPhysics.MassGetter = null;
-        ScriptPhysics.Waker = null;
-        ScriptPhysics.Sleeper = null;
-        ScriptPhysics.SleepingChecker = null;
-        ScriptPhysics.BodyChecker = null;
-        ScriptPhysics.GroundedChecker = null;
-        ScriptPhysics.RayCaster = null;
-        ScriptPhysics.SphereCaster = null;
-        ScriptPhysics.InterpolatedPoseGetter = null;
-        ScriptPhysics.BallJointCreator = null;
-        ScriptPhysics.HingeJointCreator = null;
-        ScriptPhysics.WeldJointCreator = null;
-        ScriptPhysics.DistanceJointCreator = null;
-        ScriptPhysics.JointDestroyer = null;
-        ScriptScene.PrefabSpawner = null;
-        ScriptScene.Finder = null;
-        ScriptScene.Destroyer = null;
+        Engine.Scripting.Physics.LinearVelocityGetter = null;
+        Engine.Scripting.Physics.LinearVelocitySetter = null;
+        Engine.Scripting.Physics.AngularVelocityGetter = null;
+        Engine.Scripting.Physics.AngularVelocitySetter = null;
+        Engine.Scripting.Physics.ImpulseApplier = null;
+        Engine.Scripting.Physics.ImpulseAtPointApplier = null;
+        Engine.Scripting.Physics.AngularImpulseApplier = null;
+        Engine.Scripting.Physics.MassGetter = null;
+        Engine.Scripting.Physics.Waker = null;
+        Engine.Scripting.Physics.Sleeper = null;
+        Engine.Scripting.Physics.SleepingChecker = null;
+        Engine.Scripting.Physics.BodyChecker = null;
+        Engine.Scripting.Physics.GroundedChecker = null;
+        Engine.Scripting.Physics.RayCaster = null;
+        Engine.Scripting.Physics.SphereCaster = null;
+        Engine.Scripting.Physics.InterpolatedPoseGetter = null;
+        Engine.Scripting.Physics.BallJointCreator = null;
+        Engine.Scripting.Physics.HingeJointCreator = null;
+        Engine.Scripting.Physics.WeldJointCreator = null;
+        Engine.Scripting.Physics.DistanceJointCreator = null;
+        Engine.Scripting.Physics.JointDestroyer = null;
+        Scene.PrefabSpawner = null;
+        Scene.Finder = null;
+        Scene.Destroyer = null;
         ClearJoints();
-        ScriptInput.Window = null;
-        ScriptLog.Sink = null;
+        Input.Window = null;
+        Log.Sink = null;
         _scenes.Clear();
         _current = null;
         _retiredContext = null;
