@@ -19,6 +19,13 @@ public sealed class AudioModule : IUpdatableModule, IDisposable
         public bool SimulationPaused;
         public bool UserPaused;
         public bool HasPose;
+        public bool Procedural;
+        public int ProceduralChannels = 1;
+        public int ProceduralSampleRate = 44100;
+        public int ProceduralChunkFrames = 512;
+        public uint[] ProceduralBuffers = [];
+        public float[] ProceduralFloatScratch = [];
+        public bool UnderrunReported;
         public Vector3 PreviousPosition;
     }
 
@@ -304,8 +311,21 @@ public sealed class AudioModule : IUpdatableModule, IDisposable
         if (_backend is not { IsAvailable: true })
             return;
         string clipPath = voice.ClipPath.Length > 0 ? voice.ClipPath : ResolveClipPath(source.Clip);
-        if (clipPath.Length == 0)
+        bool procedural = clipPath.Length == 0 && source.HasAudioFilterRead;
+        if (clipPath.Length == 0 && !procedural)
             return;
+
+        if (procedural)
+        {
+            if (voice.Handle == 0)
+            {
+                voice.Handle = _backend.CreateSource();
+                if (voice.Handle == 0)
+                    return;
+            }
+            StartProceduralVoice(voice, source);
+            return;
+        }
 
         ClipEntry entry = GetClipEntry(clipPath);
         if (entry.Clip is null)
@@ -343,6 +363,55 @@ public sealed class AudioModule : IUpdatableModule, IDisposable
         _backend.SetVelocity(voice.Handle, Vector3.Zero);
         _backend.SetGain(voice.Handle, ComputeGain(source, spatial, position));
         _log?.Debug($"Playing '{clipPath}' ({entry.Clip.Duration.TotalSeconds:F2}s, {entry.Clip.SampleRate} Hz)");
+        SetVoiceState(voice, source);
+        _backend.Play(voice.Handle);
+    }
+
+    private void StartProceduralVoice(Voice voice, AudioSource source)
+    {
+        if (_backend is not { IsAvailable: true })
+            return;
+        voice.Procedural = true;
+        voice.ProceduralChannels = Math.Clamp(source.ProceduralChannels, 1, 2);
+        voice.ProceduralSampleRate = Math.Clamp(source.ProceduralSampleRate, 1, 192000);
+        voice.ProceduralChunkFrames = 512;
+        voice.ProceduralFloatScratch = new float[voice.ProceduralChunkFrames * voice.ProceduralChannels];
+        voice.UnderrunReported = false;
+        ReleaseBuffer(voice);
+        _backend.ClearQueuedBuffers(voice.Handle);
+        _backend.UnbindBuffer(voice.Handle);
+        voice.Buffer = 0;
+        const int bufferCount = 16;
+        uint[] buffers = new uint[bufferCount];
+        for (int i = 0; i < buffers.Length; i++)
+        {
+            buffers[i] = _backend.CreateBuffer();
+            if (buffers[i] == 0)
+            {
+                for (int j = 0; j < i; j++)
+                    _backend.DeleteBuffer(buffers[j]);
+                voice.Procedural = false;
+                voice.ProceduralBuffers = [];
+                return;
+            }
+        }
+        voice.ProceduralBuffers = buffers;
+        _backend.SetLooping(voice.Handle, false);
+        _backend.SetPitch(voice.Handle, Math.Clamp(source.Pitch, 0.1f, 4f));
+        Vector3 position = source.Owner.Transform.Position;
+        bool spatial = IsSpatial(source);
+        _backend.SetRelative(voice.Handle, !spatial);
+        _backend.SetPosition(voice.Handle, spatial ? position : Vector3.Zero);
+        _backend.SetVelocity(voice.Handle, Vector3.Zero);
+        _backend.SetGain(voice.Handle, ComputeGain(source, spatial, position));
+        foreach (uint buffer in buffers)
+            QueueProceduralChunk(voice, source, buffer);
+        SetVoiceState(voice, source);
+        _backend.Play(voice.Handle);
+    }
+
+    private void SetVoiceState(Voice voice, AudioSource source)
+    {
         voice.Started = true;
         voice.Woken = true;
         voice.SimulationPaused = false;
@@ -351,7 +420,51 @@ public sealed class AudioModule : IUpdatableModule, IDisposable
         source.IsPlaying = true;
         source.IsPaused = false;
         source.PlaybackTime = 0f;
-        _backend.Play(voice.Handle);
+    }
+
+    private void QueueProceduralChunk(Voice voice, AudioSource source, uint buffer)
+    {
+        if (_backend is not { IsAvailable: true } || buffer == 0)
+            return;
+        int channels = voice.ProceduralChannels;
+        float[] data = voice.ProceduralFloatScratch;
+        if (data.Length != voice.ProceduralChunkFrames * channels)
+        {
+            data = new float[voice.ProceduralChunkFrames * channels];
+            voice.ProceduralFloatScratch = data;
+        }
+
+        Array.Clear(data);
+        foreach (IAudioFilterRead filter in source.AudioFilters)
+            filter.OnAudioFilterRead(data, channels);
+
+        short[] samples = new short[data.Length];
+        for (int i = 0; i < data.Length; i++)
+        {
+            float sample = data[i];
+            if (!float.IsFinite(sample))
+                sample = 0f;
+            if (sample <= -1f)
+                samples[i] = short.MinValue;
+            else if (sample >= 1f)
+                samples[i] = short.MaxValue;
+            else
+                samples[i] = (short)(sample * 32767f);
+        }
+        AudioClip clip = new(string.Empty, voice.ProceduralSampleRate, channels, samples);
+        _backend.QueueBuffer(voice.Handle, buffer, clip);
+    }
+
+    private void UpdateProceduralVoice(Voice voice, AudioSource source)
+    {
+        if (_backend is not { IsAvailable: true } || !voice.Procedural)
+            return;
+        int processed = _backend.GetProcessedBufferCount(voice.Handle);
+        if (processed <= 0)
+            return;
+        uint[] processedBuffers = _backend.UnqueueProcessed(voice.Handle, processed);
+        foreach (uint buffer in processedBuffers)
+            QueueProceduralChunk(voice, source, buffer);
     }
 
     private void StopVoice(Voice voice, bool resetWake)
@@ -359,11 +472,29 @@ public sealed class AudioModule : IUpdatableModule, IDisposable
         if (voice.Handle != 0)
         {
             _backend?.Stop(voice.Handle);
-            _backend?.Rewind(voice.Handle);
-            if (voice.Buffer != 0)
+            if (voice.Procedural)
+            {
+                _backend?.ClearQueuedBuffers(voice.Handle);
                 _backend?.UnbindBuffer(voice.Handle);
+            }
+            else
+            {
+                _backend?.Rewind(voice.Handle);
+                if (voice.Buffer != 0)
+                    _backend?.UnbindBuffer(voice.Handle);
+            }
         }
         ReleaseBuffer(voice);
+        if (_backend is { IsAvailable: true })
+        {
+            foreach (uint buffer in voice.ProceduralBuffers)
+                _backend.DeleteBuffer(buffer);
+        }
+        voice.ProceduralBuffers = [];
+        voice.ProceduralFloatScratch = [];
+        voice.UnderrunReported = false;
+        voice.Procedural = false;
+        voice.Buffer = 0;
         voice.Started = false;
         voice.SimulationPaused = false;
         voice.UserPaused = false;
@@ -479,16 +610,30 @@ public sealed class AudioModule : IUpdatableModule, IDisposable
             _backend.SetRelative(voice.Handle, !spatial);
             _backend.SetPosition(voice.Handle, spatial ? position : Vector3.Zero);
             _backend.SetVelocity(voice.Handle, velocity);
-            _backend.SetLooping(voice.Handle, source.Loop);
+            _backend.SetLooping(voice.Handle, voice.Procedural ? false : source.Loop);
             _backend.SetPitch(voice.Handle, Math.Clamp(source.Pitch, 0.1f, 4f));
             _backend.SetGain(voice.Handle, ComputeGain(source, spatial, position));
 
             if (!_simulationActive)
                 continue;
 
+            UpdateProceduralVoice(voice, source);
             AudioPlaybackState state = _backend.GetState(voice.Handle);
             source.PlaybackTime = _backend.GetPlaybackSeconds(voice.Handle);
-            if (state == AudioPlaybackState.Stopped)
+            if (voice.Procedural && state == AudioPlaybackState.Stopped)
+            {
+                if (!voice.UnderrunReported)
+                {
+                    _log?.Warning("Procedural audio source stopped while active; possible streaming underrun. Increase queue headroom or check frame-time spikes.");
+                    voice.UnderrunReported = true;
+                }
+                _backend.Play(voice.Handle);
+            }
+            else if (voice.Procedural)
+            {
+                voice.UnderrunReported = false;
+            }
+            if (state == AudioPlaybackState.Stopped && !voice.Procedural)
             {
                 if (voice.Buffer != 0)
                 {

@@ -1,3 +1,4 @@
+using System.Linq;
 using Engine.Scene;
 
 namespace Engine.Audio;
@@ -65,6 +66,30 @@ public sealed class AudioSource : Component
     [InspectorRange(0f, 10f)]
     [InspectorTooltip("Strength of the rolloff curve.")]
     public float RolloffFactor { get; set; } = 1f;
+
+    [InspectorGroup("Playback")]
+    [InspectorRange(1, 2)]
+    public int ProceduralChannels { get; set; } = 1;
+
+    [InspectorGroup("Playback")]
+    [InspectorRange(8000, 192000)]
+    public int ProceduralSampleRate { get; set; } = 44100;
+
+    [InspectorGroup("Playback")]
+    [InspectorRange(64, 8192)]
+    public int ProceduralChunkFrames { get; set; } = 512;
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public IEnumerable<IAudioFilterRead> AudioFilters =>
+        Owner.Components.OfType<Script>()
+            .Where(component => component.Enabled && component.IsActiveInHierarchy)
+            .Select(component => component.Instance)
+            .OfType<IAudioFilterRead>();
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public bool HasAudioFilterRead => AudioFilters.Any();
 
     [SceneIgnore]
     [InspectorHidden]

@@ -29,6 +29,16 @@ internal interface IAudioBackend : IDisposable
 
     void UnbindBuffer(uint source);
 
+    void QueueBuffer(uint source, uint buffer, AudioClip clip);
+
+    uint[] UnqueueProcessed(uint source, int count);
+
+    int GetProcessedBufferCount(uint source);
+
+    int GetQueuedBufferCount(uint source);
+
+    void ClearQueuedBuffers(uint source);
+
     void SetLooping(uint source, bool looping);
 
     void SetGain(uint source, float gain);

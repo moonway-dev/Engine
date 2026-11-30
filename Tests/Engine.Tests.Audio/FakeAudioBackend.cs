@@ -77,6 +77,21 @@ internal sealed class FakeAudioBackend : IAudioBackend
             voice.Buffer = 0;
     }
 
+    public void QueueBuffer(uint source, uint buffer, AudioClip clip)
+    {
+        UploadBuffer(buffer, clip);
+        if (Voices.TryGetValue(source, out FakeVoice? voice))
+            voice.Buffer = buffer;
+    }
+
+    public uint[] UnqueueProcessed(uint source, int count) => [];
+
+    public int GetProcessedBufferCount(uint source) => 0;
+
+    public int GetQueuedBufferCount(uint source) => 0;
+
+    public void ClearQueuedBuffers(uint source) => UnbindBuffer(source);
+
     public void SetLooping(uint source, bool looping)
     {
         if (Voices.TryGetValue(source, out FakeVoice? voice))

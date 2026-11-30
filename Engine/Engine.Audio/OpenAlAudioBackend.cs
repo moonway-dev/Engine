@@ -113,6 +113,50 @@ internal sealed unsafe class OpenAlAudioBackend : IAudioBackend
         CaptureError();
     }
 
+    public void QueueBuffer(uint source, uint buffer, AudioClip clip)
+    {
+        if (!IsAvailable || source == 0 || buffer == 0)
+            return;
+        UploadBuffer(buffer, clip);
+        _al!.SourceQueueBuffers(source, new[] { buffer });
+        CaptureError();
+    }
+
+    public uint[] UnqueueProcessed(uint source, int count)
+    {
+        if (!IsAvailable || source == 0 || count <= 0)
+            return [];
+        uint[] buffers = new uint[count];
+        _al!.SourceUnqueueBuffers(source, buffers);
+        CaptureError();
+        return buffers;
+    }
+
+    public int GetProcessedBufferCount(uint source)
+    {
+        if (!IsAvailable || source == 0)
+            return 0;
+        _al!.GetSourceProperty(source, GetSourceInteger.BuffersProcessed, out int processed);
+        return processed;
+    }
+
+    public int GetQueuedBufferCount(uint source)
+    {
+        if (!IsAvailable || source == 0)
+            return 0;
+        _al!.GetSourceProperty(source, GetSourceInteger.BuffersQueued, out int queued);
+        return queued;
+    }
+
+    public void ClearQueuedBuffers(uint source)
+    {
+        if (!IsAvailable || source == 0)
+            return;
+        _al!.SourceStop(source);
+        _al.SetSourceProperty(source, SourceInteger.Buffer, 0);
+        CaptureError();
+    }
+
     public void SetLooping(uint source, bool looping)
     {
         if (!IsAvailable || source == 0)

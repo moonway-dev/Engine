@@ -3555,88 +3555,6 @@
       "unknownComponents": []
     },
     {
-      "id": "24756863-b1a6-4a5e-ad62-9779fdc1c582",
-      "name": "Music Test",
-      "active": true,
-      "transform": {
-        "position": [
-          -25.832043,
-          0.58473396,
-          0
-        ],
-        "rotation": [
-          0,
-          0,
-          0,
-          1
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "components": [
-        {
-          "id": "edcd5965-d81b-4fe0-87a2-bf59b034ce9c",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": null,
-            "MeshTransform": "00000000-0000-0000-0000-000000000000",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Primitives/unit_box.obj",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "d32b274c-a1da-4d37-ad98-ceea60340a9e",
-          "type": "AudioSource",
-          "enabled": true,
-          "properties": {
-            "BlendMode": "ThreeD",
-            "Clip": "Sounds/music.ogg",
-            "Loop": true,
-            "MaxDistance": 50,
-            "MinDistance": 1,
-            "Mute": false,
-            "Pitch": 1,
-            "PlayOnAwake": true,
-            "RolloffFactor": 1,
-            "RolloffMode": "Exponential",
-            "SpatialBlend": 1,
-            "Volume": 0.2
-          }
-        }
-      ],
-      "unknownComponents": []
-    },
-    {
       "id": "e71c8394-2e1d-4c24-9a66-38973df568f0",
       "name": "Car",
       "active": true,
@@ -3682,9 +3600,6 @@
           "properties": {
             "Script": "CarController",
             "Enabled": true,
-            "AirPitchAuthority": 2.6,
-            "AirRollAuthority": 2.6,
-            "AirStabilization": 2.5,
             "AllWheelDrive": false,
             "BrakeTorque": 5200,
             "BurnoutEntrySpeedKmh": 4,
@@ -3701,12 +3616,16 @@
             "Downforce": 2.2,
             "DragCoefficient": 0.65,
             "EngineBrakingFraction": 0.05,
+            "EngineVolume": 0.5,
+            "ExhaustResonance": 38,
             "FrontBrakeBias": 0.62,
             "HandbrakeFrontBrakeFraction": 0.12,
             "HandbrakeKey": "Space",
             "HandbrakeRearGrip": 0.28,
             "HandbrakeTorque": 6800,
             "HighSpeedSteerDegrees": 9,
+            "IdleRpm": 650,
+            "MaxRpm": 6500,
             "MaxSpeedKmh": 190,
             "MaxSteerDegrees": 22.154,
             "MotorTorque": 1800,
@@ -3716,6 +3635,28 @@
             "ReverseTorque": 1200,
             "SteerFadeSpeedKmh": 170,
             "SteeringRate": 4.342
+          }
+        },
+        {
+          "id": "fa1cadb4-9cd2-4eaa-a905-30b99c1bc42c",
+          "type": "AudioSource",
+          "enabled": true,
+          "properties": {
+            "BlendMode": "ThreeD",
+            "Clip": "",
+            "Loop": true,
+            "MaxDistance": 45,
+            "MinDistance": 1.5,
+            "Mute": false,
+            "Pitch": 1,
+            "PlayOnAwake": true,
+            "ProceduralChannels": 2,
+            "ProceduralChunkFrames": 512,
+            "ProceduralSampleRate": 44100,
+            "RolloffFactor": 1,
+            "RolloffMode": "Inverse",
+            "SpatialBlend": 1,
+            "Volume": 0.65
           }
         },
         {

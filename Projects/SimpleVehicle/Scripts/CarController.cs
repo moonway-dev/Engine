@@ -1,4 +1,5 @@
 using System.Linq;
+using Engine.Audio;
 using Engine.Mathematics;
 using Engine.Physics;
 using Engine.Platform;
@@ -35,16 +36,19 @@ public sealed class CarController : ScriptBehaviour
     public float Downforce = 3.2f;
     [InspectorRange(0f, 5f)]
     public float DragCoefficient = 0.38f;
-    [InspectorRange(0f, 4f)]
-    public float AirStabilization = 2.4f;
-    [InspectorRange(0f, 8f)]
-    public float AirPitchAuthority = 3f;
-    [InspectorRange(0f, 8f)]
-    public float AirRollAuthority = 3.2f;
     [InspectorRange(0f, 1f)]
     public float EngineBrakingFraction = 0.025f;
 
     public bool AllWheelDrive;
+
+    [InspectorRange(500f, 3000f)]
+    public float IdleRpm = 650f;
+    [InspectorRange(2000f, 12000f)]
+    public float MaxRpm = 6500f;
+    [InspectorRange(0f, 1f)]
+    public float EngineVolume = 0.5f;
+    [InspectorRange(20f, 240f)]
+    public float ExhaustResonance = 38f;
 
     [InspectorRange(0.5f, 6f)]
     public float BurnoutTorqueMultiplier = 1.35f;
@@ -77,9 +81,10 @@ public sealed class CarController : ScriptBehaviour
     public KeyCode BurnoutReverseKey = KeyCode.S;
 
     private WheelCollider[] _wheels = [];
+    private AudioSource? _audioSource;
+    private int _audioSampleRate = 44100;
     private float _steer;
-    private float _airborneTime;
-    private float _throttle;
+    private volatile float _throttle;
     private float _steeringInput;
     private bool _handbrake;
     private bool _burnoutInput;
@@ -87,10 +92,82 @@ public sealed class CarController : ScriptBehaviour
     private float _burnoutIntensity;
     private float _burnoutSpin;
     private float _launchBoostTimer;
+    private volatile float _engineRpm = 650f;
+
+    private float _audioRpm = 650f;
+    private float _audioLoad;
+    private float _engineCyclePhase;
+    private float _engineOscSin;
+    private float _engineOscCos = 1f;
+    private float _leftLowPass;
+    private float _rightLowPass;
+    private float _leftMuffler;
+    private float _rightMuffler;
+    private float _pulseDecay;
+    private float _pulseSin1, _pulseCos1;
+    private float _pulseSin2, _pulseCos2;
+    private float _pulseSin3, _pulseCos3;
+    private float _lowPassCoefficient;
+    private float _mufflerCoefficient;
+
+    private float _leftRes1Sin, _leftRes1Cos;
+    private float _leftRes2Sin, _leftRes2Cos;
+    private float _leftRes3Sin, _leftRes3Cos;
+    private float _rightRes1Sin, _rightRes1Cos;
+    private float _rightRes2Sin, _rightRes2Cos;
+    private float _rightRes3Sin, _rightRes3Cos;
+
+    private float _leftAttackTime = 0.0018f;
+    private float _rightAttackTime = 0.0018f;
+    private float _leftAttackRes1Sin, _leftAttackRes1Cos;
+    private float _leftAttackRes2Sin, _leftAttackRes2Cos;
+    private float _leftAttackRes3Sin, _leftAttackRes3Cos;
+    private float _rightAttackRes1Sin, _rightAttackRes1Cos;
+    private float _rightAttackRes2Sin, _rightAttackRes2Cos;
+    private float _rightAttackRes3Sin, _rightAttackRes3Cos;
+
+    private static readonly float[] LeftBankAngles = [0f, 180f, 450f, 630f];
+    private static readonly float[] RightBankAngles = [90f, 270f, 360f, 540f];
+
+    private static readonly float Sin08 = MathF.Sin(0.08f);
+    private static readonly float Cos08 = MathF.Cos(0.08f);
+    private static readonly float Sin24 = MathF.Sin(0.24f);
+    private static readonly float Cos24 = MathF.Cos(0.24f);
+    private static readonly float Sin18 = MathF.Sin(0.18f);
+    private static readonly float Cos18 = MathF.Cos(0.18f);
+    private static readonly float Sin34 = MathF.Sin(0.34f);
+    private static readonly float Cos34 = MathF.Cos(0.34f);
+    private static readonly float SinPulse2 = MathF.Sin(0.10f);
+    private static readonly float CosPulse2 = MathF.Cos(0.10f);
+    private static readonly float SinPulse3 = MathF.Sin(0.20f);
+    private static readonly float CosPulse3 = MathF.Cos(0.20f);
+
+    private int _currentGear = 1;
+    private float _gearShiftTimer;
+
+    private static readonly float[] GearSpeedFractions = [0.23f, 0.43f, 0.68f, 1f];
+    private static readonly float[] GearTorqueMultipliers = [1f, 0.90f, 0.82f, 0.75f];
 
     public override void OnStart()
     {
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
+        _audioSource = GetComponent<AudioSource>();
+        _audioSampleRate = Math.Max(1, _audioSource?.ProceduralSampleRate ?? 44100);
+        InitializeAudioCoefficients();
+        _engineRpm = IdleRpm;
+        _audioRpm = IdleRpm;
+        _audioLoad = 0f;
+        _engineCyclePhase = 0f;
+        _engineOscSin = 0f;
+        _engineOscCos = 1f;
+        _leftLowPass = 0f;
+        _rightLowPass = 0f;
+        _leftMuffler = 0f;
+        _rightMuffler = 0f;
+        ResetExhaustResonators();
+        TriggerLeftExhaustPulse();
+        _currentGear = 1;
+        _gearShiftTimer = 0f;
     }
 
     public override void OnUpdate()
@@ -113,6 +190,19 @@ public sealed class CarController : ScriptBehaviour
         _burnoutSpin = 0f;
         _launchBoostTimer = 0f;
         _steer = 0f;
+        _engineRpm = IdleRpm;
+        _audioRpm = IdleRpm;
+        _audioLoad = 0f;
+        _engineCyclePhase = 0f;
+        _engineOscSin = 0f;
+        _engineOscCos = 1f;
+        _leftLowPass = 0f;
+        _rightLowPass = 0f;
+        _leftMuffler = 0f;
+        _rightMuffler = 0f;
+        ResetExhaustResonators();
+        _currentGear = 1;
+        _gearShiftTimer = 0f;
 
         foreach (WheelCollider wheel in _wheels)
         {
@@ -140,6 +230,16 @@ public sealed class CarController : ScriptBehaviour
         Vector3 velocity = Physics.GetLinearVelocity(Owner);
         float forwardSpeed = Vector3.Dot(velocity, Transform.Forward);
         float speedKmh = MathF.Abs(forwardSpeed) * 3.6f;
+
+        bool reversingAtLowSpeed = throttle < -0.05f && forwardSpeed < 1.5f;
+        if (!reversingAtLowSpeed)
+            UpdateAutomaticTransmission(speedKmh, throttle, deltaTime);
+        else
+            _gearShiftTimer = MathF.Max(0f, _gearShiftTimer - deltaTime);
+
+        float rpmTarget = CalculateEngineRpmTarget(speedKmh, throttle, reversingAtLowSpeed);
+        float rpmRate = rpmTarget > _engineRpm ? 4200f : 3600f;
+        _engineRpm = MathUtil.MoveTowards(_engineRpm, rpmTarget, rpmRate * deltaTime);
 
         bool wasBurnout = _stationaryBurnout;
         if (!_burnoutInput)
@@ -183,7 +283,9 @@ public sealed class CarController : ScriptBehaviour
                        (throttle > 0f && forwardSpeed < -1.5f);
         float speedLimit = MathUtil.Clamp(1f - speedKmh / MathF.Max(MaxSpeedKmh, 1f), 0f, 1f);
         float launchTorqueScale = 1f + (PostBurnoutLaunchMultiplier - 1f) * launchFactor;
-        float driveTorque = (reversing ? ReverseTorque : MotorTorque) * throttle * speedLimit * launchTorqueScale;
+        float gearTorqueScale = reversing ? 1f : GearTorqueMultipliers[Math.Clamp(_currentGear - 1, 0, GearTorqueMultipliers.Length - 1)];
+        float shiftTorqueScale = _gearShiftTimer > 0f ? 0.88f : 1f;
+        float driveTorque = (reversing ? ReverseTorque : MotorTorque) * throttle * speedLimit * launchTorqueScale * gearTorqueScale * shiftTorqueScale;
 
         foreach (WheelCollider wheel in _wheels)
         {
@@ -281,15 +383,326 @@ public sealed class CarController : ScriptBehaviour
         Vector3 extraForce = Transform.Up * (-speed * speed * Downforce) - velocity * (speed * DragCoefficient);
         Physics.AddImpulse(Owner, extraForce * deltaTime);
 
-        _airborneTime = _wheels.All(w => !w.IsGrounded) ? _airborneTime + deltaTime : 0f;
-        if (_airborneTime > 0.2f)
+    }
+
+    public override void OnAudioFilterRead(float[] data, int channels)
+    {
+        int ch = Math.Max(1, channels);
+        int frames = data.Length / ch;
+        if (frames <= 0)
+            return;
+
+        int rate = Math.Max(1, _audioSampleRate);
+        float duration = frames / (float)rate;
+
+        float rpmTarget = Math.Clamp(_engineRpm, IdleRpm, MaxRpm);
+        float rpmAlpha = 1f - MathF.Exp(-duration / 0.09f);
+        float rpmForBlock = MathF.Max(IdleRpm, _audioRpm + (rpmTarget - _audioRpm) * (rpmAlpha * 0.5f));
+        _audioRpm += (rpmTarget - _audioRpm) * rpmAlpha;
+
+        float targetLoad = Math.Clamp(MathF.Abs(_throttle), 0f, 1f);
+        float loadAlpha = 1f - MathF.Exp(-duration / 0.12f);
+        float load = _audioLoad + (targetLoad - _audioLoad) * (loadAlpha * 0.5f);
+        _audioLoad += (targetLoad - _audioLoad) * loadAlpha;
+
+        float volume = Math.Clamp(EngineVolume, 0f, 1f) * (0.72f + load * 0.28f);
+        float loadGain = 0.92f + load * 0.32f;
+
+        float phaseStepDegrees = rpmForBlock * 4.68f / rate;
+        float phaseStepRadians = phaseStepDegrees * (MathF.PI / 360f);
+        float engineStepSin = MathF.Sin(phaseStepRadians);
+        float engineStepCos = MathF.Cos(phaseStepRadians);
+
+        float decay = _pulseDecay;
+        float pulseSin1 = _pulseSin1;
+        float pulseCos1 = _pulseCos1;
+        float pulseSin2 = _pulseSin2;
+        float pulseCos2 = _pulseCos2;
+        float pulseSin3 = _pulseSin3;
+        float pulseCos3 = _pulseCos3;
+        float lowPass = _lowPassCoefficient;
+        float mufflerPass = _mufflerCoefficient;
+
+        float phaseRadians = _engineCyclePhase * (MathF.PI / 360f);
+        _engineOscSin = MathF.Sin(phaseRadians);
+        _engineOscCos = MathF.Cos(phaseRadians);
+
+        for (int i = 0; i < frames; i++)
         {
-            float inertiaEstimate = mass * 1.8f;
-            Vector3 angularVelocity = Physics.GetAngularVelocity(Owner);
-            Physics.AddAngularImpulse(Owner, -angularVelocity * (inertiaEstimate * AirStabilization * deltaTime));
-            Physics.AddAngularImpulse(Owner, Transform.Right * (-throttle * AirPitchAuthority * inertiaEstimate * deltaTime));
-            Physics.AddAngularImpulse(Owner, Transform.Forward * (-steerInput * AirRollAuthority * inertiaEstimate * deltaTime));
+            float previousPhase = _engineCyclePhase;
+            float nextPhase = previousPhase + phaseStepDegrees;
+            bool wrapped = nextPhase >= 720f;
+            if (wrapped)
+                nextPhase -= 720f;
+
+            for (int eventIndex = 0; eventIndex < LeftBankAngles.Length; eventIndex++)
+            {
+                float angle = LeftBankAngles[eventIndex];
+                if (wrapped ? (angle > previousPhase || angle <= nextPhase)
+                            : (angle > previousPhase && angle <= nextPhase))
+                    TriggerLeftExhaustPulse();
+            }
+
+            for (int eventIndex = 0; eventIndex < RightBankAngles.Length; eventIndex++)
+            {
+                float angle = RightBankAngles[eventIndex];
+                if (wrapped ? (angle > previousPhase || angle <= nextPhase)
+                            : (angle > previousPhase && angle <= nextPhase))
+                    TriggerRightExhaustPulse();
+            }
+
+            _engineCyclePhase = nextPhase;
+
+            float baseSin = _engineOscSin * engineStepCos + _engineOscCos * engineStepSin;
+            float baseCos = _engineOscCos * engineStepCos - _engineOscSin * engineStepSin;
+            _engineOscSin = baseSin;
+            _engineOscCos = baseCos;
+
+            float sin2 = 2f * baseSin * baseCos;
+            float cos2 = baseCos * baseCos - baseSin * baseSin;
+            float sin4 = 2f * sin2 * cos2;
+            float cos4 = cos2 * cos2 - sin2 * sin2;
+            float sin8 = 2f * sin4 * cos4;
+            float cos8 = cos4 * cos4 - sin4 * sin4;
+            float sin12 = sin8 * cos4 + cos8 * sin4;
+            float cos12 = cos8 * cos4 - sin8 * sin4;
+
+            float subBass = baseSin * Cos08 + baseCos * Sin08;
+            float rumble = sin2 * Cos24 + cos2 * Sin24;
+            float firingFundamental = sin4;
+            float secondHarmonic = sin8 * Cos18 + cos8 * Sin18;
+            float thirdHarmonic = sin12 * Cos34 + cos12 * Sin34;
+            float engineBody = subBass * 0.30f + rumble * 0.42f +
+                               firingFundamental * 0.20f + secondHarmonic * 0.055f +
+                               thirdHarmonic * 0.008f;
+
+            float leftAttack = 1f;
+            if (_leftAttackTime < 0.0018f)
+            {
+                float t = Math.Clamp(_leftAttackTime / 0.0018f, 0f, 1f);
+                leftAttack = t * t * (3f - 2f * t);
+            }
+            float rightAttack = 1f;
+            if (_rightAttackTime < 0.0018f)
+            {
+                float t = Math.Clamp(_rightAttackTime / 0.0018f, 0f, 1f);
+                rightAttack = t * t * (3f - 2f * t);
+            }
+
+            float leftPulse = _leftRes1Sin + _leftRes2Sin + _leftRes3Sin +
+                (_leftAttackRes1Sin + _leftAttackRes2Sin + _leftAttackRes3Sin) * leftAttack;
+            float rightPulse = _rightRes1Sin + _rightRes2Sin + _rightRes3Sin +
+                (_rightAttackRes1Sin + _rightAttackRes2Sin + _rightAttackRes3Sin) * rightAttack;
+
+            _leftLowPass += (leftPulse - _leftLowPass) * lowPass;
+            _rightLowPass += (rightPulse - _rightLowPass) * lowPass;
+            _leftMuffler += (_leftLowPass - _leftMuffler) * mufflerPass;
+            _rightMuffler += (_rightLowPass - _rightMuffler) * mufflerPass;
+
+            float rawL = (engineBody * 0.79f + _leftLowPass * 0.13f + _leftMuffler * 0.08f) * loadGain;
+            float rawR = (engineBody * 0.79f + _rightLowPass * 0.13f + _rightMuffler * 0.08f) * loadGain;
+            float outL = rawL / (1f + MathF.Abs(rawL) * 0.28f);
+            float outR = rawR / (1f + MathF.Abs(rawR) * 0.28f);
+            outL = Math.Clamp(outL * volume, -1f, 1f);
+            outR = Math.Clamp(outR * volume, -1f, 1f);
+
+            int index = i * ch;
+            if (ch == 1)
+            {
+                data[index] = (outL + outR) * 0.5f;
+            }
+            else
+            {
+                data[index] = outL;
+                data[index + 1] = outR;
+                float mono = (outL + outR) * 0.5f;
+                for (int c = 2; c < ch; c++)
+                    data[index + c] = mono;
+            }
+
+            AdvanceResonator(ref _leftRes1Sin, ref _leftRes1Cos, pulseCos1, pulseSin1, decay);
+            AdvanceResonator(ref _leftRes2Sin, ref _leftRes2Cos, pulseCos2, pulseSin2, decay);
+            AdvanceResonator(ref _leftRes3Sin, ref _leftRes3Cos, pulseCos3, pulseSin3, decay);
+            AdvanceResonator(ref _rightRes1Sin, ref _rightRes1Cos, pulseCos1, pulseSin1, decay);
+            AdvanceResonator(ref _rightRes2Sin, ref _rightRes2Cos, pulseCos2, pulseSin2, decay);
+            AdvanceResonator(ref _rightRes3Sin, ref _rightRes3Cos, pulseCos3, pulseSin3, decay);
+
+            AdvanceResonator(ref _leftAttackRes1Sin, ref _leftAttackRes1Cos, pulseCos1, pulseSin1, decay);
+            AdvanceResonator(ref _leftAttackRes2Sin, ref _leftAttackRes2Cos, pulseCos2, pulseSin2, decay);
+            AdvanceResonator(ref _leftAttackRes3Sin, ref _leftAttackRes3Cos, pulseCos3, pulseSin3, decay);
+            AdvanceResonator(ref _rightAttackRes1Sin, ref _rightAttackRes1Cos, pulseCos1, pulseSin1, decay);
+            AdvanceResonator(ref _rightAttackRes2Sin, ref _rightAttackRes2Cos, pulseCos2, pulseSin2, decay);
+            AdvanceResonator(ref _rightAttackRes3Sin, ref _rightAttackRes3Cos, pulseCos3, pulseSin3, decay);
+
+            if (_leftAttackTime < 0.0018f)
+            {
+                _leftAttackTime += 1f / rate;
+                if (_leftAttackTime >= 0.0018f)
+                    MergeLeftAttackToTail();
+            }
+            if (_rightAttackTime < 0.0018f)
+            {
+                _rightAttackTime += 1f / rate;
+                if (_rightAttackTime >= 0.0018f)
+                    MergeRightAttackToTail();
+            }
         }
+
+        for (int i = frames * ch; i < data.Length; i++)
+            data[i] = 0f;
+    }
+
+    private void InitializeAudioCoefficients()
+    {
+        float rate = Math.Max(1, _audioSampleRate);
+        float resonance = Math.Clamp(ExhaustResonance, 35f, 95f);
+        float step1 = 2f * MathF.PI * resonance / rate;
+        float step2 = step1 * 2f;
+        float step3 = step1 * 3f;
+
+        _pulseDecay = MathF.Exp(-220f / rate);
+        _pulseSin1 = MathF.Sin(step1);
+        _pulseCos1 = MathF.Cos(step1);
+        _pulseSin2 = MathF.Sin(step2);
+        _pulseCos2 = MathF.Cos(step2);
+        _pulseSin3 = MathF.Sin(step3);
+        _pulseCos3 = MathF.Cos(step3);
+        _lowPassCoefficient = 1f - MathF.Exp(-2f * MathF.PI * 540f / rate);
+        _mufflerCoefficient = 1f - MathF.Exp(-2f * MathF.PI * 185f / rate);
+    }
+
+    private static void AdvanceResonator(ref float sine, ref float cosine,
+                                         float stepCosine, float stepSine, float decay)
+    {
+        float nextSine = (sine * stepCosine + cosine * stepSine) * decay;
+        float nextCosine = (cosine * stepCosine - sine * stepSine) * decay;
+        sine = nextSine;
+        cosine = nextCosine;
+    }
+
+    private void TriggerLeftExhaustPulse()
+    {
+        MergeLeftAttackToTail();
+        _leftAttackRes1Sin = 0f;
+        _leftAttackRes1Cos = 0.68f;
+        _leftAttackRes2Sin = 0.18f * SinPulse2;
+        _leftAttackRes2Cos = 0.18f * CosPulse2;
+        _leftAttackRes3Sin = 0.035f * SinPulse3;
+        _leftAttackRes3Cos = 0.035f * CosPulse3;
+        _leftAttackTime = 0f;
+    }
+
+    private void TriggerRightExhaustPulse()
+    {
+        MergeRightAttackToTail();
+        _rightAttackRes1Sin = 0f;
+        _rightAttackRes1Cos = 0.68f;
+        _rightAttackRes2Sin = 0.18f * SinPulse2;
+        _rightAttackRes2Cos = 0.18f * CosPulse2;
+        _rightAttackRes3Sin = 0.035f * SinPulse3;
+        _rightAttackRes3Cos = 0.035f * CosPulse3;
+        _rightAttackTime = 0f;
+    }
+
+    private void MergeLeftAttackToTail()
+    {
+        _leftRes1Sin += _leftAttackRes1Sin;
+        _leftRes1Cos += _leftAttackRes1Cos;
+        _leftRes2Sin += _leftAttackRes2Sin;
+        _leftRes2Cos += _leftAttackRes2Cos;
+        _leftRes3Sin += _leftAttackRes3Sin;
+        _leftRes3Cos += _leftAttackRes3Cos;
+        _leftAttackRes1Sin = _leftAttackRes1Cos = 0f;
+        _leftAttackRes2Sin = _leftAttackRes2Cos = 0f;
+        _leftAttackRes3Sin = _leftAttackRes3Cos = 0f;
+        _leftAttackTime = 0.0018f;
+    }
+
+    private void MergeRightAttackToTail()
+    {
+        _rightRes1Sin += _rightAttackRes1Sin;
+        _rightRes1Cos += _rightAttackRes1Cos;
+        _rightRes2Sin += _rightAttackRes2Sin;
+        _rightRes2Cos += _rightAttackRes2Cos;
+        _rightRes3Sin += _rightAttackRes3Sin;
+        _rightRes3Cos += _rightAttackRes3Cos;
+        _rightAttackRes1Sin = _rightAttackRes1Cos = 0f;
+        _rightAttackRes2Sin = _rightAttackRes2Cos = 0f;
+        _rightAttackRes3Sin = _rightAttackRes3Cos = 0f;
+        _rightAttackTime = 0.0018f;
+    }
+
+    private void ResetExhaustResonators()
+    {
+        _leftRes1Sin = _leftRes1Cos = 0f;
+        _leftRes2Sin = _leftRes2Cos = 0f;
+        _leftRes3Sin = _leftRes3Cos = 0f;
+        _rightRes1Sin = _rightRes1Cos = 0f;
+        _rightRes2Sin = _rightRes2Cos = 0f;
+        _rightRes3Sin = _rightRes3Cos = 0f;
+        _leftAttackRes1Sin = _leftAttackRes1Cos = 0f;
+        _leftAttackRes2Sin = _leftAttackRes2Cos = 0f;
+        _leftAttackRes3Sin = _leftAttackRes3Cos = 0f;
+        _rightAttackRes1Sin = _rightAttackRes1Cos = 0f;
+        _rightAttackRes2Sin = _rightAttackRes2Cos = 0f;
+        _rightAttackRes3Sin = _rightAttackRes3Cos = 0f;
+        _leftAttackTime = 0.0018f;
+        _rightAttackTime = 0.0018f;
+    }
+
+    private void UpdateAutomaticTransmission(float speedKmh, float throttle, float deltaTime)
+    {
+        _gearShiftTimer = MathF.Max(0f, _gearShiftTimer - deltaTime);
+        if (_gearShiftTimer > 0f)
+            return;
+
+        float throttleAmount = Math.Clamp(MathF.Abs(throttle), 0f, 1f);
+        float currentGearTopSpeed = GetGearTopSpeed(_currentGear);
+
+        float upshiftFraction = MathUtil.Lerp(0.74f, 0.91f, throttleAmount);
+        if (_currentGear < GearSpeedFractions.Length && speedKmh >= currentGearTopSpeed * upshiftFraction)
+        {
+            _currentGear++;
+            _gearShiftTimer = 0.24f;
+            return;
+        }
+
+        if (_currentGear > 1)
+        {
+            float previousGearTopSpeed = GetGearTopSpeed(_currentGear - 1);
+            float downshiftFraction = throttleAmount > 0.72f ? 0.82f : 0.60f;
+            if (speedKmh <= previousGearTopSpeed * downshiftFraction)
+            {
+                _currentGear--;
+                _gearShiftTimer = 0.20f;
+            }
+        }
+    }
+
+    private float CalculateEngineRpmTarget(float speedKmh, float throttle, bool reversing)
+    {
+        float rpmRange = MathF.Max(0f, MaxRpm - IdleRpm);
+        float throttleAmount = Math.Clamp(MathF.Abs(throttle), 0f, 1f);
+
+        if (reversing)
+        {
+            float reverseLoad = 0.10f + throttleAmount * 0.22f +
+                                MathUtil.Clamp(speedKmh / MathF.Max(GetGearTopSpeed(1), 1f), 0f, 1f) * 0.18f;
+            return IdleRpm + rpmRange * MathUtil.Clamp(reverseLoad, 0f, 0.65f);
+        }
+
+        float gearSpeed = MathF.Max(GetGearTopSpeed(_currentGear), 1f);
+        float speedFraction = MathUtil.Clamp(speedKmh / gearSpeed, 0f, 1f);
+        float converterSlip = throttleAmount * (1f - speedFraction) * 0.22f;
+        float burnoutRev = _burnoutSpin * 0.62f;
+        float rpmFraction = MathUtil.Clamp(speedFraction + converterSlip + burnoutRev, 0f, 1f);
+        return IdleRpm + rpmRange * rpmFraction;
+    }
+
+    private float GetGearTopSpeed(int gear)
+    {
+        int index = Math.Clamp(gear - 1, 0, GearSpeedFractions.Length - 1);
+        return MathF.Max(25f, MaxSpeedKmh * GearSpeedFractions[index]);
     }
 
     private float GetFrontAxleDistance()

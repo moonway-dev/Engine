@@ -3,7 +3,7 @@ namespace Engine.Scripting;
 using Engine.Mathematics;
 using Engine.Scene;
 
-public abstract class ScriptBehaviour
+public abstract class ScriptBehaviour : IAudioFilterRead
 {
     public Script Component { get; internal set; } = null!;
 
@@ -36,6 +36,10 @@ public abstract class ScriptBehaviour
     }
 
     public virtual void OnDisable()
+    {
+    }
+
+    public virtual void OnAudioFilterRead(float[] data, int channels)
     {
     }
 
