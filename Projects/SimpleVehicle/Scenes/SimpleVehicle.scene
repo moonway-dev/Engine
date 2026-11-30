@@ -299,7 +299,7 @@
       "transform": {
         "position": [
           0,
-          0.09,
+          0.04,
           -16
         ],
         "rotation": [
@@ -408,7 +408,7 @@
       "transform": {
         "position": [
           0,
-          0.09,
+          0.04,
           -19
         ],
         "rotation": [
@@ -517,7 +517,7 @@
       "transform": {
         "position": [
           0,
-          0.09,
+          0.04,
           -22
         ],
         "rotation": [
@@ -626,7 +626,7 @@
       "transform": {
         "position": [
           0,
-          0.09,
+          0.04,
           -25
         ],
         "rotation": [
@@ -735,7 +735,7 @@
       "transform": {
         "position": [
           0,
-          0.09,
+          0.04,
           -28
         ],
         "rotation": [
@@ -844,7 +844,7 @@
       "transform": {
         "position": [
           0,
-          0.016103193,
+          -0.04,
           -34
         ],
         "rotation": [
@@ -953,7 +953,7 @@
       "transform": {
         "position": [
           0,
-          0.047150508,
+          -0.04,
           -40
         ],
         "rotation": [
@@ -1271,7 +1271,7 @@
       "transform": {
         "position": [
           0,
-          -0.045,
+          -0.37277287,
           0
         ],
         "rotation": [
@@ -1932,7 +1932,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2041,7 +2041,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2150,7 +2150,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2259,7 +2259,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2368,7 +2368,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2477,7 +2477,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2586,7 +2586,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2695,7 +2695,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2804,7 +2804,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -2913,7 +2913,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -3022,7 +3022,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -3131,7 +3131,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -3240,7 +3240,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -3349,7 +3349,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -3458,7 +3458,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 300,
+            "Mass": 200,
             "UseGravity": true
           }
         },
@@ -3686,6 +3686,7 @@
             "BurnoutPivotForwardOffset": 0.85,
             "BurnoutRearGrip": 0.09,
             "BurnoutReverseKey": "S",
+            "BurnoutSpinUpTime": 1.4,
             "BurnoutTorqueMultiplier": 8,
             "BurnoutTurnTorque": 4.2,
             "Downforce": 2.2,
