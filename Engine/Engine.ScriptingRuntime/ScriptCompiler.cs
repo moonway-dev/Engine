@@ -212,6 +212,10 @@ public sealed class ScriptCompiler
                 || name.Equals("Engine.Scripting.ScriptBehaviour", StringComparison.Ordinal)
                 || name.EndsWith(".ScriptBehaviour", StringComparison.Ordinal))
                 return true;
+            if (name.Equals("RenderFeature", StringComparison.Ordinal)
+                || name.Equals("Engine.Rendering.RenderFeature", StringComparison.Ordinal)
+                || name.EndsWith(".RenderFeature", StringComparison.Ordinal))
+                return true;
         }
         return false;
     }
@@ -261,6 +265,9 @@ public sealed class ScriptCompiler
             typeof(Vector3).Assembly,
             typeof(KeyCode).Assembly,
             typeof(IEngineContext).Assembly,
+            typeof(Engine.Rendering.RendererModule).Assembly,
+            typeof(Engine.RHI.IDevice).Assembly,
+            typeof(Engine.Shaders.SlangShaderCompiler).Assembly,
         })
         {
             if (!string.IsNullOrEmpty(assembly.Location))

@@ -5,7 +5,7 @@ using Engine.RHI;
 namespace Engine.Rendering;
 
 [InspectorTooltip("Renders a mesh from the project assets with a PBR material.")]
-public sealed class MeshRenderer : Component
+public sealed class MeshRenderer : Component, ISceneReferenceRemappable
 {
     public override bool AllowMultiplePerObject => true;
 
@@ -36,6 +36,9 @@ public sealed class MeshRenderer : Component
         }
     }
     private string _partId = string.Empty;
+
+    [InspectorHidden]
+    public List<MeshPart> Parts { get; set; } = [];
 
     [InspectorGroup("Rendering")]
     [InspectorTooltip("Name of the model part to render when the file contains multiple meshes. Leave empty to use the whole model.")]
@@ -107,4 +110,13 @@ public sealed class MeshRenderer : Component
 
     internal Mesh? Mesh { get; set; }
     internal Material? Material { get; set; }
+
+    public void RemapSceneReferences(SceneReferenceMap references)
+    {
+        foreach (MeshPart part in Parts)
+        {
+            if (!part.MeshTransform.IsEmpty)
+                part.MeshTransform = references.Remap(part.MeshTransform);
+        }
+    }
 }

@@ -254,6 +254,35 @@ public sealed class SceneDocumentEditorTests
         }
     }
 
+    [Fact]
+    public void PhysicsMeshForObjectUsesTheRendererOwnMeshInObjectSpace()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            using NullDevice device = new();
+            using AssetDatabase assets = new(device, directory);
+            SceneModel scene = new("Mesh");
+            scene.ComponentRegistry.Register(() => new MeshRenderer());
+            string key = PrimitiveMeshAssets.EngineKey("unit_box");
+            assets.LoadMesh(key);
+            GameObject box = scene.CreateObject("Box");
+            box.Transform.LocalPosition = new Engine.Mathematics.Vector3(4f, 2f, -3f);
+            box.AddComponent<MeshRenderer>().ResourceKey = key;
+
+            PhysicsMeshData collision = Assert.IsType<PhysicsMeshData>(assets.RequestPhysicsMesh(box));
+
+            Assert.Equal(36, collision.Indices.Length);
+            Assert.All(collision.Vertices, vertex => Assert.InRange(MathF.Abs(vertex.X), 0.49f, 0.51f));
+            Assert.All(collision.Vertices, vertex => Assert.InRange(MathF.Abs(vertex.Y), 0.49f, 0.51f));
+            Assert.All(collision.Vertices, vertex => Assert.InRange(MathF.Abs(vertex.Z), 0.49f, 0.51f));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     private static string CreateTempDirectory()
     {
         string path = Path.Combine(Path.GetTempPath(), "EngineEditorTests", Guid.NewGuid().ToString("N"));

@@ -5,6 +5,7 @@
     <ProjectReference Include="..\Engine.RHI\Engine.RHI.csproj" />
     <ProjectReference Include="..\Engine.Shaders\Engine.Shaders.csproj" />
     <ProjectReference Include="..\Engine.Scene\Engine.Scene.csproj" />
+    <ProjectReference Include="..\..\SDK\Engine.Scripting\Engine.Scripting.csproj" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Smaa/*.gz;Smaa/LICENSE.txt" />

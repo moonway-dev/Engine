@@ -393,10 +393,18 @@ public sealed class SlangShaderCompiler
     private string ComputeCacheKey(ShaderCompilationRequest request, string sourceFullPath)
     {
         StringBuilder key = new();
-        AppendKey(key, "engine-slang-cache-v4");
+        AppendKey(key, "engine-slang-cache-v5");
         AppendKey(key, GetCompilerIdentity());
-        foreach (string argument in BuildArguments(request, Path.GetFileName(sourceFullPath)))
-            AppendKey(key, argument);
+        string[] arguments = BuildArguments(request, Path.GetFileName(sourceFullPath)).ToArray();
+        for (int index = 0; index < arguments.Length; index++)
+        {
+            if (arguments[index] == "-I")
+            {
+                index++;
+                continue;
+            }
+            AppendKey(key, arguments[index]);
+        }
         HashSet<string> visited = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         AppendShaderSource(key, sourceFullPath, visited, GetIncludeDirectories(request, sourceFullPath));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key.ToString()))).ToLowerInvariant();

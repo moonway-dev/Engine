@@ -21,6 +21,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
     private string? _error;
     private string? _selectedPath;
     private string? _scrollToPath;
+    private string? _pressedPath;
+    private bool _draggingTile;
     private float _zoom = 88f;
     private bool _createRequested;
     private string _createPath = "Materials/NewMaterial.mat";
@@ -75,6 +77,11 @@ public sealed class ProjectBrowserPanel : EditorPanel
             ImGui.PopStyleVar();
             DrawStatusBar();
             DrawCreateDialog();
+            if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
+            {
+                _pressedPath = null;
+                _draggingTile = false;
+            }
         }
         ImGui.End();
     }
@@ -402,7 +409,10 @@ public sealed class ProjectBrowserPanel : EditorPanel
             string kind = Shorten(entry.Kind == AssetKind.Unknown ? "File" : entry.Kind.ToString(), layout.CellWidth - 12f);
             list.AddText(start + new NumericsVector2(6f, captionY + ImGui.GetTextLineHeight() + 2f), ImGui.GetColorU32(EditorTheme.MutedText), kind);
         }
-        if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
+        if (hovered && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            _pressedPath = entry.FullPath;
+        if (hovered && ImGui.IsMouseReleased(ImGuiMouseButton.Left) && !_draggingTile
+            && string.Equals(_pressedPath, entry.FullPath, StringComparison.OrdinalIgnoreCase))
             Select(entry);
         if (hovered && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
             Activate(entry);
@@ -410,6 +420,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
             ImGui.SetTooltip(preview.Error is null ? entry.RelativePath : entry.RelativePath + "\n" + preview.Error);
         if (ImGui.BeginDragDropSource())
         {
+            _draggingTile = true;
             ImGuiDragPayloads.SetAsset(new AssetDragPayload(entry.Kind, entry.RelativePath));
             ImGui.TextUnformatted(entry.Name);
             ImGui.EndDragDropSource();

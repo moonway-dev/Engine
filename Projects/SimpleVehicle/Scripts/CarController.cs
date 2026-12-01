@@ -32,6 +32,13 @@ public sealed class CarController : ScriptBehaviour
     public float SteerFadeSpeedKmh = 200f;
     [InspectorRange(1f, 25f)]
     public float SteeringRate = 16f;
+    [InspectorTooltip("Steering wheel node that turns together with the front wheels.")]
+    public EntityReference SteeringWheel;
+    [InspectorTooltip("Local Euler axis the steering wheel spins around.")]
+    public Vector3 SteeringWheelAxis = new(0f, 1f, 0f);
+    [InspectorRange(1f, 12f)]
+    [InspectorTooltip("How many degrees the steering wheel turns per degree of front wheel steer.")]
+    public float SteeringWheelRatio = 6f;
     [InspectorRange(0f, 25f)]
     public float Downforce = 3.2f;
     [InspectorRange(0f, 5f)]
@@ -76,11 +83,20 @@ public sealed class CarController : ScriptBehaviour
     [InspectorRange(0f, 20f)]
     public float PostBurnoutLaunchAccel = 9.5f;
 
+    [InspectorRange(0f, 1000f)]
+    [InspectorTooltip("Extra damping applied when the car is standing still, so it does not creep.")]
+    public float ParkingDamping = 400f;
+
     public KeyCode HandbrakeKey = KeyCode.Space;
     public KeyCode BurnoutForwardKey = KeyCode.W;
     public KeyCode BurnoutReverseKey = KeyCode.S;
 
     private WheelCollider[] _wheels = [];
+    private Rigidbody? _rigidbody;
+    private float _restLinearDamping;
+    private float _restAngularDamping;
+    private Transform? _steeringWheel;
+    private Quaternion _steeringWheelRestRotation = Quaternion.Identity;
     private AudioSource? _audioSource;
     private int _audioSampleRate = 44100;
     private float _steer;
@@ -148,9 +164,21 @@ public sealed class CarController : ScriptBehaviour
     private static readonly float[] GearSpeedFractions = [0.23f, 0.43f, 0.68f, 1f];
     private static readonly float[] GearTorqueMultipliers = [1f, 0.90f, 0.82f, 0.75f];
 
+    public int CurrentGear => _currentGear;
+public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(MaxRpm - IdleRpm, 1f), 0f, 1f);
+
     public override void OnStart()
     {
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
+        _rigidbody = GetComponent<Rigidbody>();
+        if (_rigidbody is not null)
+        {
+            _restLinearDamping = _rigidbody.LinearDamping;
+            _restAngularDamping = _rigidbody.AngularDamping;
+        }
+        _steeringWheel = SteeringWheel.Resolve(Scene)?.Transform;
+        if (_steeringWheel is not null)
+            _steeringWheelRestRotation = _steeringWheel.LocalRotation;
         _audioSource = GetComponent<AudioSource>();
         _audioSampleRate = Math.Max(1, _audioSource?.ProceduralSampleRate ?? 44100);
         InitializeAudioCoefficients();
@@ -181,6 +209,11 @@ public sealed class CarController : ScriptBehaviour
 
     public override void OnDisable()
     {
+        if (_rigidbody is not null)
+        {
+            _rigidbody.LinearDamping = _restLinearDamping;
+            _rigidbody.AngularDamping = _restAngularDamping;
+        }
         _throttle = 0f;
         _steeringInput = 0f;
         _handbrake = false;
@@ -232,12 +265,13 @@ public sealed class CarController : ScriptBehaviour
         float speedKmh = MathF.Abs(forwardSpeed) * 3.6f;
 
         bool reversingAtLowSpeed = throttle < -0.05f && forwardSpeed < 1.5f;
+        bool airborne = _wheels.All(w => !w.IsGrounded);
         if (!reversingAtLowSpeed)
             UpdateAutomaticTransmission(speedKmh, throttle, deltaTime);
         else
             _gearShiftTimer = MathF.Max(0f, _gearShiftTimer - deltaTime);
 
-        float rpmTarget = CalculateEngineRpmTarget(speedKmh, throttle, reversingAtLowSpeed);
+        float rpmTarget = CalculateEngineRpmTarget(speedKmh, throttle, reversingAtLowSpeed, airborne);
         float rpmRate = rpmTarget > _engineRpm ? 4200f : 3600f;
         _engineRpm = MathUtil.MoveTowards(_engineRpm, rpmTarget, rpmRate * deltaTime);
 
@@ -286,6 +320,11 @@ public sealed class CarController : ScriptBehaviour
         float gearTorqueScale = reversing ? 1f : GearTorqueMultipliers[Math.Clamp(_currentGear - 1, 0, GearTorqueMultipliers.Length - 1)];
         float shiftTorqueScale = _gearShiftTimer > 0f ? 0.88f : 1f;
         float driveTorque = (reversing ? ReverseTorque : MotorTorque) * throttle * speedLimit * launchTorqueScale * gearTorqueScale * shiftTorqueScale;
+        float airWheelTorque = (reversing ? ReverseTorque : MotorTorque) * throttle * launchTorqueScale * gearTorqueScale * shiftTorqueScale;
+        if (!AllWheelDrive)
+            airWheelTorque *= 0.5f;
+
+        bool spinWheelsInAir = airborne && !handbrake && !braking && MathF.Abs(throttle) > 0.02f;
 
         foreach (WheelCollider wheel in _wheels)
         {
@@ -295,6 +334,7 @@ public sealed class CarController : ScriptBehaviour
             wheel.MotorTorque = 0f;
             wheel.BrakeTorque = 0f;
             wheel.SpinInPlace = false;
+            bool driven = AllWheelDrive || !front;
 
             if (_burnoutInput && !burnout)
             {
@@ -332,12 +372,26 @@ public sealed class CarController : ScriptBehaviour
                 continue;
             }
 
-            bool driven = AllWheelDrive || !front;
-            if (driven && MathF.Abs(driveTorque) > MathUtil.Epsilon)
+            if (spinWheelsInAir)
+            {
+                if (driven)
+                {
+                    wheel.MotorTorque = airWheelTorque;
+                    wheel.SpinInPlace = true;
+                }
+                continue;
+            }
+
+            if (driven && MathF.Abs(throttle) > 0.02f)
             {
                 wheel.MotorTorque = driveTorque;
+                wheel.SpinInPlace = !wheel.IsGrounded;
                 if (!front && launchFactor > 0f)
                     wheel.LateralGrip = MathUtil.Lerp(1f, 1.35f, launchFactor);
+            }
+            else if (driven && MathF.Abs(driveTorque) > MathUtil.Epsilon)
+            {
+                wheel.MotorTorque = driveTorque;
             }
             else if (driven && MathF.Abs(throttle) < MathUtil.Epsilon)
             {
@@ -348,6 +402,9 @@ public sealed class CarController : ScriptBehaviour
                 wheel.BrakeTorque = BrakeTorque * 0.1f;
             }
         }
+
+        UpdateSteeringWheel();
+        HoldAtRest(throttle, steerInput, handbrake);
 
         float mass = Physics.GetMass(Owner);
 
@@ -393,25 +450,31 @@ public sealed class CarController : ScriptBehaviour
             return;
 
         int rate = Math.Max(1, _audioSampleRate);
-        float duration = frames / (float)rate;
 
+        const float rpmSmoothingSeconds = 0.09f;
+        const float loadSmoothingSeconds = 0.12f;
         float rpmTarget = Math.Clamp(_engineRpm, IdleRpm, MaxRpm);
-        float rpmAlpha = 1f - MathF.Exp(-duration / 0.09f);
-        float rpmForBlock = MathF.Max(IdleRpm, _audioRpm + (rpmTarget - _audioRpm) * (rpmAlpha * 0.5f));
-        _audioRpm += (rpmTarget - _audioRpm) * rpmAlpha;
+        float rpmStart = Math.Clamp(_audioRpm, IdleRpm, MaxRpm);
+        float rpmDecayPerSample = MathF.Exp(-1f / (rate * rpmSmoothingSeconds));
+        float rpmEnd = rpmTarget + (rpmStart - rpmTarget) * MathF.Pow(rpmDecayPerSample, frames);
+        float rpmFirstSample = rpmTarget + (rpmStart - rpmTarget) * rpmDecayPerSample;
+        _audioRpm = rpmStart;
 
         float targetLoad = Math.Clamp(MathF.Abs(_throttle), 0f, 1f);
-        float loadAlpha = 1f - MathF.Exp(-duration / 0.12f);
-        float load = _audioLoad + (targetLoad - _audioLoad) * (loadAlpha * 0.5f);
-        _audioLoad += (targetLoad - _audioLoad) * loadAlpha;
+        float loadStart = Math.Clamp(_audioLoad, 0f, 1f);
+        float loadDecayPerSample = MathF.Exp(-1f / (rate * loadSmoothingSeconds));
+        _audioLoad = loadStart;
+        float engineVolume = Math.Clamp(EngineVolume, 0f, 1f);
 
-        float volume = Math.Clamp(EngineVolume, 0f, 1f) * (0.72f + load * 0.28f);
-        float loadGain = 0.92f + load * 0.32f;
-
-        float phaseStepDegrees = rpmForBlock * 4.68f / rate;
-        float phaseStepRadians = phaseStepDegrees * (MathF.PI / 360f);
-        float engineStepSin = MathF.Sin(phaseStepRadians);
-        float engineStepCos = MathF.Cos(phaseStepRadians);
+        float firstStepRadians = rpmFirstSample * 4.68f / rate * (MathF.PI / 360f);
+        float lastStepRadians = rpmEnd * 4.68f / rate * (MathF.PI / 360f);
+        float engineStepSin = MathF.Sin(firstStepRadians);
+        float engineStepCos = MathF.Cos(firstStepRadians);
+        float lastStepSin = MathF.Sin(lastStepRadians);
+        float lastStepCos = MathF.Cos(lastStepRadians);
+        float stepDenominator = Math.Max(1, frames - 1);
+        float engineStepSinDelta = (lastStepSin - engineStepSin) / stepDenominator;
+        float engineStepCosDelta = (lastStepCos - engineStepCos) / stepDenominator;
 
         float decay = _pulseDecay;
         float pulseSin1 = _pulseSin1;
@@ -429,6 +492,14 @@ public sealed class CarController : ScriptBehaviour
 
         for (int i = 0; i < frames; i++)
         {
+            _audioRpm = rpmTarget + (_audioRpm - rpmTarget) * rpmDecayPerSample;
+            float phaseStepDegrees = _audioRpm * 4.68f / rate;
+
+            _audioLoad = targetLoad + (_audioLoad - targetLoad) * loadDecayPerSample;
+            float sampleLoad = Math.Clamp(_audioLoad, 0f, 1f);
+            float volume = engineVolume * (0.72f + sampleLoad * 0.28f);
+            float loadGain = 0.92f + sampleLoad * 0.32f;
+
             float previousPhase = _engineCyclePhase;
             float nextPhase = previousPhase + phaseStepDegrees;
             bool wrapped = nextPhase >= 720f;
@@ -546,6 +617,9 @@ public sealed class CarController : ScriptBehaviour
                 if (_rightAttackTime >= 0.0018f)
                     MergeRightAttackToTail();
             }
+
+            engineStepSin += engineStepSinDelta;
+            engineStepCos += engineStepCosDelta;
         }
 
         for (int i = frames * ch; i < data.Length; i++)
@@ -650,6 +724,28 @@ public sealed class CarController : ScriptBehaviour
         _rightAttackTime = 0.0018f;
     }
 
+    private void HoldAtRest(float throttle, float steerInput, bool handbrake)
+    {
+        if (_rigidbody is null)
+            return;
+        bool idle = MathF.Abs(throttle) <= 0.02f && MathF.Abs(steerInput) <= 0.02f && !handbrake && !_burnoutInput
+            && Physics.GetLinearVelocity(Owner).LengthSquared <= 0.0025f;
+        float linear = idle ? ParkingDamping : _restLinearDamping;
+        float angular = idle ? ParkingDamping : _restAngularDamping;
+        if (_rigidbody.LinearDamping != linear)
+            _rigidbody.LinearDamping = linear;
+        if (_rigidbody.AngularDamping != angular)
+            _rigidbody.AngularDamping = angular;
+    }
+
+    private void UpdateSteeringWheel()
+    {
+        if (_steeringWheel is null || SteeringWheelAxis.LengthSquared < 0.000001f)
+            return;
+        _steeringWheel.LocalRotation = _steeringWheelRestRotation
+            * Quaternion.FromAxisAngle(SteeringWheelAxis, _steer * SteeringWheelRatio * MathUtil.DegToRad);
+    }
+
     private void UpdateAutomaticTransmission(float speedKmh, float throttle, float deltaTime)
     {
         _gearShiftTimer = MathF.Max(0f, _gearShiftTimer - deltaTime);
@@ -679,7 +775,7 @@ public sealed class CarController : ScriptBehaviour
         }
     }
 
-    private float CalculateEngineRpmTarget(float speedKmh, float throttle, bool reversing)
+    private float CalculateEngineRpmTarget(float speedKmh, float throttle, bool reversing, bool airborne)
     {
         float rpmRange = MathF.Max(0f, MaxRpm - IdleRpm);
         float throttleAmount = Math.Clamp(MathF.Abs(throttle), 0f, 1f);
@@ -693,9 +789,10 @@ public sealed class CarController : ScriptBehaviour
 
         float gearSpeed = MathF.Max(GetGearTopSpeed(_currentGear), 1f);
         float speedFraction = MathUtil.Clamp(speedKmh / gearSpeed, 0f, 1f);
-        float converterSlip = throttleAmount * (1f - speedFraction) * 0.22f;
+        float converterSlip = throttleAmount * (1f - speedFraction) * (airborne ? 0.72f : 0.22f);
+        float airborneFreeRev = airborne ? throttleAmount * 0.28f : 0f;
         float burnoutRev = _burnoutSpin * 0.62f;
-        float rpmFraction = MathUtil.Clamp(speedFraction + converterSlip + burnoutRev, 0f, 1f);
+        float rpmFraction = MathUtil.Clamp(speedFraction + converterSlip + airborneFreeRev + burnoutRev, 0f, 1f);
         return IdleRpm + rpmRange * rpmFraction;
     }
 

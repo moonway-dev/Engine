@@ -49,7 +49,7 @@ void rayGen()
     float3 normal = normalize(surface.xyz);
     if (dot(normal, faceNormal) <= 0.0)
         normal = faceNormal;
-    float normalOffset = giOriginBias(position);
+    float normalOffset = rtSurfaceOffset(position, faceNormal, view);
     uint state = rtHash(pixel.y * extent.x + pixel.x + frame * 0x9e3779b9u);
     uint scramble = rtHash(pixel.x ^ rtHash(pixel.y + 9733u));
     float2 rotation = float2(float(scramble >> 8), float(rtHash(scramble) >> 8)) / 16777216.0;
@@ -63,7 +63,7 @@ void rayGen()
         ray.Origin = position + faceNormal * normalOffset;
         uint index = (frame & 4095u) * sampleCount + sample;
         ray.Direction = giBounceDirection(normal, faceNormal, frac(rotation + float2(0.754877666, 0.569840296) * float(index + 1u)));
-        ray.TMin = 0.0;
+        ray.TMin = normalOffset;
         ray.TMax = view.cameraPositionAndMaxDistance.w;
         float3 throughput = float3(1.0);
         for (uint bounce = 0; bounce < maximumBounces; bounce++)
@@ -85,7 +85,7 @@ void rayGen()
             float offset = giOriginBias(hit.position);
             ray.Origin = hit.position + hit.geometryNormal * offset;
             ray.Direction = giBounceDirection(hit.normal, hit.geometryNormal, float2(rtRandom(state), rtRandom(state)));
-            ray.TMin = 0.0;
+            ray.TMin = offset;
         }
     }
     giOutput[pixel] = float4(radiance, occlusion) / float(sampleCount);

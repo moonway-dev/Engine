@@ -8,7 +8,7 @@ public sealed class BoxCollider : Collider
     [InspectorTooltip("Full box size in world units before object scale.")]
     public Vector3 Size { get; set; } = new(1f, 1f, 1f);
 
-    internal override PhysicsColliderSpec CreateSpec(Vector3 scale, Func<string, PhysicsMeshData?>? meshResolver)
+    internal override PhysicsColliderSpec CreateSpec(Vector3 scale, Func<GameObject, PhysicsMeshData?>? meshResolver)
     {
         Vector3 effectiveScale = GetEffectiveScale(scale);
         return new PhysicsColliderSpec(

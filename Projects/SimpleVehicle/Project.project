@@ -28,7 +28,7 @@
   "RayTracingReflectionStrength": 1,
   "RayTracingSamples": 8,
   "RayTracingResolutionScale": 1,
-  "RayTracingRayBias": 0.0015,
+  "RayTracingRayBias": 0.0075,
   "RayTracingMaxDistance": 1000,
   "RayTracingReflectionRoughnessLimit": 0.5,
   "ShadowMode": 2,
@@ -61,6 +61,6 @@
     "Mode": "Managed",
     "Configuration": "Release",
     "OutputDirectory": "Builds",
-    "PackKey": "01EB663B0668AEA184269F5CA7A7E81681EDAFCAACF6F2CFD0F026D848213925"
+    "PackKey": "622D0A7AB79759094F9392D9501DEF3FE192A66FF502C9A51A3950F06801BD8F"
   }
 }

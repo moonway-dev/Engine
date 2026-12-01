@@ -5,9 +5,9 @@ namespace Engine.Scene;
 [InspectorTooltip("Perspective camera used by the Game view and rendering.")]
 public sealed class Camera : Component
 {
-    [InspectorTooltip("Vertical field of view in radians. Smaller values zoom in, larger values show more of the scene.")]
-    [InspectorRange(0.17f, 2.1f)]
-    public float FieldOfViewY { get; set; } = MathUtil.DegToRad * 60f;
+    [InspectorTooltip("Vertical field of view in degrees. Smaller values zoom in, larger values show more of the scene.")]
+    [InspectorRange(10f, 120f)]
+    public float FieldOfView { get; set; } = 60f;
 
     [InspectorTooltip("Distance to the near clipping plane. Objects closer than this are not rendered.")]
     [InspectorRange(0.01f, 10f)]
@@ -16,6 +16,14 @@ public sealed class Camera : Component
     [InspectorTooltip("Distance to the far clipping plane. Objects farther than this are not rendered.")]
     [InspectorRange(1f, 2000f)]
     public float FarPlane { get; set; } = 500f;
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public float FieldOfViewY
+    {
+        get => FieldOfView * MathUtil.DegToRad;
+        set => FieldOfView = value / MathUtil.DegToRad;
+    }
 }
 
 public enum LightKind

@@ -43,7 +43,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     public string Name => "Physics";
     public Vector3 Gravity { get; set; } = new(0f, -9.81f, 0f);
     public bool SimulationActive { get; set; } = true;
-    public Func<string, PhysicsMeshData?>? MeshDataResolver { get; set; }
+    public Func<GameObject, PhysicsMeshData?>? MeshDataResolver { get; set; }
     public float RenderInterpolationAlpha { get; private set; } = 1f;
     public PhysicsWorld World => _world ?? throw new InvalidOperationException("Physics module is not initialized.");
 
@@ -488,6 +488,17 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             RigidBodyKind kind = rigidBody?.Kind ?? RigidBodyKind.Static;
             float mass = rigidBody?.Mass ?? 1f;
             List<PhysicsColliderSpec> specs = CollectSpecs(gameObject, kind);
+            if (!HasUsableCollider(specs))
+            {
+                if (_bodies.TryGetValue(gameObject, out Registration? pending))
+                {
+                    RemoveWorldBody(gameObject, pending);
+                    _bodies.Remove(gameObject);
+                }
+                if (specs.Count == 0)
+                    WarnOnce(gameObject, $"{(rigidBody is null ? "Collider" : "RigidBody")} on '{gameObject.Name}' has no valid collider; object is not simulated.");
+                continue;
+            }
             Configuration configuration = new(kind, BuildConfigKey(kind, specs));
             if (!_bodies.TryGetValue(gameObject, out Registration? registration))
             {
@@ -544,6 +555,16 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         SyncJoints();
     }
 
+    private static bool HasUsableCollider(List<PhysicsColliderSpec> specs)
+    {
+        foreach (PhysicsColliderSpec spec in specs)
+        {
+            if (spec.Kind != PhysicsColliderKind.Mesh || (spec.Mesh is not null && spec.Mesh.Indices.Length >= 3))
+                return true;
+        }
+        return false;
+    }
+
     private List<PhysicsColliderSpec> CollectSpecs(GameObject gameObject, RigidBodyKind kind)
     {
         Vector3 scale = gameObject.Transform.Scale;
@@ -558,25 +579,25 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             {
                 if (spec.Mesh is null)
                 {
-                    WarnOnce(gameObject, $"MeshCollider '{spec.MeshKey}' on '{gameObject.Name}' has no resolved mesh data.");
+                    WarnOnce(gameObject, $"MeshCollider on '{gameObject.Name}' has no mesh to simulate; add a MeshRenderer with a mesh to the object.");
                     continue;
                 }
-                if (kind == RigidBodyKind.Dynamic)
+                if (kind == RigidBodyKind.Dynamic && !spec.Convex)
                 {
-                    WarnOnce(gameObject, $"RigidBody on '{gameObject.Name}' is dynamic but has a MeshCollider; mesh colliders are skipped for dynamic bodies.");
+                    WarnOnce(gameObject, $"RigidBody on '{gameObject.Name}' is dynamic but has a triangle MeshCollider; enable Convex on it or use another collider.");
                     continue;
                 }
             }
             specs.Add(spec);
         }
-        CollectDescendantColliders(gameObject, gameObject.Transform, specs);
+        CollectDescendantColliders(gameObject, gameObject, specs);
         CollectWheelSpecs(gameObject, specs);
         return specs;
     }
 
-    private void CollectDescendantColliders(GameObject root, Transform rootTransform, List<PhysicsColliderSpec> specs)
+    private void CollectDescendantColliders(GameObject node, GameObject root, List<PhysicsColliderSpec> specs)
     {
-        foreach (GameObject child in root.Children)
+        foreach (GameObject child in node.Children)
         {
             if (!child.IsActiveInHierarchy)
                 continue;
@@ -591,18 +612,23 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
                     MathF.Abs(child.Transform.Scale.Y),
                     MathF.Abs(child.Transform.Scale.Z));
                 PhysicsColliderSpec spec = collider.CreateSpec(childScale, MeshDataResolver);
-                Vector3 worldCenter = child.Transform.Position + child.Transform.Rotation.Rotate(spec.Center);
-                Quaternion worldRotation = child.Transform.Rotation * spec.Rotation;
-                Quaternion inverse = rootTransform.Rotation.Inverse;
-                Vector3 localCenter = inverse.Rotate(worldCenter - rootTransform.Position);
-                Quaternion localRotation = inverse * worldRotation;
+                Matrix4x4 relative = RelativeMatrix(child, root);
+                relative.Decompose(out _, out Quaternion childRotation, out Vector3 childCenter);
+                Vector3 localCenter = childCenter + childRotation.Rotate(spec.Center);
+                Quaternion localRotation = childRotation * spec.Rotation;
                 specs.Add(new PhysicsColliderSpec(
                     spec.Kind, localCenter, localRotation, spec.Size, spec.Radius, spec.MeshKey, spec.Mesh,
-                    spec.WeightScale, spec.Length, Math.Clamp(collider.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1)));
+                    spec.WeightScale, spec.Length, Math.Clamp(collider.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1),
+                    spec.Convex));
             }
-            CollectDescendantColliders(child, rootTransform, specs);
+            CollectDescendantColliders(child, root, specs);
         }
     }
+
+    private static Matrix4x4 RelativeMatrix(GameObject child, GameObject root) =>
+        ReferenceEquals(child, root)
+            ? Matrix4x4.Identity
+            : RelativeMatrix(child.Parent ?? root, root) * child.Transform.LocalMatrix;
 
     private void CollectWheelSpecs(GameObject gameObject, List<PhysicsColliderSpec> specs)
     {
@@ -646,6 +672,22 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             if (!collider.IsActiveInHierarchy)
                 continue;
             return Math.Clamp(collider.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1);
+        }
+        foreach (GameObject child in gameObject.Children)
+        {
+            if (!child.IsActiveInHierarchy)
+                continue;
+            if (child.GetComponent<Rigidbody>() is not null)
+                continue;
+            foreach (Collider collider in child.Components.OfType<Collider>())
+            {
+                if (!collider.IsActiveInHierarchy)
+                    continue;
+                return Math.Clamp(collider.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1);
+            }
+            int descendant = ResolveBodyLayer(child);
+            if (descendant != 0)
+                return descendant;
         }
         return 0;
     }

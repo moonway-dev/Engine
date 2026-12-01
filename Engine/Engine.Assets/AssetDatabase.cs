@@ -38,6 +38,7 @@ public sealed class AssetDatabase : IDisposable
     private string ModelCacheDirectory => Path.Combine(_rootDirectory, "Cache", "Models");
     private readonly Dictionary<string, ModelData> _models = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PhysicsMeshData> _collisionMeshes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PhysicsMeshData?> _objectCollisionMeshes = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Path, string Part), Mesh> _partMeshes = [];
 
     public MeshLodChainOptions LodOptions { get; set; } = new();
@@ -353,6 +354,76 @@ public sealed class AssetDatabase : IDisposable
         return collision;
     }
 
+    public PhysicsMeshData? RequestPhysicsMesh(GameObject gameObject)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(gameObject);
+        if (gameObject.GetComponent<MeshRenderer>() is not { } renderer)
+            return null;
+        string key = renderer.ResourceKey;
+        if (string.IsNullOrWhiteSpace(key))
+            return null;
+
+        string cacheKey = key;
+        if (renderer.Parts.Count > 0)
+        {
+            System.Text.StringBuilder builder = new(cacheKey);
+            foreach (MeshPart part in renderer.Parts)
+                builder.Append('').Append(part.PartId);
+            cacheKey = builder.ToString();
+        }
+        if (_objectCollisionMeshes.TryGetValue(cacheKey, out PhysicsMeshData? cached))
+            return cached;
+
+        string path = NormalizeMeshPath(key);
+        ModelData? model = RequestModelAtPath(path, key);
+        if (model is null)
+            return null;
+
+        Matrix4x4 ownerInverse = gameObject.Transform.WorldMatrix.Invert();
+        List<Vector3> vertices = [];
+        List<uint> indices = [];
+        if (renderer.Parts.Count > 0)
+        {
+            foreach (MeshPart part in renderer.Parts)
+            {
+                if (string.IsNullOrEmpty(part.PartId))
+                    continue;
+                Matrix4x4 matrix = Matrix4x4.Identity;
+                if (!part.MeshTransform.IsEmpty && part.MeshTransform.Resolve(gameObject.Scene) is { } target)
+                    matrix = ownerInverse * target.Transform.WorldMatrix;
+                var data = model.ExtractPart(part.PartId);
+                Append(data.Vertices, data.Indices, matrix, vertices, indices);
+            }
+        }
+        else
+        {
+            Matrix4x4 matrix = Matrix4x4.Identity;
+            if (!renderer.MeshTransform.IsEmpty && renderer.MeshTransform.Resolve(gameObject.Scene) is { } target)
+                matrix = ownerInverse * target.Transform.WorldMatrix;
+            Append(model.Vertices, model.Indices, matrix, vertices, indices);
+        }
+        if (indices.Count < 3 || vertices.Count < 3)
+            return null;
+        PhysicsMeshData collision = new([.. vertices], [.. indices]);
+        _objectCollisionMeshes[cacheKey] = collision;
+        return collision;
+    }
+
+    private static void Append(
+        ReadOnlySpan<Vertex> source,
+        ReadOnlySpan<uint> sourceIndices,
+        in Matrix4x4 matrix,
+        List<Vector3> vertices,
+        List<uint> indices)
+    {
+        uint offset = checked((uint)vertices.Count);
+        foreach (Vertex vertex in source)
+            vertices.Add(Vector3.TransformPoint(vertex.Position, matrix));
+        foreach (uint index in sourceIndices)
+            indices.Add(checked(index + offset));
+    }
+
     public bool IsMeshImportFailed(string relativePath)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -536,6 +607,7 @@ public sealed class AssetDatabase : IDisposable
         _partMeshes.Clear();
         _models.Clear();
         _collisionMeshes.Clear();
+        _objectCollisionMeshes.Clear();
         foreach (ITexture texture in _textures.Values)
             texture.Dispose();
         foreach (ITexture texture in _retiredTextures)

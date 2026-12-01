@@ -186,13 +186,20 @@ struct FragmentOutput
 };
 
 [shader("fragment")]
-FragmentOutput psMain(FragmentInput input)
+FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 {
     float3 geometryNormal = normalize(input.normal);
     float3 tangent = normalize(input.tangent - geometryNormal * dot(geometryNormal, input.tangent));
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * input.handedness;
     float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale);
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
+#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS
+    if (!isFrontFace)
+    {
+        geometryNormal = -geometryNormal;
+        normal = -normal;
+    }
+#endif
     float3 viewDirection = normalize(camera.cameraPosition - input.worldPosition);
 
     float4 albedoSample = albedoTexture.Sample(materialSampler, input.uv);

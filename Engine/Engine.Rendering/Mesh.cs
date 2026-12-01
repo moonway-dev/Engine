@@ -117,10 +117,47 @@ public static class MeshTangents
 
     private static bool IsFinite(Vector3 value) =>
         float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
 }
 
 public sealed class Mesh : IDisposable
 {
+    internal static Vector3[] BuildHullPoints(Vertex[] vertices)
+    {
+        if (vertices.Length == 0)
+            return [];
+        List<int> selected = [];
+        for (int x = -1; x <= 1; x++)
+        {
+            for (int y = -1; y <= 1; y++)
+            {
+                for (int z = -1; z <= 1; z++)
+                {
+                    if (x == 0 && y == 0 && z == 0)
+                        continue;
+                    int best = 0;
+                    float bestDot = float.NegativeInfinity;
+                    for (int index = 0; index < vertices.Length; index++)
+                    {
+                        Vector3 position = vertices[index].Position;
+                        float dot = position.X * x + position.Y * y + position.Z * z;
+                        if (dot > bestDot)
+                        {
+                            bestDot = dot;
+                            best = index;
+                        }
+                    }
+                    if (!selected.Contains(best))
+                        selected.Add(best);
+                }
+            }
+        }
+        Vector3[] points = new Vector3[selected.Count];
+        for (int index = 0; index < selected.Count; index++)
+            points[index] = vertices[selected[index]].Position;
+        return points;
+    }
+
     private readonly IDevice _device;
     private readonly List<(Mesh Mesh, float Error)> _lods = [];
     private float[]? _lodErrors;
@@ -129,6 +166,58 @@ public sealed class Mesh : IDisposable
     private int _rayTracingReferences;
     internal Vertex[]? RayTracingVertices { get; }
     internal uint[]? RayTracingIndices { get; }
+    private Vector3[]? _hullPoints;
+
+    public ReadOnlySpan<Vector3> HullPoints => _hullPoints ?? [];
+
+    public static void BuildPlanarHull(ReadOnlySpan<Vector3> points, Vector3 viewDirection, List<Vector2> destination)
+    {
+        destination.Clear();
+        if (points.Length == 0)
+            return;
+        Vector3 view = viewDirection.LengthSquared > MathUtil.Epsilon ? viewDirection.Normalized : Vector3.Down;
+        Vector3 axisU;
+        Vector3 axisV;
+        if (MathF.Abs(view.Y) > 0.999f)
+        {
+            axisU = new Vector3(1f, 0f, 0f);
+            axisV = new Vector3(0f, 0f, 1f);
+        }
+        else
+        {
+            Vector3 helper = MathF.Abs(view.Z) < 0.999f ? new Vector3(0f, 0f, 1f) : new Vector3(1f, 0f, 0f);
+            axisU = Vector3.Cross(view, helper).Normalized;
+            axisV = Vector3.Cross(view, axisU).Normalized;
+        }
+        foreach (Vector3 point in points)
+            destination.Add(new Vector2(Vector3.Dot(point, axisU), Vector3.Dot(point, axisV)));
+        ConvexHull(destination);
+    }
+
+    private static void ConvexHull(List<Vector2> points)
+    {
+        points.Sort(static (left, right) => left.X != right.X ? left.X.CompareTo(right.X) : left.Y.CompareTo(right.Y));
+        List<Vector2> hull = new(points.Count * 2);
+        for (int index = 0; index < points.Count; index++)
+        {
+            while (hull.Count >= 2 && Cross(hull[^2], hull[^1], points[index]) <= 0f)
+                hull.RemoveAt(hull.Count - 1);
+            hull.Add(points[index]);
+        }
+        int lowerSize = hull.Count + 1;
+        for (int index = points.Count - 2; index >= 0; index--)
+        {
+            while (hull.Count >= lowerSize && Cross(hull[^2], hull[^1], points[index]) <= 0f)
+                hull.RemoveAt(hull.Count - 1);
+            hull.Add(points[index]);
+        }
+        hull.RemoveAt(hull.Count - 1);
+        points.Clear();
+        points.AddRange(hull);
+    }
+
+    private static float Cross(Vector2 origin, Vector2 a, Vector2 b) =>
+        (a.X - origin.X) * (b.Y - origin.Y) - (a.Y - origin.Y) * (b.X - origin.X);
 
     public PhysicsMeshData? GetPhysicsData()
     {
@@ -234,6 +323,7 @@ public sealed class Mesh : IDisposable
             }
             BoundsMin = minimum;
             BoundsMax = maximum;
+            _hullPoints = BuildHullPoints(vertices);
         }
         VertexBuffer = device.CreateBuffer(new BufferDescription
         {

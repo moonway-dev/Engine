@@ -13,7 +13,7 @@ public sealed class CapsuleCollider : Collider
     [InspectorRange(0.01f, 100f)]
     public float Height { get; set; } = 1.5f;
 
-    internal override PhysicsColliderSpec CreateSpec(Vector3 scale, Func<string, PhysicsMeshData?>? meshResolver)
+    internal override PhysicsColliderSpec CreateSpec(Vector3 scale, Func<GameObject, PhysicsMeshData?>? meshResolver)
     {
         Vector3 effectiveScale = GetEffectiveScale(scale);
         return new PhysicsColliderSpec(

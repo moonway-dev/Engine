@@ -23,6 +23,19 @@ public interface IUIDocumentBackend
     void SetFontSize(string id, float size);
     float? GetValue(string id);
     void SetValue(string id, float value);
+    bool AddElement(string parentId, string id, string kind);
+    bool RemoveElement(string id);
+    void SetFill(string id, float red, float green, float blue, float alpha);
+    void SetStroke(string id, float red, float green, float blue, float alpha, float thickness);
+    void SetCornerRadius(string id, float radius);
+    void SetRotation(string id, float degrees);
+    void SetPoints(string id, ReadOnlySpan<float> points);
+    void RequestSmoothFrames(float seconds);
+    bool SmoothFramesRequested { get; }
+    bool HasPointer { get; }
+    float PointerX { get; }
+    float PointerY { get; }
+    bool PointerDown { get; }
 }
 
 [InspectorTooltip("Renders a XAML document from the project UI folder and exposes its elements to scripts by id.")]
@@ -85,4 +98,34 @@ public sealed class UIDocument : Component
     public float? GetValue(string id) => _backend?.GetValue(id);
 
     public void SetValue(string id, float value) => _backend?.SetValue(id, value);
+
+    public bool AddRect(string parentId, string id) => _backend?.AddElement(parentId, id, "rect") ?? false;
+
+    public bool AddEllipse(string parentId, string id) => _backend?.AddElement(parentId, id, "ellipse") ?? false;
+
+    public bool AddPolygon(string parentId, string id) => _backend?.AddElement(parentId, id, "polygon") ?? false;
+
+    public bool RemoveElement(string id) => _backend?.RemoveElement(id) ?? false;
+
+    public void SetFill(string id, float red, float green, float blue, float alpha = 1f) =>
+        _backend?.SetFill(id, red, green, blue, alpha);
+
+    public void SetStroke(string id, float red, float green, float blue, float alpha, float thickness) =>
+        _backend?.SetStroke(id, red, green, blue, alpha, thickness);
+
+    public void SetCornerRadius(string id, float radius) => _backend?.SetCornerRadius(id, radius);
+
+    public void SetRotation(string id, float degrees) => _backend?.SetRotation(id, degrees);
+
+    public void SetPoints(string id, ReadOnlySpan<float> points) => _backend?.SetPoints(id, points);
+
+    public void RequestSmoothFrames(float seconds = 0.5f) => _backend?.RequestSmoothFrames(seconds);
+
+    public bool HasPointer => _backend?.HasPointer ?? false;
+
+    public float PointerX => _backend?.PointerX ?? 0f;
+
+    public float PointerY => _backend?.PointerY ?? 0f;
+
+    public bool PointerDown => _backend?.PointerDown ?? false;
 }

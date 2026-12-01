@@ -173,7 +173,7 @@ public sealed partial class RendererModule
             _sceneMsaaClear = (sky, multisampledColor);
     }
 
-    private RenderGraphResource ToneOutput(string name, RenderGraphResource output) => PostAaActive
+    private RenderGraphResource ToneOutput(string name, RenderGraphResource output, bool requiresIntermediate = false) => PostAaActive || requiresIntermediate
         ? _graph!.DeclareTransientTexture(name, new TextureDescription { Extent = output.Description.Extent, Format = output.Description.Format })
         : output;
 

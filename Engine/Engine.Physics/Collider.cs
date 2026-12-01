@@ -22,7 +22,8 @@ public sealed record PhysicsColliderSpec(
     PhysicsMeshData? Mesh,
     float WeightScale = 1f,
     float Length = 0f,
-    int Layer = -1);
+    int Layer = -1,
+    bool Convex = false);
 
 public abstract class Collider : Component
 {
@@ -51,5 +52,5 @@ public abstract class Collider : Component
         MathF.Abs(scale.Y),
         MathF.Abs(scale.Z));
 
-    internal abstract PhysicsColliderSpec CreateSpec(Vector3 scale, Func<string, PhysicsMeshData?>? meshResolver);
+    internal abstract PhysicsColliderSpec CreateSpec(Vector3 scale, Func<GameObject, PhysicsMeshData?>? meshResolver);
 }

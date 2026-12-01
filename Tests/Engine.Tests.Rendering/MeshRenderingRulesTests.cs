@@ -71,9 +71,9 @@ public sealed class MeshRenderingRulesTests
         string shaderDirectory = Path.Combine(directory?.FullName ?? throw new DirectoryNotFoundException("Editor shaders not found."), "Samples", "Editor", "Shaders");
         RendererModule renderer = new(new RhiModule(new NullRHIFactory()), shaderDirectory);
         RenderItem item = new() { Mesh = mesh, Material = null!, Position = new Vector3(0f, 0f, -5f), RenderingMode = mode };
-        Dictionary<MeshRenderer, RenderItem> sceneItems = (Dictionary<MeshRenderer, RenderItem>)typeof(RendererModule)
+        Dictionary<MeshRenderer, List<RenderItem?>> sceneItems = (Dictionary<MeshRenderer, List<RenderItem?>>)typeof(RendererModule)
             .GetField("_sceneItems", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
-        sceneItems.Add(new MeshRenderer(), item);
+        sceneItems.Add(new MeshRenderer(), [item]);
         typeof(RendererModule).GetField("_lastRtMasterEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(renderer, true);
         List<RayTracingDrawItem> visible = [];
         List<RayTracingDrawItem> traced = [];

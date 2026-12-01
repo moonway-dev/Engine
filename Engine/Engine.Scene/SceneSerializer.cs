@@ -17,7 +17,14 @@ public static class SceneSerializer
         typeof(float), typeof(double), typeof(decimal), typeof(string), typeof(Guid),
         typeof(Vector2), typeof(Vector3), typeof(Vector4), typeof(Quaternion),
         typeof(EntityReference), typeof(ComponentReference), typeof(AssetReference),
+        typeof(ShaderParameterValues), typeof(PostProcessStep),
     ];
+
+    public static void RegisterSupportedType(Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        SupportedPropertyTypes.Add(type);
+    }
 
     internal static readonly JsonSerializerOptions JsonOptions = new()
     {

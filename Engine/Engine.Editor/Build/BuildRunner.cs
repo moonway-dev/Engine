@@ -162,6 +162,8 @@ public sealed class BuildRunner
         ShaderWarmup.WarmupResult result = ShaderWarmup.CompileAll(compiler, shaderDirectory, uiShaderDirectory, Log);
         if (result.Compiled == 0)
             throw new InvalidOperationException("Shader warmup compiled no variants; check slangc availability.");
+        ShaderWarmup.WarmupResult projectShaders = ShaderWarmup.CompileProjectShaders(compiler, Path.GetFullPath(_request.ProjectRoot), shaderDirectory, Log);
+        result = new ShaderWarmup.WarmupResult(result.Compiled + projectShaders.Compiled, result.Failed + projectShaders.Failed, [.. result.Failures, .. projectShaders.Failures]);
         string? identity = compiler.TryGetCompilerIdentity();
         if (identity is not null)
             File.WriteAllText(Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Cache", "Shaders", ".compiler-id"), identity);

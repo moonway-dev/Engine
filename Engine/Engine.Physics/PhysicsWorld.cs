@@ -29,7 +29,10 @@ public sealed class PhysicsWorld : IDisposable
     private readonly Simulation _simulation;
     private readonly BepuUtilities.ThreadDispatcher _dispatcher = new(Environment.ProcessorCount);
     private readonly PhysicsBodySettings _settings;
+    private readonly Dictionary<(PhysicsMeshData Mesh, Vector3 Scale), ConvexShapeEntry> _convexShapes = [];
     private bool _disposed;
+
+    private readonly record struct ConvexShapeEntry(TypedIndex Index, NVector3 Center, ConvexHull Hull);
 
     public PhysicsWorld(Vector3 gravity)
     {
@@ -97,7 +100,15 @@ public sealed class PhysicsWorld : IDisposable
             PhysicsColliderSpec spec = colliders[0];
             pose.Position += ToSystem(rotation.Rotate(spec.Center));
             pose.Orientation = ToSystemQuaternion(rotation * spec.Rotation);
-            description = CreateKinematic(pose, CreateMeshShape(spec, out _));
+            if (TryCreateConvexShape(spec, out TypedIndex convexIndex, out NVector3 convexCenter, out _))
+            {
+                pose.Position += NVector3.Transform(convexCenter, pose.Orientation);
+                description = CreateKinematic(pose, convexIndex);
+            }
+            else
+            {
+                description = CreateKinematic(pose, CreateMeshShape(spec, out _));
+            }
         }
         else if (TryGetSingleShape(colliders, out PhysicsColliderSpec? single))
         {
@@ -132,7 +143,15 @@ public sealed class PhysicsWorld : IDisposable
             PhysicsColliderSpec spec = colliders[0];
             pose.Position += ToSystem(rotation.Rotate(spec.Center));
             pose.Orientation = ToSystemQuaternion(rotation * spec.Rotation);
-            shapeIndex = CreateMeshShape(spec, out _);
+            if (TryCreateConvexShape(spec, out TypedIndex convexIndex, out NVector3 convexCenter, out _))
+            {
+                pose.Position += NVector3.Transform(convexCenter, pose.Orientation);
+                shapeIndex = convexIndex;
+            }
+            else
+            {
+                shapeIndex = CreateMeshShape(spec, out _);
+            }
         }
         else if (TryGetSingleShape(colliders, out PhysicsColliderSpec? single))
         {
@@ -236,6 +255,22 @@ public sealed class PhysicsWorld : IDisposable
                         builder.Add(CreateCylinder(spec), pose, childWeight);
                         break;
                     case PhysicsColliderKind.Mesh:
+                        if (TryCreateConvexShape(spec, out TypedIndex convexIndex, out NVector3 convexCenter, out BepuPhysics.Collidables.ConvexHull convexShape))
+                        {
+                            RigidPose convexPose = new(pose.Position + NVector3.Transform(convexCenter, pose.Orientation), pose.Orientation);
+                            if (kind == RigidBodyKind.Dynamic)
+                            {
+                                BodyInertia convexInertia = convexShape.ComputeInertia(childWeight);
+                                BepuUtilities.Matrix3x3.CreateFromQuaternion(convexPose.Orientation, out BepuUtilities.Matrix3x3 convexRotation);
+                                BepuUtilities.Symmetric3x3.RotationSandwich(convexRotation, convexInertia.InverseInertiaTensor, out BepuUtilities.Symmetric3x3 rotatedInertia);
+                                builder.Add(convexIndex, convexPose, rotatedInertia, 1f / convexInertia.InverseMass);
+                            }
+                            else
+                            {
+                                builder.AddForKinematic(convexIndex, convexPose, childWeight);
+                            }
+                            break;
+                        }
                         TypedIndex meshIndex = CreateMeshShape(spec, out BepuPhysics.Collidables.Mesh meshShape);
                         if (kind == RigidBodyKind.Dynamic)
                         {
@@ -268,6 +303,39 @@ public sealed class PhysicsWorld : IDisposable
         {
             builder.Dispose();
         }
+    }
+
+    private bool TryCreateConvexShape(PhysicsColliderSpec spec, out TypedIndex index, out NVector3 center, out ConvexHull hull)
+    {
+        index = default;
+        center = default;
+        hull = default;
+        PhysicsMeshData? mesh = spec.Mesh;
+        if (!spec.Convex || mesh is null || mesh.Vertices.Length < 4)
+            return false;
+        if (_convexShapes.TryGetValue((mesh, spec.Size), out ConvexShapeEntry cached))
+        {
+            index = cached.Index;
+            center = cached.Center;
+            hull = cached.Hull;
+            return true;
+        }
+        NVector3 scale = ToSystem(spec.Size);
+        System.Numerics.Vector3[] points = new System.Numerics.Vector3[mesh.Vertices.Length];
+        for (int index2 = 0; index2 < points.Length; index2++)
+            points[index2] = ToSystem(mesh.Vertices[index2]) * scale;
+        System.Numerics.Vector3[] reduced = ConvexHullPreview.ReducePoints(points);
+        try
+        {
+            ConvexHullHelper.CreateShape(reduced.AsSpan(), _bufferPool, out center, out hull);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            return false;
+        }
+        index = _simulation.Shapes.Add(hull);
+        _convexShapes[(mesh, spec.Size)] = new ConvexShapeEntry(index, center, hull);
+        return true;
     }
 
     private TypedIndex CreateMeshShape(PhysicsColliderSpec spec, out BepuPhysics.Collidables.Mesh shape)

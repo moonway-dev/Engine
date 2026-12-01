@@ -28,6 +28,8 @@ public sealed class HierarchyPanel : EditorPanel
     private bool _focusRename;
     private Guid? _lastSelectedId;
     private readonly HashSet<Guid> _pendingExpand = [];
+    private Guid? _pressedId;
+    private bool _draggingRow;
 
     public override string Title => "Hierarchy";
 
@@ -73,6 +75,11 @@ public sealed class HierarchyPanel : EditorPanel
         {
             DrawCreateMenu(null);
             ImGui.EndPopup();
+        }
+        if (ImGui.IsMouseReleased(ImGuiMouseButton.Left))
+        {
+            _pressedId = null;
+            _draggingRow = false;
         }
         ImGui.End();
     }
@@ -184,7 +191,10 @@ public sealed class HierarchyPanel : EditorPanel
         bool active = gameObject.IsActiveInHierarchy;
         _icons.DrawRowLabel(EditorIcons.ForObject(gameObject), gameObject.Name, labelX, active);
         DrawRowTooltip(gameObject, active);
-        if (ImGui.IsItemClicked() && !ImGui.IsItemToggledOpen())
+        if (ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            _pressedId = ImGui.IsItemToggledOpen() ? null : gameObject.Id;
+        if (ImGui.IsItemHovered() && ImGui.IsMouseReleased(ImGuiMouseButton.Left)
+            && !_draggingRow && _pressedId == gameObject.Id)
         {
             _context.SelectScene();
             document.Select(gameObject);
@@ -193,6 +203,7 @@ public sealed class HierarchyPanel : EditorPanel
             BeginRename(gameObject);
         if (ImGui.BeginDragDropSource())
         {
+            _draggingRow = true;
             ImGuiDragPayloads.SetGameObject(gameObject.Id);
             ImGui.TextUnformatted(gameObject.Name);
             ImGui.EndDragDropSource();

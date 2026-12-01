@@ -117,9 +117,9 @@ public sealed class RayTracingLightingTests
         RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
         Material material = new() { Transparent = transparent, Opacity = opacity };
         RenderItem item = new() { Mesh = mesh, Material = material, Position = new Vector3(0f, 0f, -5f) };
-        Dictionary<MeshRenderer, RenderItem> items = (Dictionary<MeshRenderer, RenderItem>)typeof(RendererModule)
+        Dictionary<MeshRenderer, List<RenderItem?>> items = (Dictionary<MeshRenderer, List<RenderItem?>>)typeof(RendererModule)
             .GetField("_sceneItems", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
-        items.Add(new MeshRenderer(), item);
+        items.Add(new MeshRenderer(), [item]);
         SetField(renderer, "_lastRtMasterEnabled", true);
         List<RayTracingDrawItem> visible = [];
         List<RayTracingDrawItem> traced = [];

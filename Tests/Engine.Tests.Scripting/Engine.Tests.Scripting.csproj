@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\CarController.cs" Link="Vehicle\CarController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\ChaseCamera.cs" Link="Vehicle\ChaseCamera.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\SettingsMenu.cs" Link="Vehicle\SettingsMenu.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

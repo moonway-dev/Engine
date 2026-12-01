@@ -36,9 +36,9 @@
           1
         ],
         "scale": [
-          30,
+          100,
           1,
-          30
+          100
         ]
       },
       "components": [
@@ -156,8 +156,52 @@
           "enabled": true,
           "properties": {
             "FarPlane": 2000,
-            "FieldOfViewY": 1,
+            "FieldOfView": 60,
             "NearPlane": 0.1
+          }
+        },
+        {
+          "id": "77a8826f-32f2-4924-b7de-cf918059f07f",
+          "type": "PostProcessStack",
+          "enabled": true,
+          "properties": {
+            "Steps": [
+              {
+                "Enabled": false,
+                "Shader": "Shaders/MotionBlur.slang",
+                "Stage": "AfterPostProcess",
+                "Order": 0,
+                "Values": {
+                  "MaxLength": 64,
+                  "Strength": 1
+                }
+              },
+              {
+                "Enabled": true,
+                "Shader": "Shaders/Vignette.slang",
+                "Stage": "AfterPostProcess",
+                "Order": 1
+              },
+              {
+                "Enabled": false,
+                "Shader": "Shaders/ChromaticAberration.slang",
+                "Stage": "AfterUI",
+                "Order": 2,
+                "Values": {
+                  "Scale": 0.02,
+                  "Strength": 1
+                }
+              },
+              {
+                "Enabled": false,
+                "Shader": "Shaders/FilmGrain.slang",
+                "Stage": "AfterPostProcess",
+                "Order": 3,
+                "Values": {
+                  "Intensity": 1
+                }
+              }
+            ]
           }
         },
         {
@@ -3533,21 +3577,27 @@
           "properties": {
             "Script": "HudController",
             "Enabled": true,
+            "Camera": "c3000000-0000-0000-0000-000000000020",
             "Car": "e71c8394-2e1d-4c24-9a66-38973df568f0",
-            "MaxSpeedKmh": 240,
+            "ExpandCurve": "EaseInOut",
+            "ExpandDuration": 0.42,
+            "FullscreenZoom": 0.45,
+            "MapPixelsPerMeter": 2.4,
+            "ToggleKey": "M",
             "Ui": "8c30201b-cb1a-4d35-938c-aa5290379b53"
           },
           "referenceKinds": {
+            "Camera": "Entity",
             "Car": "Entity",
             "Ui": "Entity"
           }
         },
         {
           "id": "ef9c938c-8042-4f3a-9c57-082b4c38f777",
-          "type": "QualityPresetCycler",
+          "type": "SettingsMenu",
           "enabled": true,
           "properties": {
-            "Script": "QualityPresetCycler",
+            "Script": "SettingsMenu",
             "Enabled": true
           }
         }
@@ -3589,7 +3639,7 @@
             "Interpolation": "Interpolate",
             "Kind": "Dynamic",
             "LinearDamping": 0.05,
-            "Mass": 800,
+            "Mass": 950,
             "UseGravity": true
           }
         },
@@ -3601,11 +3651,11 @@
             "Script": "CarController",
             "Enabled": true,
             "AllWheelDrive": false,
-            "BrakeTorque": 5200,
+            "BrakeTorque": 6200,
             "BurnoutEntrySpeedKmh": 4,
             "BurnoutForwardKey": "W",
             "BurnoutFrontLateralGrip": 1.35,
-            "BurnoutHoldBrakeTorque": 20000,
+            "BurnoutHoldBrakeTorque": 23750,
             "BurnoutMaxYawRate": 1.15,
             "BurnoutPivotForwardOffset": 0.85,
             "BurnoutRearGrip": 0.09,
@@ -3622,19 +3672,29 @@
             "HandbrakeFrontBrakeFraction": 0.12,
             "HandbrakeKey": "Space",
             "HandbrakeRearGrip": 0.28,
-            "HandbrakeTorque": 6800,
+            "HandbrakeTorque": 8100,
             "HighSpeedSteerDegrees": 9,
             "IdleRpm": 650,
             "MaxRpm": 6500,
             "MaxSpeedKmh": 190,
             "MaxSteerDegrees": 22.154,
-            "MotorTorque": 1800,
+            "MotorTorque": 2150,
             "PostBurnoutLaunchAccel": 9.5,
             "PostBurnoutLaunchDuration": 1.1,
             "PostBurnoutLaunchMultiplier": 2.1,
-            "ReverseTorque": 1200,
+            "ReverseTorque": 1425,
             "SteerFadeSpeedKmh": 170,
-            "SteeringRate": 4.342
+            "SteeringRate": 4.342,
+            "SteeringWheel": "282b14e3-e3ee-47b6-b04b-b55beabbd7fc",
+            "SteeringWheelAxis": [
+              0,
+              1,
+              0
+            ],
+            "SteeringWheelRatio": 6
+          },
+          "referenceKinds": {
+            "SteeringWheel": "Entity"
           }
         },
         {
@@ -3657,35 +3717,6 @@
             "RolloffMode": "Inverse",
             "SpatialBlend": 1,
             "Volume": 0.65
-          }
-        },
-        {
-          "id": "65efc0e7-7902-45fa-80b9-b3c2dbefece1",
-          "type": "BoxCollider",
-          "enabled": true,
-          "properties": {
-            "Center": [
-              0,
-              0.77,
-              0.09
-            ],
-            "ColliderScale": [
-              1,
-              1,
-              1
-            ],
-            "PhysicsLayer": 1,
-            "Rotation": [
-              0,
-              0,
-              0,
-              1
-            ],
-            "Size": [
-              1.9,
-              1.24,
-              4.78
-            ]
           }
         }
       ],
@@ -3751,7 +3782,7 @@
       "transform": {
         "position": [
           0,
-          -8.418671E-09,
+          -8.418671e-09,
           0.19678828
         ],
         "rotation": [
@@ -3772,483 +3803,327 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#59@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_Body#59@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#60@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:417a08b94e6c478ba328e374c2edbb1d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#61@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#62@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#63@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#64@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:7c77e11164454737a9b69abdbe8f09ce",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#65@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:24790784df5a42c8b60285c2a806dfed",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#66@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#67@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#68@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#69@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#70@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Body#71@local",
+                "meshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
+                "materialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "deedf344-baa6-4bc7-b398-93d1abaa3aae",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:417a08b94e6c478ba328e374c2edbb1d",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#60@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "c442efca-39a8-4759-9c04-de9c0d1f0a97",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#61@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "0ea32207-59d9-4943-a413-1086f52da86a",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#62@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "92a703fb-9290-4b21-ba50-ed2b1fe525f5",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#63@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "fe3f2c36-0b88-48f5-9aae-e7d74359138c",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:7c77e11164454737a9b69abdbe8f09ce",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#64@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "6405da34-600d-4c7d-b40c-c837f9ad3b33",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:24790784df5a42c8b60285c2a806dfed",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#65@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "0c2ddd75-d15d-4ae1-91be-a1759d188a1f",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#66@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "ae97f480-9e29-4be0-a734-d4f22b670ea1",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#67@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "6e288261-3fa7-4a7d-9691-978b86ad7196",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#68@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "661e285b-77d5-4f44-9a50-f4ebf370154b",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#69@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "96b47333-d87a-43d0-80cb-2a7992436f18",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#70@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "57a39471-b9f0-4083-9eeb-1b03ccdb04a2",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
-            "MeshTransform": "6c5bf2f0-1488-484d-9d4c-38dca1952a07",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Body#71@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
-      ],
+      ,
+        {
+          "id": "6b1d2a54-3c8e-4f01-9a7e-5d2c4b8f1e60",
+          "type": "MeshCollider",
+          "enabled": true,
+          "properties": {
+            "Center": [
+              0,
+              0,
+              0
+            ],
+            "ColliderScale": [
+              1,
+              1,
+              1
+            ],
+            "Convex": true,
+            "PhysicsLayer": 1,
+            "Rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }],
       "unknownComponents": []
     },
     {
@@ -4770,332 +4645,211 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#4@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_DoorFL#4@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#5@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#6@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#7@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#8@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#9@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#10@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#11@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFL#12@local",
+                "meshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "469a3b22-860b-4d74-b135-9a86805d6104",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#5@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "0a7edd0a-338e-425c-a1b0-7aae089a47e4",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#6@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "7af92629-a668-4cda-baa5-a2de07456983",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#7@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "a668d9d7-4ea3-4da8-b492-caca5f0af1dc",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#8@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "d3aea75a-77c6-4027-808e-a208c85538fe",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#9@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "db8a388f-5c43-4f4f-8b6b-d4d5c7106d94",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#10@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "3102fb69-cb53-4337-acc9-d8b31ddfe39d",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#11@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "748ff6d0-0902-41ac-a781-e73a3b1fb973",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "aa80f8bb-125f-48cc-be08-f29286042b14",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFL#12@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -5182,332 +4936,211 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#13@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_DoorFR#13@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#14@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#15@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#16@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#17@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#18@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#19@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#20@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorFR#21@local",
+                "meshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "d7a0bd14-3f62-49f8-8cb0-fdcaad96f56e",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#14@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "57f26585-efc6-4a0f-9ce0-a175c6335233",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#15@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "ad115470-1a2d-49de-b5bb-04aeb00c86cd",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#16@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "99cbe7b5-58ed-49bf-bfb1-0b5b2dde0c11",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#17@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "4b02cdac-5fb0-4dd0-beed-f253f6bfad1c",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#18@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "d97f99ea-beca-41f2-9e11-bb0c8bd9d80f",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#19@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "b4b45cca-8fa4-40fe-92ab-9c7b56dfd6e0",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#20@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "e076571a-44a8-45a0-a232-db53e30d0341",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "3ad28813-4fe5-4338-976c-06461ee47a41",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorFR#21@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -5594,295 +5227,189 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#22@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_DoorRL#22@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#23@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#24@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#25@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#26@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#27@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#28@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRL#29@local",
+                "meshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "0861a112-9231-46ce-9b16-20a2cbef4708",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#23@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "8b320c58-c8bc-4e70-9a5d-a204e0a81661",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#24@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "7c85a1ff-cf2b-4a25-9765-b198e6e852aa",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#25@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "fe6bfe0a-216e-46fe-9339-11010636767e",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#26@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "d5446958-429a-47eb-921c-7b2329a07664",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#27@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "c7ae8a52-35cc-4f97-996a-678b006e39a7",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#28@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "4256abd6-5976-4efb-b1a5-c9f4c0322281",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "4eab77a7-691a-4da3-9429-61733fc0a985",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRL#29@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -5969,295 +5496,189 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#30@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_DoorRR#30@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#31@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#32@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#33@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#34@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#35@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#36@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_DoorRR#37@local",
+                "meshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "13dc7acf-8eb6-4972-80ee-5a8446b4b784",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:2c44f8a55b1a47e9beeab9cbde6eea4c",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#31@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "ce539382-c7f6-46f5-947e-6912ddaf4969",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:cc6aaa10e6b9461995755248e946e386",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#32@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "7895ef3b-f4a3-4285-ba5e-978f4899b943",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#33@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "c5e74907-87c8-41b8-a154-317d0b20686c",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#34@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "6fa6bc81-ec16-4010-be2a-52ee30a58663",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#35@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "67992bb1-d801-4dca-bcf2-6b4ab49498c3",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#36@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "014eebfb-ff58-4985-a936-7a1b8fdd385b",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "392e3e2a-15b7-4b88-a76f-d573706efa8b",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_DoorRR#37@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -6344,110 +5765,79 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "94d4b9cd-7b85-413e-937c-816251ecf7fd",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Hood#38@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_Hood#38@local",
+                "meshTransform": "94d4b9cd-7b85-413e-937c-816251ecf7fd",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Hood#39@local",
+                "meshTransform": "94d4b9cd-7b85-413e-937c-816251ecf7fd",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Hood#40@local",
+                "meshTransform": "94d4b9cd-7b85-413e-937c-816251ecf7fd",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "a85072ce-c4f0-489c-8b03-f8aca74a97d5",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "94d4b9cd-7b85-413e-937c-816251ecf7fd",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Hood#39@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "ee4158d4-514e-47e6-917f-62aa8cbed69f",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "94d4b9cd-7b85-413e-937c-816251ecf7fd",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Hood#40@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -6460,7 +5850,7 @@
       "parentId": "904a56f1-c668-4e4d-aaaa-a08b390d5229",
       "transform": {
         "position": [
-          -5.9604645E-08,
+          -5.9604645e-08,
           -1.1178875,
           -0.22623825
         ],
@@ -6534,221 +5924,145 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
-            "MeshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Trunk#41@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_Trunk#41@local",
+                "meshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
+                "materialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Trunk#42@local",
+                "meshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
+                "materialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Trunk#43@local",
+                "meshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
+                "materialAsset": "guid:7c77e11164454737a9b69abdbe8f09ce",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Trunk#44@local",
+                "meshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
+                "materialAsset": "guid:24790784df5a42c8b60285c2a806dfed",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Trunk#45@local",
+                "meshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
+                "materialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Trunk#46@local",
+                "meshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
+                "materialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "5c82c27f-9633-48c9-b0c0-98993e4ef6ef",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:54fec139cde54f8ca28b4df0532af7bc",
-            "MeshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Trunk#42@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "c843e3a7-0f3c-48f5-8302-1b9525bf9b2f",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:7c77e11164454737a9b69abdbe8f09ce",
-            "MeshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Trunk#43@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "002760b1-4c88-46d0-b6d1-ab4fecabb49c",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:24790784df5a42c8b60285c2a806dfed",
-            "MeshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Trunk#44@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "5660c2eb-0bfd-4ed9-ad4d-6c978b3598c6",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:e4e28a0a1d524ef18b0cb897d4080c9b",
-            "MeshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Trunk#45@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "9a39853f-2341-4c3e-845e-86930b935cb4",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:5b2cb21b85b844f0aba156836d3ee37e",
-            "MeshTransform": "e47586a1-6db2-4723-9a85-7ed59830dcb8",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Trunk#46@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -6835,73 +6149,57 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
-            "MeshTransform": "2b089d89-d3b5-440a-b6af-469f9987cb46",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelFL#47@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_WheelFL#47@local",
+                "meshTransform": "2b089d89-d3b5-440a-b6af-469f9987cb46",
+                "materialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_WheelFL#48@local",
+                "meshTransform": "2b089d89-d3b5-440a-b6af-469f9987cb46",
+                "materialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "2caad9bb-6b72-419f-aac4-1e20656f4271",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
-            "MeshTransform": "2b089d89-d3b5-440a-b6af-469f9987cb46",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelFL#48@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -6915,7 +6213,7 @@
       "transform": {
         "position": [
           -0.03472239,
-          -1.916E-07,
+          -1.916e-07,
           0.00023372
         ],
         "rotation": [
@@ -6936,7 +6234,7 @@
           "type": "WheelCollider",
           "enabled": true,
           "properties": {
-            "AntiRollStiffness": 6000,
+            "AntiRollStiffness": 1500,
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
@@ -6949,7 +6247,7 @@
               -1.4805701
             ],
             "MaxLateralAcceleration": 20,
-            "MaxSuspensionForce": 14000,
+            "MaxSuspensionForce": 16700,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -7043,73 +6341,57 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
-            "MeshTransform": "8d40ee80-5d15-458c-9a35-35cb4126a6cb",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelFR#49@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_WheelFR#49@local",
+                "meshTransform": "8d40ee80-5d15-458c-9a35-35cb4126a6cb",
+                "materialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_WheelFR#50@local",
+                "meshTransform": "8d40ee80-5d15-458c-9a35-35cb4126a6cb",
+                "materialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "e346c338-2b6f-4f12-9ee4-18ef8656e9d7",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
-            "MeshTransform": "8d40ee80-5d15-458c-9a35-35cb4126a6cb",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelFR#50@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -7123,7 +6405,7 @@
       "transform": {
         "position": [
           0.0347217,
-          3.084E-07,
+          3.084e-07,
           0.00023382
         ],
         "rotation": [
@@ -7144,7 +6426,7 @@
           "type": "WheelCollider",
           "enabled": true,
           "properties": {
-            "AntiRollStiffness": 6000,
+            "AntiRollStiffness": 1500,
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
@@ -7157,7 +6439,7 @@
               -1.4805706
             ],
             "MaxLateralAcceleration": 20,
-            "MaxSuspensionForce": 14000,
+            "MaxSuspensionForce": 16700,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -7251,73 +6533,57 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
-            "MeshTransform": "ee87de61-3103-4b18-b871-c852834ac734",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelRR#51@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_WheelRR#51@local",
+                "meshTransform": "ee87de61-3103-4b18-b871-c852834ac734",
+                "materialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_WheelRR#52@local",
+                "meshTransform": "ee87de61-3103-4b18-b871-c852834ac734",
+                "materialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "e39b2aab-f598-42b6-bc7b-96ff14c7fbd4",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
-            "MeshTransform": "ee87de61-3103-4b18-b871-c852834ac734",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelRR#52@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -7331,8 +6597,8 @@
       "transform": {
         "position": [
           -0.03472225,
-          8.4E-09,
-          -1.2E-07
+          8.4e-09,
+          -1.2e-07
         ],
         "rotation": [
           0.5,
@@ -7352,7 +6618,7 @@
           "type": "WheelCollider",
           "enabled": true,
           "properties": {
-            "AntiRollStiffness": 6000,
+            "AntiRollStiffness": 1500,
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
@@ -7365,7 +6631,7 @@
               1.3843665
             ],
             "MaxLateralAcceleration": 20,
-            "MaxSuspensionForce": 14000,
+            "MaxSuspensionForce": 16700,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -7385,9 +6651,9 @@
       "parentId": "98a1e820-6186-4b04-9b7f-3dcf0ca8fa74",
       "transform": {
         "position": [
-          -1.2E-07,
-          -2E-08,
-          8.4E-09
+          -1.2e-07,
+          -2e-08,
+          8.4e-09
         ],
         "rotation": [
           -0.5,
@@ -7485,73 +6751,57 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
-            "MeshTransform": "f4986104-e011-465f-b40b-ef10e88bed12",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelRR001#53@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_WheelRR001#53@local",
+                "meshTransform": "f4986104-e011-465f-b40b-ef10e88bed12",
+                "materialAsset": "guid:61a81da165bc4ee4a7eca9e02ac0a1ce",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_WheelRR001#54@local",
+                "meshTransform": "f4986104-e011-465f-b40b-ef10e88bed12",
+                "materialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "86e55fa5-695f-4d19-8807-796da05da90f",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:0c3a88e84baf4ad69b0e73fa3b67b475",
-            "MeshTransform": "f4986104-e011-465f-b40b-ef10e88bed12",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_WheelRR001#54@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -7565,8 +6815,8 @@
       "transform": {
         "position": [
           0.0347219,
-          8.4E-09,
-          -1.2E-07
+          8.4e-09,
+          -1.2e-07
         ],
         "rotation": [
           0.5,
@@ -7586,7 +6836,7 @@
           "type": "WheelCollider",
           "enabled": true,
           "properties": {
-            "AntiRollStiffness": 6000,
+            "AntiRollStiffness": 1500,
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
@@ -7599,7 +6849,7 @@
               1.3843665
             ],
             "MaxLateralAcceleration": 20,
-            "MaxSuspensionForce": 14000,
+            "MaxSuspensionForce": 16700,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -7619,9 +6869,9 @@
       "parentId": "f528b124-c772-47a2-b923-ffbcdc80851e",
       "transform": {
         "position": [
-          -1.2E-07,
-          -5E-08,
-          8.4E-09
+          -1.2e-07,
+          -5e-08,
+          8.4e-09
         ],
         "rotation": [
           -0.5,
@@ -7909,8 +7159,8 @@
         ],
         "rotation": [
           -0.07225002,
-          -5.2368914E-09,
-          -5.048172E-09,
+          -5.2368914e-09,
+          -5.048172e-09,
           0.9973866
         ],
         "scale": [
@@ -8339,73 +7589,57 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "ca008fd6-4a01-4cc0-9d9a-bf726a77bf87",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Pedal001#72@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_Pedal001#72@local",
+                "meshTransform": "ca008fd6-4a01-4cc0-9d9a-bf726a77bf87",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_Pedal001#73@local",
+                "meshTransform": "ca008fd6-4a01-4cc0-9d9a-bf726a77bf87",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "149823c8-e0f0-4096-afc2-f0c8c5673489",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "ca008fd6-4a01-4cc0-9d9a-bf726a77bf87",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_Pedal001#73@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -8708,8 +7942,8 @@
         ],
         "rotation": [
           -0.18810429,
-          5.23072E-06,
-          -2.7311162E-05,
+          5.23072e-06,
+          -2.7311162e-05,
           0.98214906
         ],
         "scale": [
@@ -8724,147 +7958,101 @@
           "type": "MeshRenderer",
           "enabled": true,
           "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
+            "ResourceKey": "Models/Car.fbx",
+            "RenderingMode": "Full",
+            "LodMode": "Auto",
             "ForcedLodLevel": 0,
             "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
-            "MeshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_SteeringWheel#76@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
+            "Parts": [
+              {
+                "partId": "mesh_SteeringWheel#76@local",
+                "meshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
+                "materialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_SteeringWheel#77@local",
+                "meshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
+                "materialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_SteeringWheel#78@local",
+                "meshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
+                "materialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              },
+              {
+                "partId": "mesh_SteeringWheel#79@local",
+                "meshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
+                "materialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
+                "properties": {
+                  "albedoColor": [
+                    0.8,
+                    0.8,
+                    0.8
+                  ],
+                  "metallic": 0,
+                  "roughness": 0.5,
+                  "emissiveIntensity": 0,
+                  "uvScale": [
+                    1,
+                    1
+                  ],
+                  "normalScale": 1,
+                  "aoStrength": 1,
+                  "legacyEmission": true
+                }
+              }
             ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "7f2e63ab-7f5c-4a46-a75d-e47be2fa6c48",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:07a1a2fe9ab5421eb09234fb5fde0ba7",
-            "MeshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_SteeringWheel#77@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "7f34b490-d6d7-4820-a389-435b3160bbdd",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
-            "MeshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_SteeringWheel#78@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
-          }
-        },
-        {
-          "id": "aa51a167-4d80-49ce-a1a6-47d5c10890e4",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.8,
-              0.8,
-              0.8
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMode": "Auto",
-            "MaterialAsset": "guid:d0fa0e0611a44ac183bd8cf327f77b45",
-            "MeshTransform": "b3887608-ea74-4fa4-90d0-e7290cb5b5da",
-            "Metallic": 0,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "mesh_SteeringWheel#79@local",
-            "RenderingMode": "Full",
-            "ResourceKey": "Models/Car.fbx",
-            "Roughness": 0.5,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
-          },
-          "referenceKinds": {
-            "MeshTransform": "Entity"
           }
         }
       ],
@@ -8909,8 +8097,8 @@
         ],
         "rotation": [
           0.18810423,
-          -5.20843E-06,
-          2.7306898E-05,
+          -5.20843e-06,
+          2.7306898e-05,
           0.98214906
         ],
         "scale": [
@@ -8963,7 +8151,7 @@
           0,
           0,
           1,
-          2.7851262E-05
+          2.7851262e-05
         ],
         "scale": [
           1,
@@ -9053,7 +8241,7 @@
           0,
           0,
           1,
-          -2.7851262E-05
+          -2.7851262e-05
         ],
         "scale": [
           1,
@@ -9105,7 +8293,7 @@
           0,
           0,
           1,
-          2.7851262E-05
+          2.7851262e-05
         ],
         "scale": [
           1,
@@ -9195,7 +8383,7 @@
           0,
           0,
           1,
-          -2.7851262E-05
+          -2.7851262e-05
         ],
         "scale": [
           1,
@@ -9247,7 +8435,7 @@
           0,
           0,
           1,
-          2.7851262E-05
+          2.7851262e-05
         ],
         "scale": [
           1,
@@ -9337,7 +8525,7 @@
           0,
           0,
           1,
-          -2.7851262E-05
+          -2.7851262e-05
         ],
         "scale": [
           1,
@@ -9389,7 +8577,7 @@
           0,
           0,
           1,
-          2.7851262E-05
+          2.7851262e-05
         ],
         "scale": [
           1,
@@ -9479,7 +8667,7 @@
           0,
           0,
           1,
-          -2.7851262E-05
+          -2.7851262e-05
         ],
         "scale": [
           1,

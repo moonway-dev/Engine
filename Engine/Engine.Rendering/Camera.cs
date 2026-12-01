@@ -27,6 +27,7 @@ public sealed class Camera
     public Vector3 Right => Vector3.Right.RotateBy(Rotation);
     public Vector3 Up => Vector3.Up.RotateBy(Rotation);
 
+
     public Matrix4x4 ViewMatrix => Matrix4x4.CreateLookAt(Position, Position + Forward, Up);
 
     public Matrix4x4 ProjectionMatrix

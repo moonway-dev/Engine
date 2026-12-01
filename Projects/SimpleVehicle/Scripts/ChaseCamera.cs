@@ -56,6 +56,8 @@ public sealed class ChaseCamera : ScriptBehaviour
     private Vector3 _previousTarget;
     private bool _initialized;
 
+    public float CurrentYawRadians { get; private set; }
+
     public override void OnEnable()
     {
         _initialized = false;
@@ -161,10 +163,13 @@ public sealed class ChaseCamera : ScriptBehaviour
 
         _previousTarget = position;
         _initialized = true;
+        CurrentYawRadians = yaw;
     }
 
     private void UpdateZoom(float deltaTime)
     {
+        if (Input.HasWindow && !Input.IsCursorLocked)
+            return;
         float scroll = Input.GetAxis("Mouse ScrollWheel");
         if (MathF.Abs(scroll) > 0.001f)
         {
@@ -182,6 +187,8 @@ public sealed class ChaseCamera : ScriptBehaviour
 
     private void UpdateOrbit(float deltaTime)
     {
+        if (Input.HasWindow && !Input.IsCursorLocked)
+            return;
         Vector2 mouse = Input.MouseDelta;
         if (mouse.LengthSquared > 0.01f)
         {

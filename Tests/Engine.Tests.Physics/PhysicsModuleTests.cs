@@ -289,11 +289,11 @@ public sealed class PhysicsModuleTests : IDisposable
             new(-0.5f, 0f, 0.5f),
         ];
         uint[] indices = [0, 1, 2, 0, 2, 3];
-        _physics.MeshDataResolver = key => key == "plane" ? new PhysicsMeshData(vertices, indices) : null;
+        _physics.MeshDataResolver = gameObject => gameObject.Name == "MeshGround" ? new PhysicsMeshData(vertices, indices) : null;
         GameObject ground = _scene.CreateObject("MeshGround");
         ground.Transform.LocalScale = new Vector3(4f, 1f, 4f);
         ground.AddComponent<Rigidbody>().Kind = RigidBodyKind.Static;
-        ground.AddComponent<MeshCollider>().ResourceKey = "plane";
+        ground.AddComponent<MeshCollider>();
         GameObject crate = _scene.CreateObject("Crate");
         crate.Transform.Position = new Vector3(1.5f, 2f, 0f);
         crate.AddComponent<Rigidbody>();
@@ -303,6 +303,154 @@ public sealed class PhysicsModuleTests : IDisposable
 
         Assert.InRange(crate.Transform.Position.Y, 0.2f, 0.4f);
         Assert.InRange(crate.Transform.Position.X, 1.49f, 1.51f);
+    }
+
+    [Fact]
+    public void ConvexMeshColliderSupportsDynamicBodies()
+    {
+        Vector3[] cubeVertices =
+        [
+            new(-0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, -0.5f), new(0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, -0.5f),
+            new(-0.5f, -0.5f, 0.5f), new(0.5f, -0.5f, 0.5f), new(0.5f, 0.5f, 0.5f), new(-0.5f, 0.5f, 0.5f),
+        ];
+        uint[] cubeIndices =
+        [
+            0, 1, 2, 0, 2, 3,
+            5, 4, 7, 5, 7, 6,
+            4, 0, 3, 4, 3, 7,
+            1, 5, 6, 1, 6, 2,
+            3, 2, 6, 3, 6, 7,
+            4, 5, 1, 4, 1, 0,
+        ];
+        Vector3[] planeVertices =
+        [
+            new(-0.5f, 0f, -0.5f), new(0.5f, 0f, -0.5f), new(0.5f, 0f, 0.5f), new(-0.5f, 0f, 0.5f),
+        ];
+        uint[] planeIndices = [0, 1, 2, 0, 2, 3];
+        _physics.MeshDataResolver = gameObject => gameObject.Name switch
+        {
+            "ConvexCrate" => new PhysicsMeshData(cubeVertices, cubeIndices),
+            "ConvexGround" => new PhysicsMeshData(planeVertices, planeIndices),
+            _ => null,
+        };
+        GameObject ground = _scene.CreateObject("ConvexGround");
+        ground.Transform.LocalScale = new Vector3(8f, 1f, 8f);
+        ground.AddComponent<Rigidbody>().Kind = RigidBodyKind.Static;
+        ground.AddComponent<MeshCollider>();
+        GameObject crate = _scene.CreateObject("ConvexCrate");
+        crate.Transform.Position = new Vector3(0f, 3f, 0f);
+        crate.AddComponent<Rigidbody>();
+        MeshCollider collider = crate.AddComponent<MeshCollider>();
+        collider.Convex = true;
+
+        Step(240);
+
+        Assert.True(_physics.TryGetBodyHandle(crate, out _));
+        Assert.InRange(crate.Transform.Position.Y, 0.4f, 0.6f);
+        Assert.InRange(crate.Transform.Position.X, -0.05f, 0.05f);
+    }
+
+    [Fact]
+    public void ConvexMeshColliderOnChildObjectCollides()
+    {
+        Vector3[] vertices =
+        [
+            new(-0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, -0.5f), new(0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, -0.5f),
+            new(-0.5f, -0.5f, 0.5f), new(0.5f, -0.5f, 0.5f), new(0.5f, 0.5f, 0.5f), new(-0.5f, 0.5f, 0.5f),
+        ];
+        uint[] indices =
+        [
+            0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7,
+            1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0,
+        ];
+        _physics.MeshDataResolver = gameObject => gameObject.Name == "Body" ? new PhysicsMeshData(vertices, indices) : null;
+
+        GameObject ground = _scene.CreateObject("Ground");
+        ground.Transform.Position = new Vector3(0, -0.25f, 0);
+        ground.AddComponent<Rigidbody>().Kind = RigidBodyKind.Static;
+        ground.AddComponent<BoxCollider>().Size = new Vector3(40f, 0.5f, 40f);
+
+        GameObject wall = _scene.CreateObject("Wall");
+        wall.Transform.Position = new Vector3(0, 1.5f, -8f);
+        wall.AddComponent<Rigidbody>().Kind = RigidBodyKind.Static;
+        wall.AddComponent<BoxCollider>().Size = new Vector3(20f, 4f, 1f);
+
+        GameObject car = _scene.CreateObject("Car");
+        car.Transform.Position = new Vector3(0, 0.55f, 0);
+        car.AddComponent<Rigidbody>();
+        GameObject body = _scene.CreateObject("Body");
+        body.SetParent(car);
+        body.Transform.LocalPosition = new Vector3(0, 0.5f, 0);
+        body.AddComponent<MeshCollider>().Convex = true;
+
+        _physics.Update(_time);
+        Assert.True(_physics.TryGetBodyHandle(car, out BodyHandle handle));
+        _physics.World.SetBodyVelocity(handle, new Vector3(0f, 0f, -14f), Vector3.Zero);
+
+        Step(120);
+
+        Assert.InRange(car.Transform.Position.Z, -7.2f, -6.8f);
+        Assert.True(car.Transform.Position.Y > -0.2f);
+    }
+
+    [Fact]
+    public void ChildMeshColliderInertiaFollowsChildRotation()
+    {
+        Vector3[] vertices =
+        [
+            new(-0.5f, -2f, -0.5f), new(0.5f, -2f, -0.5f), new(0.5f, 2f, -0.5f), new(-0.5f, 2f, -0.5f),
+            new(-0.5f, -2f, 0.5f), new(0.5f, -2f, 0.5f), new(0.5f, 2f, 0.5f), new(-0.5f, 2f, 0.5f),
+        ];
+        uint[] indices =
+        [
+            0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7,
+            1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0,
+        ];
+        _physics.MeshDataResolver = gameObject => gameObject.Name == "Body" ? new PhysicsMeshData(vertices, indices) : null;
+
+        GameObject car = _scene.CreateObject("Car");
+        car.Transform.Position = new Vector3(0, 5, 0);
+        Rigidbody body = car.AddComponent<Rigidbody>();
+        body.Mass = 800f;
+        GameObject child = _scene.CreateObject("Body");
+        child.SetParent(car);
+        child.Transform.LocalRotation = Quaternion.FromAxisAngle(Vector3.Right, -MathF.PI * 0.5f);
+        child.AddComponent<MeshCollider>().Convex = true;
+
+        _physics.Update(_time);
+        Assert.True(_physics.TryGetBodyHandle(car, out BodyHandle handle));
+        BodyInertia inertia = _physics.World.Simulation.Bodies[handle].LocalInertia;
+
+        float yaw = 1f / inertia.InverseInertiaTensor.YY;
+        float roll = 1f / inertia.InverseInertiaTensor.ZZ;
+        Assert.InRange(yaw, 900f, 1400f);
+        Assert.InRange(roll, 90f, 200f);
+    }
+
+    [Fact]
+    public void TriangleMeshColliderIsStillSkippedForDynamicBodies()
+    {
+        Vector3[] vertices =
+        [
+            new(-0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, -0.5f), new(0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, -0.5f),
+            new(-0.5f, -0.5f, 0.5f), new(0.5f, -0.5f, 0.5f), new(0.5f, 0.5f, 0.5f), new(-0.5f, 0.5f, 0.5f),
+        ];
+        uint[] indices =
+        [
+            0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7,
+            1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0,
+        ];
+        _physics.MeshDataResolver = gameObject => gameObject.Name == "TriangleCrate" ? new PhysicsMeshData(vertices, indices) : null;
+        Ground();
+        GameObject crate = _scene.CreateObject("TriangleCrate");
+        crate.Transform.Position = new Vector3(0f, 3f, 0f);
+        crate.AddComponent<Rigidbody>();
+        crate.AddComponent<MeshCollider>();
+
+        Step(120);
+
+        Assert.False(_physics.TryGetBodyHandle(crate, out _));
+        Assert.Equal(3f, crate.Transform.Position.Y, 3);
     }
 
     [Fact]

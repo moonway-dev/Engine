@@ -67,6 +67,7 @@ internal unsafe sealed class GlfwWindow : IWindow
     public bool ShouldClose => _closeRequested || _glfw.WindowShouldClose(_handle);
 
     private CursorMode _cursorMode = CursorMode.Normal;
+    private bool _cursorLocked;
     private bool _rawMouseMotionEnabled;
     private readonly bool _rawMouseMotionSupported;
 
@@ -122,35 +123,43 @@ internal unsafe sealed class GlfwWindow : IWindow
         get => _cursorMode;
         set
         {
-            if (_cursorMode == value)
-                return;
-
-            if (value == CursorMode.Disabled)
-            {
-                _glfw.SetInputMode(_handle, CursorStateAttribute.Cursor, CursorModeValue.CursorDisabled);
-                if (_rawMouseMotionSupported)
-                {
-                    _glfw.SetInputMode(_handle, CursorStateAttribute.RawMouseMotion, true);
-                    _rawMouseMotionEnabled = true;
-                }
-            }
-            else
-            {
-                if (_rawMouseMotionEnabled)
-                {
-                    _glfw.SetInputMode(_handle, CursorStateAttribute.RawMouseMotion, false);
-                    _rawMouseMotionEnabled = false;
-                }
-                _glfw.SetInputMode(_handle, CursorStateAttribute.Cursor, value switch
-                {
-                    CursorMode.Normal => CursorModeValue.CursorNormal,
-                    CursorMode.Hidden => CursorModeValue.CursorHidden,
-                    _ => CursorModeValue.CursorNormal,
-                });
-            }
-
             _cursorMode = value;
+            if (value != CursorMode.Disabled)
+            {
+                ApplyCursorMode(value);
+                return;
+            }
+            if (IsFocused)
+                ApplyCursorMode(value);
         }
+    }
+
+    private void ApplyCursorMode(CursorMode mode)
+    {
+        if (mode == CursorMode.Disabled)
+        {
+            _glfw.SetInputMode(_handle, CursorStateAttribute.Cursor, CursorModeValue.CursorDisabled);
+            if (_rawMouseMotionSupported)
+            {
+                _glfw.SetInputMode(_handle, CursorStateAttribute.RawMouseMotion, true);
+                _rawMouseMotionEnabled = true;
+            }
+        }
+        else
+        {
+            if (_rawMouseMotionEnabled)
+            {
+                _glfw.SetInputMode(_handle, CursorStateAttribute.RawMouseMotion, false);
+                _rawMouseMotionEnabled = false;
+            }
+            _glfw.SetInputMode(_handle, CursorStateAttribute.Cursor, mode switch
+            {
+                CursorMode.Hidden => CursorModeValue.CursorHidden,
+                _ => CursorModeValue.CursorNormal,
+            });
+        }
+        _cursorLocked = mode == CursorMode.Disabled;
+        _mouse.ResetDelta();
     }
 
     public void SetCursorPosition(Vector2 position)
@@ -281,9 +290,13 @@ internal unsafe sealed class GlfwWindow : IWindow
         {
             if (!focused)
             {
-                CursorMode = CursorMode.Normal;
+                ApplyCursorMode(CursorMode.Normal);
                 _keyboard.Reset();
                 _mouse.Reset();
+            }
+            else if (_cursorMode == CursorMode.Disabled && _mouse.IsDown(MouseButton.Left))
+            {
+                ApplyCursorMode(CursorMode.Disabled);
             }
             FocusChanged?.Invoke(focused);
         };
@@ -314,6 +327,8 @@ internal unsafe sealed class GlfwWindow : IWindow
             {
                 case InputAction.Press:
                     _mouse.SetDown(mouseButton);
+                    if (_cursorMode == CursorMode.Disabled && !_cursorLocked)
+                        ApplyCursorMode(CursorMode.Disabled);
                     MouseButtonPressed?.Invoke(mouseButton, modifiers);
                     break;
                 case InputAction.Release:
@@ -416,6 +431,7 @@ internal unsafe sealed class GlfwWindow : IWindow
         _disposed = true;
         if (_cursorMode != CursorMode.Normal)
             CursorMode = CursorMode.Normal;
+        ApplyCursorMode(CursorMode.Normal);
         CloseRequested = null;
         Resized = null;
         FocusChanged = null;

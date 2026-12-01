@@ -141,7 +141,7 @@ public class SceneSchemaV2Tests
                 {
                   "type": "Camera",
                   "properties": {
-                    "FieldOfViewY": 1.25,
+                    "FieldOfView": 63,
                     "NearPlane": 0.2,
                     "FarPlane": 900
                   }
@@ -162,7 +162,7 @@ public class SceneSchemaV2Tests
         Assert.Equal(firstCamera.Id, secondCamera.Id);
         Assert.NotEqual(Guid.Empty, firstCamera.Id);
         Assert.False(first.FindById(objectId)!.Active);
-        Assert.Equal(1.25f, firstCamera.FieldOfViewY, 5);
+        Assert.Equal(63f, firstCamera.FieldOfView, 5);
         Assert.Contains(first.Diagnostics, diagnostic => diagnostic.Code == SceneDiagnosticCode.Migrated);
         Assert.Contains("\"version\": 2", first.ToJson());
     }
@@ -620,7 +620,7 @@ public class PrefabV2Tests
               "active": true,
               "transform": { "position": [1, 2, 3], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
               "components": [
-                { "type": "Camera", "properties": { "FieldOfViewY": 1.1, "NearPlane": 0.25, "FarPlane": 100 } }
+                { "type": "Camera", "properties": { "FieldOfView": 55, "NearPlane": 0.25, "FarPlane": 100 } }
               ]
             }
           ]
@@ -632,7 +632,7 @@ public class PrefabV2Tests
         GameObject root = asset.Instantiate(target);
         Assert.NotEqual(sourceId, root.Id);
         Assert.Equal("LegacyRoot", root.Name);
-        Assert.Equal(1.1f, root.GetComponent<Engine.Scene.Camera>()!.FieldOfViewY, 5);
+        Assert.Equal(55f, root.GetComponent<Engine.Scene.Camera>()!.FieldOfView, 5);
         Assert.Null(target.FindById(sourceId));
         Assert.Equal(sourceId, root.PrefabInstance!.SourceRootId);
     }

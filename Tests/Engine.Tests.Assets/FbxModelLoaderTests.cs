@@ -73,8 +73,8 @@ public class FbxModelLoaderTests
 
             MeshRenderer renderer = grandchild.GetComponent<MeshRenderer>()!;
             ModelPart part = Assert.Single(model.Parts);
-            Assert.Equal(part.LocalId, renderer.PartId);
-            var (localVertices, localIndices) = model.ExtractPart(renderer.PartId);
+            Assert.Equal(part.LocalId, Assert.Single(renderer.Parts).PartId);
+            var (localVertices, localIndices) = model.ExtractPart(renderer.Parts[0].PartId);
             var (bakedVertices, bakedIndices) = model.ExtractPart(part.Id);
             Assert.Contains(localVertices, vertex => vertex.Position == Vector3.Zero);
             Assert.All(bakedVertices, vertex => Assert.InRange(vertex.Position.X, 0.999f, 4.001f));
@@ -116,9 +116,9 @@ public class FbxModelLoaderTests
         Scene.Scene restored = SceneManager.FromJson(scene.ToJson(), scene.ComponentRegistry);
         GameObject door = restored.FindByName("Door")!;
         GameObject geometry = restored.FindByName("mesh_Door")!;
-        MeshRenderer[] renderers = door.Components.OfType<MeshRenderer>().ToArray();
-        Assert.Equal(model.Parts.Select(part => part.LocalId), renderers.Select(renderer => renderer.PartId));
-        Assert.All(renderers, renderer => Assert.Same(geometry, renderer.MeshTransform.Resolve(restored)));
+        MeshRenderer renderer = Assert.Single(door.Components.OfType<MeshRenderer>());
+        Assert.Equal(model.Parts.Select(part => part.LocalId), renderer.Parts.Select(part => part.PartId));
+        Assert.All(renderer.Parts, part => Assert.Same(geometry, part.MeshTransform.Resolve(restored)));
         Assert.Equal(new Vector3(2f, 3f, 4f), geometry.Transform.Position);
         Assert.Empty(geometry.Components);
     }

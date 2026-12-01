@@ -47,7 +47,7 @@ public abstract class ScriptBehaviour : IAudioFilterRead
     {
     }
 
-    public T? GetComponent<T>() where T : Component => Owner.GetComponent<T>();
+    public T? GetComponent<T>() where T : class => Owner.GetComponent<T>();
 
     public Component? GetComponent(Type componentType) => Owner.GetComponent(componentType);
 

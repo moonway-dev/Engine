@@ -85,7 +85,7 @@ public sealed class BuildPipelineTests : IDisposable
         WriteFile("Shaders/Splash.slang", "void psMain() {}\n");
         WriteFile(".publish/Branding/logo.png", [7, 8, 9]);
         WriteFile(".publish/TestGame.exe", [10]);
-        WriteFile(".publish/runtimes/win-x64/native/Noesis.dll", [11]);
+        WriteFile(".publish/runtimes/win-x64/native/libSkiaSharp.dll", [11]);
         WriteFile(".publish/runtimes/linux-x64/native/libsample.so.1", [12]);
         WriteFile(".publish/content/Fonts/Default.TTF", [13]);
         WriteFile(".publish/content/Shaders/UiComposite.slang", [14]);
@@ -99,7 +99,7 @@ public sealed class BuildPipelineTests : IDisposable
 
         using AssetPackSet set = AssetPackSet.Load(packed.ManifestPath);
         Assert.Equal([1, 2, 3], ReadAll(set.OpenRead("Interface/Nested/Fonts/Custom.ttf")));
-        Assert.Equal([4, 5, 6], ReadAll(set.OpenRead("Fonts/Default.ttf")));
+        Assert.False(set.Exists("Fonts/Default.ttf"));
         Assert.True(set.Exists("Interface/Nested/Hud.xaml"));
         Assert.True(set.Exists("Shaders/UiComposite.slang"));
         Assert.True(set.Exists("Shaders/Splash.slang"));
@@ -107,7 +107,7 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(output, "Branding")));
         Assert.DoesNotContain(set.ListFiles(), path => path.StartsWith(".publish/", StringComparison.Ordinal));
         Assert.True(File.Exists(executable));
-        Assert.True(File.Exists(Path.Combine(output, "runtimes", "win-x64", "native", "Noesis.dll")));
+        Assert.True(File.Exists(Path.Combine(output, "runtimes", "win-x64", "native", "libSkiaSharp.dll")));
         Assert.True(File.Exists(Path.Combine(output, "runtimes", "linux-x64", "native", "libsample.so.1")));
         Assert.False(Directory.Exists(Path.Combine(output, "content")));
         Assert.All(Directory.GetFiles(Path.Combine(output, "Data")), path =>

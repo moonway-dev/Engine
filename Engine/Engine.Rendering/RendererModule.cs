@@ -18,9 +18,9 @@ public sealed partial class RendererModule : IUpdatableModule
     private readonly List<Light> _lights = [];
     private IReadOnlyList<Light> _activeLights = [];
     private readonly List<Material> _materials = [];
-    private readonly Dictionary<MeshRenderer, RenderItem> _sceneItems = [];
-    private readonly Dictionary<MeshRenderer, Material> _sceneMaterials = [];
-    private readonly Dictionary<MeshRenderer, SceneMaterialState> _sceneMaterialStates = [];
+    private readonly Dictionary<MeshRenderer, List<RenderItem?>> _sceneItems = [];
+    private readonly Dictionary<MeshRenderer, List<Material?>> _sceneMaterials = [];
+    private readonly Dictionary<(MeshRenderer Component, int Part), SceneMaterialState> _sceneMaterialStates = [];
     private readonly Dictionary<AssetReference, ResolvedMaterial?> _frameMaterialResolutions = [];
     private readonly Dictionary<(AssetReference, MaterialTextureSlot), long> _frameTextureRevisions = [];
     private bool _materialIdle;
@@ -638,7 +638,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public ImageLayout DebugRtNormalRoughnessLayout => _rtNormalRoughness?.CurrentLayout ?? ImageLayout.Undefined;
 
-    public int DebugRenderItemCount => _sceneItems.Count;
+    public int DebugRenderItemCount => AllSceneItems().Count();
 
     public ITexture? SwapchainTargetTexture => _swapchainTarget?.Texture;
 
@@ -654,9 +654,9 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public Func<string, bool>? MeshImportFailedResolver { get; set; }
 
-    public long SceneSourceTriangleCount => _sceneItems.Values.Sum(item => (long)item.Mesh.IndexCount / 3);
+    public long SceneSourceTriangleCount => AllSceneItems().Sum(item => (long)item.Mesh.IndexCount / 3);
 
-    public long SceneSourceVertexCount => _sceneItems.Values.Sum(item => (long)item.Mesh.VertexCount);
+    public long SceneSourceVertexCount => AllSceneItems().Sum(item => (long)item.Mesh.VertexCount);
 
     public long SceneDrawnTriangleCount { get; private set; }
 
@@ -674,7 +674,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public int ShadowDrawnObjects { get; private set; }
 
-    public int LodMeshCount => _sceneItems.Values.Count(item => item.Mesh.LodCount > 1);
+    public int LodMeshCount => AllSceneItems().Count(item => item.Mesh.LodCount > 1);
 
     public Func<AssetReference, MaterialTextureSlot, ITexture?>? TextureResolver { get; set; }
 
@@ -738,12 +738,12 @@ public sealed partial class RendererModule : IUpdatableModule
     public void AttachScene(Scene.Scene scene)
     {
         _attachedScene = scene ?? throw new ArgumentNullException(nameof(scene));
-        foreach (RenderItem item in _sceneItems.Values)
+        foreach (RenderItem item in AllSceneItems())
             _items.Remove(item);
         _sceneItems.Clear();
         if (_sceneMaterials.Count > 0)
             _rhi?.WaitIdle();
-        foreach (Material material in _sceneMaterials.Values)
+        foreach (Material material in AllSceneMaterials())
         {
             _materials.Remove(material);
             material.Dispose();
@@ -828,6 +828,9 @@ public sealed partial class RendererModule : IUpdatableModule
         _context = context;
         _log = context.Logging.CreateLogger(LogCategory);
         ComponentRegistry.RegisterGlobal(() => new MeshRenderer());
+        ComponentRegistry.RegisterGlobal(() => new PostProcessStack());
+        Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MeshPart));
+        Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MaterialProperties));
         _rhi = _rhiModule.Instance ?? throw new InvalidOperationException("RHI module must be initialized before Renderer.");
         _rhiModule.RenderFrames = false;
         _device = _rhi.Device;
@@ -895,7 +898,7 @@ public sealed partial class RendererModule : IUpdatableModule
         if (!_initialized)
             return;
         float interpolationAlpha = Math.Clamp(frameTime.FixedInterpolationAlpha, 0f, 1f);
-        foreach (RenderItem item in _sceneItems.Values)
+        foreach (RenderItem item in AllSceneItems())
             item.RenderInterpolationAlpha = interpolationAlpha;
         RenderInterpolationAlpha = interpolationAlpha;
         _skipOverlayThisFrame = false;
@@ -911,8 +914,10 @@ public sealed partial class RendererModule : IUpdatableModule
         ShadowDrawnObjects = 0;
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         _cloudWindPhase += frameTime.DeltaTime * CloudWindSpeed;
+        _postFxTime = frameTime.TotalTime;
         _cloudJitterSeed = frameTime.FrameIndex % 1024 * 0.618034f;
         SyncScene();
+        EnsurePostProcessSignatureApplied();
         UpdateLights();
         ColliderGizmoSource?.Invoke();
         if (DebugDraw.HasLines)
@@ -1068,7 +1073,7 @@ public sealed partial class RendererModule : IUpdatableModule
         };
         _sceneSkyCameraPosition = sceneCamera.Position;
         _gameSkyCameraPosition = Camera.Position;
-        ShadowCasterBounds[] casterBounds = _sceneItems.Values.Where(item => item.RenderingMode.CastsShadows()).Select(item => CascadedShadows.TransformBounds(item.Mesh.BoundsMin, item.Mesh.BoundsMax, item.ModelMatrix)).ToArray();
+        ShadowCasterBounds[] casterBounds = AllSceneItems().Where(item => item.RenderingMode.CastsShadows()).Select(item => CascadedShadows.TransformBounds(item.Mesh.BoundsMin, item.Mesh.BoundsMax, item.ModelMatrix)).ToArray();
         _currentShadowData = BuildShadowData(sceneCamera, casterBounds);
         _currentGameShadowData = _editorMode ? BuildShadowData(Camera, casterBounds) : _currentShadowData;
         _cameraAllocation = _uniformRing!.Allocate(CameraData.SizeInBytes);
@@ -1241,8 +1246,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
         _forwardPass = _graph.AddGraphicsPass("ForwardPass", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, sceneExtent));
         AddForwardHdr(_forwardPass, _hdrTarget!, _mainDepth!, gameView: false);
-        if (_temporalEnabled)
-            AddForwardColor(_forwardPass, _motionTarget!);
+        AddForwardColor(_forwardPass, _motionTarget!);
         if (_rayTracingEnabled && _rtSpecular is not null)
         {
             AddForwardColor(_forwardPass, _rtSpecular!);
@@ -1360,7 +1364,10 @@ public sealed partial class RendererModule : IUpdatableModule
         }
 
         RenderGraphResource tonemapOutput = _viewTarget ?? _tonemapTarget!;
-        _sceneToneOutput = ToneOutput("SceneToneColor", tonemapOutput);
+        bool sceneAfterPost = !_editorMode && HasPostProcessStage(PostProcessStage.AfterPostProcess);
+        bool sceneAfterUi = !_editorMode && HasPostProcessStage(PostProcessStage.AfterUI);
+        bool scenePostFx = sceneAfterPost || sceneAfterUi;
+        _sceneToneOutput = ToneOutput("SceneToneColor", tonemapOutput, scenePostFx);
         _tonemapPass = _graph.AddGraphicsPass("TonemapPass", (commandBuffer, _) => ExecuteTonemapPass(commandBuffer, tonemapOutput.Description.Extent, sceneColor, sceneBloom));
         _graph.WritesColor(_tonemapPass, _sceneToneOutput, clear: true, SkyColor);
         _graph.ReadsShader(_tonemapPass, sceneColor, PipelineStages.FragmentShader);
@@ -1370,9 +1377,24 @@ public sealed partial class RendererModule : IUpdatableModule
             sceneColor = AddTransparentPass(false, sceneColor, _tonemapPass);
             _graph.ReadsShader(_tonemapPass, sceneColor, PipelineStages.FragmentShader);
         }
-        AddPostAntialiasing(_tonemapPass, _sceneToneOutput, tonemapOutput, gameView: false);
+        RenderGraphResource sceneLdr = _sceneToneOutput;
+        if (PostAaActive)
+        {
+            RenderGraphResource sceneAaTarget = scenePostFx ? DeclareIntermediate("ScenePostAa", tonemapOutput) : tonemapOutput;
+            AddPostAntialiasing(_tonemapPass, _sceneToneOutput, sceneAaTarget, gameView: false);
+            sceneLdr = sceneAaTarget;
+        }
         if (!_editorMode)
-            AddUiPasses(_tonemapPass, tonemapOutput);
+        {
+            RenderGraphResource sceneStageTarget = scenePostFx ? DeclareIntermediate("SceneAfterPostFx", tonemapOutput) : tonemapOutput;
+            RenderGraphResource sceneAfterPostResult = AddPostProcessStage(_tonemapPass, sceneLdr, sceneStageTarget, PostProcessStage.AfterPostProcess, gameView: false, _mainDepth!, _motionTarget!);
+            if (!ReferenceEquals(sceneAfterPostResult, sceneStageTarget))
+                AddPostProcessCopy(_tonemapPass, sceneAfterPostResult, sceneStageTarget);
+            AddUiPasses(_tonemapPass, sceneStageTarget);
+            RenderGraphResource sceneResult = AddPostProcessStage(_tonemapPass, sceneStageTarget, tonemapOutput, PostProcessStage.AfterUI, gameView: false, _mainDepth!, _motionTarget!);
+            if (!ReferenceEquals(sceneResult, tonemapOutput))
+                AddPostProcessCopy(_tonemapPass, sceneResult, tonemapOutput);
+        }
 
         if (!MsaaActive)
         {
@@ -1408,8 +1430,7 @@ public sealed partial class RendererModule : IUpdatableModule
             gameShadowPass.ShouldExecute = () => GameViewVisible && _gameCameraPresent && EffectiveShadowMode == ShadowMode.Cascaded;
             _gameForwardPass = _graph.AddGraphicsPass("GameForward", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, _gameRenderExtent.Width > 8 ? _gameRenderExtent : sceneExtent, _gameCameraAllocation));
             AddForwardHdr(_gameForwardPass, _gameHdrTarget!, _gameDepth!, gameView: true);
-            if (_temporalEnabled)
-                AddForwardColor(_gameForwardPass, _gameMotionTarget!);
+            AddForwardColor(_gameForwardPass, _gameMotionTarget!);
             if (_rayTracingEnabled && _gameRtSpecular is not null)
             {
                 AddForwardColor(_gameForwardPass, _gameRtSpecular!);
@@ -1525,7 +1546,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 gameBloom = _gameBloomTarget!;
             }
 
-            RenderGraphResource gameToneOutput = ToneOutput("GameToneColor", _gameTarget!);
+            RenderGraphResource gameToneOutput = ToneOutput("GameToneColor", _gameTarget!, requiresIntermediate: HasPostProcessEffects);
             _gameTonemapPass = _graph.AddGraphicsPass("GameTonemap", (commandBuffer, _) => ExecuteTonemapPass(commandBuffer, _gameTarget!.Description.Extent, gameColor, gameBloom, renderContent: _gameCameraPresent));
             _graph.WritesColor(_gameTonemapPass, gameToneOutput, clear: true, Vector4.Zero);
             _graph.ReadsShader(_gameTonemapPass, gameColor, PipelineStages.FragmentShader);
@@ -1568,8 +1589,24 @@ public sealed partial class RendererModule : IUpdatableModule
                 gameBloomPass.ShouldExecute = _gameForwardPass.ShouldExecute;
             _gameTonemapPass.ShouldExecute = () => GameViewVisible;
 
-            AddPostAntialiasing(_gameTonemapPass, gameToneOutput, _gameTarget!, gameView: true);
-            AddUiPasses(_gameTonemapPass, _gameTarget!);
+            bool gameAfterPost = HasPostProcessStage(PostProcessStage.AfterPostProcess);
+            bool gameAfterUi = HasPostProcessStage(PostProcessStage.AfterUI);
+            bool gamePostFx = gameAfterPost || gameAfterUi;
+            RenderGraphResource gameLdr = gameToneOutput;
+            if (PostAaActive)
+            {
+                RenderGraphResource gameAaTarget = gamePostFx ? DeclareIntermediate("GamePostAa", _gameTarget!) : _gameTarget!;
+                AddPostAntialiasing(_gameTonemapPass, gameToneOutput, gameAaTarget, gameView: true);
+                gameLdr = gameAaTarget;
+            }
+            RenderGraphResource gameStageTarget = gamePostFx ? DeclareIntermediate("GameAfterPostFx", _gameTarget!) : _gameTarget!;
+            RenderGraphResource gameAfterPostResult = AddPostProcessStage(_gameTonemapPass, gameLdr, gameStageTarget, PostProcessStage.AfterPostProcess, gameView: true, _gameDepth!, _gameMotionTarget!);
+            if (!ReferenceEquals(gameAfterPostResult, gameStageTarget))
+                AddPostProcessCopy(_gameTonemapPass, gameAfterPostResult, gameStageTarget);
+            AddUiPasses(_gameTonemapPass, gameStageTarget);
+            RenderGraphResource gameResult = AddPostProcessStage(_gameTonemapPass, gameStageTarget, _gameTarget!, PostProcessStage.AfterUI, gameView: true, _gameDepth!, _gameMotionTarget!);
+            if (!ReferenceEquals(gameResult, _gameTarget!))
+                AddPostProcessCopy(_gameTonemapPass, gameResult, _gameTarget!);
 
             RenderGraphPass overlayPass = _graph.AddGraphicsPass("EditorOverlay", (commandBuffer, _) =>
             {
@@ -1617,7 +1654,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Rect tile = CascadedShadows.Tile(cascade, ShadowMapSize);
             commandBuffer.SetViewport(new Viewport(tile.X, tile.Y, tile.Width, tile.Height, 0f, 1f));
             commandBuffer.SetScissor(tile);
-            foreach (RenderItem renderItem in _sceneItems.Values)
+            foreach (RenderItem renderItem in AllSceneItems())
             {
                 if (!renderItem.RenderingMode.CastsShadows() || IsTransparentMaterial(renderItem.Material))
                     continue;
@@ -2314,7 +2351,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private void PrepareViewDrawItems(List<RayTracingDrawItem> drawItems, List<RayTracingDrawItem> rtItems, Camera camera, Size2D extent)
     {
         Matrix4x4 viewProjection = camera.ViewProjection;
-        foreach (RenderItem renderItem in _sceneItems.Values)
+        foreach (RenderItem renderItem in AllSceneItems())
         {
             if (renderItem.RenderingMode == MeshRenderingMode.Off)
                 continue;
@@ -2703,31 +2740,21 @@ public sealed partial class RendererModule : IUpdatableModule
         commandBuffer.Draw(3);
     }
 
-    private void AddUiPasses(RenderGraphPass tonemapPass, RenderGraphResource output)
+    private void AddUiPasses(RenderGraphPass tonemapPass, RenderGraphResource compositeTarget)
     {
         if (GameUi is not { Enabled: true } uiLayer)
             return;
-        Size2D extent = output.Description.Extent;
+        Size2D extent = compositeTarget.Description.Extent;
         uiLayer.Resize((uint)extent.Width, (uint)extent.Height);
-        EnsureUiCompositePipeline(output.Description.Format);
+        EnsureUiCompositePipeline(compositeTarget.Description.Format);
         RenderGraphResource uiColor = _uiColorTarget = _graph!.ImportTexture("UiColor", uiLayer.Color, uiLayer.CurrentLayout);
-        RenderGraphPass uiOffscreenPass = _graph.AddComputePass("UiOffscreen", (commandBuffer, _) => uiLayer.RenderOffscreen(commandBuffer));
-        uiOffscreenPass.ShouldExecute = tonemapPass.ShouldExecute;
-        RenderGraphPass uiDrawPass = _graph.AddGraphicsPass("UiDraw", (commandBuffer, _) => uiLayer.RenderOnscreen(commandBuffer));
-        RenderGraphResource uiDepth = _graph.DeclareTransientTexture("UiDepth", new TextureDescription
-        {
-            Extent = extent,
-            Format = TextureFormat.D24UnormS8Uint,
-            Usage = TextureUsage.DepthAttachment,
-        });
-        _graph.WritesColor(uiDrawPass, uiColor, clear: true);
-        _graph.WritesDepth(uiDrawPass, uiDepth, clear: true);
-        uiDrawPass.ShouldExecute = tonemapPass.ShouldExecute;
+        RenderGraphPass uiUploadPass = _graph.AddTransferPass("UiUpload", (commandBuffer, _) => uiLayer.Render(commandBuffer));
+        uiUploadPass.ShouldExecute = tonemapPass.ShouldExecute;
         RenderGraphPass uiCompositePass = _graph.AddGraphicsPass("UiComposite", (commandBuffer, graph) =>
             ExecuteUiCompositePass(commandBuffer, graph.GetTexture(uiColor)));
-        _graph.WritesColor(uiCompositePass, output, clear: false);
+        _graph.WritesColor(uiCompositePass, compositeTarget, clear: false);
         _graph.ReadsShader(uiCompositePass, uiColor, PipelineStages.FragmentShader);
-        uiCompositePass.ShouldExecute = tonemapPass.ShouldExecute;
+        uiCompositePass.ShouldExecute = () => uiLayer.Visible && uiLayer.HasContent && (tonemapPass.ShouldExecute?.Invoke() ?? true);
     }
 
     private void EnsureUiCompositePipeline(TextureFormat outputFormat)
@@ -2840,7 +2867,7 @@ public sealed partial class RendererModule : IUpdatableModule
         bool rtGiActive = rtMaster && effectiveGiMode == GlobalIlluminationMode.RayTraced;
         bool giEnabled = _temporalEnabled && effectiveGiMode != GlobalIlluminationMode.Off;
         AntialiasingMode antialiasing = EffectiveAntialiasing;
-        if (_swapchainTarget is not null && antialiasing == _activeAntialiasing && (!UsesSmaa(antialiasing) || SmaaQuality == _activeSmaaQuality) && sceneExtent == _lastTargetExtent && gameExtent == _lastGameExtent && _editorMode == _lastEditorMode && _presentExtent == rhi.Swapchain.Extent && giEnabled == _lastGiEnabled && ShadowMapSize == _lastShadowResolution && rtMaster == _lastRtMasterEnabled && rtGiActive == _lastRtGiActive && _rtResolutionScale == _lastRtResolutionScale)
+        if (_swapchainTarget is not null && antialiasing == _activeAntialiasing && (!UsesSmaa(antialiasing) || SmaaQuality == _activeSmaaQuality) && sceneExtent == _lastTargetExtent && gameExtent == _lastGameExtent && _editorMode == _lastEditorMode && _presentExtent == rhi.Swapchain.Extent && giEnabled == _lastGiEnabled && ShadowMapSize == _lastShadowResolution && rtMaster == _lastRtMasterEnabled && rtGiActive == _lastRtGiActive && _rtResolutionScale == _lastRtResolutionScale && !_postProcessSignatureDirty)
             return;
 
         rhi.WaitIdle();
@@ -2935,13 +2962,11 @@ public sealed partial class RendererModule : IUpdatableModule
             Format = TextureFormat.R16G16B16A16Float,
             Usage = TextureUsage.TransferSource,
         });
-        _motionTarget = _temporalEnabled
-            ? _graph.DeclareTransientTexture("MotionVectors", new TextureDescription
-            {
-                Extent = sceneExtent,
-                Format = TextureFormat.R16G16B16A16Float,
-            })
-            : null;
+        _motionTarget = _graph.DeclareTransientTexture("MotionVectors", new TextureDescription
+        {
+            Extent = sceneExtent,
+            Format = TextureFormat.R16G16B16A16Float,
+        });
         _historyRead = _temporalEnabled
             ? _graph.ImportTexture("HistoryRead", _sceneHistory.ReadTexture, ImageLayout.Undefined)
             : null;
@@ -3107,13 +3132,11 @@ public sealed partial class RendererModule : IUpdatableModule
                 Extent = gameExtent,
                 Format = TextureFormat.R16G16B16A16Float,
             });
-            _gameMotionTarget = _temporalEnabled
-                ? _graph.DeclareTransientTexture("GameMotion", new TextureDescription
-                {
-                    Extent = gameExtent,
-                    Format = TextureFormat.R16G16B16A16Float,
-                })
-                : null;
+            _gameMotionTarget = _graph.DeclareTransientTexture("GameMotion", new TextureDescription
+            {
+                Extent = gameExtent,
+                Format = TextureFormat.R16G16B16A16Float,
+            });
             _gameHistoryRead = _temporalEnabled
                 ? _graph.ImportTexture("GameHistoryRead", _gameHistory.ReadTexture, ImageLayout.Undefined)
                 : null;
@@ -3202,6 +3225,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _lastRtMasterEnabled = rtMaster;
         _lastRtResolutionScale = _rtResolutionScale;
         _lastRtGiActive = rtGiActive;
+        _postProcessSignatureDirty = false;
         _lastShadowResolution = ShadowMapSize;
         _presentExtent = rhi.Swapchain.Extent;
     }
@@ -3456,6 +3480,7 @@ public sealed partial class RendererModule : IUpdatableModule
             return;
         Dictionary<MeshRenderer, Transform?> activeComponents = [];
         Engine.Scene.Camera? sceneCamera = null;
+        GameObject? cameraObject = null;
         List<Light> sceneLights = [];
         _skyboxMode = _attachedScene.SkyboxMode;
         CloudsEnabled = _attachedScene.CloudsEnabled;
@@ -3474,7 +3499,10 @@ public sealed partial class RendererModule : IUpdatableModule
                 continue;
             Engine.Scene.Camera? camera = gameObject.GetComponent<Engine.Scene.Camera>();
             if (camera is not null && sceneCamera is null)
+            {
                 sceneCamera = camera;
+                cameraObject = gameObject;
+            }
             Engine.Scene.Light? light = gameObject.GetComponent<Engine.Scene.Light>();
             if (light is not null)
             {
@@ -3507,7 +3535,7 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         if (sceneCamera is not null)
         {
-            Camera.FieldOfViewY = sceneCamera.FieldOfViewY;
+            Camera.FieldOfViewY = MathUtil.Clamp(sceneCamera.FieldOfView, 1f, 179f) * MathUtil.DegToRad;
             Camera.NearPlane = sceneCamera.NearPlane;
             Camera.FarPlane = sceneCamera.FarPlane;
             Matrix4x4 cameraTransform = sceneCamera.Transform.GetInterpolatedWorldMatrix(RenderInterpolationAlpha);
@@ -3516,6 +3544,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Camera.Rotation = cameraRotation;
         }
         _gameCameraPresent = sceneCamera is not null;
+        CollectPostProcessEffects(cameraObject);
         if (!_editorMode)
         {
             EditorCamera.FieldOfViewY = Camera.FieldOfViewY;
@@ -3527,49 +3556,175 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         _lights.Clear();
         _lights.AddRange(sceneLights);
-        foreach ((MeshRenderer component, RenderItem item) in _sceneItems.ToList())
+        foreach ((MeshRenderer component, List<RenderItem?> items) in _sceneItems.ToList())
         {
-            if (!activeComponents.ContainsKey(component) || component.Mesh is null)
-            {
-                ResetTemporalHistory();
-                _items.Remove(item);
-                _sceneItems.Remove(component);
-                EnsureMaterialIdle();
-                if (_sceneMaterials.Remove(component, out Material? removed))
-                {
-                    _materials.Remove(removed);
-                    removed.Dispose();
-                }
-                _sceneMaterialStates.Remove(component);
-            }
+            if (activeComponents.ContainsKey(component))
+                continue;
+            RemoveSceneComponent(component, items);
         }
         foreach ((MeshRenderer component, Transform? meshTransform) in activeComponents)
         {
-            bool created = !_sceneItems.TryGetValue(component, out RenderItem? item);
-            if (created)
+            if (component.Parts.Count == 0)
             {
-                Mesh? mesh = ResolveMesh(component);
+                SyncSinglePart(component, meshTransform);
+                continue;
+            }
+            if (!_sceneItems.TryGetValue(component, out List<RenderItem?>? items))
+            {
+                items = [];
+                _sceneItems[component] = items;
+                _sceneMaterials[component] = [];
+            }
+            List<Material?> materials = _sceneMaterials[component];
+            while (items.Count < component.Parts.Count)
+            {
+                items.Add(null);
+                materials.Add(null);
+            }
+            while (items.Count > component.Parts.Count)
+            {
+                int last = items.Count - 1;
+                RemoveScenePart(component, last);
+                items.RemoveAt(last);
+                materials.RemoveAt(last);
+            }
+            for (int partIndex = 0; partIndex < component.Parts.Count; partIndex++)
+            {
+                MeshPart part = component.Parts[partIndex];
+                Mesh? mesh = ResolvePartMesh(component, part);
                 if (mesh is null)
                 {
+                    RemoveScenePart(component, partIndex);
                     if (MeshImportFailedResolver?.Invoke(component.ResourceKey) == true)
                         FailedMeshCount++;
                     else
                         LoadingMeshCount++;
                     continue;
                 }
-                Material material = CreateMaterial();
-                _sceneMaterials[component] = material;
-                item = AddMesh(mesh, material, component.Transform.Position);
-                item.BoundTransform = component.Transform;
-                item.SourceRenderer = component;
-                _sceneItems[component] = item;
+                RenderItem? item = items[partIndex];
+                if (item is not null && !ReferenceEquals(item.Mesh, mesh))
+                {
+                    RemoveScenePart(component, partIndex);
+                    item = null;
+                }
+                bool created = item is null;
+                if (item is null)
+                {
+                    Material material = CreateMaterial();
+                    materials[partIndex] = material;
+                    item = AddMesh(mesh, material, component.Transform.Position);
+                    item.BoundTransform = component.Transform;
+                    item.SourceRenderer = component;
+                    items[partIndex] = item;
+                }
+                item.MeshTransform = ResolvePartTransform(part);
+                ApplyItemSettings(item, component);
+                SyncMaterial(component, partIndex, item.Material, part.Properties, part.MaterialAsset, created);
             }
-            item!.MeshTransform = meshTransform;
-            item.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias);
-            if (item.RenderingMode != component.RenderingMode)
-                ResetTemporalHistory();
+        }
+    }
+
+    private void SyncSinglePart(MeshRenderer component, Transform? meshTransform)
+    {
+        if (!_sceneItems.TryGetValue(component, out List<RenderItem?>? items))
+        {
+            items = [];
+            _sceneItems[component] = items;
+            _sceneMaterials[component] = [];
+        }
+        List<Material?> materials = _sceneMaterials[component];
+        while (items.Count > 1)
+        {
+            int last = items.Count - 1;
+            RemoveScenePart(component, last);
+            items.RemoveAt(last);
+            materials.RemoveAt(last);
+        }
+        if (items.Count == 0)
+            items.Add(null);
+        if (materials.Count == 0)
+            materials.Add(null);
+        bool created = items[0] is null;
+        if (created)
+        {
+            Mesh? mesh = ResolveMesh(component);
+            if (mesh is null)
+            {
+                if (MeshImportFailedResolver?.Invoke(component.ResourceKey) == true)
+                    FailedMeshCount++;
+                else
+                    LoadingMeshCount++;
+                return;
+            }
+            Material material = CreateMaterial();
+            materials[0] = material;
+            RenderItem item = AddMesh(mesh, material, component.Transform.Position);
+            item.BoundTransform = component.Transform;
+            item.SourceRenderer = component;
+            items[0] = item;
+        }
+        RenderItem current = items[0]!;
+        current.MeshTransform = meshTransform;
+        ApplyItemSettings(current, component);
+        SyncMaterial(component, 0, current.Material, MaterialProperties.FromComponent(component), component.MaterialAsset, created);
+    }
+
+    private void ApplyItemSettings(RenderItem item, MeshRenderer component)
+    {
+        item.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias);
+        if (item.RenderingMode != component.RenderingMode)
+        {
             item.RenderingMode = component.RenderingMode;
-            SyncMaterial(component, item!.Material, created);
+            ResetTemporalHistory();
+        }
+    }
+
+    private Transform? ResolvePartTransform(MeshPart part)
+    {
+        if (part.MeshTransform.IsEmpty || _attachedScene is null)
+            return null;
+        return part.MeshTransform.Resolve(_attachedScene)?.Transform;
+    }
+
+    private Mesh? ResolvePartMesh(MeshRenderer component, MeshPart part)
+    {
+        string key = component.ResourceKey + "|" + part.PartId;
+        if (part.Mesh is not null && string.Equals(part.MeshKey, key, StringComparison.Ordinal))
+            return part.Mesh;
+        part.Mesh = string.IsNullOrEmpty(part.PartId) || ModelPartRequestResolver is null
+            ? MeshRequestResolver?.Invoke(component.ResourceKey)
+            : ModelPartRequestResolver.Invoke(component.ResourceKey, part.PartId);
+        part.MeshKey = key;
+        return part.Mesh;
+    }
+
+    private void RemoveSceneComponent(MeshRenderer component, List<RenderItem?> items)
+    {
+        ResetTemporalHistory();
+        for (int partIndex = 0; partIndex < items.Count; partIndex++)
+            RemoveScenePart(component, partIndex);
+        _sceneItems.Remove(component);
+        _sceneMaterials.Remove(component);
+    }
+
+    private void RemoveScenePart(MeshRenderer component, int partIndex)
+    {
+        if (!_sceneItems.TryGetValue(component, out List<RenderItem?>? items)
+            || partIndex < 0 || partIndex >= items.Count)
+            return;
+        RenderItem? item = items[partIndex];
+        if (item is null)
+            return;
+        _items.Remove(item);
+        items[partIndex] = null;
+        _sceneMaterialStates.Remove((component, partIndex));
+        if (_sceneMaterials.TryGetValue(component, out List<Material?>? materials)
+            && partIndex < materials.Count && materials[partIndex] is { } material)
+        {
+            EnsureMaterialIdle();
+            _materials.Remove(material);
+            material.Dispose();
+            materials[partIndex] = null;
         }
     }
 
@@ -3581,16 +3736,40 @@ public sealed partial class RendererModule : IUpdatableModule
         _materialIdle = true;
     }
 
-    private void SyncMaterial(MeshRenderer component, Material material, bool created)
+    private IEnumerable<RenderItem> AllSceneItems()
+    {
+        foreach (List<RenderItem?> items in _sceneItems.Values)
+        {
+            foreach (RenderItem? item in items)
+            {
+                if (item is not null)
+                    yield return item;
+            }
+        }
+    }
+
+    private IEnumerable<Material> AllSceneMaterials()
+    {
+        foreach (List<Material?> materials in _sceneMaterials.Values)
+        {
+            foreach (Material? material in materials)
+            {
+                if (material is not null)
+                    yield return material;
+            }
+        }
+    }
+
+    private void SyncMaterial(MeshRenderer component, int partIndex, Material material, MaterialProperties partProperties, AssetReference materialAsset, bool created)
     {
         ResolvedMaterial? resolved = null;
-        if (!component.MaterialAsset.IsEmpty && !_frameMaterialResolutions.TryGetValue(component.MaterialAsset, out resolved))
+        if (!materialAsset.IsEmpty && !_frameMaterialResolutions.TryGetValue(materialAsset, out resolved))
         {
-            resolved = MaterialResolver?.Invoke(component.MaterialAsset);
-            _frameMaterialResolutions[component.MaterialAsset] = resolved;
+            resolved = MaterialResolver?.Invoke(materialAsset);
+            _frameMaterialResolutions[materialAsset] = resolved;
         }
-        MaterialProperties properties = component.MaterialAsset.IsEmpty
-            ? MaterialProperties.FromComponent(component)
+        MaterialProperties properties = materialAsset.IsEmpty
+            ? partProperties
             : resolved?.Properties ?? new MaterialProperties();
         MaterialTextureReferences references = MaterialTextureReferences.From(properties);
         TextureRevisions revisions = new(
@@ -3601,7 +3780,8 @@ public sealed partial class RendererModule : IUpdatableModule
             TextureRevision(references.AmbientOcclusion, MaterialTextureSlot.AmbientOcclusion),
             TextureRevision(references.Emission, MaterialTextureSlot.Emission));
         SceneMaterialState state = new(properties, resolved?.Revision ?? 0, revisions);
-        _sceneMaterialStates.TryGetValue(component, out SceneMaterialState? previous);
+        (MeshRenderer Component, int Part) stateKey = (component, partIndex);
+        _sceneMaterialStates.TryGetValue(stateKey, out SceneMaterialState? previous);
         if (previous == state)
             return;
         bool texturesChanged = previous is null || MaterialTextureReferences.From(previous.Properties) != references
@@ -3627,7 +3807,7 @@ public sealed partial class RendererModule : IUpdatableModule
         material.ParamsDirty |= !oldData.Equals(material.ToData());
         if (texturesChanged)
             ApplyMaterialTextures(references, material);
-        _sceneMaterialStates[component] = state;
+        _sceneMaterialStates[stateKey] = state;
     }
 
     private long TextureRevision(AssetReference reference, MaterialTextureSlot slot)
@@ -3937,8 +4117,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private List<TextureFormat> PbrColorFormats()
     {
         List<TextureFormat> formats = [TextureFormat.R16G16B16A16Float];
-        if (_temporalEnabled)
-            formats.Add(TextureFormat.R16G16B16A16Float);
+        formats.Add(TextureFormat.R16G16B16A16Float);
         if (_rayTracingEnabled)
         {
             formats.Add(TextureFormat.R16G16B16A16Float);
@@ -4130,6 +4309,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameRayTracingScene = null;
         _shadowPipeline?.Dispose();
         DisposeAntialiasingResources();
+        DisposePostProcessResources();
         _pbrPipeline?.Dispose();
         _pbrTransparentProgram?.Dispose();
         _pbrRtTransparentProgram?.Dispose();

@@ -60,6 +60,8 @@ public sealed class EditorOverlay : IDisposable
 
     public System.Numerics.Vector2 GameViewCenter => _gameView.ImageMinimum + _gameView.ImageSize * 0.5f;
 
+    public (System.Numerics.Vector2 Minimum, System.Numerics.Vector2 Size) GameViewImageRect => (_gameView.ImageMinimum, _gameView.ImageSize);
+
     public System.Numerics.Vector2 SceneViewWindowPosition => _sceneView.WindowPosition;
 
     public bool WantCaptureMouse => ImGui.GetIO().WantCaptureMouse;
@@ -372,6 +374,7 @@ public sealed class EditorOverlay : IDisposable
                 gameObject.Transform.LocalScale = node.Scale;
                 objects[i] = gameObject;
             }
+            Dictionary<int, List<MeshPart>> partsByOwner = [];
             foreach (var part in model.Parts)
             {
                 int meshIndex = part.NodeIndex;
@@ -386,25 +389,31 @@ public sealed class EditorOverlay : IDisposable
                     if (parent >= 0)
                         ownerIndex = parent;
                 }
-                AddMesh(objects[ownerIndex], part.LocalId, ownerIndex == meshIndex ? default : objects[meshIndex].Id);
+                if (!partsByOwner.TryGetValue(ownerIndex, out List<MeshPart>? parts))
+                    partsByOwner[ownerIndex] = parts = [];
+                parts.Add(new MeshPart
+                {
+                    PartId = part.LocalId,
+                    MeshTransform = ownerIndex == meshIndex ? default : objects[meshIndex].Id,
+                });
             }
+            foreach ((int ownerIndex, List<MeshPart> parts) in partsByOwner)
+                AddRenderer(objects[ownerIndex], parts);
         }
         else if (model.Parts.Length is > 0 and <= 256)
         {
-            foreach (var part in model.Parts)
-                AddMesh(root, part.Id);
+            AddRenderer(root, [.. model.Parts.Select(part => new MeshPart { PartId = part.Id })]);
         }
         else
         {
-            AddMesh(root, string.Empty);
+            AddRenderer(root, []);
         }
 
-        void AddMesh(GameObject gameObject, string partId, EntityReference meshTransform = default)
+        void AddRenderer(GameObject gameObject, List<MeshPart> parts)
         {
             MeshRenderer renderer = gameObject.AddComponent<MeshRenderer>();
             renderer.ResourceKey = path;
-            renderer.PartId = partId;
-            renderer.MeshTransform = meshTransform;
+            renderer.Parts = parts;
         }
     }
 

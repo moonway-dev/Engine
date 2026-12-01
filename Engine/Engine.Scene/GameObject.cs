@@ -125,8 +125,17 @@ public sealed class GameObject
         }
     }
 
-    public T? GetComponent<T>() where T : Component =>
-        _components.OfType<T>().FirstOrDefault();
+    public T? GetComponent<T>() where T : class
+    {
+        foreach (Component component in _components)
+        {
+            if (component is T typed)
+                return typed;
+            if (component is Script script && script.Instance is T instance)
+                return instance;
+        }
+        return null;
+    }
 
     public Component? GetComponent(Type componentType)
     {
@@ -140,13 +149,13 @@ public sealed class GameObject
         return type is null ? null : GetComponent(type);
     }
 
-    public bool TryGetComponent<T>(out T component) where T : Component
+    public bool TryGetComponent<T>(out T component) where T : class
     {
         component = GetComponent<T>()!;
         return component is not null;
     }
 
-    public IEnumerable<T> GetComponentsInChildren<T>() where T : Component
+    public IEnumerable<T> GetComponentsInChildren<T>() where T : class
     {
         foreach (GameObject child in _children)
         {

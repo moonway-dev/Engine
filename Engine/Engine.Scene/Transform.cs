@@ -93,6 +93,32 @@ public sealed class Transform
         }
     }
 
+    public Vector3 LocalEulerAngles
+    {
+        get => ToEulerAngles(LocalRotation);
+        set => LocalRotation = FromEulerAngles(value);
+    }
+
+    public Vector3 EulerAngles
+    {
+        get => ToEulerAngles(Rotation);
+        set => Rotation = FromEulerAngles(value);
+    }
+
+    private static Vector3 ToEulerAngles(Quaternion rotation)
+    {
+        Vector3 yawPitchRoll = rotation.ToYawPitchRoll();
+        return new Vector3(
+            yawPitchRoll.Y * MathUtil.RadToDeg,
+            yawPitchRoll.X * MathUtil.RadToDeg,
+            yawPitchRoll.Z * MathUtil.RadToDeg);
+    }
+
+    private static Quaternion FromEulerAngles(Vector3 euler) => Quaternion.FromYawPitchRoll(
+        euler.Y * MathUtil.DegToRad,
+        euler.X * MathUtil.DegToRad,
+        euler.Z * MathUtil.DegToRad);
+
     public Vector3 Scale
     {
         get

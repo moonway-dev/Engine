@@ -7,18 +7,23 @@
     <InternalsVisibleTo Include="Engine.Tests.UI" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Noesis.GUI" />
-    <PackageReference Include="StbImageSharp" />
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Headless" />
+    <PackageReference Include="Avalonia.Markup.Xaml.Loader" />
+    <PackageReference Include="Avalonia.Skia" />
+  </ItemGroup>
+  <ItemGroup>
+    <AvaloniaResource Include="Fonts\**\*.ttf" />
   </ItemGroup>
   <ItemGroup Condition="'$(EnginePlayerPublish)' != 'true'">
-    <Content Include="Fonts\**\*" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Shaders\**\*.slang" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Engine.Core\Engine.Core.csproj" />
+    <ProjectReference Include="..\Engine.Platform\Engine.Platform.csproj" />
     <ProjectReference Include="..\Engine.RHI\Engine.RHI.csproj" />
     <ProjectReference Include="..\Engine.Scene\Engine.Scene.csproj" />
     <ProjectReference Include="..\Engine.Rendering\Engine.Rendering.csproj" />
-    <ProjectReference Include="..\Engine.Shaders\Engine.Shaders.csproj" />
   </ItemGroup>
 </Project>

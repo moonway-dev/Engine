@@ -197,7 +197,7 @@ public class SceneSerializationTests
         child.SetParent(parent);
         child.Transform.Position = new Vector3(0f, 5f, 0f);
         Engine.Scene.Camera camera = child.AddComponent<Engine.Scene.Camera>();
-        camera.FieldOfViewY = 1.1f;
+        camera.FieldOfView = 63f;
 
         Guid parentId = parent.Id;
         Guid childId = child.Id;
@@ -219,7 +219,7 @@ public class SceneSerializationTests
         GameObject loadedChild = loadedParent.Children[0];
         MathAssert.Equal(new Vector3(0f, 5f, 0f), loadedChild.Transform.Position);
         Engine.Scene.Camera loadedCamera = Assert.Single(loadedChild.Components.OfType<Engine.Scene.Camera>());
-        Assert.Equal(1.1f, loadedCamera.FieldOfViewY, 5);
+        Assert.Equal(63f, loadedCamera.FieldOfView, 5);
     }
 
     [Fact]

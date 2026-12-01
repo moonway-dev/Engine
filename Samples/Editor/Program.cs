@@ -37,6 +37,7 @@ internal static class Program
         Engine.UI.UiModule uiModule = new(rhiModule, renderer, projectRoot) { Enabled = uiEnabled, PlayMode = !options.Editor };
         EditorAppModule module = new(options, rhiModule, renderer, physics, scripting, behaviours, audio, uiModule, projectRoot);
         renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
+        renderer.ProjectRoot = projectRoot;
         renderer.CloudsCacheDirectory = Path.Combine(projectRoot, "Cache", "Clouds");
 
         ApplicationBuilder builder = ApplicationBuilder
@@ -311,6 +312,8 @@ internal sealed class EditorAppModule(
         editor.PlayMode?.ExitPlay();
         string projectRoot = Path.GetDirectoryName(Path.GetFullPath(projectFilePath))!;
         _assets = new AssetDatabase(rhiModule.Instance!.Device, projectRoot);
+        renderer.ProjectRoot = projectRoot;
+        renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
         editor.SetAssetsRoot(projectRoot);
         editor.MaterialStore = _assets.Materials;
         editor.ModelAssets = _assets;

@@ -143,6 +143,8 @@ public sealed class EditorModule : IUpdatableModule
         _window.KeyPressed += OnKeyPressed;
         _window.FocusChanged += OnFocusChanged;
         Inspection.ScriptComponentInspector.Register();
+        Inspection.PostProcessStackInspector.Register();
+        Inspection.MeshRendererInspector.Register();
         _backend = new ImGuiBackend(rhi.Device, _window, _log, _shaderDirectory, _renderer.OverlayFormat, ResolveLayoutPath(), Path.Combine(ResolveAssetsPath(), "Cache", "Shaders"));
         _resourceRetirement = new GpuResourceRetirement((int)rhi.FramesInFlight);
         _backend.RetireResource = _resourceRetirement.Retire;
@@ -424,6 +426,7 @@ public sealed class EditorModule : IUpdatableModule
         if (!IsPlayModeActive)
         {
             _playModeCursorLockDesired = false;
+            Engine.Scripting.Input.CursorCaptureSuppressed = false;
             return;
         }
         if (_window.CursorMode == CursorMode.Disabled)
@@ -443,6 +446,7 @@ public sealed class EditorModule : IUpdatableModule
         }
         if (_playModeCursorLockDesired
             && _overlay is { GameViewHovered: true }
+            && !Engine.Scripting.Input.CursorCaptureSuppressed
             && _window.Mouse.IsReleased(MouseButton.Left)
             && _window.CursorMode != CursorMode.Disabled)
             _window.CursorMode = CursorMode.Disabled;
@@ -471,6 +475,16 @@ public sealed class EditorModule : IUpdatableModule
         {
             Ui.PlayMode = IsPlayModeActive;
             Ui.SetSuspended(IsPlayModeActive && PlayMode is { State: EditorPlayState.Paused });
+            if (IsPlayModeActive && _overlay is not null && _overlay.GameViewImageRect.Size.X > 0f && _overlay.GameViewImageRect.Size.Y > 0f)
+            {
+                (System.Numerics.Vector2 minimum, System.Numerics.Vector2 size) = _overlay.GameViewImageRect;
+                Ui.InputViewport = (new Vector2(minimum.X, minimum.Y), new Vector2(size.X, size.Y));
+            }
+            else
+            {
+                Ui.InputViewport = null;
+            }
+            Ui.InputFocused = IsPlayModeActive && _overlay is not null && _overlay.GameViewFocused;
         }
         if (_overlay is not null)
             _renderer.SetViewExtents(_overlay.DesiredViewExtent, _overlay.DesiredGameViewExtent);

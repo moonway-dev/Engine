@@ -141,4 +141,8 @@ public static class Input
     public static bool IsCursorLocked => Window?.CursorMode == Platform.CursorMode.Disabled;
 
     public static bool IsCursorVisible => Window?.CursorMode is not (Platform.CursorMode.Hidden or Platform.CursorMode.Disabled);
+
+    public static bool CursorCaptureSuppressed { get; set; }
+
+    public static bool HasWindow => Window is not null;
 }

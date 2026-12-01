@@ -2,7 +2,6 @@ using System.Globalization;
 using Engine.Rendering;
 using Engine.RHI;
 using Engine.Shaders;
-using Engine.UI;
 
 namespace Engine.Editor.Build;
 
@@ -11,6 +10,52 @@ public static class ShaderWarmup
     private static readonly int[] ReflectionCapacities = [18, 42, 84, 153, 306, 612, 1536];
 
     public sealed record WarmupResult(int Compiled, int Failed, List<string> Failures);
+
+    public static WarmupResult CompileProjectShaders(SlangShaderCompiler compiler, string projectRoot, string engineShaderDirectory, Action<string>? log = null)
+    {
+        int compiled = 0;
+        int failed = 0;
+        List<string> failures = [];
+        if (!Directory.Exists(projectRoot))
+            return new WarmupResult(0, 0, failures);
+        string projectShaderDirectory = Path.Combine(projectRoot, "Shaders");
+        List<string> includeDirectories = [engineShaderDirectory];
+        if (Directory.Exists(projectShaderDirectory))
+            includeDirectories.Add(projectShaderDirectory);
+        foreach (string file in Directory.EnumerateFiles(projectRoot, "*.slang", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}Cache{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+                || file.Contains($"{Path.DirectorySeparatorChar}Builds{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                continue;
+            PostProcessShaderInfo info;
+            try
+            {
+                info = PostProcessShaderInfo.Parse(File.ReadAllText(file), Path.GetFileName(file));
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+            if (!info.HasHeader)
+                continue;
+            try
+            {
+                compiler.CompileProgram(file,
+                    [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+                    programName: Path.GetFileNameWithoutExtension(file),
+                    options: new ShaderCompilationOptions { IncludeDirectories = includeDirectories });
+                compiled++;
+            }
+            catch (Exception exception) when (exception is ShaderCompilationException or FileNotFoundException or NotSupportedException or InvalidOperationException)
+            {
+                failed++;
+                failures.Add($"{Path.GetFileName(file)}: {exception.Message.Split('\n')[0]}");
+            }
+        }
+        if (compiled > 0 || failed > 0)
+            log?.Invoke($"project shaders: {compiled} effect variant(s) compiled, {failed} failed");
+        return new WarmupResult(compiled, failed, failures);
+    }
 
     public static WarmupResult CompileAll(SlangShaderCompiler compiler, string shaderDirectory, string uiShaderDirectory, Action<string>? log = null)
     {
@@ -71,8 +116,6 @@ public static class ShaderWarmup
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_REFLECTION_DENOISE"] = "1" });
         Compile("Splash.slang", vsPs, required: true);
         Compile("UiComposite.slang", vsPs, directory: uiShaderDirectory, required: true);
-        for (byte shader = 0; shader < NoesisShaderTables.ShaderCount; shader++)
-            Compile("Noesis.slang", vsPs, NoesisShaderTables.GetDefines(shader), uiShaderDirectory, required: true);
         foreach (bool temporal in new[] { false, true })
         {
             foreach (bool rt in new[] { false, true })

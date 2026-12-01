@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using Avalonia;
 using Engine.Core;
+using Engine.Mathematics;
+using Engine.Platform;
 using Engine.RHI;
 using Engine.Rendering;
 using Engine.Scene;
@@ -13,13 +16,21 @@ public sealed class UiModule : IUpdatableModule, IDisposable
     private readonly string _projectRoot;
     private readonly List<Engine.Scene.Scene> _scenes = [];
     private readonly List<DocumentEntry> _documents = [];
-    private NoesisUiSystem? _system;
+    private readonly ConcurrentQueue<string> _reloadQueue = [];
+    private AvaloniaUiSystem? _system;
     private UiCompositeLayer? _layer;
+    private AvaloniaInputRouter? _input;
+    private IWindow? _window;
     private ILogger? _log;
     private FileSystemWatcher? _watcher;
-    private readonly ConcurrentQueue<string> _reloadQueue = [];
     private bool _initialized;
     private bool _disposed;
+    private bool _needsCapture = true;
+    private float _captureCooldown;
+    private uint _systemWidth;
+    private uint _systemHeight;
+    private bool _suspended;
+    private bool _playMode;
 
     public UiModule(RhiModule rhi, RendererModule renderer, string projectRoot)
     {
@@ -32,20 +43,52 @@ public sealed class UiModule : IUpdatableModule, IDisposable
 
     public bool Enabled { get; init; } = true;
 
-    public bool PlayMode { get; set; }
+    public bool PlayMode
+    {
+        get => _playMode;
+        set
+        {
+            if (_playMode == value)
+                return;
+            _playMode = value;
+            _needsCapture = true;
+        }
+    }
 
-    private bool _suspended;
-
-    public void SetSuspended(bool suspended) => _suspended = suspended;
+    public void SetSuspended(bool suspended)
+    {
+        if (_suspended == suspended)
+            return;
+        _suspended = suspended;
+        _needsCapture = true;
+    }
 
     public IGameUiLayer? Layer => _layer;
+
+    public (Vector2 Minimum, Vector2 Size)? InputViewport { get; set; }
+
+    public bool InputFocused { get; set; } = true;
+
+    public float CaptureInterval { get; set; } = 1f / 30f;
+
+    private static float ConfiguredCaptureInterval()
+    {
+        string? value = Environment.GetEnvironmentVariable("ENGINE_UICAPTURE");
+        return float.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float seconds)
+            && seconds > 0f && seconds < 1f
+            ? seconds
+            : 1f / 30f;
+    }
 
     public void Initialize(IEngineContext context)
     {
         if (_initialized || !Enabled)
             return;
         _log = context.Logging.CreateLogger("UI");
+        CaptureInterval = ConfiguredCaptureInterval();
         ComponentRegistry.RegisterGlobal(() => new UIDocument(), "UI Document");
+        if (context.Services.TryResolve<IWindow>(out IWindow window))
+            _window = window;
         _initialized = true;
         EnsureSystem();
     }
@@ -76,20 +119,56 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         SyncDocuments();
         ProcessReloads();
+        if (_captureCooldown > 0f)
+            _captureCooldown -= MathF.Max(frameTime.UnscaledDeltaTime, 0f);
+        (uint width, uint height) = _layer.CurrentSize;
+        if (width == 0 || height == 0)
+            return;
+        if (_systemWidth != width || _systemHeight != height)
+        {
+            _system.SetSize(width, height);
+            _systemWidth = width;
+            _systemHeight = height;
+        }
+
+        bool anyVisible = false;
         foreach (DocumentEntry entry in _documents)
         {
             bool active = entry.Document.IsActiveInHierarchy;
+            if (entry.View.Visible != active)
+                _needsCapture = true;
             entry.View.Visible = active;
-            if (entry.LayoutPending)
-            {
-                entry.View.View.Update(frameTime.TotalTime);
-                entry.LayoutPending = false;
-            }
-            else if (PlayMode && !_suspended && active)
-            {
-                entry.View.View.Update(frameTime.TotalTime);
-            }
+            anyVisible |= active;
         }
+
+        bool animating = _playMode && !_suspended;
+        if (_input is not null)
+        {
+            _input.Target = _system.Target;
+            _input.InputEnabled = animating && InputFocused && _window is { IsFocused: true };
+        }
+
+        _layer.Visible = anyVisible;
+        _system.ConsumeLatestFrame(_layer.SetFrame);
+        if (!anyVisible)
+            return;
+        bool dirty = _needsCapture || _layer.NeedsFrame;
+        foreach (DocumentEntry entry in _documents)
+            dirty |= entry.Backend.Dirty;
+        if (!dirty)
+            return;
+        bool smooth = false;
+        foreach (DocumentEntry entry in _documents)
+            smooth |= entry.Backend.SmoothFramesRequested;
+        if (_captureCooldown > 0f && !_needsCapture && !smooth)
+            return;
+        if (_system.FramePending)
+            return;
+        _system.RequestFrame();
+        foreach (DocumentEntry entry in _documents)
+            entry.Backend.Dirty = false;
+        _needsCapture = false;
+        _captureCooldown = CaptureInterval;
     }
 
     private void EnsureSystem()
@@ -101,22 +180,44 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         try
         {
-            _system = new NoesisUiSystem(
-                rhi.Device,
-                Path.Combine(VirtualFileSystem.IsMounted ? _projectRoot : AppContext.BaseDirectory, "Shaders"),
-                _projectRoot,
-                Path.Combine(_projectRoot, "Cache", "Shaders"),
-                _log);
-            _layer = new UiCompositeLayer(_system, _documents);
+            _system = new AvaloniaUiSystem(_projectRoot, _log);
+            _layer = new UiCompositeLayer(rhi.Device, (int)rhi.FramesInFlight);
             _renderer.GameUi = _layer;
+            if (_window is not null)
+                _input = new AvaloniaInputRouter(_window, MapPointer);
             StartWatcher();
         }
         catch (Exception exception)
         {
             _log?.Error($"UI initialization failed: {exception}");
-            _system = null;
+            _layer?.Dispose();
             _layer = null;
+            _system?.Dispose();
+            _system = null;
+            _renderer.GameUi = null;
         }
+    }
+
+    private Point? MapPointer(Vector2 windowPosition)
+    {
+        if (_layer is null || _window is null)
+            return null;
+        (uint width, uint height) = _layer.CurrentSize;
+        if (width == 0 || height == 0)
+            return null;
+        Vector2 minimum = Vector2.Zero;
+        Vector2 size = new(_window.ClientSize.Width, _window.ClientSize.Height);
+        if (InputViewport is { } viewport)
+        {
+            minimum = viewport.Minimum;
+            size = viewport.Size;
+        }
+        if (size.X <= 0f || size.Y <= 0f)
+            return null;
+        Vector2 local = windowPosition - minimum;
+        if (local.X < 0f || local.Y < 0f || local.X > size.X || local.Y > size.Y)
+            return null;
+        return new Point(local.X / size.X * width, local.Y / size.Y * height);
     }
 
     private void StartWatcher()
@@ -156,7 +257,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
 
     private void ProcessReloads()
     {
-        if (_system is null || _layer is null || _reloadQueue.IsEmpty)
+        if (_system is null || _reloadQueue.IsEmpty)
             return;
         for (int attempts = 0; attempts < 32 && _reloadQueue.TryDequeue(out string? path); attempts++)
         {
@@ -166,41 +267,39 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                 continue;
             }
             string source = System.IO.Path.GetRelativePath(_projectRoot, path).Replace(System.IO.Path.DirectorySeparatorChar, '/');
-            _system.InvalidateXaml(source);
             foreach (DocumentEntry entry in _documents.ToArray())
             {
-                if (!string.Equals(entry.Source, source, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                ReloadEntry(entry);
+                if (string.Equals(entry.Source, source, StringComparison.OrdinalIgnoreCase))
+                    ReloadEntry(entry);
             }
         }
     }
 
     private void ReloadEntry(DocumentEntry entry)
     {
-        if (_system is null || _layer is null)
+        if (_system is null)
             return;
-        (uint width, uint height) = _layer.CurrentSize;
-        if (width == 0 || height == 0)
+        int index = _documents.IndexOf(entry);
+        if (index < 0)
             return;
-        NoesisUiView? replacement;
+        AvaloniaUiView replacement;
         try
         {
-            replacement = _system.CreateView(entry.Source, width, height);
+            replacement = _system.CreateView(entry.Source);
         }
         catch (Exception exception)
         {
             Console.WriteLine($"[UI] Hot reload of '{entry.Source}' failed: {exception.Message}");
             return;
         }
-        NoesisUiView previous = entry.View;
+        AvaloniaUiView previous = entry.View;
         entry.View = replacement;
-        entry.Backend = new UiDocumentBackend(replacement.View.Content!);
+        entry.Backend = new AvaloniaDocumentBackend(replacement.Root);
         entry.Document.Backend = entry.Backend;
         replacement.Visible = entry.Document.IsActiveInHierarchy;
-        replacement.View.SetSize((int)width, (int)height);
-        entry.LayoutPending = true;
-        _system.DestroyView(previous);
+        previous.Dispose();
+        _system.InsertView(replacement, index);
+        _needsCapture = true;
     }
 
     private void SyncDocuments()
@@ -251,26 +350,27 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                     }
                 }
                 _documents.Insert(position, entry);
+                _system?.InsertView(entry.View, position);
             }
         }
     }
 
     private DocumentEntry? CreateEntry(UIDocument document)
     {
-        if (_system is null || _layer is null)
+        if (_system is null)
             return null;
         string source = document.XamlSource;
         try
         {
-            (uint width, uint height) = _layer.CurrentSize;
-            NoesisUiView view = _system.CreateView(source, width, height);
+            AvaloniaUiView view = _system.CreateView(source);
             DocumentEntry entry = new(document, source)
             {
                 View = view,
-                Backend = new UiDocumentBackend(view.View.Content!),
+                Backend = new AvaloniaDocumentBackend(view.Root),
             };
-            entry.View.Visible = document.IsActiveInHierarchy;
+            view.Visible = document.IsActiveInHierarchy;
             document.Backend = entry.Backend;
+            _needsCapture = true;
             return entry;
         }
         catch (Exception exception)
@@ -285,6 +385,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         entry.Document.Backend = null;
         _documents.Remove(entry);
         entry.View.Dispose();
+        _needsCapture = true;
     }
 
     private string DocumentPath(string source) => Path.Combine(_projectRoot, source.Replace('\\', '/'));
@@ -307,6 +408,9 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         }
         _documents.Clear();
         _scenes.Clear();
+        _input?.Dispose();
+        _input = null;
+        _layer?.Dispose();
         _layer = null;
         _system?.Dispose();
         _system = null;
@@ -314,12 +418,10 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         _initialized = false;
     }
 
-    public void Dispose() => Shutdown();
-
-    internal void NotifyLayerResized(uint width, uint height)
+    public void Dispose()
     {
-        foreach (DocumentEntry entry in _documents)
-            entry.View.View.SetSize((int)width, (int)height);
+        _disposed = true;
+        Shutdown();
     }
 }
 
@@ -327,32 +429,42 @@ internal sealed class DocumentEntry(UIDocument document, string source)
 {
     public UIDocument Document { get; } = document;
     public string Source { get; } = source;
-    public NoesisUiView View { get; set; } = null!;
-    public UiDocumentBackend Backend { get; set; } = null!;
-    public bool LayoutPending { get; set; } = true;
+    public AvaloniaUiView View { get; set; } = null!;
+    public AvaloniaDocumentBackend Backend { get; set; } = null!;
 }
 
-internal sealed class UiCompositeLayer : IGameUiLayer
+internal sealed class UiCompositeLayer : IGameUiLayer, IDisposable
 {
-    private readonly NoesisUiSystem _system;
-    private readonly List<DocumentEntry> _documents;
+    private readonly IDevice _device;
+    private readonly int _framesInFlight;
     private ITexture? _color;
+    private IBuffer[] _staging = [];
+    private IBuffer? _pending;
+    private int _stagingIndex;
     private uint _width;
     private uint _height;
-    private bool _rendered;
+    private ImageLayout _layout = ImageLayout.Undefined;
+    private bool _frameReady;
+    private bool _disposed;
 
-    public UiCompositeLayer(NoesisUiSystem system, List<DocumentEntry> documents)
+    public UiCompositeLayer(IDevice device, int framesInFlight)
     {
-        _system = system;
-        _documents = documents;
+        _device = device;
+        _framesInFlight = Math.Max(1, framesInFlight);
     }
 
     public bool Enabled => true;
 
+    public bool Visible { get; set; }
+
+    public bool HasContent { get; private set; }
+
+    public bool NeedsFrame { get; private set; }
+
     public ITexture Color => _color
         ?? throw new InvalidOperationException("Game UI layer has not been resized.");
 
-    public ImageLayout CurrentLayout => _rendered ? ImageLayout.ShaderReadOnlyOptimal : ImageLayout.Undefined;
+    public ImageLayout CurrentLayout => _layout;
 
     public (uint Width, uint Height) CurrentSize => (_width, _height);
 
@@ -360,61 +472,101 @@ internal sealed class UiCompositeLayer : IGameUiLayer
     {
         if (_color is not null && _width == width && _height == height)
             return;
-        ITexture replacement = _system.RenderDevice.CreateRenderTargetColor(width, height);
-        _color?.Dispose();
-        _color = replacement;
+        ReleaseResources();
         _width = width;
         _height = height;
-        _rendered = false;
-        foreach (DocumentEntry entry in _documents)
+        if (width == 0 || height == 0)
+            return;
+        _color = _device.CreateTexture(new TextureDescription
         {
-            entry.View.View.SetSize((int)width, (int)height);
-            entry.LayoutPending = true;
+            Extent = new Size2D((int)width, (int)height),
+            Format = TextureFormat.R8G8B8A8UNorm,
+            Usage = TextureUsage.Sampled | TextureUsage.TransferDestination,
+        });
+        _staging = new IBuffer[_framesInFlight];
+        for (int index = 0; index < _staging.Length; index++)
+        {
+            _staging[index] = _device.CreateBuffer(new BufferDescription
+            {
+                Size = (ulong)width * height * 4,
+                Usage = BufferUsage.TransferSource,
+                Memory = MemoryUsage.CpuToGpu,
+            });
         }
+        _layout = ImageLayout.Undefined;
+        _frameReady = false;
+        _pending = null;
+        HasContent = false;
+        NeedsFrame = true;
     }
 
-    public void RenderOffscreen(ICommandBuffer commandBuffer)
+    public void SetFrame(ReadOnlySpan<byte> pixels)
     {
-        if (_color is null)
+        int expected = (int)(_width * _height * 4);
+        if (_staging.Length == 0 || pixels.Length != expected)
             return;
-        NoesisRenderDevice device = _system.RenderDevice;
-        device.BeginFrame(commandBuffer);
-        try
+        IBuffer buffer = _staging[_stagingIndex];
+        _stagingIndex = (_stagingIndex + 1) % _staging.Length;
+        unsafe
         {
-            foreach (DocumentEntry entry in _documents)
-            {
-                if (!entry.View.Visible)
-                    continue;
-                entry.View.View.Renderer.UpdateRenderTree();
-                entry.View.View.Renderer.RenderOffscreen();
-            }
+            byte* destination = (byte*)buffer.Map();
+            pixels.CopyTo(new Span<byte>(destination, expected));
+            buffer.Unmap();
         }
-        finally
-        {
-            device.EndFrame();
-        }
+        _pending = buffer;
+        _frameReady = true;
+        NeedsFrame = false;
     }
 
-    public void RenderOnscreen(ICommandBuffer commandBuffer)
+    public void Render(ICommandBuffer commandBuffer)
     {
-        if (_color is null)
+        if (_color is null || !_frameReady || _pending is not { } staging)
             return;
-        NoesisRenderDevice device = _system.RenderDevice;
-        device.BeginExternalPass(commandBuffer, _color);
-        try
-        {
-            foreach (DocumentEntry entry in _documents)
-            {
-                if (!entry.View.Visible)
-                    continue;
-                entry.View.View.Renderer.Render(true, false);
-            }
-        }
-        finally
-        {
-            device.EndExternalPass();
-        }
-        _rendered = true;
+        Transition(commandBuffer, ImageLayout.TransferDstOptimal,
+            PipelineStages.FragmentShader, ResourceAccess.ShaderRead,
+            PipelineStages.Transfer, ResourceAccess.TransferWrite);
+        commandBuffer.CopyBufferToImage(staging, _color, 0);
+        Transition(commandBuffer, ImageLayout.ShaderReadOnlyOptimal,
+            PipelineStages.Transfer, ResourceAccess.TransferWrite,
+            PipelineStages.FragmentShader, ResourceAccess.ShaderRead);
+        _pending = null;
+        _frameReady = false;
+        HasContent = true;
+    }
+
+    private void Transition(
+        ICommandBuffer commandBuffer,
+        ImageLayout target,
+        PipelineStages sourceStages,
+        ResourceAccess sourceAccess,
+        PipelineStages destinationStages,
+        ResourceAccess destinationAccess)
+    {
+        if (_color is null || _layout == target)
+            return;
+        commandBuffer.ImageBarrier(_color, _layout, target, sourceStages, sourceAccess, destinationStages, destinationAccess);
+        _layout = target;
+    }
+
+    private void ReleaseResources()
+    {
+        _color?.Dispose();
+        _color = null;
+        foreach (IBuffer buffer in _staging)
+            buffer.Dispose();
+        _staging = [];
+        _pending = null;
+        _frameReady = false;
+        _layout = ImageLayout.Undefined;
+        HasContent = false;
+        NeedsFrame = false;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        ReleaseResources();
     }
 }
-

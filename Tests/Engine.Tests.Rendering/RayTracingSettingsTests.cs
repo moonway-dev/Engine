@@ -254,15 +254,16 @@ public sealed class RayTracingSettingsTests
         Type revisionsType = typeof(RendererModule).GetNestedType("TextureRevisions", BindingFlags.NonPublic)!;
         Type stateType = typeof(RendererModule).GetNestedType("SceneMaterialState", BindingFlags.NonPublic)!;
         object revisions = Activator.CreateInstance(revisionsType, [1L, 0L, 0L, 0L, 0L, 0L])!;
-        states[first] = Activator.CreateInstance(stateType, [properties, 1L, revisions]);
-        states[second] = Activator.CreateInstance(stateType, [properties, 1L, revisions]);
+        states[(first, 0)] = Activator.CreateInstance(stateType, [properties, 1L, revisions]);
+        states[(second, 0)] = Activator.CreateInstance(stateType, [properties, 1L, revisions]);
         Material material = new();
-        sync.Invoke(renderer, [first, material, false]);
-        sync.Invoke(renderer, [second, material, false]);
+        AssetReference partAsset = asset;
+        sync.Invoke(renderer, [first, 0, material, properties, partAsset, false]);
+        sync.Invoke(renderer, [second, 0, material, properties, partAsset, false]);
         Assert.Equal(1, materialCalls);
         Assert.Equal(1, textureCalls);
         typeof(RendererModule).GetMethod("SyncScene", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null);
-        sync.Invoke(renderer, [second, material, false]);
+        sync.Invoke(renderer, [second, 0, material, properties, partAsset, false]);
         Assert.Equal(2, materialCalls);
         Assert.Equal(2, textureCalls);
     }

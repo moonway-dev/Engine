@@ -94,6 +94,7 @@ public sealed class WheelCollider : Component
     internal float GizmoGravityMagnitude { get; set; } = 9.81f;
     internal float RenderInterpolationAlpha { get; set; } = 1f;
     internal bool HasVisual { get; set; }
+    internal float SpinAngularVelocity => _spinAngularVelocity;
 
     internal GameObject ResolveChassis()
     {
@@ -118,6 +119,10 @@ public sealed class WheelCollider : Component
     private const float MaxDampingForce = 4500f;
     private const float NormalSmoothingRate = 45f;
     private const float MinSupportNormal = 0.35f;
+    private const float WheelSpinInertia = 4.5f;
+    private const float MaxWheelSpinSpeed = 220f;
+    private const float RollingResistanceTorque = 4f;
+    private const float AirborneSpinDrag = 0.08f;
     private const float ProbeMargin = 0.05f;
 
     internal static float ComputeNeutralTravel(float suspensionDistance, float frequency, float gravityMagnitude)
@@ -126,6 +131,21 @@ public sealed class WheelCollider : Component
             return 0f;
         float restCompression = gravityMagnitude / (4f * MathF.PI * MathF.PI * frequency * frequency);
         return MathUtil.Clamp(suspensionDistance - restCompression, 0f, suspensionDistance);
+    }
+
+    internal static float IntegrateWheelSpin(float angularVelocity, float motorTorque, float brakeTorque, bool airborne, float deltaTime)
+    {
+        float next = angularVelocity + (motorTorque / WheelSpinInertia) * deltaTime;
+        if (brakeTorque > 0f)
+        {
+            next = MathUtil.MoveTowards(next, 0f, (brakeTorque / WheelSpinInertia) * deltaTime);
+        }
+        else if (MathF.Abs(motorTorque) <= MathUtil.Epsilon)
+        {
+            float resistance = RollingResistanceTorque + (airborne ? MathF.Abs(angularVelocity) * WheelSpinInertia * AirborneSpinDrag : 0f);
+            next = MathUtil.MoveTowards(next, 0f, (resistance / WheelSpinInertia) * deltaTime);
+        }
+        return MathUtil.Clamp(next, -MaxWheelSpinSpeed, MaxWheelSpinSpeed);
     }
 
     internal static Vector3 SuspensionTopWorld(
@@ -289,6 +309,10 @@ public sealed class WheelCollider : Component
         SuspensionProbeState state = ProbeSupport(world, chassisBody, anchor, up, SuspensionDistance, Radius, out float travel, out Vector3 surfaceNormal, out Vector3 contact);
         if (state == SuspensionProbeState.Airborne)
         {
+            _spinAngularVelocity = IntegrateWheelSpin(_spinAngularVelocity, MotorTorque, BrakeTorque, airborne: true, deltaTime);
+            _rollAngle -= _spinAngularVelocity * deltaTime;
+            if (MathF.Abs(_spinAngularVelocity) > 1f)
+                SlipFraction = 1f;
             _smoothedCompression = MathUtil.Lerp(_smoothedCompression, 0f, MathUtil.Clamp(deltaTime * TireComplianceRate, 0f, 1f));
             float travelVisual = SuspensionDistance - _smoothedCompression;
             RecordVisual(travelVisual);
@@ -357,25 +381,7 @@ public sealed class WheelCollider : Component
 
         if (SpinInPlace)
         {
-            const float wheelSpinInertia = 4.5f;
-            const float maxWheelSpinSpeed = 220f;
-            const float rollingResistanceTorque = 4f;
-
-            float nextSpinSpeed = _spinAngularVelocity
-                + (MotorTorque / wheelSpinInertia) * deltaTime;
-
-            if (BrakeTorque > 0f)
-            {
-                float brakeStep = (BrakeTorque / wheelSpinInertia) * deltaTime;
-                nextSpinSpeed = MathUtil.MoveTowards(nextSpinSpeed, 0f, brakeStep);
-            }
-            else if (MathF.Abs(MotorTorque) <= MathUtil.Epsilon)
-            {
-                float resistanceStep = (rollingResistanceTorque / wheelSpinInertia) * deltaTime;
-                nextSpinSpeed = MathUtil.MoveTowards(nextSpinSpeed, 0f, resistanceStep);
-            }
-
-            _spinAngularVelocity = MathUtil.Clamp(nextSpinSpeed, -maxWheelSpinSpeed, maxWheelSpinSpeed);
+            _spinAngularVelocity = IntegrateWheelSpin(_spinAngularVelocity, MotorTorque, BrakeTorque, airborne: false, deltaTime);
             _rollAngle -= _spinAngularVelocity * deltaTime;
             if (MathF.Abs(_spinAngularVelocity) > 1f)
                 SlipFraction = 1f;

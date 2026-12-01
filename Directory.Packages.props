@@ -16,7 +16,12 @@
     <PackageVersion Include="Ultz.Native.Assimp" Version="5.0.1.2" />
     <PackageVersion Include="StbImageSharp" Version="2.30.15" />
     <PackageVersion Include="ImGui.NET" Version="1.91.6.1" />
-    <PackageVersion Include="Noesis.GUI" Version="4.0.1" />
+    <PackageVersion Include="Avalonia" Version="11.2.5" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="11.2.5" />
+    <PackageVersion Include="Avalonia.Headless" Version="11.2.5" />
+    <PackageVersion Include="Avalonia.Headless.XUnit" Version="11.2.5" />
+    <PackageVersion Include="Avalonia.Markup.Xaml.Loader" Version="11.2.5" />
+    <PackageVersion Include="Avalonia.Skia" Version="11.2.5" />
     <PackageVersion Include="BepuPhysics" Version="2.4.0" />
     <PackageVersion Include="BepuUtilities" Version="2.4.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />

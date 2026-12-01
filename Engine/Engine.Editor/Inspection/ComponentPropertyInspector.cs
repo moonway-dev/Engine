@@ -550,15 +550,16 @@ public static class ComponentPropertyInspector
     {
         if (value.IsEmpty)
             return string.Empty;
-        if (kind != AssetKind.Material)
-            return value.Key;
         try
         {
-            return Path.GetFileNameWithoutExtension(context.Materials.ResolvePath(value));
+            string path = kind == AssetKind.Material || context.ModelAssets is not { } assets
+                ? context.Materials.ResolvePath(value)
+                : assets.ResolvePath(value);
+            return Path.GetFileNameWithoutExtension(path);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
         {
-            return "Missing Material";
+            return kind == AssetKind.Material ? "Missing Material" : value.Key;
         }
     }
 

@@ -106,7 +106,6 @@ public static class AssetBundler
         AddShaderSources(entries, shaderDirectory, log);
         foreach (string additionalDirectory in additionalShaderDirectories)
             AddShaderSources(entries, additionalDirectory, log);
-        AddEngineFonts(entries, request.EngineRoot, log);
         string logoPath = Path.Combine(request.EngineRoot, "Engine", "Engine.Editor", "Icons", "logo.png");
         if (File.Exists(logoPath))
             entries["Branding/logo.png"] = File.ReadAllBytes(logoPath);
@@ -185,25 +184,6 @@ public static class AssetBundler
             string key = "Shaders/" + Path.GetRelativePath(shaderDirectory, file).Replace(Path.DirectorySeparatorChar, '/');
             entries[key] = File.ReadAllBytes(file);
         }
-    }
-
-    private static void AddEngineFonts(Dictionary<string, byte[]> entries, string engineRoot, Action<string>? log)
-    {
-        string fontsRoot = Path.Combine(Path.GetFullPath(engineRoot), "Engine", "Engine.UI", "Fonts");
-        if (!Directory.Exists(fontsRoot))
-            return;
-        int count = 0;
-        foreach (string file in Directory.EnumerateFiles(fontsRoot))
-        {
-            string key = "Fonts/" + Path.GetFileName(file);
-            if (!entries.ContainsKey(key))
-            {
-                entries[key] = File.ReadAllBytes(file);
-                count++;
-            }
-        }
-        if (count > 0)
-            log?.Invoke($"fonts: {count} engine font(s) bundled");
     }
 
     private static void AddProjectSources(Dictionary<string, byte[]> entries, string projectRoot, string outputDirectory, Action<string>? log)
