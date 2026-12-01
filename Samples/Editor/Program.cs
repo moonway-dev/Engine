@@ -79,6 +79,7 @@ internal static class Program
             module.SetEditor(editor);
         }
         Application application = builder.Build();
+        module.SetApplication(application);
         application.Run();
         return application.Context.ExitCode;
     }
@@ -261,16 +262,29 @@ internal sealed class EditorAppModule(
     private long _benchmarkStart;
     private int _benchmarkFrames;
     private bool _benchmarkReported;
+    private bool _benchmarkPlayStarted;
     private double _benchmarkSyncMilliseconds;
     private double _benchmarkWaitMilliseconds;
     private double _benchmarkRecordMilliseconds;
     private double _benchmarkUploadMilliseconds;
+    private double _benchmarkLightMilliseconds;
+    private double _benchmarkPrepareMilliseconds;
+    private double _benchmarkDescriptorMilliseconds;
+    private double _benchmarkGraphMilliseconds;
+    private double _benchmarkSubmitMilliseconds;
+    private double _benchmarkGraphCommandMilliseconds;
+    private double _benchmarkGraphOverheadMilliseconds;
+    private readonly Dictionary<string, double> _benchmarkCpuPassMilliseconds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _benchmarkModuleMilliseconds = new(StringComparer.Ordinal);
+    private Application? _application;
     private readonly Dictionary<string, double> _benchmarkGpuMilliseconds = new(StringComparer.Ordinal);
     private long _benchmarkGpuFrame = -1;
     private int _benchmarkGpuFrames;
     private int _lastLoggedLodLevels = -1;
 
     public string Name => "Editor";
+
+    public void SetApplication(Application application) => _application = application;
 
     public void SetEditor(EditorModule editor)
     {
@@ -418,6 +432,13 @@ internal sealed class EditorAppModule(
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
+        renderer.ParticleSweepQuery = (origin, direction, distance, radius, layerMask, includeDynamic) =>
+        {
+            if (!physics.IsWorldInitialized || !physics.World.SweepSphere(origin, direction, distance, radius, out PhysicsSweepHit hit, layerMask: layerMask, includeDynamic: includeDynamic))
+                return null;
+            return new ParticleSweepHit(hit.Position, hit.Normal, hit.Distance);
+        };
+        renderer.ParticleTriggerResolver = ResolveParticleTriggerShape;
         if (_editor is not null)
         {
             _editor.MaterialStore = _assets.Materials;
@@ -449,6 +470,21 @@ internal sealed class EditorAppModule(
         {
             return null;
         }
+    }
+
+
+
+    private static ParticleTriggerShape? ResolveParticleTriggerShape(GameObject gameObject)
+    {
+        Vector3 scale = gameObject.Transform.Scale;
+        Vector3 absoluteScale = new(MathF.Abs(scale.X), MathF.Abs(scale.Y), MathF.Abs(scale.Z));
+        if (gameObject.GetComponent<BoxCollider>() is { } box)
+            return new ParticleTriggerShape(ParticleTriggerShapeKind.Box, gameObject.Transform.Position, new Vector3(box.Size.X * absoluteScale.X, box.Size.Y * absoluteScale.Y, box.Size.Z * absoluteScale.Z), 0f, 0f, gameObject.Transform.Rotation, box.PhysicsLayer);
+        if (gameObject.GetComponent<SphereCollider>() is { } sphere)
+            return new ParticleTriggerShape(ParticleTriggerShapeKind.Sphere, gameObject.Transform.Position, Vector3.Zero, sphere.Radius * MathF.Max(absoluteScale.X, MathF.Max(absoluteScale.Y, absoluteScale.Z)), 0f, gameObject.Transform.Rotation, sphere.PhysicsLayer);
+        if (gameObject.GetComponent<CapsuleCollider>() is { } capsule)
+            return new ParticleTriggerShape(ParticleTriggerShapeKind.Capsule, gameObject.Transform.Position, Vector3.Zero, capsule.Radius * MathF.Max(absoluteScale.X, absoluteScale.Z), capsule.Height * absoluteScale.Y, gameObject.Transform.Rotation, capsule.PhysicsLayer);
+        return null;
     }
 
     private ITexture? ResolveTexture(AssetReference reference, MaterialTextureSlot slot)
@@ -503,6 +539,11 @@ internal sealed class EditorAppModule(
                 renderer.SceneViewVisible = true;
                 renderer.GameViewVisible = true;
             }
+            if (Environment.GetEnvironmentVariable("ENGINE_BENCHPLAY") == "1" && !_benchmarkPlayStarted)
+            {
+                _benchmarkPlayStarted = true;
+                _editor.PlayMode?.EnterPlay();
+            }
         }
         HandleInput();
         UpdateCamera(frameTime);
@@ -517,6 +558,19 @@ internal sealed class EditorAppModule(
                 _benchmarkWaitMilliseconds += renderer.FrameWaitMilliseconds;
                 _benchmarkRecordMilliseconds += renderer.RenderCpuMilliseconds;
                 _benchmarkUploadMilliseconds += renderer.UniformUploadMilliseconds;
+                _benchmarkLightMilliseconds += renderer.LightUpdateMilliseconds;
+                _benchmarkPrepareMilliseconds += renderer.DrawPrepareMilliseconds;
+                _benchmarkDescriptorMilliseconds += renderer.DescriptorMilliseconds;
+                _benchmarkGraphMilliseconds += renderer.GraphExecuteMilliseconds;
+                _benchmarkSubmitMilliseconds += renderer.FrameSubmitMilliseconds;
+                _benchmarkGraphCommandMilliseconds += renderer.GraphCommandMilliseconds;
+                _benchmarkGraphOverheadMilliseconds += renderer.GraphOverheadMilliseconds;
+                if (renderer.GraphPassMilliseconds is { } passMilliseconds)
+                    foreach ((string name, double value) in passMilliseconds)
+                        _benchmarkCpuPassMilliseconds[name] = _benchmarkCpuPassMilliseconds.GetValueOrDefault(name) + value;
+                if (_application is { } application)
+                    foreach ((string name, double value) in application.ModuleUpdateMilliseconds)
+                        _benchmarkModuleMilliseconds[name] = _benchmarkModuleMilliseconds.GetValueOrDefault(name) + value;
                 if (_rhi!.LatestGpuFrameTiming is { Incomplete: false } timing && timing.FrameNumber != _benchmarkGpuFrame)
                 {
                     _benchmarkGpuFrame = timing.FrameNumber;
@@ -528,10 +582,16 @@ internal sealed class EditorAppModule(
             if (_benchmarkFrames == 241 && !_benchmarkReported)
             {
                 double milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(_benchmarkStart).TotalMilliseconds / 180;
-                _log!.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}");
+                _log!.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}, stage changes {renderer.RtStageChangeCount}, trace skips {renderer.RtTraceSkipCount}, TLAS builds/updates {renderer.RtTopLevelBuilds}/{renderer.RtTopLevelUpdates}");
                 _log.Information($"Benchmark averages: sync {_benchmarkSyncMilliseconds / 180:F2} ms, wait {_benchmarkWaitMilliseconds / 180:F2} ms, record {_benchmarkRecordMilliseconds / 180:F2} ms, uniforms/uploads {_benchmarkUploadMilliseconds / 180:F2} ms");
+                _log.Information($"CPU phases: lights {_benchmarkLightMilliseconds / 180:F2} ms, draw prepare {_benchmarkPrepareMilliseconds / 180:F2} ms, descriptors {_benchmarkDescriptorMilliseconds / 180:F2} ms, graph record {_benchmarkGraphMilliseconds / 180:F2} ms (passes {_benchmarkGraphCommandMilliseconds / 180:F2}, overhead {_benchmarkGraphOverheadMilliseconds / 180:F2}), submit {_benchmarkSubmitMilliseconds / 180:F2} ms, extents {renderer.RenderExtent.Width}x{renderer.RenderExtent.Height} / game {renderer.GameRenderExtent.Width}x{renderer.GameRenderExtent.Height}");
                 foreach ((string name, double total) in _benchmarkGpuMilliseconds.OrderByDescending(pair => pair.Value))
                     _log.Information($"GPU {name}: {total / Math.Max(_benchmarkGpuFrames, 1):F3} ms");
+                foreach ((string name, double total) in _benchmarkCpuPassMilliseconds.OrderByDescending(pair => pair.Value).Take(10))
+                    _log.Information($"CPU pass {name}: {total / 180:F3} ms");
+                foreach ((string name, double total) in _benchmarkModuleMilliseconds.OrderByDescending(pair => pair.Value))
+                    _log.Information($"CPU module {name}: {total / 180:F3} ms");
+                _log!.Information($"Particles: live {renderer.ParticleCount}, draws {renderer.ParticleDrawCount}");
                 _log!.Information($"Mesh benchmark: source {renderer.SceneSourceVertexCount} vertices/{renderer.SceneSourceTriangleCount} triangles; submitted Scene/Game/Shadow {renderer.SceneDrawnTriangleCount}/{renderer.GameDrawnTriangleCount}/{renderer.ShadowDrawnTriangleCount} triangles; max LOD Scene/Game {renderer.SceneLodLevel}/{renderer.GameLodLevel}; views {renderer.SceneViewVisible}/{renderer.GameViewVisible}, drawn {renderer.DrawnObjects}, culled {renderer.CulledObjects}; {milliseconds:F2} ms/frame, {1000 / milliseconds:F2} FPS; sync {renderer.SceneSyncMilliseconds:F2} ms, wait {renderer.FrameWaitMilliseconds:F2} ms, record {renderer.RenderCpuMilliseconds:F2} ms; import/cache {_assets!.LastMeshImportMilliseconds:F2} ms, cache hit {_assets.LastMeshCacheHit}; upload {_assets.LastMeshUploadMilliseconds:F2} ms; LOD chains {_assets.LodChainCount}, levels uploaded {_assets.UploadedLodLevels}, generating {_assets.GeneratingLodChains}, pending {_assets.PendingLodUploads}, LOD meshes {renderer.LodMeshCount}");
                 _benchmarkReported = true;
                 _context!.RequestExit();

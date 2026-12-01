@@ -46,7 +46,8 @@ public sealed partial class RendererModule
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
         commandBuffer.BindDescriptorSet(set, 0);
-        commandBuffer.PushConstants(StructuredBytes(new AaConstants(new Vector4(1f / extent.Width, 1f / extent.Height, extent.Width, extent.Height), temporal)), ShaderStages.Fragment);
+        AaConstants constants = new(new Vector4(1f / extent.Width, 1f / extent.Height, extent.Width, extent.Height), temporal);
+        commandBuffer.PushConstants(StructuredSpan(in constants), ShaderStages.Fragment);
         commandBuffer.Draw(3);
     }
 }

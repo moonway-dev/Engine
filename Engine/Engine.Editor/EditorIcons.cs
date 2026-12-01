@@ -19,6 +19,7 @@ internal sealed class EditorIcons(Func<string, IntPtr>? resolve)
         _ when gameObject.GetComponent<Light>() is not null => "ios-light",
         _ when gameObject.GetComponent<UIDocument>() is not null => "ios-ui",
         _ when gameObject.GetComponent<WheelCollider>() is not null => "ios-vehicle",
+        _ when gameObject.GetComponent<ParticleSystem>() is not null => "ios-particles",
         _ => "ios-object",
     };
 
@@ -29,6 +30,7 @@ internal sealed class EditorIcons(Func<string, IntPtr>? resolve)
         UIDocument => "ios-ui",
         WheelCollider => "ios-vehicle",
         MeshRenderer => "ios-mesh",
+        ParticleSystem => "ios-particles",
         AudioSource => "ios-audio",
         AudioListener => "ios-audio",
         ScriptBase => "ios-script",

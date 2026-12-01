@@ -47,6 +47,9 @@ internal sealed class PhysicsBodySettings
         return masks;
     }
 
+    public int LayerOfCollidable(BepuPhysics.Collidables.CollidableReference collidable, int childIndex = -1) =>
+        LayerOf(collidable, childIndex);
+
     public bool AllowsCollision(BepuPhysics.Collidables.CollidableReference collidable) =>
         collidable.Mobility == BepuPhysics.Collidables.CollidableMobility.Static
             ? !StaticCollisions.TryGetValue(collidable.StaticHandle, out bool enabled) || enabled

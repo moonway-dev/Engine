@@ -45,6 +45,10 @@ public sealed class RayTracingQualityController
 {
     private const int OverBudgetFramesToReduce = 10;
     private const int UnderBudgetFramesToRaise = 30;
+    private const double ReduceThreshold = 1.25;
+    private const double RaiseThreshold = 0.7;
+    private const int RaiseSettleFrames = 90;
+    private const int RevertedRaiseCooldownFrames = 300;
     private readonly AdaptationState[,] _states = new AdaptationState[2, 3];
     private readonly double[,] _latestMilliseconds = new double[2, 3];
     private long _lastFrameNumber = -1;
@@ -54,10 +58,13 @@ public sealed class RayTracingQualityController
         public int Stage;
         public int OverBudgetFrames;
         public int UnderBudgetFrames;
+        public int CooldownFrames;
+        public int SettleFrames;
         public bool Initialized;
     }
 
     public bool HasGpuTiming { get; private set; }
+    public int StageChangeCount { get; private set; }
     public long LastTimingFrame => _lastFrameNumber;
 
     public event Action<string>? StageChanged;
@@ -105,28 +112,43 @@ public sealed class RayTracingQualityController
                 state.Stage = 3;
                 state.Initialized = true;
             }
+            if (state.CooldownFrames > 0)
+                state.CooldownFrames--;
+            if (state.SettleFrames > 0)
+                state.SettleFrames--;
             double budget = Budget((RayTracingQualityCamera)camera, (RayTracingQualityEffect)effect);
             double milliseconds = _latestMilliseconds[camera, effect];
-            if (milliseconds > budget)
+            if (milliseconds > budget * ReduceThreshold)
             {
                 state.OverBudgetFrames++;
                 state.UnderBudgetFrames = 0;
                 if (state.OverBudgetFrames >= OverBudgetFramesToReduce)
                 {
-                    state.Stage = Math.Max(0, state.Stage - 1);
                     state.OverBudgetFrames = 0;
-                    StageChanged?.Invoke($"{(RayTracingQualityCamera)camera} {(RayTracingQualityEffect)effect} stage -> {state.Stage} ({milliseconds:F2} ms > {budget:F2} ms budget)");
+                    if (state.Stage > 0)
+                    {
+                        state.Stage--;
+                        if (state.SettleFrames > 0)
+                            state.CooldownFrames = RevertedRaiseCooldownFrames;
+                        StageChangeCount++;
+                        StageChanged?.Invoke($"{(RayTracingQualityCamera)camera} {(RayTracingQualityEffect)effect} stage -> {state.Stage} ({milliseconds:F2} ms > {budget:F2} ms budget)");
+                    }
                 }
             }
-            else if (milliseconds < budget * 0.8)
+            else if (milliseconds < budget * RaiseThreshold)
             {
                 state.UnderBudgetFrames++;
                 state.OverBudgetFrames = 0;
-                if (state.UnderBudgetFrames >= UnderBudgetFramesToRaise)
+                if (state.UnderBudgetFrames >= UnderBudgetFramesToRaise && state.CooldownFrames == 0)
                 {
-                    state.Stage = Math.Min(3, state.Stage + 1);
                     state.UnderBudgetFrames = 0;
-                    StageChanged?.Invoke($"{(RayTracingQualityCamera)camera} {(RayTracingQualityEffect)effect} stage -> {state.Stage} ({milliseconds:F2} ms < {budget * 0.8:F2} ms)");
+                    if (state.Stage < 3)
+                    {
+                        state.Stage++;
+                        state.SettleFrames = RaiseSettleFrames;
+                        StageChangeCount++;
+                        StageChanged?.Invoke($"{(RayTracingQualityCamera)camera} {(RayTracingQualityEffect)effect} stage -> {state.Stage} ({milliseconds:F2} ms < {budget * RaiseThreshold:F2} ms)");
+                    }
                 }
             }
             else

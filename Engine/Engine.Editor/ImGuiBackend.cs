@@ -25,6 +25,8 @@ public sealed class ImGuiBackend : IDisposable
     private IBuffer? _frameDataBuffer;
     private readonly List<BufferPair> _frameBuffers = [];
     private int _frameIndex;
+    private readonly float[] _frameData = new float[4];
+    private System.Numerics.Vector2 _frameDisplaySize;
     private readonly Dictionary<ITexture, IntPtr> _textureIds = [];
     private readonly Dictionary<IntPtr, IDescriptorSet> _descriptorSets = [];
     private int _nextTextureHandle;
@@ -149,15 +151,24 @@ public sealed class ImGuiBackend : IDisposable
 
     private void WriteFrameData()
     {
-        ImGuiIOPtr io = ImGui.GetIO();
-        float[] data =
-        [
-            io.DisplaySize.X,
-            io.DisplaySize.Y,
-            0f,
-            0f,
-        ];
-        _device.UploadBufferData(_frameDataBuffer!, [.. data.SelectMany(static value => BitConverter.GetBytes(value))]);
+        System.Numerics.Vector2 size = ImGui.GetIO().DisplaySize;
+        if (size == _frameDisplaySize)
+            return;
+        _frameDisplaySize = size;
+        _frameData[0] = size.X;
+        _frameData[1] = size.Y;
+        ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(_frameData.AsSpan());
+        IntPtr mapped = _frameDataBuffer!.Map();
+        if (mapped == IntPtr.Zero)
+        {
+            _device.UploadBufferData(_frameDataBuffer, bytes);
+            return;
+        }
+        unsafe
+        {
+            fixed (byte* source = bytes)
+                Buffer.MemoryCopy(source, (void*)mapped, bytes.Length, bytes.Length);
+        }
     }
 
     private void CreateFontTexture()
@@ -479,28 +490,9 @@ public sealed class ImGuiBackend : IDisposable
 
         int vertexBytes = vertexCount * Marshal.SizeOf<ImDrawVert>();
         int indexBytes = indexCount * sizeof(ushort);
-        byte[] vertices = new byte[vertexBytes];
-        byte[] indices = new byte[indexBytes];
-        int vertexOffset = 0;
-        int indexOffset = 0;
-        for (int i = 0; i < drawData.CmdListsCount; i++)
-        {
-            ImDrawListPtr cmdList = drawData.CmdLists[i];
-            unsafe
-            {
-                fixed (byte* vertexDestination = vertices.AsSpan(vertexOffset))
-                    Buffer.MemoryCopy((void*)cmdList.VtxBuffer.Data, vertexDestination, cmdList.VtxBuffer.Size * Marshal.SizeOf<ImDrawVert>(), cmdList.VtxBuffer.Size * Marshal.SizeOf<ImDrawVert>());
-                fixed (byte* indexDestination = indices.AsSpan(indexOffset))
-                    Buffer.MemoryCopy((void*)cmdList.IdxBuffer.Data, indexDestination, cmdList.IdxBuffer.Size * sizeof(ushort), cmdList.IdxBuffer.Size * sizeof(ushort));
-            }
-            vertexOffset += cmdList.VtxBuffer.Size * Marshal.SizeOf<ImDrawVert>();
-            indexOffset += cmdList.IdxBuffer.Size * sizeof(ushort);
-        }
-
         IBuffer vertexBuffer = EnsureBuffer(buffers, vertexBytes, BufferUsage.Vertex, isVertex: true);
         IBuffer indexBuffer = EnsureBuffer(buffers, indexBytes, BufferUsage.Index, isVertex: false);
-        _device.UploadBufferData(vertexBuffer, vertices);
-        _device.UploadBufferData(indexBuffer, indices);
+        UploadDrawData(drawData, vertexBuffer, indexBuffer, vertexBytes, indexBytes);
 
         commandBuffer.BindGraphicsPipeline(_pipeline);
         commandBuffer.SetViewport(new Viewport(0f, 0f, width, height, 0f, 1f));
@@ -542,6 +534,41 @@ public sealed class ImGuiBackend : IDisposable
             vertexOffsetInVertices += cmdList.VtxBuffer.Size;
         }
         commandBuffer.SetScissor(new Rect(0, 0, (int)width, (int)height));
+    }
+
+    private unsafe void UploadDrawData(ImDrawDataPtr drawData, IBuffer vertexBuffer, IBuffer indexBuffer, int vertexBytes, int indexBytes)
+    {
+        IntPtr vertexMapped = vertexBuffer.Map();
+        IntPtr indexMapped = indexBuffer.Map();
+        if (vertexMapped == IntPtr.Zero || indexMapped == IntPtr.Zero)
+        {
+            byte[] vertices = new byte[vertexBytes];
+            byte[] indices = new byte[indexBytes];
+            fixed (byte* vertexPointer = vertices)
+            fixed (byte* indexPointer = indices)
+                CopyDrawData(drawData, vertexPointer, indexPointer, vertexBytes, indexBytes);
+            _device.UploadBufferData(vertexBuffer, vertices);
+            _device.UploadBufferData(indexBuffer, indices);
+            return;
+        }
+        CopyDrawData(drawData, (byte*)vertexMapped, (byte*)indexMapped, vertexBytes, indexBytes);
+    }
+
+    private static unsafe void CopyDrawData(ImDrawDataPtr drawData, byte* vertexDestination, byte* indexDestination, int vertexBytes, int indexBytes)
+    {
+        int vertexStride = Marshal.SizeOf<ImDrawVert>();
+        int vertexOffset = 0;
+        int indexOffset = 0;
+        for (int i = 0; i < drawData.CmdListsCount; i++)
+        {
+            ImDrawListPtr cmdList = drawData.CmdLists[i];
+            int copyVertexBytes = cmdList.VtxBuffer.Size * vertexStride;
+            int copyIndexBytes = cmdList.IdxBuffer.Size * sizeof(ushort);
+            Buffer.MemoryCopy((void*)cmdList.VtxBuffer.Data, vertexDestination + vertexOffset, vertexBytes - vertexOffset, copyVertexBytes);
+            Buffer.MemoryCopy((void*)cmdList.IdxBuffer.Data, indexDestination + indexOffset, indexBytes - indexOffset, copyIndexBytes);
+            vertexOffset += copyVertexBytes;
+            indexOffset += copyIndexBytes;
+        }
     }
 
     private IBuffer EnsureBuffer(BufferPair pair, int requiredBytes, BufferUsage usage, bool isVertex)

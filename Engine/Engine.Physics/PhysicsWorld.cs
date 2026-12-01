@@ -676,7 +676,7 @@ public sealed class PhysicsWorld : IDisposable
         return true;
     }
 
-    public bool SweepSphere(Vector3 origin, Vector3 direction, float maximumDistance, float radius, out PhysicsSweepHit hit, BodyHandle? ignore = null)
+    public bool SweepSphere(Vector3 origin, Vector3 direction, float maximumDistance, float radius, out PhysicsSweepHit hit, BodyHandle? ignore = null, int layerMask = -1, bool includeDynamic = true)
     {
         hit = default;
         if (_disposed || maximumDistance <= 0f || radius <= 0f)
@@ -686,7 +686,7 @@ public sealed class PhysicsWorld : IDisposable
         if (length < Epsilon)
             return false;
         normalized /= length;
-        ClosestSweepHitHandler handler = new(ignore, _settings);
+        ClosestSweepHitHandler handler = new(ignore, _settings, layerMask, includeDynamic);
         var pose = new RigidPose(ToSystem(origin), System.Numerics.Quaternion.Identity);
         var velocity = new BodyVelocity(normalized, System.Numerics.Vector3.Zero);
         _simulation.Sweep(new Sphere(radius), in pose, in velocity, maximumDistance, _bufferPool, ref handler);
@@ -840,7 +840,7 @@ public sealed class PhysicsWorld : IDisposable
         }
     }
 
-    private sealed class ClosestSweepHitHandler(BodyHandle? ignore, PhysicsBodySettings settings) : ISweepHitHandler
+    private sealed class ClosestSweepHitHandler(BodyHandle? ignore, PhysicsBodySettings settings, int layerMask, bool includeDynamic) : ISweepHitHandler
     {
         public bool Hit;
         public bool StartedIntersecting;
@@ -849,9 +849,16 @@ public sealed class PhysicsWorld : IDisposable
         public NVector3 Position;
 
         public bool AllowTest(CollidableReference collidable) =>
-            settings.AllowsCollision(collidable) && (!ignore.HasValue || !(collidable.Mobility != CollidableMobility.Static && collidable.BodyHandle == ignore.Value));
+            settings.AllowsCollision(collidable)
+            && (includeDynamic || collidable.Mobility == CollidableMobility.Static)
+            && (layerMask == -1 || (layerMask & (1 << settings.LayerOfCollidable(collidable))) != 0)
+            && (!ignore.HasValue || !(collidable.Mobility != CollidableMobility.Static && collidable.BodyHandle == ignore.Value));
 
-        public bool AllowTest(CollidableReference collidable, int child) => AllowTest(collidable);
+        public bool AllowTest(CollidableReference collidable, int child) =>
+            settings.AllowsCollision(collidable)
+            && (includeDynamic || collidable.Mobility == CollidableMobility.Static)
+            && (layerMask == -1 || (layerMask & (1 << settings.LayerOfCollidable(collidable, child))) != 0)
+            && (!ignore.HasValue || !(collidable.Mobility != CollidableMobility.Static && collidable.BodyHandle == ignore.Value));
 
         public void OnHit(ref float maximumT, float t, in NVector3 hitLocation, in NVector3 hitNormal, CollidableReference collidable)
         {

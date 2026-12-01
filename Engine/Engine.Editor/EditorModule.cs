@@ -145,6 +145,7 @@ public sealed class EditorModule : IUpdatableModule
         Inspection.ScriptComponentInspector.Register();
         Inspection.PostProcessStackInspector.Register();
         Inspection.MeshRendererInspector.Register();
+        Inspection.ParticleSystemInspector.Register();
         _backend = new ImGuiBackend(rhi.Device, _window, _log, _shaderDirectory, _renderer.OverlayFormat, ResolveLayoutPath(), Path.Combine(ResolveAssetsPath(), "Cache", "Shaders"));
         _resourceRetirement = new GpuResourceRetirement((int)rhi.FramesInFlight);
         _backend.RetireResource = _resourceRetirement.Retire;

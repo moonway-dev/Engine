@@ -510,6 +510,8 @@ internal sealed class UiCompositeLayer : IGameUiLayer, IDisposable
         unsafe
         {
             byte* destination = (byte*)buffer.Map();
+            if (destination == null)
+                return;
             pixels.CopyTo(new Span<byte>(destination, expected));
             buffer.Unmap();
         }

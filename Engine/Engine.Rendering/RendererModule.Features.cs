@@ -304,6 +304,7 @@ public sealed partial class RendererModule
         Size2D extent,
         bool gameView)
     {
+        PostProcessPushConstants constants = BuildPostProcessConstants(effect, extent, gameView);
         RecordFullScreenPass(
             commandBuffer,
             graph,
@@ -313,7 +314,7 @@ public sealed partial class RendererModule
             depth,
             motion,
             extent,
-            StructuredBytes(BuildPostProcessConstants(effect, extent, gameView)));
+            StructuredSpan(in constants));
     }
 
     private void RecordFullScreenPass(

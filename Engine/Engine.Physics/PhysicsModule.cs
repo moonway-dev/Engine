@@ -45,6 +45,8 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     public bool SimulationActive { get; set; } = true;
     public Func<GameObject, PhysicsMeshData?>? MeshDataResolver { get; set; }
     public float RenderInterpolationAlpha { get; private set; } = 1f;
+    public bool IsWorldInitialized => _world is not null;
+
     public PhysicsWorld World => _world ?? throw new InvalidOperationException("Physics module is not initialized.");
 
     public bool TryGetBodyHandle(GameObject gameObject, out BodyHandle body, bool synchronize = true)

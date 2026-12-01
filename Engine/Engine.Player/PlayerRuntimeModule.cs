@@ -91,6 +91,13 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         _renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
+        _renderer.ParticleSweepQuery = (origin, direction, distance, radius, layerMask, includeDynamic) =>
+        {
+            if (!_physics.IsWorldInitialized || !_physics.World.SweepSphere(origin, direction, distance, radius, out PhysicsSweepHit hit, layerMask: layerMask, includeDynamic: includeDynamic))
+                return null;
+            return new ParticleSweepHit(hit.Position, hit.Normal, hit.Distance);
+        };
+        _renderer.ParticleTriggerResolver = ResolveParticleTriggerShape;
         _renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
 
         string? scenePath = _options.ScenePath;
@@ -228,6 +235,20 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
         }
+    }
+
+
+    private static ParticleTriggerShape? ResolveParticleTriggerShape(GameObject gameObject)
+    {
+        Vector3 scale = gameObject.Transform.Scale;
+        Vector3 absoluteScale = new(MathF.Abs(scale.X), MathF.Abs(scale.Y), MathF.Abs(scale.Z));
+        if (gameObject.GetComponent<BoxCollider>() is { } box)
+            return new ParticleTriggerShape(ParticleTriggerShapeKind.Box, gameObject.Transform.Position, new Vector3(box.Size.X * absoluteScale.X, box.Size.Y * absoluteScale.Y, box.Size.Z * absoluteScale.Z), 0f, 0f, gameObject.Transform.Rotation, box.PhysicsLayer);
+        if (gameObject.GetComponent<SphereCollider>() is { } sphere)
+            return new ParticleTriggerShape(ParticleTriggerShapeKind.Sphere, gameObject.Transform.Position, Vector3.Zero, sphere.Radius * MathF.Max(absoluteScale.X, MathF.Max(absoluteScale.Y, absoluteScale.Z)), 0f, gameObject.Transform.Rotation, sphere.PhysicsLayer);
+        if (gameObject.GetComponent<CapsuleCollider>() is { } capsule)
+            return new ParticleTriggerShape(ParticleTriggerShapeKind.Capsule, gameObject.Transform.Position, Vector3.Zero, capsule.Radius * MathF.Max(absoluteScale.X, absoluteScale.Z), capsule.Height * absoluteScale.Y, gameObject.Transform.Rotation, capsule.PhysicsLayer);
+        return null;
     }
 
     private ITexture? ResolveTexture(AssetReference reference, MaterialTextureSlot slot)

@@ -11,8 +11,12 @@ public sealed class Application
     private readonly List<IFixedUpdateModule> _fixedUpdateModules;
     private readonly List<IFramePreparationModule> _framePreparationModules;
     private readonly Stopwatch _stopwatch = new();
+    private Dictionary<string, double> _moduleUpdateMilliseconds = new(StringComparer.Ordinal);
+    private Dictionary<string, double> _completedModuleUpdateMilliseconds = new(StringComparer.Ordinal);
     private double _lastRawTime;
     private int _startedModules;
+
+    public IReadOnlyDictionary<string, double> ModuleUpdateMilliseconds => _completedModuleUpdateMilliseconds;
 
     public IEngineContext Context { get; }
 
@@ -83,10 +87,16 @@ public sealed class Application
                 Context.Clock.TotalTime,
                 Context.Clock.FixedDeltaTime,
                 Context.Clock.FrameIndex);
+            _moduleUpdateMilliseconds.Clear();
             while (Context.Clock.ConsumeFixedStep())
             {
                 foreach (IFixedUpdateModule module in _fixedUpdateModules)
+                {
+                    long start = Stopwatch.GetTimestamp();
                     module.FixedUpdate(fixedFrameTime);
+                    _moduleUpdateMilliseconds[module.Name] = _moduleUpdateMilliseconds.GetValueOrDefault(module.Name)
+                        + Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
             }
             FrameTime frameTime = new(
                 Context.Clock.DeltaTime,
@@ -99,9 +109,19 @@ public sealed class Application
                 Context.Clock.FixedStepsPending,
                 Context.Clock.DroppedFixedTimeSecondsThisFrame);
             foreach (IFramePreparationModule module in _framePreparationModules)
+            {
+                long start = Stopwatch.GetTimestamp();
                 module.PrepareFrame(frameTime);
+                _moduleUpdateMilliseconds[module.Name] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
             foreach (IUpdatableModule module in _updatableModules)
+            {
+                long start = Stopwatch.GetTimestamp();
                 module.Update(frameTime);
+                _moduleUpdateMilliseconds[module.Name] = _moduleUpdateMilliseconds.GetValueOrDefault(module.Name)
+                    + Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            }
+            (_completedModuleUpdateMilliseconds, _moduleUpdateMilliseconds) = (_moduleUpdateMilliseconds, _completedModuleUpdateMilliseconds);
         }
     }
 

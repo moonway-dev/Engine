@@ -40,11 +40,12 @@ internal sealed class RtDenoiserHistory : IDisposable
         SourceExtent = sourceExtent;
     }
 
-    public void Commit()
+    public void Commit(bool keepOnMissingRecord = false)
     {
         if (!Recorded)
         {
-            Invalidate();
+            if (!keepOnMissingRecord)
+                Invalidate();
             return;
         }
         Color.Commit();

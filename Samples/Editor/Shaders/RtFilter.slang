@@ -136,7 +136,7 @@ float4 filterGi(uint2 pixel)
         sum += weight * sample;
         weightSum += weight;
     }
-    return weightSum > 1e-6 ? sum / weightSum : float4(0.0, 0.0, 0.0, -1.0);
+    return weightSum > 1e-6 ? sum / weightSum : centerValue;
 }
 
 float3 spatialFilter(uint2 pixel, float3 current, float4 normal, out bool reconstructed)

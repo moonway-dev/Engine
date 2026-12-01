@@ -16,6 +16,9 @@ public sealed class RenderGraph : IDisposable
     private readonly HashSet<IBuffer> _ownedBuffers = [];
     private readonly Dictionary<TextureDescriptionKey, List<PooledTexture>> _texturePool = [];
     private readonly Dictionary<ITexture, RenderGraphResourceState> _executionTextureStates = [];
+    private readonly List<ColorAttachmentInfo> _colorAttachments = [];
+    private readonly ColorAttachmentInfo[][] _attachmentBuffers = new ColorAttachmentInfo[9][];
+    private readonly HashSet<ITexture> _usedTextures = [];
     private RenderGraphCompilation? _compilation;
     private bool _disposed;
     private int _nextPhysicalAllocationId;
@@ -679,17 +682,30 @@ public sealed class RenderGraph : IDisposable
         return _compilation;
     }
 
+    public double LastCommandMilliseconds { get; private set; }
+    public double LastOverheadMilliseconds { get; private set; }
+    public Dictionary<string, double> LastPassMilliseconds { get; } = new(StringComparer.Ordinal);
+
     public void Execute(ICommandBuffer commandBuffer)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(commandBuffer);
+        long executeStart = System.Diagnostics.Stopwatch.GetTimestamp();
         RenderGraphCompilation compilation = Compile();
         EnsureCompiledTextures();
         EnsureCompiledBuffers();
         PrepareExecutionStates();
 
+        long commandTicks = 0;
+        LastPassMilliseconds.Clear();
         foreach (RenderGraphPass pass in compilation.OrderedPasses)
+        {
+            long passStart = System.Diagnostics.Stopwatch.GetTimestamp();
             ExecutePass(pass, commandBuffer);
+            long passTicks = System.Diagnostics.Stopwatch.GetTimestamp() - passStart;
+            commandTicks += passTicks;
+            LastPassMilliseconds[pass.Name] = passTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        }
         foreach (RenderGraphBarrier barrier in compilation.TailBarriers)
             ExecuteBarrier(barrier, commandBuffer);
         foreach (RenderGraphMemoryResource resource in _memoryResources.Where(resource => resource.IsImported && resource.FirstUse >= 0 && resource.FinalState is not null))
@@ -702,6 +718,9 @@ public sealed class RenderGraph : IDisposable
             resource.UsedThisFrame = false;
         foreach (RenderGraphMemoryResource resource in _memoryResources)
             resource.UsedThisFrame = false;
+        double commandMilliseconds = commandTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        LastCommandMilliseconds = commandMilliseconds;
+        LastOverheadMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(executeStart).TotalMilliseconds - commandMilliseconds;
     }
 
     public ITexture GetTexture(RenderGraphResource resource)
@@ -1363,7 +1382,8 @@ public sealed class RenderGraph : IDisposable
     private void PrepareExecutionStates()
     {
         _executionTextureStates.Clear();
-        HashSet<ITexture> usedTextures = [];
+        HashSet<ITexture> usedTextures = _usedTextures;
+        usedTextures.Clear();
         foreach (RenderGraphResource resource in _resources)
         {
             resource.UsedThisFrame = false;
@@ -1400,7 +1420,8 @@ public sealed class RenderGraph : IDisposable
             access.Resource.LastUsedPass = pass.ExecutionIndex;
         }
 
-        List<ColorAttachmentInfo> colorAttachments = [];
+        List<ColorAttachmentInfo> colorAttachments = _colorAttachments;
+        colorAttachments.Clear();
         DepthAttachmentInfo? depthAttachment = null;
         int areaWidth = 0;
         int areaHeight = 0;
@@ -1469,7 +1490,7 @@ public sealed class RenderGraph : IDisposable
             if (hasAttachments)
                 commandBuffer.BeginRendering(new RenderPassInfo
                 {
-                    ColorAttachments = [.. colorAttachments],
+                    ColorAttachments = AttachmentArray(colorAttachments),
                     DepthAttachment = depthAttachment,
                     RenderArea = new Rect(0, 0, areaWidth, areaHeight),
                 });
@@ -1483,6 +1504,23 @@ public sealed class RenderGraph : IDisposable
         {
             commandBuffer.EndTimestamp();
         }
+    }
+
+    private ColorAttachmentInfo[] AttachmentArray(List<ColorAttachmentInfo> attachments)
+    {
+        if (attachments.Count == 0)
+            return [];
+        if (attachments.Count >= _attachmentBuffers.Length)
+            return attachments.ToArray();
+        ColorAttachmentInfo[] buffer = _attachmentBuffers[attachments.Count];
+        if (buffer is null)
+        {
+            buffer = new ColorAttachmentInfo[attachments.Count];
+            _attachmentBuffers[attachments.Count] = buffer;
+        }
+        for (int index = 0; index < buffer.Length; index++)
+            buffer[index] = attachments[index];
+        return buffer;
     }
 
     private static ImageLayout DepthWriteLayout(RenderGraphResource resource) =>

@@ -74,7 +74,7 @@ public sealed partial class RendererModule
                     HistoryValid = history.IsValid ? 1u : 0u,
                     Effect = (uint)effect,
                 };
-                commandBuffer.PushConstants(StructuredBytes(constants), ShaderStages.Compute);
+                commandBuffer.PushConstants(StructuredSpan(in constants), ShaderStages.Compute);
                 commandBuffer.Dispatch((uint)(extent.Width + 7) / 8, (uint)(extent.Height + 7) / 8);
                 history.Recorded = true;
             });

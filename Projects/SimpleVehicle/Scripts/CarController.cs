@@ -3,6 +3,7 @@ using Engine.Audio;
 using Engine.Mathematics;
 using Engine.Physics;
 using Engine.Platform;
+using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
 
@@ -109,6 +110,14 @@ public sealed class CarController : ScriptBehaviour
     private float _burnoutSpin;
     private float _launchBoostTimer;
     private volatile float _engineRpm = 650f;
+    private ParticleSystem[] _tireSmoke = [];
+    private float _smokeIntensity;
+    private float _smokeApplied = -1f;
+    private ParticleCurve? _smokeBaseRate;
+    private ParticleCurve? _smokeBaseSpeed;
+    private ParticleCurve? _smokeBaseSize;
+    private ParticleCurve? _smokeBaseLifetime;
+    private ParticleGradient? _smokeBaseColor;
 
     private float _audioRpm = 650f;
     private float _audioLoad;
@@ -196,6 +205,17 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         TriggerLeftExhaustPulse();
         _currentGear = 1;
         _gearShiftTimer = 0f;
+        _tireSmoke = [.. Owner.GetComponentsInChildren<ParticleSystem>()];
+        if (_tireSmoke.Length > 0)
+        {
+            _smokeBaseRate = _tireSmoke[0].Emission.RateOverTime;
+            _smokeBaseSpeed = _tireSmoke[0].Main.StartSpeed;
+            _smokeBaseSize = _tireSmoke[0].Main.StartSize;
+            _smokeBaseLifetime = _tireSmoke[0].Main.StartLifetime;
+            _smokeBaseColor = _tireSmoke[0].Main.StartColor;
+        }
+        _smokeIntensity = 0f;
+        _smokeApplied = -1f;
     }
 
     public override void OnUpdate()
@@ -205,6 +225,38 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _throttle = _burnoutInput ? 1f : MathUtil.Clamp(Input.GetAxis("Vertical"), -1f, 1f);
         _steeringInput = MathUtil.Clamp(Input.GetAxis("Horizontal"), -1f, 1f);
         _handbrake = Input.IsKeyDown(HandbrakeKey);
+    }
+
+    private void UpdateTireSmoke()
+    {
+        if (_tireSmoke.Length == 0)
+            return;
+        float intensity = _smokeIntensity;
+        if (MathF.Abs(intensity - _smokeApplied) < 0.05f)
+            return;
+        _smokeApplied = intensity;
+        float rate = intensity <= 0.01f ? 0f : MathUtil.Lerp(12f, 85f, intensity);
+        float speedMin = MathUtil.Lerp(0.4f, 0.9f, intensity);
+        float speedMax = MathUtil.Lerp(0.8f, 1.6f, intensity);
+        float sizeMin = MathUtil.Lerp(0.35f, 0.55f, intensity);
+        float sizeMax = MathUtil.Lerp(0.55f, 0.85f, intensity);
+        float lifeMin = MathUtil.Lerp(1.1f, 1.6f, intensity);
+        float lifeMax = MathUtil.Lerp(1.8f, 2.6f, intensity);
+        float alphaMin = MathUtil.Lerp(0.18f, 0.34f, intensity);
+        float alphaMax = MathUtil.Lerp(0.28f, 0.46f, intensity);
+        foreach (ParticleSystem particles in _tireSmoke)
+        {
+            particles.Emission.RateOverTime = ParticleCurve.ConstantValue(rate);
+            particles.Main.StartSpeed = ParticleCurve.ConstantValue(speedMin, speedMax);
+            particles.Main.StartSize = ParticleCurve.ConstantValue(sizeMin, sizeMax);
+            particles.Main.StartLifetime = ParticleCurve.ConstantValue(lifeMin, lifeMax);
+            particles.Main.StartColor = new ParticleGradient
+            {
+                Mode = ParticleGradientMode.TwoColors,
+                Color = new Color(0.72f, 0.74f, 0.78f, alphaMin),
+                ColorMax = new Color(0.85f, 0.87f, 0.9f, alphaMax),
+            };
+        }
     }
 
     public override void OnDisable()
@@ -223,6 +275,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _burnoutSpin = 0f;
         _launchBoostTimer = 0f;
         _steer = 0f;
+        RestoreTireSmoke();
         _engineRpm = IdleRpm;
         _audioRpm = IdleRpm;
         _audioLoad = 0f;
@@ -403,6 +456,18 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             }
         }
 
+        float lateralSpeed = MathF.Abs(Vector3.Dot(velocity, Transform.Right));
+        float driftSmoke = !airborne && speedKmh > 12f && lateralSpeed > 1.2f
+            ? MathUtil.Clamp((lateralSpeed - 1.2f) / 3.5f, 0f, 1f)
+            : 0f;
+        float handbrakeSmoke = !airborne && handbrake && speedKmh > 10f
+            ? MathUtil.Clamp(speedKmh / 70f, 0.35f, 1f)
+            : 0f;
+        float burnoutSmoke = burnout ? MathUtil.Clamp(_burnoutIntensity, 0f, 1f) : 0f;
+        float smokeTarget = MathF.Max(burnoutSmoke, MathF.Max(driftSmoke, handbrakeSmoke));
+        _smokeIntensity = MathUtil.MoveTowards(_smokeIntensity, smokeTarget, 3.5f * deltaTime);
+        UpdateTireSmoke();
+
         UpdateSteeringWheel();
         HoldAtRest(throttle, steerInput, handbrake);
 
@@ -440,6 +505,22 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         Vector3 extraForce = Transform.Up * (-speed * speed * Downforce) - velocity * (speed * DragCoefficient);
         Physics.AddImpulse(Owner, extraForce * deltaTime);
 
+    }
+
+    private void RestoreTireSmoke()
+    {
+        _smokeIntensity = 0f;
+        _smokeApplied = -1f;
+        if (_tireSmoke.Length == 0 || _smokeBaseRate is null)
+            return;
+        foreach (ParticleSystem particles in _tireSmoke)
+        {
+            particles.Emission.RateOverTime = _smokeBaseRate;
+            particles.Main.StartSpeed = _smokeBaseSpeed!;
+            particles.Main.StartSize = _smokeBaseSize!;
+            particles.Main.StartLifetime = _smokeBaseLifetime!;
+            particles.Main.StartColor = _smokeBaseColor!;
+        }
     }
 
     public override void OnAudioFilterRead(float[] data, int channels)

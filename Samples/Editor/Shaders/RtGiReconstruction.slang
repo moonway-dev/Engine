@@ -7,8 +7,18 @@ float giDepthGradient(float negative, float center, float positive)
 {
     float left = negative > 0.0 ? center - negative : 1e20;
     float right = positive > 0.0 ? positive - center : 1e20;
-    float gradient = abs(left) < abs(right) ? left : right;
-    return abs(gradient) <= center * 0.2 ? gradient : 0.0;
+    bool hasLeft = abs(left) < 1e19;
+    bool hasRight = abs(right) < 1e19;
+    if (!hasLeft && !hasRight)
+        return 0.0;
+    if (!hasLeft)
+        return right;
+    if (!hasRight)
+        return left;
+    float magnitude = max(abs(left), abs(right));
+    if (left * right <= 0.0 || min(abs(left), abs(right)) < magnitude * 0.5)
+        return 0.0;
+    return abs(left) < abs(right) ? left : right;
 }
 
 float2 giSurfaceGradient(Texture2D<float> depth, int2 pixel, int2 extent, float center)
