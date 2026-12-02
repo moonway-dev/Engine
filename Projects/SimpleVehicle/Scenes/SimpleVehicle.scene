@@ -296,7 +296,7 @@
         {
           "id": "c3000000-0000-0000-0000-000000000031",
           "type": "SunCycle",
-          "enabled": false,
+          "enabled": true,
           "properties": {
             "Script": "SunCycle",
             "Enabled": true,
@@ -12648,7 +12648,7 @@
               "emitFrom": "Volume",
               "meshType": "Vertex",
               "meshRenderer": "00000000-0000-0000-0000-000000000000",
-              "mesh": null,
+              "mesh": "",
               "alignToDirection": 0,
               "randomizeDirection": 0,
               "spherizeDirection": 0,
@@ -15154,7 +15154,7 @@
               "emitFrom": "Volume",
               "meshType": "Vertex",
               "meshRenderer": "00000000-0000-0000-0000-000000000000",
-              "mesh": null,
+              "mesh": "",
               "alignToDirection": 0,
               "randomizeDirection": 0,
               "spherizeDirection": 0,
