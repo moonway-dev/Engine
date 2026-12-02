@@ -178,7 +178,7 @@ public sealed class WheelCollider : Component
         float raise = radius * 0.5f;
         Vector3 start = anchor + up * raise;
         float maximumDistance = suspensionDistance + raise + radius;
-        if (!world.SweepSphere(start, down, maximumDistance, radius, out PhysicsSweepHit sweep, ignore))
+        if (!world.SweepSphereForSupport(start, down, maximumDistance, radius, up, MinSupportNormal, out PhysicsSweepHit sweep, ignore))
             return SuspensionProbeState.Airborne;
         if (sweep.StartedIntersecting)
             return ProbeFallback(world, ignore, start, down, maximumDistance, anchor, up, suspensionDistance, radius, out travel, out normal, out contact);
@@ -235,7 +235,7 @@ public sealed class WheelCollider : Component
         travel = suspensionDistance;
         normal = up;
         contact = Vector3.Zero;
-        if (!world.SweepSphere(start, down, maximumDistance, radius * 0.5f, out PhysicsSweepHit sweep, ignore))
+        if (!world.SweepSphereForSupport(start, down, maximumDistance, radius * 0.5f, up, MinSupportNormal, out PhysicsSweepHit sweep, ignore))
             return false;
         if (sweep.StartedIntersecting || Vector3.Dot(sweep.Normal, up) < MinSupportNormal)
             return false;

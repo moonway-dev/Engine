@@ -696,6 +696,52 @@ public sealed class PhysicsWorld : IDisposable
         return true;
     }
 
+    public bool SweepSphereForSupport(
+        Vector3 origin,
+        Vector3 direction,
+        float maximumDistance,
+        float radius,
+        Vector3 supportDirection,
+        float minimumSupportDot,
+        out PhysicsSweepHit hit,
+        BodyHandle? ignore = null,
+        int layerMask = -1,
+        bool includeDynamic = true)
+    {
+        hit = default;
+        if (_disposed || maximumDistance <= 0f || radius <= 0f)
+            return false;
+
+        NVector3 normalized = ToSystem(direction);
+        float directionLength = normalized.Length();
+        NVector3 support = ToSystem(supportDirection);
+        float supportLength = support.Length();
+        if (directionLength < Epsilon || supportLength < Epsilon)
+            return false;
+
+        normalized /= directionLength;
+        support /= supportLength;
+
+        SupportSweepHitHandler handler = new(ignore, _settings, layerMask, includeDynamic, support, minimumSupportDot);
+        var pose = new RigidPose(ToSystem(origin), System.Numerics.Quaternion.Identity);
+        var velocity = new BodyVelocity(normalized, System.Numerics.Vector3.Zero);
+        _simulation.Sweep(new Sphere(radius), in pose, in velocity, maximumDistance, _bufferPool, ref handler);
+
+        if (handler.Hit)
+        {
+            hit = new PhysicsSweepHit(handler.T, ToEngine(handler.Normal), ToEngine(handler.Position));
+            return true;
+        }
+
+        if (handler.StartedIntersecting)
+        {
+            hit = new PhysicsSweepHit(0f, Vector3.Zero, Vector3.Zero, StartedIntersecting: true);
+            return true;
+        }
+
+        return false;
+    }
+
     public RigidbodySettings GetBodySettings(BodyHandle handle) => _settings.Bodies[handle].Settings;
 
     public void ConfigureBody(BodyHandle handle, RigidbodySettings settings, bool force = false)
@@ -837,6 +883,49 @@ public sealed class PhysicsWorld : IDisposable
             Normal = normal;
             Hit = true;
             maximumT = t;
+        }
+    }
+
+    private sealed class SupportSweepHitHandler(
+        BodyHandle? ignore,
+        PhysicsBodySettings settings,
+        int layerMask,
+        bool includeDynamic,
+        NVector3 supportDirection,
+        float minimumSupportDot) : ISweepHitHandler
+    {
+        public bool Hit;
+        public bool StartedIntersecting;
+        public float T = float.MaxValue;
+        public NVector3 Normal;
+        public NVector3 Position;
+
+        public bool AllowTest(CollidableReference collidable) =>
+            settings.AllowsCollision(collidable)
+            && (includeDynamic || collidable.Mobility == CollidableMobility.Static)
+            && (layerMask == -1 || (layerMask & (1 << settings.LayerOfCollidable(collidable))) != 0)
+            && (!ignore.HasValue || !(collidable.Mobility != CollidableMobility.Static && collidable.BodyHandle == ignore.Value));
+
+        public bool AllowTest(CollidableReference collidable, int child) =>
+            settings.AllowsCollision(collidable)
+            && (includeDynamic || collidable.Mobility == CollidableMobility.Static)
+            && (layerMask == -1 || (layerMask & (1 << settings.LayerOfCollidable(collidable, child))) != 0)
+            && (!ignore.HasValue || !(collidable.Mobility != CollidableMobility.Static && collidable.BodyHandle == ignore.Value));
+
+        public void OnHit(ref float maximumT, float t, in NVector3 hitLocation, in NVector3 hitNormal, CollidableReference collidable)
+        {
+            if (NVector3.Dot(hitNormal, supportDirection) < minimumSupportDot || t >= T)
+                return;
+
+            T = t;
+            Normal = hitNormal;
+            Position = hitLocation;
+            Hit = true;
+        }
+
+        public void OnHitAtZeroT(ref float maximumT, CollidableReference collidable)
+        {
+            StartedIntersecting = true;
         }
     }
 
