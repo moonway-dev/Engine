@@ -2,37 +2,29 @@ struct CloudsPushConstants
 {
     float4x4 inverseViewProjection;
     float3 cameraPosition;
-    float padding0;
+    float cloudBottom;
     float3 sunDirection;
-    float jitterSeed;
+    float cloudTop;
     float2 extent;
     float coverage;
     float density;
     float2 windOffset;
-    float cloudBottom;
-    float cloudTop;
+    float2 padding;
 };
-[[vk::push_constant]] CloudsPushConstants pushConstants;
+[[vk::push_constant]] CloudsPushConstants clouds;
 
-[[vk::binding(0, 0)]] Texture3D<float4> shapeNoise;
-[[vk::binding(1, 0)]] Texture3D<float4> detailNoise;
-[[vk::binding(2, 0)]] Texture2D<float4> weatherMap;
-[[vk::binding(3, 0)]] SamplerState linearSampler;
-[[vk::binding(4, 0)]] Texture2D<float> depthTexture;
+[[vk::binding(0, 0)]] Texture3D<float> profileTexture;
+[[vk::binding(1, 0)]] Texture3D<float> detailTexture;
+[[vk::binding(2, 0)]] SamplerState profileSampler;
+[[vk::binding(3, 0)]] SamplerState detailSampler;
+[[vk::binding(4, 0)]] Texture2D<float> sceneDepth;
+[[vk::binding(5, 0)]] Texture2D<float4> cloudBuffer;
 
 static const float PlanetRadius = 6360.0;
-static const float AtmosphereRadius = 6420.0;
-static const float3 RayleighScattering = float3(5.802e-3, 13.558e-3, 33.1e-3);
-static const float3 OzoneAbsorption = float3(1.625e-3, 4.7025e-3, 0.2125e-3);
-static const float MieTotal = 3.996e-3 + 4.4e-3;
-static const float SunIntensity = 22.0;
-static const float SkyScale = 3.0;
-static const float ShapeFrequency = 0.045;
-static const float DetailFrequency = 1.8;
-static const float WeatherFrequency = 1.0 / 60.0;
-static const float Extinction = 1.2;
-static const int ViewSteps = 96;
-static const int LightSteps = 5;
+static const float FarDistance = 76.0;
+static const float SkyDepth = 0.9999999;
+static const float CellSize = 6.5;
+static const float ProfileTileSize = 64.0;
 
 struct CloudsVertexOutput
 {
@@ -48,214 +40,279 @@ CloudsVertexOutput vsMain(uint vertexId : SV_VertexID)
     return output;
 }
 
-float remap(float value, float sourceMin, float sourceMax, float targetMin, float targetMax)
+uint mixBits(uint n)
 {
-    return targetMin + saturate((value - sourceMin) / max(sourceMax - sourceMin, 1e-5)) * (targetMax - targetMin);
+    n = (n ^ (n >> 16)) * 0x7feb352du;
+    n = (n ^ (n >> 15)) * 0x846ca68bu;
+    return n ^ (n >> 16);
 }
 
-float2 raySphere(float3 origin, float3 direction, float radius)
+float randomUnit(uint n)
 {
-    float projection = dot(origin, direction);
-    float discriminant = projection * projection - (dot(origin, origin) - radius * radius);
-    if (discriminant < 0.0)
-        return float2(1e9, -1e9);
-    float sqrtDiscriminant = sqrt(discriminant);
-    return float2(-projection - sqrtDiscriminant, -projection + sqrtDiscriminant);
+    return float(n >> 8) * (1.0 / 16777216.0);
 }
 
-float sunVisibility(float3 samplePosition, float3 sunDirection)
+float altitudeAt(float3 p)
 {
-    float radius = length(samplePosition);
-    float sunCosine = dot(samplePosition / max(radius, 1e-4), sunDirection);
-    float horizonCosine = radius > PlanetRadius
-        ? -sqrt(max(1.0 - (PlanetRadius * PlanetRadius) / (radius * radius), 0.0))
-        : -1.0;
-    return smoothstep(horizonCosine - 0.035, horizonCosine + 0.12, sunCosine);
+    float radialOffset = dot(p, p) + 2.0 * PlanetRadius * p.y;
+    return radialOffset / (sqrt(PlanetRadius * PlanetRadius + radialOffset) + PlanetRadius);
 }
 
-float3 sunTransmittance(float3 samplePosition, float3 sunDirection)
+float2 intersectAltitude(float3 origin, float3 direction, float height)
 {
-    float2 hit = raySphere(samplePosition, sunDirection, AtmosphereRadius);
-    float distance = max(hit.y, 0.0);
-    float3 rayleigh = 0.0;
-    float mie = 0.0;
-    float3 ozone = 0.0;
-    const int steps = 4;
-    float stepSize = distance / steps;
-    for (int i = 0; i < steps; i++)
-    {
-        float3 samplePoint = samplePosition + sunDirection * ((i + 0.5) * stepSize);
-        float altitude = length(samplePoint) - PlanetRadius;
-        rayleigh += exp(-altitude / 8.0) * stepSize;
-        mie += exp(-altitude / 1.2) * stepSize;
-        ozone += saturate(1.0 - abs(altitude - 25.0) / 15.0) * stepSize;
-    }
-    return exp(-(RayleighScattering * rayleigh + MieTotal * mie + OzoneAbsorption * ozone));
+    float b = dot(origin, direction) + PlanetRadius * direction.y;
+    float c = dot(origin, origin) + 2.0 * PlanetRadius * (origin.y - height) - height * height;
+    float d = b * b - c;
+    if (d < 0.0)
+        return float2(1e8, -1e8);
+    float root = sqrt(d);
+    float q = -b - (b >= 0.0 ? root : -root);
+    float other = abs(q) > 1e-6 ? c / q : 0.0;
+    return float2(min(q, other), max(q, other));
 }
 
-float hgPhase(float cosTheta, float g)
+float3 reconstructPosition(int2 pixel, float depth)
 {
-    float g2 = g * g;
-    return (1.0 - g2) / (4.0 * 3.14159265 * pow(1.0 + g2 - 2.0 * g * cosTheta, 1.5));
+    float2 ndc = (float2(pixel) + 0.5) / clouds.extent * 2.0 - 1.0;
+    float4 p = mul(clouds.inverseViewProjection, float4(ndc, depth, 1.0));
+    return p.xyz / p.w;
 }
 
-float cloudPhase(float cosTheta)
+float sampleProfile(float3 p, float height)
 {
-    return lerp(hgPhase(cosTheta, -0.18), hgPhase(cosTheta, 0.72), 0.62) * 3.14159265;
-}
-
-float2 weatherCoordinates(float3 position)
-{
-    return position.xz * WeatherFrequency
-        + float2(position.y * 0.0006, -position.y * 0.0004)
-        + pushConstants.windOffset * 0.02;
-}
-
-float sampleDensity(float3 position, out float heightFraction)
-{
-    float altitude = length(position) - PlanetRadius;
-    heightFraction = saturate((altitude - pushConstants.cloudBottom)
-        / max(pushConstants.cloudTop - pushConstants.cloudBottom, 0.001));
-
-    float2 weather = weatherMap.SampleLevel(linearSampler, weatherCoordinates(position), 0).rg;
-    float heightGradient = smoothstep(0.0, 0.3, heightFraction) * smoothstep(1.0, 0.55, heightFraction);
-    float4 shape = shapeNoise.SampleLevel(linearSampler, position * ShapeFrequency + float3(pushConstants.windOffset * 0.05, 0.0), 0);
-    float shapeFbm = shape.g * 0.625 + shape.b * 0.25 + shape.a * 0.125;
-    float localCoverage = saturate(remap(weather.r, 1.0 - pushConstants.coverage, 1.0 - pushConstants.coverage * 0.4, 0.0, 1.0));
-    if (localCoverage <= 0.004)
-        return 0.0;
-    float boundary = 1.0 - localCoverage;
-    float baseDensity = saturate(remap(shape.r, boundary, boundary + 0.07, 0.0, 1.0)) * heightGradient;
-    baseDensity *= saturate(remap(shapeFbm, boundary * 0.8, boundary * 0.8 + 0.3, 0.2, 1.0));
-    if (baseDensity <= 0.001)
+    if (height <= 0.0 || height >= 1.0)
         return 0.0;
 
-    float3 detail = detailNoise.SampleLevel(linearSampler, position * DetailFrequency + float3(pushConstants.windOffset * 0.11, 0.0), 0).rgb;
-    float3 detailFine = detailNoise.SampleLevel(linearSampler, position * (DetailFrequency * 2.7) + float3(pushConstants.windOffset * 0.17, 0.0), 0).rgb;
-    float detailErosion = lerp(detail.r, 1.0 - detail.g, saturate(heightFraction * 1.5));
-    float fineErosion = lerp(detailFine.r, 1.0 - detailFine.b, saturate(heightFraction * 1.8));
-    float erosion = detailErosion * 0.42 + fineErosion * 0.26;
-    float density = remap(baseDensity, erosion * (1.0 - 0.45 * heightFraction), 1.0, 0.0, 1.0);
-    return saturate(density) * pushConstants.density * 0.85;
-}
-
-float3 integrateClouds(
-    float3 origin,
-    float3 rayDirection,
-    float tStart,
-    float tEnd,
-    float3 sunDirection,
-    float2 pixel,
-    float jitterSeed,
-    out float transmittance)
-{
-    float stepSize = (tEnd - tStart) / ViewSteps;
-    float jitter = frac(sin(dot(pixel, float2(12.9898, 78.233))) * 43758.5453 + jitterSeed);
-    float t = tStart + stepSize * jitter;
-
-    transmittance = 1.0;
-    float3 scattered = float3(0.0, 0.0, 0.0);
-    float cosTheta = dot(rayDirection, sunDirection);
-    float phase = cloudPhase(cosTheta);
-
-    for (int i = 0; i < ViewSteps; i++)
+    float2 horizontal = (p.xz - clouds.windOffset) / CellSize;
+    float weather = detailTexture.SampleLevel(detailSampler, float3(horizontal * 0.086, 0.37), 0);
+    float coverage = saturate(clouds.coverage * lerp(0.64, 1.31, smoothstep(0.18, 0.59, weather)));
+    float sizeScale = lerp(0.82, 1.09, clouds.coverage);
+    float reach = 1.13 * sizeScale * 0.707107;
+    int2 first = int2(floor(horizontal - reach));
+    int2 last = int2(floor(horizontal + reach));
+    float body = 0.0;
+    [loop]
+    for (int y = first.y; y <= last.y; y++)
     {
-        float3 position = origin + rayDirection * (t + 0.5 * stepSize);
-        t += stepSize;
-
-        float distanceFade = saturate(1.0 - (t - tStart) / 28.0 * 1.33);
-        if (distanceFade <= 0.002)
-            break;
-
-        float heightFraction;
-        float density = sampleDensity(position, heightFraction) * distanceFade;
-        if (density > 0.004)
+        [loop]
+        for (int x = first.x; x <= last.x; x++)
         {
-            float lightOpticalDepth = 0.0;
-            float lightStepSize = (pushConstants.cloudTop - pushConstants.cloudBottom) / LightSteps;
-            for (int j = 0; j < LightSteps; j++)
-            {
-                float3 lightPosition = position + sunDirection * ((j + 0.6) * lightStepSize);
-                float lightHeightFraction;
-                lightOpticalDepth += sampleDensity(lightPosition, lightHeightFraction) * lightStepSize;
-            }
-            lightOpticalDepth *= Extinction;
+            float2 cell = float2(x, y);
+            float2 delta = horizontal - cell;
+            float2 outside = delta - clamp(delta, 0.0, 1.0);
+            if (dot(outside, outside) >= reach * reach)
+                continue;
 
-            float3 sunLight = sunTransmittance(position, sunDirection) * SunIntensity;
-            float visibility = sunVisibility(position, sunDirection);
-            float multipleScatter = 0.0;
-            float attenuation = 1.0;
-            float extinctionScale = 1.0;
-            for (int octave = 0; octave < 3; octave++)
-            {
-                multipleScatter += attenuation * exp(-lightOpticalDepth * extinctionScale)
-                    * hgPhase(cosTheta, 0.72 - 0.18 * octave);
-                attenuation *= 0.42;
-                extinctionScale *= 0.32;
-            }
-            multipleScatter *= 3.14159265 * 0.22;
-            float powder = 1.0 - exp(-density * 14.0);
-            float3 sunTerm = sunLight * visibility * (multipleScatter * phase + powder * 0.28)
-                * saturate(heightFraction * 0.8 + 0.2);
+            uint seed = mixBits(asuint(x) * 0x8da6b343u ^ asuint(y) * 0xd8163841u ^ 0x6271a365u);
+            float occupancy = smoothstep(-0.065, 0.11, coverage * 1.24 - randomUnit(seed));
+            if (occupancy <= 0.0)
+                continue;
 
-            float dayFactor = smoothstep(-0.15, 0.2, sunDirection.y);
-            float3 skyTop = float3(0.38, 0.5, 0.72) * SunIntensity * 0.045;
-            float3 skyBottom = float3(0.18, 0.22, 0.34) * SunIntensity * 0.045;
-            float3 ambient = lerp(skyBottom, skyTop, heightFraction) * (0.12 + 0.88 * dayFactor);
+            float2 center = float2(randomUnit(mixBits(seed + 1u)), randomUnit(mixBits(seed + 2u)));
+            float size = lerp(0.52, 1.13, randomUnit(mixBits(seed + 3u))) * sizeScale;
+            float2 xz = delta - center;
+            if (dot(xz, xz) >= 0.5 * size * size)
+                continue;
 
-            float extinction = density * Extinction;
-            scattered += transmittance * (sunTerm + ambient) * density * Extinction * stepSize;
-            transmittance *= exp(-extinction * stepSize);
-            if (transmittance < 0.015)
-                break;
+            float baseHeight = lerp(0.0, 0.29, randomUnit(mixBits(seed + 6u)));
+            float heightScale = min(1.0 - baseHeight, lerp(0.56, 1.02, randomUnit(mixBits(seed + 5u))));
+            float localHeight = (height - baseHeight) / heightScale;
+            if (localHeight <= 0.0 || localHeight >= 1.0)
+                continue;
+
+            float angle = randomUnit(mixBits(seed + 4u)) * 6.2831853;
+            float sinAngle, cosAngle;
+            sincos(angle, sinAngle, cosAngle);
+            xz = float2(dot(xz, float2(cosAngle, -sinAngle)), dot(xz, float2(sinAngle, cosAngle))) / size + 0.5;
+            if (any(xz <= 0.0) || any(xz >= 1.0))
+                continue;
+
+            uint variant = seed & 7u;
+            float3 tile = float3(variant & 1u, (variant >> 1) & 1u, variant >> 2);
+            float3 local = float3(xz.x, localHeight, xz.y);
+            float3 uvw = (tile * ProfileTileSize + 0.5 + local * (ProfileTileSize - 1.0)) / (ProfileTileSize * 2.0);
+            float profile = profileTexture.SampleLevel(profileSampler, uvw, 0) * occupancy;
+            body += (1.0 - body) * profile;
         }
     }
-    return scattered * SkyScale;
+
+    float bankWeight = smoothstep(0.52, 0.95, clouds.coverage);
+    if (bankWeight > 0.0)
+    {
+        float2 bankCoords = float2(dot(horizontal, float2(0.92, 0.39)), dot(horizontal, float2(-0.39, 0.92)));
+        float bankDetail = detailTexture.SampleLevel(detailSampler, float3(bankCoords * 0.23, 0.71), 0);
+        float bankWeather = lerp(bankDetail, weather, 0.43);
+        float bankTop = lerp(0.34, 0.76, bankWeather);
+        float envelope = smoothstep(0.06, 0.21, height) * (1.0 - smoothstep(bankTop * 0.62, bankTop, height));
+        float holes = smoothstep(0.37 - bankWeight * 0.32, 0.63 - bankWeight * 0.26, bankWeather);
+        body = max(body, envelope * holes * bankWeight * 0.78);
+    }
+    return body;
+}
+
+float layerHeight(float3 p)
+{
+    return (altitudeAt(p) - clouds.cloudBottom) / (clouds.cloudTop - clouds.cloudBottom);
+}
+
+float cloudDensity(float3 p, float profile, float distance)
+{
+    float3 coord = float3(p.x - clouds.windOffset.x, altitudeAt(p), p.z - clouds.windOffset.y);
+    float billow = detailTexture.SampleLevel(detailSampler, coord * 0.77, 0);
+    float fine = detailTexture.SampleLevel(detailSampler, coord * 2.31 + 0.37, 0);
+    float erosion = lerp(0.32, (1.0 - billow) * 0.42 + (1.0 - fine) * 0.16, 1.0 - smoothstep(10.0, 32.0, distance));
+    return smoothstep(erosion * (1.0 - profile * 0.70), 0.87, profile) * clouds.density * 2.8;
+}
+
+float lightDepth(float3 p, float3 sunDirection)
+{
+    float opticalDepth = 0.0;
+    float offset = 0.0;
+    float stepSize = 0.13;
+    [loop]
+    for (int i = 0; i < 6; i++)
+    {
+        float3 q = p + sunDirection * (offset + stepSize * 0.5);
+        float profile = sampleProfile(q, layerHeight(q));
+        opticalDepth += smoothstep(0.19, 0.87, profile) * stepSize;
+        offset += stepSize;
+        stepSize *= 1.82;
+    }
+    return opticalDepth * clouds.density * 2.8;
+}
+
+float phaseLobe(float cosine, float g)
+{
+    float q = rsqrt(1.0 + g * g - 2.0 * g * cosine);
+    return (1.0 - g * g) * q * q * q;
+}
+
+float4 marchClouds(int2 pixel, float depth)
+{
+    float3 origin = clouds.cameraPosition * 0.001;
+    float3 ray = normalize(reconstructPosition(pixel, 0.5) - clouds.cameraPosition);
+    float maxDistance = FarDistance;
+    if (depth < SkyDepth)
+        maxDistance = min(maxDistance, length(reconstructPosition(pixel, depth) - clouds.cameraPosition) * 0.001);
+
+    float2 outer = intersectAltitude(origin, ray, clouds.cloudTop);
+    float2 inner = intersectAltitude(origin, ray, clouds.cloudBottom);
+    float start = max(outer.x, 0.0);
+    float end = min(outer.y, maxDistance);
+    float2 surface = intersectAltitude(origin, ray, 0.0);
+    if (surface.x > 1e-4 && ray.y < 0.0)
+        end = min(end, surface.x);
+    if (end <= start)
+        return 0.0;
+
+    float altitude = altitudeAt(origin);
+    if (altitude < clouds.cloudBottom)
+        start = max(start, inner.y);
+    else if (inner.x >= start && inner.x <= end)
+        end = inner.x;
+    if (end <= start)
+        return 0.0;
+
+    float3 sunDirection = normalize(clouds.sunDirection);
+    float daylight = smoothstep(-0.11, 0.10, sunDirection.y);
+    float sunVisibility = smoothstep(-0.058, 0.037, sunDirection.y);
+    float3 sunColor = lerp(float3(1.00, 0.41, 0.19), float3(1.0, 0.96, 0.88), smoothstep(-0.035, 0.33, sunDirection.y));
+    float lightAngle = dot(ray, sunDirection);
+    float phase = 0.53 + 0.26 * phaseLobe(lightAngle, 0.55) + 0.08 * phaseLobe(lightAngle, -0.25);
+    float jitter = lerp(0.26, 0.74, randomUnit(mixBits(uint(pixel.x) * 0x8da6b343u ^ uint(pixel.y) * 0xd8163841u)));
+    float baseStep = max(0.068, (end - start) / 72.0);
+    float current = start;
+    float transmittance = 1.0;
+    float3 radiance = 0.0;
+
+    [loop]
+    for (int i = 0; i < 76 && current < end && transmittance > 0.008; i++)
+    {
+        float ds = min(baseStep, end - current);
+        float t = current + ds * jitter;
+        float3 p = origin + ray * t;
+        float height = layerHeight(p);
+        float profile = sampleProfile(p, height);
+        current += ds;
+        if (profile <= 0.018)
+        {
+            current += min(baseStep * 0.35, 0.075);
+            continue;
+        }
+        float distanceFade = 1.0 - smoothstep(31.0, FarDistance, t);
+        float density = cloudDensity(p, profile, t) * distanceFade;
+        if (density < 0.003)
+            continue;
+
+        float tauSun = sunVisibility > 0.0 ? lightDepth(p, sunDirection) : 0.0;
+        float direct = exp(-tauSun);
+        float scattered = 0.32 * exp(-tauSun * 0.29) + 0.085 * exp(-tauSun * 0.10);
+        float topDensity = sampleProfile(p + float3(0.0, 0.42, 0.0), height + 0.42 / (clouds.cloudTop - clouds.cloudBottom));
+        float skyOcclusion = exp(-clouds.density * (profile * 0.55 + topDensity * 1.15));
+        float3 ambient = lerp(float3(0.012, 0.018, 0.034), float3(0.49, 0.55, 0.64), daylight)
+            * (0.37 + 0.63 * skyOcclusion);
+        float3 illumination = ambient + sunColor * sunVisibility * (phase * direct * 1.52 + scattered * 1.05);
+        float haze = smoothstep(9.0, 66.0, t) * 0.72;
+        float3 hazeColor = lerp(float3(0.019, 0.026, 0.047), float3(0.68, 0.74, 0.82), daylight);
+        illumination = lerp(illumination, hazeColor, haze);
+
+        float stepT = exp(-density * ds);
+        radiance += illumination * (transmittance * (1.0 - stepT));
+        transmittance *= stepT;
+    }
+    return float4(radiance, 1.0 - transmittance);
 }
 
 [shader("fragment")]
 float4 psMain(CloudsVertexOutput input) : SV_Target
 {
-    float2 ndc = (input.position.xy / pushConstants.extent) * 2.0 - 1.0;
-    float4 farPoint = mul(pushConstants.inverseViewProjection, float4(ndc, 1.0, 1.0));
-    float3 rayDirection = normalize(farPoint.xyz / farPoint.w - pushConstants.cameraPosition);
+    int2 pixel = int2(input.position.xy) * 2;
+    return marchClouds(pixel, sceneDepth.Load(int3(pixel, 0)));
+}
 
-    float cameraHeight = max(pushConstants.cameraPosition.y, -10.0) * 0.001;
-    float3 origin = float3(0.0, PlanetRadius + cameraHeight, 0.0);
-    float3 sunDirection = normalize(pushConstants.sunDirection);
+float depthWeight(float depth, float tapDepth, int2 tapPixel, float distance)
+{
+    if (depth >= SkyDepth || tapDepth >= SkyDepth)
+        return (depth >= SkyDepth && tapDepth >= SkyDepth) ? 1.0 : 0.0;
+    float tapDistance = length(reconstructPosition(tapPixel, tapDepth) - clouds.cameraPosition);
+    return 1.0 - smoothstep(0.02, 0.12, abs(distance - tapDistance) / max(distance, 0.1));
+}
 
-    float layerBottom = PlanetRadius + pushConstants.cloudBottom;
-    float layerTop = PlanetRadius + pushConstants.cloudTop;
-    float2 outerHit = raySphere(origin, rayDirection, layerTop);
-    float2 innerHit = raySphere(origin, rayDirection, layerBottom);
-    float cameraRadius = length(origin);
+[shader("fragment")]
+float4 compositeMain(CloudsVertexOutput input) : SV_Target
+{
+    int2 pixel = int2(input.position.xy);
+    float depth = sceneDepth.Load(int3(pixel, 0));
+    int2 lowPixel = pixel / 2;
+    if (all(pixel == lowPixel * 2))
+        return cloudBuffer.Load(int3(lowPixel, 0));
 
-    float tStart = max(outerHit.x, 0.0);
-    float tEnd = outerHit.y;
-    if (innerHit.x > 0.0 && innerHit.x < tEnd)
-        tEnd = innerHit.x;
-    if (cameraRadius >= layerBottom && cameraRadius <= layerTop)
-        tStart = 0.0;
-    if (tEnd <= tStart)
-        return float4(0.0, 0.0, 0.0, 0.0);
-
-    float2 atmosphereHit = raySphere(origin, rayDirection, AtmosphereRadius);
-    tEnd = min(tEnd, max(atmosphereHit.y, tStart));
-    if (tEnd <= tStart)
-        return float4(0.0, 0.0, 0.0, 0.0);
-
-    float2 planetHit = raySphere(origin, rayDirection, PlanetRadius);
-    if (planetHit.x > 0.0 && planetHit.x < tEnd)
-        tEnd = planetHit.x;
-    tEnd = min(tEnd, tStart + 28.0);
-    if (tEnd <= tStart)
-        return float4(0.0, 0.0, 0.0, 0.0);
-
-    float sceneDepth = depthTexture.SampleLevel(linearSampler, input.position.xy / pushConstants.extent, 0);
-    if (sceneDepth < 0.99999)
-        return float4(0.0, 0.0, 0.0, 0.0);
-
-    float transmittance;
-    float3 color = integrateClouds(origin, rayDirection, tStart, tEnd, sunDirection, input.position.xy, pushConstants.jitterSeed, transmittance);
-    return float4(color, saturate(1.0 - transmittance));
+    float2 fraction = float2(pixel - lowPixel * 2) * 0.5;
+    int2 maxLow = (int2(clouds.extent) - 1) / 2;
+    float distance = depth < SkyDepth ? length(reconstructPosition(pixel, depth) - clouds.cameraPosition) : 0.0;
+    if (depth < SkyDepth && distance * 0.001 < clouds.cloudBottom - altitudeAt(clouds.cameraPosition * 0.001))
+        return 0.0;
+    float4 color = 0.0;
+    float weight = 0.0;
+    [unroll]
+    for (int y = 0; y < 2; y++)
+    {
+        [unroll]
+        for (int x = 0; x < 2; x++)
+        {
+            float spatial = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
+            if (spatial > 0.0)
+            {
+                int2 tap = min(lowPixel + int2(x, y), maxLow);
+                int2 tapPixel = tap * 2;
+                float tapDepth = sceneDepth.Load(int3(tapPixel, 0));
+                float w = spatial * depthWeight(depth, tapDepth, tapPixel, distance);
+                color += cloudBuffer.Load(int3(tap, 0)) * w;
+                weight += w;
+            }
+        }
+    }
+    if (weight <= 0.001)
+        return marchClouds(pixel, depth);
+    return color / weight;
 }

@@ -13,16 +13,16 @@ public static class CloudPresets
         switch (name)
         {
             case "Sunny":
-                settings = new Settings(0.30f, 0.55f, 1.8f, 4.6f);
+                settings = new Settings(0.30f, 0.55f, 1.3f, 4.3f);
                 return true;
             case "Partly cloudy":
-                settings = new Settings(0.48f, 0.8f, 1.6f, 5.4f);
+                settings = new Settings(0.50f, 0.8f, 1.25f, 5.0f);
                 return true;
             case "Overcast":
-                settings = new Settings(0.68f, 1.05f, 1.3f, 6.8f);
+                settings = new Settings(0.88f, 1.1f, 0.95f, 4.6f);
                 return true;
             case "Stormy":
-                settings = new Settings(0.88f, 1.4f, 1.0f, 7.6f);
+                settings = new Settings(1.0f, 1.6f, 0.75f, 7.2f);
                 return true;
             default:
                 settings = default;

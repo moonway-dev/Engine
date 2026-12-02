@@ -13,11 +13,11 @@
     0.45,
     -0.55
   ],
-  "cloudsEnabled": false,
+  "cloudsEnabled": true,
   "cloudPreset": "Sunny",
-  "cloudCoverage": 0.169,
-  "cloudDensity": 0.228,
-  "cloudWindSpeed": 0.3,
+  "cloudCoverage": 0.47,
+  "cloudDensity": 0.341,
+  "cloudWindSpeed": 1.102,
   "objects": [
     {
       "id": "c3000000-0000-0000-0000-000000000001",
@@ -266,10 +266,10 @@
           0
         ],
         "rotation": [
-          -0.35,
-          0.25,
-          0,
-          0.9
+          -0.23503698,
+          0.2732619,
+          -0.041280255,
+          0.93186986
         ],
         "scale": [
           1,
@@ -1114,7 +1114,7 @@
       "transform": {
         "position": [
           0,
-          0,
+          0.03,
           -51.5
         ],
         "rotation": [
@@ -1220,7 +1220,7 @@
       "transform": {
         "position": [
           0,
-          0,
+          0.03,
           -65.5
         ],
         "rotation": [
@@ -3814,7 +3814,7 @@
       "transform": {
         "position": [
           0,
-          -8.418671e-09,
+          -8.418671E-09,
           0.19678828
         ],
         "rotation": [
@@ -3888,12 +3888,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -3930,12 +3930,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -3972,12 +3972,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4014,12 +4014,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4056,12 +4056,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4098,12 +4098,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4140,12 +4140,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4182,12 +4182,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4224,12 +4224,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4266,12 +4266,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4308,12 +4308,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4350,12 +4350,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4392,12 +4392,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -5019,12 +5019,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5061,12 +5061,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5103,12 +5103,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5145,12 +5145,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5187,12 +5187,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5229,12 +5229,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5271,12 +5271,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5313,12 +5313,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5355,12 +5355,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -5515,12 +5515,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5557,12 +5557,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5599,12 +5599,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5641,12 +5641,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5683,12 +5683,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5725,12 +5725,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5767,12 +5767,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5809,12 +5809,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5851,12 +5851,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -6011,12 +6011,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6053,12 +6053,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6095,12 +6095,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6137,12 +6137,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6179,12 +6179,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6221,12 +6221,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6263,12 +6263,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6305,12 +6305,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -6465,12 +6465,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6507,12 +6507,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6549,12 +6549,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6591,12 +6591,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6633,12 +6633,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6675,12 +6675,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6717,12 +6717,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6759,12 +6759,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -6919,12 +6919,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6961,12 +6961,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7003,12 +7003,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7036,7 +7036,7 @@
       "parentId": "904a56f1-c668-4e4d-aaaa-a08b390d5229",
       "transform": {
         "position": [
-          -5.9604645e-08,
+          -5.9604645E-08,
           -1.1178875,
           -0.22623825
         ],
@@ -7163,12 +7163,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7205,12 +7205,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7247,12 +7247,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7289,12 +7289,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7331,12 +7331,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7373,12 +7373,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7533,12 +7533,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7575,12 +7575,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7609,7 +7609,7 @@
       "transform": {
         "position": [
           -0.03472239,
-          -1.916e-07,
+          -1.916E-07,
           0.00023372
         ],
         "rotation": [
@@ -7790,12 +7790,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7832,12 +7832,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7866,7 +7866,7 @@
       "transform": {
         "position": [
           0.0347217,
-          3.084e-07,
+          3.084E-07,
           0.00023382
         ],
         "rotation": [
@@ -8047,12 +8047,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -8089,12 +8089,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -8123,8 +8123,8 @@
       "transform": {
         "position": [
           -0.03472225,
-          8.4e-09,
-          -1.2e-07
+          8.4E-09,
+          -1.2E-07
         ],
         "rotation": [
           0.5,
@@ -8177,9 +8177,9 @@
       "parentId": "98a1e820-6186-4b04-9b7f-3dcf0ca8fa74",
       "transform": {
         "position": [
-          -1.2e-07,
-          -2e-08,
-          8.4e-09
+          -1.2E-07,
+          -2E-08,
+          8.4E-09
         ],
         "rotation": [
           -0.5,
@@ -8330,12 +8330,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -8372,12 +8372,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -8406,8 +8406,8 @@
       "transform": {
         "position": [
           0.0347219,
-          8.4e-09,
-          -1.2e-07
+          8.4E-09,
+          -1.2E-07
         ],
         "rotation": [
           0.5,
@@ -8460,9 +8460,9 @@
       "parentId": "f528b124-c772-47a2-b923-ffbcdc80851e",
       "transform": {
         "position": [
-          -1.2e-07,
-          -5e-08,
-          8.4e-09
+          -1.2E-07,
+          -5E-08,
+          8.4E-09
         ],
         "rotation": [
           -0.5,
@@ -8752,8 +8752,8 @@
         ],
         "rotation": [
           -0.07225002,
-          -5.2368914e-09,
-          -5.048172e-09,
+          -5.2368914E-09,
+          -5.048172E-09,
           0.9973866
         ],
         "scale": [
@@ -9237,12 +9237,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9279,12 +9279,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -9604,8 +9604,8 @@
         ],
         "rotation": [
           -0.18810429,
-          5.23072e-06,
-          -2.7311162e-05,
+          5.23072E-06,
+          -2.7311162E-05,
           0.98214906
         ],
         "scale": [
@@ -9673,12 +9673,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9715,12 +9715,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9757,12 +9757,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9799,12 +9799,12 @@
                   "metallicChannel": "R",
                   "roughnessChannel": "R",
                   "ambientOcclusionChannel": "R",
-                  "albedoTexture": null,
-                  "metallicTexture": null,
-                  "roughnessTexture": null,
-                  "normalTexture": null,
-                  "ambientOcclusionTexture": null,
-                  "emissionTexture": null,
+                  "albedoTexture": "",
+                  "metallicTexture": "",
+                  "roughnessTexture": "",
+                  "normalTexture": "",
+                  "ambientOcclusionTexture": "",
+                  "emissionTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -9864,8 +9864,8 @@
         ],
         "rotation": [
           0.18810423,
-          -5.20843e-06,
-          2.7306898e-05,
+          -5.20843E-06,
+          2.7306898E-05,
           0.98214906
         ],
         "scale": [
@@ -9918,7 +9918,7 @@
           0,
           0,
           1,
-          2.7851262e-05
+          2.7851262E-05
         ],
         "scale": [
           1,
@@ -10009,7 +10009,7 @@
           0,
           0,
           1,
-          -2.7851262e-05
+          -2.7851262E-05
         ],
         "scale": [
           1,
@@ -10061,7 +10061,7 @@
           0,
           0,
           1,
-          2.7851262e-05
+          2.7851262E-05
         ],
         "scale": [
           1,
@@ -10152,7 +10152,7 @@
           0,
           0,
           1,
-          -2.7851262e-05
+          -2.7851262E-05
         ],
         "scale": [
           1,
@@ -10204,7 +10204,7 @@
           0,
           0,
           1,
-          2.7851262e-05
+          2.7851262E-05
         ],
         "scale": [
           1,
@@ -10295,7 +10295,7 @@
           0,
           0,
           1,
-          -2.7851262e-05
+          -2.7851262E-05
         ],
         "scale": [
           1,
@@ -10347,7 +10347,7 @@
           0,
           0,
           1,
-          2.7851262e-05
+          2.7851262E-05
         ],
         "scale": [
           1,
@@ -10438,7 +10438,7 @@
           0,
           0,
           1,
-          -2.7851262e-05
+          -2.7851262E-05
         ],
         "scale": [
           1,
@@ -12370,8 +12370,9 @@
               "sortMode": "ByDistance",
               "sortingFudge": 0,
               "material": "guid:9a4b7e2c1f6d48b3a0c5e7d91b2f3046",
-              "trailMaterial": null,
-              "mesh": null,
+              "trailMaterial": "",
+              "mesh": "",
+              "meshes": [],
               "blendMode": "Alpha",
               "lighting": "Unlit",
               "softParticles": true,
@@ -12647,6 +12648,7 @@
               "emitFrom": "Volume",
               "meshType": "Vertex",
               "meshRenderer": "00000000-0000-0000-0000-000000000000",
+              "mesh": null,
               "alignToDirection": 0,
               "randomizeDirection": 0,
               "spherizeDirection": 0,
@@ -13219,6 +13221,7 @@
               "enter": "Ignore",
               "exit": "Ignore",
               "radiusScale": 1,
+              "collidesWith": -1,
               "colorMultiplier": 1,
               "sizeMultiplier": 1,
               "speedMultiplier": 1,
@@ -14873,8 +14876,9 @@
               "sortMode": "ByDistance",
               "sortingFudge": 0,
               "material": "guid:9a4b7e2c1f6d48b3a0c5e7d91b2f3046",
-              "trailMaterial": null,
-              "mesh": null,
+              "trailMaterial": "",
+              "mesh": "",
+              "meshes": [],
               "blendMode": "Alpha",
               "lighting": "Unlit",
               "softParticles": true,
@@ -15150,6 +15154,7 @@
               "emitFrom": "Volume",
               "meshType": "Vertex",
               "meshRenderer": "00000000-0000-0000-0000-000000000000",
+              "mesh": null,
               "alignToDirection": 0,
               "randomizeDirection": 0,
               "spherizeDirection": 0,
@@ -15722,6 +15727,7 @@
               "enter": "Ignore",
               "exit": "Ignore",
               "radiusScale": 1,
+              "collidesWith": -1,
               "colorMultiplier": 1,
               "sizeMultiplier": 1,
               "speedMultiplier": 1,
