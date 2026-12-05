@@ -18,6 +18,7 @@ public sealed class BuildPipelineTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "Textures"));
         Directory.CreateDirectory(Path.Combine(_root, "Models"));
         Directory.CreateDirectory(Path.Combine(_root, "Scripts"));
+        Directory.CreateDirectory(Path.Combine(_root, "Animation"));
 
         const string textureGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01";
         const string modelGuid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02";
@@ -29,8 +30,12 @@ public sealed class BuildPipelineTests : IDisposable
             $$"""{ "AlbedoTexture": "guid:{{textureGuid}}", "Model": "guid:{{modelGuid}}" }""");
         WriteFile("Materials/Sample.mat.meta", Meta("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03"));
         WriteFile("Scenes/Main.scene",
-            $$"""{ "objects": [ { "name": "Cube", "components": [ { "type": "MeshRenderer", "properties": { "ResourceKey": "Models/mesh.obj", "MaterialAsset": "guid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03" } } ] } ] }""");
+            $$"""{ "objects": [ { "name": "Cube", "components": [ { "type": "MeshRenderer", "properties": { "ResourceKey": "Models/mesh.obj", "MaterialAsset": "guid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa03" } }, { "type": "AnimationPlayer", "properties": { "Model": "Models/mesh.obj", "LibraryAsset": "Animation/Hero.animlib" } } ] } ] }""");
         WriteFile("Scenes/Main.scene.meta", Meta("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa04"));
+        WriteFile("Animation/Idle.anim", """{ "name": "Idle" }""");
+        WriteFile("Animation/Idle.anim.meta", Meta("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa06"));
+        WriteFile("Animation/Hero.animlib", """{ "name": "Hero", "clips": [ { "name": "Idle", "clip": "Animation/Idle.anim" } ] }""");
+        WriteFile("Animation/Hero.animlib.meta", Meta("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa07"));
         WriteFile("Scripts/TestScript.cs",
             """
             public sealed class TestScript : Engine.Scripting.ScriptBehaviour
@@ -71,7 +76,9 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.True(result.Entries.ContainsKey("Shaders/PBR.slang"));
         Assert.False(result.Entries.ContainsKey("Scripts/Scripts.dll"));
         Assert.Contains("Scenes/Main.scene", result.Scenes);
-        Assert.Equal(3, result.ReferencedAssets.Count);
+        Assert.True(result.Entries.ContainsKey("Animation/Hero.animlib"));
+        Assert.True(result.Entries.ContainsKey("Animation/Idle.anim"));
+        Assert.Equal(5, result.ReferencedAssets.Count);
     }
 
     [Fact]

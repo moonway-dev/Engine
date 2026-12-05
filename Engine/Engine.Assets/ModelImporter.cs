@@ -5,11 +5,15 @@ public static class ModelImporter
     public static ModelData LoadModel(string path, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        return Path.GetExtension(path).ToLowerInvariant() switch
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        return extension switch
         {
             ".obj" => ObjModelLoader.LoadModel(path, cancellationToken),
-            ".fbx" => FbxModelLoader.LoadModel(path, cancellationToken),
-            string extension => throw new NotSupportedException($"Model format '{extension}' is not supported."),
+            _ when AssimpModelLoader.Supports(extension) => AssimpModelLoader.LoadModel(path, cancellationToken),
+            _ => throw new NotSupportedException($"Model format '{extension}' is not supported."),
         };
     }
+
+    public static bool IsSupportedExtension(string extension) =>
+        extension.Equals(".obj", StringComparison.OrdinalIgnoreCase) || AssimpModelLoader.Supports(extension);
 }

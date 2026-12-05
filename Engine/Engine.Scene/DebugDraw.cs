@@ -82,6 +82,8 @@ public static class DebugDraw
         Vector3 top = center + half;
         Vector3 bottom = center - half;
         (Vector3 first, Vector3 second) = PerpendicularBasis(axis);
+        int meridians = Math.Max(4, segments / 4);
+        int capSteps = Math.Max(3, segments / 5);
         for (int i = 0; i < segments; i++)
         {
             float angleA = MathF.PI * 2f * i / segments;
@@ -90,11 +92,26 @@ public static class DebugDraw
             Vector3 radialB = first * MathF.Cos(angleB) + second * MathF.Sin(angleB);
             DrawLine(top + radialA * radius, top + radialB * radius, lineColor);
             DrawLine(bottom + radialA * radius, bottom + radialB * radius, lineColor);
-            Vector3 equatorA = center + radialA * radius;
-            Vector3 equatorB = center + radialB * radius;
-            if (MathF.Abs(radialA.Y) < 0.9f)
-                DrawLine(equatorA, equatorB, lineColor);
-            DrawLine(bottom + radialA * radius, top + radialA * radius, lineColor);
+        }
+        for (int meridian = 0; meridian < meridians; meridian++)
+        {
+            float angle = MathF.PI * 2f * meridian / meridians;
+            Vector3 radial = first * MathF.Cos(angle) + second * MathF.Sin(angle);
+            DrawLine(bottom + radial * radius, top + radial * radius, lineColor);
+            Vector3 previousTop = top + radial * radius;
+            Vector3 previousBottom = bottom + radial * radius;
+            for (int step = 1; step <= capSteps; step++)
+            {
+                float phi = MathF.PI * 0.5f * step / capSteps;
+                float ring = radius * MathF.Cos(phi);
+                float lift = radius * MathF.Sin(phi);
+                Vector3 topPoint = top + radial * ring + axis * lift;
+                Vector3 bottomPoint = bottom + radial * ring - axis * lift;
+                DrawLine(previousTop, topPoint, lineColor);
+                DrawLine(previousBottom, bottomPoint, lineColor);
+                previousTop = topPoint;
+                previousBottom = bottomPoint;
+            }
         }
     }
 

@@ -313,6 +313,17 @@ public sealed class StatsPanel : EditorPanel
             ImGui.TextUnformatted($"Source: {_renderer.SceneSourceVertexCount:N0} vertices / {_renderer.SceneSourceTriangleCount:N0} triangles");
             ImGui.TextUnformatted($"Submitted triangles: Scene {_renderer.SceneDrawnTriangleCount:N0} (LOD ≤ {_renderer.SceneLodLevel}), Game {_renderer.GameDrawnTriangleCount:N0} (LOD ≤ {_renderer.GameLodLevel}), Shadow {_renderer.ShadowDrawnTriangleCount:N0} (LOD0)");
             ImGui.TextUnformatted($"Drawn objects: Scene {_renderer.SceneDrawnObjects}, Game {_renderer.GameDrawnObjects}, Shadow {_renderer.ShadowDrawnObjects}; culled {_renderer.CulledObjects}");
+            IReadOnlyList<int> levels = _renderer.LodLevelCounts;
+            string histogram = string.Join("  ", levels.Select((count, level) => count > 0 ? $"L{level}:{count}" : null).Where(value => value is not null));
+            ImGui.TextUnformatted($"LOD levels in use: {(histogram.Length == 0 ? "none" : histogram)}");
+            ImGui.TextUnformatted($"LOD: budget {_renderer.LodPixelBudget:F0} px, bias {_renderer.LodBias:F2}, max distance {(_renderer.LodMaxDistance <= 0f ? "unlimited" : _renderer.LodMaxDistance.ToString("F0"))}, {(_renderer.LodForcedLevelOverride < 0 ? "auto" : $"forced level {_renderer.LodForcedLevelOverride}")}");
+            if (_renderer.RayTracingAvailable)
+            {
+                ImGui.TextUnformatted($"RT geometry: BLAS builds {_renderer.BottomLevelBuilds}, refits {_renderer.RtBottomLevelRefits}, TLAS builds {_renderer.RtTopLevelBuilds}, updates {_renderer.RtTopLevelUpdates}, trace skips {_renderer.RtTraceSkipCount}");
+                ImGui.TextUnformatted(_renderer.RtPendingGeometryBuilds > 0
+                    ? $"RT geometry queue: {_renderer.RtPendingGeometryBuilds} mesh(es) pending, last build {_renderer.LastRtGeometryBuildMilliseconds:F2} ms"
+                    : $"RT geometry queue: empty, last build {_renderer.LastRtGeometryBuildMilliseconds:F2} ms");
+            }
         }
         if (ImGui.CollapsingHeader("Assets and LOD", ImGuiTreeNodeFlags.DefaultOpen))
         {
@@ -323,6 +334,7 @@ public sealed class StatsPanel : EditorPanel
                 ImGui.TextUnformatted($"Mesh GPU upload: {assets.LastMeshUploadMilliseconds:F1} ms");
                 ImGui.TextUnformatted($"LOD chains: {assets.LodChainCount} ({assets.GeneratingLodChains} generating, {assets.PendingLodUploads} pending upload)");
                 ImGui.TextUnformatted($"LOD generation: {assets.LastLodGenerationMilliseconds:F1} ms ({(assets.LastLodCacheHit ? "cache hit" : "source")})");
+                ImGui.TextUnformatted($"LOD upload: {assets.LastLodUploadMilliseconds:F2} ms (budget {assets.LodUploadBudgetMs:F1} ms)");
                 ImGui.TextUnformatted($"Uploaded levels / LOD meshes: {assets.UploadedLodLevels} / {_renderer.LodMeshCount}");
             }
         }
@@ -426,11 +438,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
                 _renderer.Exposure = _active.Exposure;
                 _dirty = true;
             }
-            if (ImGui.SliderFloat("LOD pixel budget", ref _active.LodPixelBudget, 0.25f, 8f))
-            {
-                _renderer.LodPixelBudget = _active.LodPixelBudget;
-                _dirty = true;
-            }
+            DrawLodSettings();
             DrawRayTracingSettings(rtAvailable);
             DrawShadowSettings(rtAvailable);
             DrawGiSettings(rtAvailable);
@@ -466,12 +474,12 @@ public sealed class ProjectSettingsPanel : EditorPanel
         if (playing && !_lastPlaying)
         {
             _settingsBeforePlay = _settings.Clone();
-            _rendererBeforePlay = ProjectSettings.FromRenderer(_renderer, _settings.VSync);
+            _rendererBeforePlay = ProjectSettings.FromRenderer(_renderer, _settings.VSync, Assets);
         }
         else if (!playing && _lastPlaying)
         {
             if (_rendererBeforePlay is not null)
-                _rendererBeforePlay.ApplyTo(_renderer);
+                _rendererBeforePlay.ApplyTo(_renderer, Assets);
             if (_settingsBeforePlay is not null)
                 _settings.CopyFrom(_settingsBeforePlay);
             _rendererBeforePlay = null;
@@ -482,7 +490,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
         _lastPlaying = playing;
         if (playing)
         {
-            ProjectSettings snapshot = ProjectSettings.FromRenderer(_renderer, _settings.VSync);
+            ProjectSettings snapshot = ProjectSettings.FromRenderer(_renderer, _settings.VSync, Assets);
             _display.CopyFrom(snapshot);
             _active = _display;
         }
@@ -491,6 +499,88 @@ public sealed class ProjectSettingsPanel : EditorPanel
             _active = _settings;
         }
     }
+
+    private static readonly (string Label, float Budget, float Bias, float MaxDistance, int Levels, float Ratio)[] LodPresets =
+    [
+        ("Low", 96f, 1.6f, 220f, 3, 0.4f),
+        ("Medium", 48f, 1.25f, 400f, 4, 0.5f),
+        ("High", 24f, 1f, 900f, 5, 0.5f),
+        ("Ultra", 12f, 0.8f, 0f, 6, 0.55f),
+    ];
+
+    private void DrawLodSettings()
+    {
+        ImGui.Separator();
+        ImGui.TextDisabled("Level of detail. The budget is the projected geometry error in pixels that still counts as acceptable.");
+        if (ImGui.BeginCombo("LOD quality preset", "Apply preset"))
+        {
+            foreach ((string label, float budget, float bias, float maxDistance, int levels, float ratio) in LodPresets)
+            {
+                if (!ImGui.Selectable(label))
+                    continue;
+                _active.LodPixelBudget = budget;
+                _active.LodBias = bias;
+                _active.LodMaxDistance = maxDistance;
+                _active.LodMaxLevels = levels;
+                _active.LodChainRatio = ratio;
+                ApplyActiveLod();
+            }
+            ImGui.EndCombo();
+        }
+        ImGui.SetNextItemWidth(240f);
+        if (ImGui.SliderFloat("Error budget (px)", ref _active.LodPixelBudget, 1f, 512f))
+            ApplyActiveLod();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Smaller keeps detail longer. 8 switches to a coarser level very early, 128 keeps the high level far away.");
+        ImGui.SetNextItemWidth(240f);
+        if (ImGui.SliderFloat("Bias", ref _active.LodBias, 0.25f, 4f))
+            ApplyActiveLod();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Global multiplier on the error budget. Above 1 switches to lower detail earlier.");
+        ImGui.SetNextItemWidth(240f);
+        if (ImGui.SliderFloat("Max distance", ref _active.LodMaxDistance, 0f, 4000f, _active.LodMaxDistance <= 0f ? "unlimited" : "%.0f"))
+            ApplyActiveLod();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Beyond this distance the coarsest level is used. Zero disables the cutoff.");
+        ImGui.SetNextItemWidth(240f);
+        if (ImGui.SliderFloat("Cross fade", ref _active.LodCrossFadeDuration, 0f, 1.5f, _active.LodCrossFadeDuration <= 0f ? "off" : "%.2f s"))
+            ApplyActiveLod();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Dithered fade between two levels so a switch does not pop.");
+        ImGui.Separator();
+        ImGui.TextDisabled("Chain generation");
+        bool generation = false;
+        ImGui.SetNextItemWidth(150f);
+        generation |= ImGui.SliderInt("Max levels", ref _active.LodMaxLevels, 1, 8);
+        ImGui.SetNextItemWidth(150f);
+        generation |= ImGui.SliderFloat("Ratio", ref _active.LodChainRatio, 0.05f, 0.95f);
+        ImGui.SetNextItemWidth(150f);
+        generation |= ImGui.SliderInt("Min triangles", ref _active.LodChainMinTriangles, 16, 4096);
+        ImGui.SetNextItemWidth(150f);
+        generation |= ImGui.SliderInt("Chain memory (MiB)", ref _active.LodChainMemoryBudgetMiB, 128, 8192);
+        if (generation)
+            ApplyActiveLod();
+        ImGui.SetNextItemWidth(150f);
+        if (ImGui.SliderFloat("Upload budget (ms)", ref _active.LodUploadBudgetMs, 0f, 16f))
+            ApplyActiveLod();
+        ImGui.SetNextItemWidth(150f);
+        if (ImGui.SliderFloat("BLAS build budget (ms)", ref _active.LodGeometryBudgetMs, 0f, 16f))
+            ApplyActiveLod();
+        ImGui.Separator();
+        ImGui.TextDisabled("Debug");
+        int forced = _renderer.LodForcedLevelOverride;
+        ImGui.SetNextItemWidth(150f);
+        if (ImGui.SliderInt("Force level", ref forced, -1, 7, forced < 0 ? "off" : "%d"))
+            _renderer.LodForcedLevelOverride = forced;
+    }
+
+    private void ApplyActiveLod()
+    {
+        _active.ApplyTo(_renderer, Assets);
+        _dirty = true;
+    }
+
+    public Engine.Assets.AssetDatabase? Assets { get; set; }
 
     private void DrawAntialiasingSettings()
     {

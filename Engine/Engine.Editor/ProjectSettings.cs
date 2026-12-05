@@ -8,10 +8,26 @@ namespace Engine.Editor;
 
 public sealed class ProjectSettings
 {
+    public const int CurrentVersion = 2;
+
+    private const float DefaultLodPixelBudget = 32f;
+    private const float MinimumLodPixelBudget = 1f;
+    private const float MaximumLodPixelBudget = 512f;
+
+    public int SettingsVersion = CurrentVersion;
     public float Exposure = 1f;
     public AntialiasingMode Antialiasing = AntialiasingMode.Taa;
     public SmaaQuality SmaaQuality = SmaaQuality.High;
-    public float LodPixelBudget = 320f;
+    public float LodPixelBudget = DefaultLodPixelBudget;
+    public float LodBias = 1f;
+    public float LodMaxDistance;
+    public float LodCrossFadeDuration = 0.25f;
+    public float LodUploadBudgetMs = 2f;
+    public float LodGeometryBudgetMs = 2f;
+    public int LodMaxLevels = 4;
+    public float LodChainRatio = 0.5f;
+    public int LodChainMinTriangles = 384;
+    public int LodChainMemoryBudgetMiB = 1536;
     public CascadedShadowSettings Shadows = new();
     public float ShadowIntensity = 1f;
     public float ShadowConstantBias = 1.25f;
@@ -75,12 +91,49 @@ public sealed class ProjectSettings
         ProjectSettings settings = JsonSerializer.Deserialize<ProjectSettings>(json, SerializerOptions)
             ?? throw new InvalidOperationException($"Project settings file '{path}' is empty or invalid.");
         settings.ApplyLegacyFields(json);
+        settings.NormalizeLod();
         settings.Shadows.Validate();
         if (!Enum.IsDefined(settings.Antialiasing))
             settings.Antialiasing = AntialiasingMode.Taa;
         if (!Enum.IsDefined(settings.SmaaQuality))
             settings.SmaaQuality = SmaaQuality.High;
         return settings;
+    }
+
+    private void NormalizeLod()
+    {
+        if (!float.IsFinite(LodPixelBudget) || LodPixelBudget < MinimumLodPixelBudget || LodPixelBudget > MaximumLodPixelBudget)
+            LodPixelBudget = DefaultLodPixelBudget;
+        if (!float.IsFinite(LodBias) || LodBias <= 0f)
+            LodBias = 1f;
+        if (!float.IsFinite(LodMaxDistance) || LodMaxDistance < 0f)
+            LodMaxDistance = 0f;
+        if (!float.IsFinite(LodCrossFadeDuration) || LodCrossFadeDuration < 0f)
+            LodCrossFadeDuration = 0.25f;
+        if (!float.IsFinite(LodGeometryBudgetMs) || LodGeometryBudgetMs < 0f)
+            LodGeometryBudgetMs = 2f;
+        if (!float.IsFinite(LodUploadBudgetMs) || LodUploadBudgetMs < 0f)
+            LodUploadBudgetMs = 2f;
+        LodMaxLevels = Math.Clamp(LodMaxLevels, 1, 8);
+        if (!float.IsFinite(LodChainRatio))
+            LodChainRatio = 0.5f;
+        LodChainRatio = Math.Clamp(LodChainRatio, 0.05f, 0.95f);
+        LodChainMinTriangles = Math.Max(4, LodChainMinTriangles);
+        LodChainMemoryBudgetMiB = Math.Max(16, LodChainMemoryBudgetMiB);
+    }
+
+    private void MigrateLodDefaults()
+    {
+        LodPixelBudget = DefaultLodPixelBudget;
+        LodBias = 1f;
+        LodMaxDistance = 0f;
+        LodCrossFadeDuration = 0.25f;
+        LodUploadBudgetMs = 2f;
+        LodGeometryBudgetMs = 2f;
+        LodMaxLevels = 4;
+        LodChainRatio = 0.5f;
+        LodChainMinTriangles = 384;
+        LodChainMemoryBudgetMiB = 1536;
     }
 
     private void ApplyLegacyFields(string json)
@@ -90,8 +143,16 @@ public sealed class ProjectSettings
             using JsonDocument document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return;
+            bool versioned = false;
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
             {
+                if (property.Name == "SettingsVersion")
+                {
+                    versioned = true;
+                    if (property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out int version))
+                        SettingsVersion = version;
+                    continue;
+                }
                 switch (property.Name)
                 {
                     case "ScreenSpaceGiEnabled" when property.Value.ValueKind == JsonValueKind.True && GiMode == GlobalIlluminationMode.ScreenSpace:
@@ -111,6 +172,10 @@ public sealed class ProjectSettings
                         break;
                 }
             }
+            if (versioned && SettingsVersion >= CurrentVersion)
+                return;
+            SettingsVersion = CurrentVersion;
+            MigrateLodDefaults();
         }
         catch (JsonException)
         {
@@ -167,6 +232,15 @@ public sealed class ProjectSettings
         Antialiasing = source.Antialiasing;
         SmaaQuality = source.SmaaQuality;
         LodPixelBudget = source.LodPixelBudget;
+        LodBias = source.LodBias;
+        LodMaxDistance = source.LodMaxDistance;
+        LodCrossFadeDuration = source.LodCrossFadeDuration;
+        LodUploadBudgetMs = source.LodUploadBudgetMs;
+        LodGeometryBudgetMs = source.LodGeometryBudgetMs;
+        LodMaxLevels = source.LodMaxLevels;
+        LodChainRatio = source.LodChainRatio;
+        LodChainMinTriangles = source.LodChainMinTriangles;
+        LodChainMemoryBudgetMiB = source.LodChainMemoryBudgetMiB;
         Shadows = source.Shadows;
         ShadowIntensity = source.ShadowIntensity;
         ShadowConstantBias = source.ShadowConstantBias;
@@ -194,13 +268,26 @@ public sealed class ProjectSettings
         Build = source.Build;
     }
 
-    public void ApplyTo(RendererModule renderer)
+    public void ApplyTo(RendererModule renderer, Engine.Assets.AssetDatabase? assets = null)
     {
         ArgumentNullException.ThrowIfNull(renderer);
         renderer.Exposure = Exposure;
         renderer.Antialiasing = Antialiasing;
         renderer.SmaaQuality = SmaaQuality;
         renderer.LodPixelBudget = LodPixelBudget;
+        renderer.LodBias = LodBias;
+        renderer.LodMaxDistance = LodMaxDistance;
+        renderer.LodCrossFadeDuration = LodCrossFadeDuration;
+        renderer.LodGeometryBudgetMs = LodGeometryBudgetMs;
+        if (assets is not null)
+        {
+            assets.LodUploadBudgetMs = LodUploadBudgetMs;
+            assets.LodOptions = new Engine.Assets.MeshLodChainOptions(
+                Math.Max(1, LodMaxLevels),
+                Math.Clamp(LodChainRatio, 0.05f, 0.95f),
+                Math.Max(4, LodChainMinTriangles),
+                Math.Max(16L, LodChainMemoryBudgetMiB) * 1024L * 1024L);
+        }
         renderer.ShadowSettings = Shadows;
         renderer.ShadowIntensity = ShadowIntensity;
         renderer.ShadowConstantBias = ShadowConstantBias;
@@ -223,15 +310,25 @@ public sealed class ProjectSettings
         renderer.RayTracingAdaptiveQualityEnabled = RayTracingAdaptiveQuality;
     }
 
-    public static ProjectSettings FromRenderer(RendererModule renderer, bool vsync)
+    public static ProjectSettings FromRenderer(RendererModule renderer, bool vsync, Engine.Assets.AssetDatabase? assets = null)
     {
         ArgumentNullException.ThrowIfNull(renderer);
+        Engine.Assets.MeshLodChainOptions options = assets?.LodOptions ?? new Engine.Assets.MeshLodChainOptions();
         return new ProjectSettings
         {
             Exposure = renderer.Exposure,
             Antialiasing = renderer.Antialiasing,
             SmaaQuality = renderer.SmaaQuality,
             LodPixelBudget = renderer.LodPixelBudget,
+            LodBias = renderer.LodBias,
+            LodMaxDistance = renderer.LodMaxDistance,
+            LodCrossFadeDuration = renderer.LodCrossFadeDuration,
+            LodGeometryBudgetMs = renderer.LodGeometryBudgetMs,
+            LodUploadBudgetMs = assets?.LodUploadBudgetMs ?? 2f,
+            LodMaxLevels = options.MaxLevels,
+            LodChainRatio = options.Ratio,
+            LodChainMinTriangles = options.MinTriangles,
+            LodChainMemoryBudgetMiB = (int)(options.MemoryBudget / (1024L * 1024L)),
             Shadows = renderer.ShadowSettings,
             ShadowIntensity = renderer.ShadowIntensity,
             ShadowConstantBias = renderer.ShadowConstantBias,

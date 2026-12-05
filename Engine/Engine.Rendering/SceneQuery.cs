@@ -129,15 +129,33 @@ public static class SceneQuery
             {
                 if (part.Mesh is not { } mesh)
                     continue;
-                Matrix4x4 matrix = part.MeshTransform.IsEmpty || part.MeshTransform.Resolve(gameObject.Scene) is not { } target
-                    ? renderer.Owner?.Transform.WorldMatrix ?? gameObject.Transform.WorldMatrix
-                    : target.Transform.WorldMatrix;
-                yield return (mesh, matrix);
+                yield return (mesh, PartMatrix(gameObject, renderer, part));
             }
             yield break;
         }
         if (renderer.Mesh is { } single)
             yield return (single, RendererMatrix(gameObject, renderer));
+    }
+
+    private static Matrix4x4 PartMatrix(GameObject gameObject, MeshRenderer renderer, MeshPart part)
+    {
+        if (!renderer.MeshTransform.IsEmpty && renderer.MeshTransform.Resolve(gameObject.Scene) is { } modelRoot)
+            return modelRoot.Transform.WorldMatrix;
+        if (renderer is SkinnedMeshRenderer)
+            return RootTransform(renderer)?.WorldMatrix ?? gameObject.Transform.WorldMatrix;
+        if (!part.MeshTransform.IsEmpty && part.MeshTransform.Resolve(gameObject.Scene) is { } target)
+            return target.Transform.WorldMatrix;
+        return renderer.Owner?.Transform.WorldMatrix ?? gameObject.Transform.WorldMatrix;
+    }
+
+    private static Transform? RootTransform(MeshRenderer renderer)
+    {
+        Transform? current = renderer.Owner?.Transform;
+        if (current is null)
+            return null;
+        while (current.Parent is { } parent)
+            current = parent;
+        return current;
     }
 
     private static Matrix4x4 RendererMatrix(GameObject gameObject, MeshRenderer renderer)

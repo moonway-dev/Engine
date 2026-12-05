@@ -5,7 +5,8 @@ using Engine.RHI;
 namespace Engine.Rendering;
 
 [InspectorTooltip("Renders a mesh from the project assets with a PBR material.")]
-public sealed class MeshRenderer : Component, ISceneReferenceRemappable
+[InspectorCategory("Rendering", Order = 30)]
+public class MeshRenderer : Component, ISceneReferenceRemappable
 {
     public override bool AllowMultiplePerObject => true;
 
@@ -69,6 +70,10 @@ public sealed class MeshRenderer : Component, ISceneReferenceRemappable
     [InspectorTooltip("Multiplier applied to the automatic LOD selection distance. Above 1 switches to lower detail earlier.")]
     [InspectorRange(0.05f, 4f)]
     public float LodBias { get; set; } = 1f;
+    [InspectorGroup("Level of Detail")]
+    [InspectorTooltip("Distance beyond which the coarsest level is used. Zero uses the project setting.")]
+    [InspectorRange(0f, 4000f)]
+    public float LodMaxDistance { get; set; }
     [InspectorGroup("Material")]
     [InspectorTooltip("How metallic the surface is: 0 is dielectric (plastic, wood), 1 is full metal.")]
     [InspectorRange(0f, 1f)]

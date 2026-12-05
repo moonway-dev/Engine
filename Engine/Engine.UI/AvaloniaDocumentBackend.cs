@@ -6,6 +6,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Engine.Scene;
 
@@ -14,6 +15,8 @@ namespace Engine.UI;
 internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
 {
     private readonly Control _root;
+    private readonly string _projectRoot;
+    private readonly Dictionary<string, (long Stamp, Bitmap? Image)> _images = new(StringComparer.OrdinalIgnoreCase);
     private volatile bool _dirty;
     private volatile bool _hasPointer;
     private volatile bool _pointerDown;
@@ -21,9 +24,10 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
     private volatile float _pointerY;
     private long _smoothUntil;
 
-    public AvaloniaDocumentBackend(Control root)
+    public AvaloniaDocumentBackend(Control root, string projectRoot)
     {
         _root = root;
+        _projectRoot = projectRoot;
         root.PointerMoved += OnPointerMoved;
         root.PointerPressed += OnPointerPressed;
         root.PointerReleased += OnPointerReleased;
@@ -316,6 +320,91 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
         _dirty = true;
         return true;
     });
+
+    public bool AddImage(string parentId, string id) => UiDispatcher.Invoke(() =>
+    {
+        if (string.IsNullOrEmpty(id) || Find(id) is not null)
+            return false;
+        if (Find(parentId) is not Panel panel)
+            return false;
+        Border frame = new()
+        {
+            Name = id,
+            CornerRadius = new CornerRadius(5),
+            Background = new SolidColorBrush(Color.FromArgb(0x1F, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(0),
+            ClipToBounds = true,
+            Child = new Image { Stretch = Stretch.Uniform },
+        };
+        panel.Children.Add(frame);
+        _dirty = true;
+        return true;
+    });
+
+    public void SetImageSource(string id, string source) => UiDispatcher.Post(() =>
+    {
+        Control? element = Find(id);
+        Image? image = element switch
+        {
+            Image direct => direct,
+            Border { Child: Image nested } => nested,
+            Panel panel => FindImage(panel),
+            _ => null,
+        };
+        if (image is null)
+            return;
+        Bitmap? bitmap = LoadImage(source);
+        if (ReferenceEquals(image.Source, bitmap))
+            return;
+        image.Source = bitmap;
+        _dirty = true;
+    });
+
+    private static Image? FindImage(Panel panel)
+    {
+        foreach (Visual visual in panel.GetVisualDescendants())
+        {
+            if (visual is Image image)
+                return image;
+        }
+        return null;
+    }
+
+    private Bitmap? LoadImage(string source)
+    {
+        if (string.IsNullOrWhiteSpace(source))
+            return null;
+        string path = ProjectPaths.Resolve(_projectRoot, source);
+        long stamp = 0;
+        try
+        {
+            if (File.Exists(path))
+                stamp = File.GetLastWriteTimeUtc(path).Ticks;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            stamp = 0;
+        }
+        if (_images.TryGetValue(path, out (long Stamp, Bitmap? Image) cached) && cached.Stamp == stamp)
+            return cached.Image;
+        byte[]? bytes = ProjectPaths.ReadAllBytes(_projectRoot, source);
+        Bitmap? bitmap = null;
+        if (bytes is not null)
+        {
+            try
+            {
+                using MemoryStream stream = new(bytes, writable: false);
+                bitmap = new Bitmap(stream);
+            }
+            catch (Exception)
+            {
+                bitmap = null;
+            }
+        }
+        cached.Image?.Dispose();
+        _images[path] = (stamp, bitmap);
+        return bitmap;
+    }
 
     public void SetPoints(string id, ReadOnlySpan<float> points)
     {

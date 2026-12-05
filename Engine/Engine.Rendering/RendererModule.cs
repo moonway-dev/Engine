@@ -147,6 +147,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private RayTracingFrameSlotReadiness? _sceneRtReadiness;
     private RayTracingFrameSlotReadiness? _gameRtReadiness;
     private readonly List<RayTracingBuildGraphSlot> _rtBuildGraphSlots = [];
+    private RenderGraphPass? _skinningPass;
     private bool _sceneRtCanTraceThisFrame;
     private bool _gameRtCanTraceThisFrame;
     private RenderGraphResource? _rtNormalRoughness;
@@ -284,6 +285,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private bool _skipOverlayThisFrame;
     private bool _temporalEnabled;
     private bool _rayTracingEnabled;
+    private bool _rtDynamicGeometry = true;
     private bool _lastGiEnabled;
     private bool _lastGiViaRt;
     private bool _lastRtMasterEnabled;
@@ -328,7 +330,21 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public float Exposure { get; set; } = 1f;
 
-    public float LodPixelBudget { get; set; } = 320f;
+    public float LodPixelBudget { get; set; } = 32f;
+
+    public float LodBias { get; set; } = 1f;
+
+    public float LodMaxDistance { get; set; }
+
+    public float LodCrossFadeDuration { get; set; } = 0.25f;
+
+    public float LodGeometryBudgetMs { get; set; } = 2f;
+
+    public int LodForcedLevelOverride { get; set; } = -1;
+
+    private readonly int[] _lodLevelCounts = new int[9];
+
+    public IReadOnlyList<int> LodLevelCounts => _lodLevelCounts;
 
     public float ShadowStrength
     {
@@ -816,6 +832,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _context = context;
         _log = context.Logging.CreateLogger(LogCategory);
         ComponentRegistry.RegisterGlobal(() => new MeshRenderer());
+        ComponentRegistry.RegisterGlobal(() => new SkinnedMeshRenderer());
         ComponentRegistry.RegisterGlobal(() => new PostProcessStack());
         ComponentRegistry.RegisterGlobal(() => new ParticleSystem());
         Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MeshPart));
@@ -853,9 +870,16 @@ public sealed partial class RendererModule : IUpdatableModule
         if (_rayTracingEnabled)
         {
             _rtReflectionTextureArraySize = RayTracingTextureCapacity.Calculate(_device.Features);
-            _sceneRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize);
-            _gameRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize);
-            _log.Information($"RT material texture array capacity: {_rtReflectionTextureArraySize / RayTracingTextureCapacity.TexturesPerMaterial} material sets ({_rtReflectionTextureArraySize} sampled images)");
+            _rtDynamicGeometry = Environment.GetEnvironmentVariable("ENGINE_NORTDYNAMIC") != "1";
+            _sceneRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize)
+            {
+                DynamicGeometryEnabled = _rtDynamicGeometry,
+            };
+            _gameRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize)
+            {
+                DynamicGeometryEnabled = _rtDynamicGeometry,
+            };
+            _log.Information($"RT material texture array capacity: {_rtReflectionTextureArraySize / RayTracingTextureCapacity.TexturesPerMaterial} material sets ({_rtReflectionTextureArraySize} sampled images), dynamic geometry {_rtDynamicGeometry}");
         }
         _bloomFallbackTexture = _device.CreateTexture(new TextureDescription
         {
@@ -884,8 +908,27 @@ public sealed partial class RendererModule : IUpdatableModule
     public double GraphExecuteMilliseconds { get; private set; }
     public int RtStageChangeCount => _rtQualityController.StageChangeCount;
     public int RtTraceSkipCount { get; private set; }
+    public int RtPendingGeometryBuilds => Math.Max(_gameRayTracingScene?.PendingGeometryBuilds ?? 0, _sceneRayTracingScene?.PendingGeometryBuilds ?? 0);
+
+    public double LastRtGeometryBuildMilliseconds => Math.Max(_gameRayTracingScene?.LastGeometryBuildMilliseconds ?? 0.0, _sceneRayTracingScene?.LastGeometryBuildMilliseconds ?? 0.0);
+
     public int RtTopLevelBuilds => (_gameRayTracingScene?.TopLevelBuildCount ?? 0) + (_sceneRayTracingScene?.TopLevelBuildCount ?? 0);
     public int RtTopLevelUpdates => (_gameRayTracingScene?.TopLevelUpdateCount ?? 0) + (_sceneRayTracingScene?.TopLevelUpdateCount ?? 0);
+    public int RtBottomLevelRefits => (_gameRayTracingScene?.BottomLevelRefitCount ?? 0) + (_sceneRayTracingScene?.BottomLevelRefitCount ?? 0);
+    public int BottomLevelBuilds => (_gameRayTracingScene?.BottomLevelBuildCount ?? 0) + (_sceneRayTracingScene?.BottomLevelBuildCount ?? 0);
+
+    public bool RayTracingDynamicGeometry
+    {
+        get => _rtDynamicGeometry;
+        set
+        {
+            _rtDynamicGeometry = value;
+            if (_sceneRayTracingScene is not null)
+                _sceneRayTracingScene.DynamicGeometryEnabled = value;
+            if (_gameRayTracingScene is not null)
+                _gameRayTracingScene.DynamicGeometryEnabled = value;
+        }
+    }
     public double GraphCommandMilliseconds => _graph?.LastCommandMilliseconds ?? 0;
     public IReadOnlyDictionary<string, double>? GraphPassMilliseconds => _graph?.LastPassMilliseconds;
     public double GraphOverheadMilliseconds => _graph?.LastOverheadMilliseconds ?? 0;
@@ -1000,6 +1043,7 @@ public sealed partial class RendererModule : IUpdatableModule
             PrepareViewDrawItems(_scenePreparedDrawItems, _sceneRtDrawItems, _editorMode ? EditorCamera : Camera, _lastTargetExtent);
         if (_editorMode && GameViewVisible && _gameCameraPresent)
             PrepareViewDrawItems(_gamePreparedDrawItems, _gameRtDrawItems, Camera, _gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent);
+        CollectSkinnedLodDispatches();
         foreach (RayTracingBuildGraphSlot buildSlot in _rtBuildGraphSlots)
         {
             buildSlot.Enabled = false;
@@ -1265,6 +1309,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtGameCompositePass = null;
         _rtSceneGiPass = null;
         _rtGameGiPass = null;
+        _skinningPass = _graph!.AddComputePass("Skinning", ExecuteSkinningPass);
         RenderGraphPass shadowPass = _graph!.AddGraphicsPass("SceneShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentShadowData));
         _graph.WritesDepth(shadowPass, _shadowDepth!, clear: true, 1f);
 
@@ -1896,6 +1941,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
         RayTracingScene.FrameResources frame = scene.GetFrame(_activeFrameSlot);
         IAccelerationStructure? previousTopLevel = frame.TopLevel;
+        scene.GeometryBuildBudgetMs = LodGeometryBudgetMs;
         scene.Prepare(_activeFrameSlot, drawItems, prepareMaterials: _rtReflectionsEnabled || _lastRtGiActive);
         if (!ReferenceEquals(previousTopLevel, frame.TopLevel))
             readiness.Invalidate(_activeFrameSlot);
@@ -2067,6 +2113,11 @@ public sealed partial class RendererModule : IUpdatableModule
                 buildSlot.Scene.BuildTopLevel(commandBuffer, buildSlot.FrameSlot);
                 buildSlot.Recorded = true;
             });
+            buildSlot.DynamicGeometry = _graph.AddComputePassBefore(buildSlot.Pass, $"RtDynamicGeometry.{_rtBuildGraphSlots.Count}", (commandBuffer, _) =>
+                ExecuteRtDynamicGeometryPass(commandBuffer, buildSlot.Scene, buildSlot.FrameSlot));
+            _graph.DependsOn(buildSlot.DynamicGeometry, _skinningPass!);
+            _graph.DependsOn(buildSlot.Pass, buildSlot.DynamicGeometry);
+            buildSlot.DynamicGeometry.ShouldExecute = () => buildSlot.Enabled && _activeFrameSlot == buildSlot.FrameSlot;
             _graph.ReadsAccelerationStructureBuildInput(buildSlot.Pass, buildSlot.Instances);
             _graph.UsesAccelerationStructureScratch(buildSlot.Pass, buildSlot.Scratch);
             _graph.WritesAccelerationStructure(buildSlot.Pass, buildSlot.TopLevel);
@@ -2415,6 +2466,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private void PrepareViewDrawItems(List<RayTracingDrawItem> drawItems, List<RayTracingDrawItem> rtItems, Camera camera, Size2D extent)
     {
         Matrix4x4 viewProjection = camera.ViewProjection;
+        Array.Clear(_lodLevelCounts);
         foreach (RenderItem renderItem in AllSceneItems())
         {
             if (renderItem.RenderingMode == MeshRenderingMode.Off)
@@ -2437,16 +2489,47 @@ public sealed partial class RendererModule : IUpdatableModule
         }
     }
 
-    private Mesh SelectLodMesh(RenderItem renderItem, MeshLodState state, Camera camera, Size2D extent)
+    private Mesh SelectLodMesh(RenderItem renderItem, MeshLodState state, Camera camera, Size2D extent) =>
+        renderItem.Mesh.GetLod(SelectLodLevel(renderItem, state, camera, extent));
+
+    internal int SelectLodLevel(RenderItem renderItem, MeshLodState state, Camera camera, Size2D extent)
     {
         Mesh mesh = renderItem.Mesh;
         if (mesh.LodCount <= 1)
-            return mesh;
+            return 0;
+        if (LodForcedLevelOverride >= 0)
+            return Math.Min(LodForcedLevelOverride, mesh.LodCount - 1);
         Matrix4x4 modelMatrix = renderItem.ModelMatrix;
+        MeshLodSettings settings = renderItem.Lod with { Bias = GlobalLodBias(renderItem.Lod.Bias) };
+        float maxDistance = settings.MaxDistance > 0f ? settings.MaxDistance : LodMaxDistance;
+        if (maxDistance > 0f
+            && MeshLodProjection.Distance(camera, MeshLodProjection.CenterOf(mesh, modelMatrix)) > maxDistance)
+            return mesh.LodCount - 1;
         float pixelsPerUnit = MeshLodProjection.PixelsPerUnit(camera, extent, mesh, modelMatrix);
-        float pixelBudget = float.IsFinite(LodPixelBudget) && LodPixelBudget > 0f ? LodPixelBudget : 320f;
-        int level = state.Select(mesh, renderItem.Lod, pixelsPerUnit, 1f, pixelBudget);
-        return mesh.GetLod(level);
+        float pixelBudget = float.IsFinite(LodPixelBudget) && LodPixelBudget > 0f ? LodPixelBudget : 32f;
+        int selected = state.Select(mesh, settings, pixelsPerUnit, 1f, pixelBudget, ReadyLevelLimit(mesh));
+        if ((uint)selected < (uint)_lodLevelCounts.Length)
+            _lodLevelCounts[selected]++;
+        return selected;
+    }
+
+    private int ReadyLevelLimit(Mesh mesh)
+    {
+        if (!_lastRtMasterEnabled)
+            return int.MaxValue;
+        int limit = int.MaxValue;
+        if (_sceneRayTracingScene is not null)
+            limit = Math.Min(limit, _sceneRayTracingScene.ReadyLevelLimit(mesh));
+        if (_gameRayTracingScene is not null)
+            limit = Math.Min(limit, _gameRayTracingScene.ReadyLevelLimit(mesh));
+        return limit;
+    }
+
+    private float GlobalLodBias(float rendererBias)
+    {
+        float global = float.IsFinite(LodBias) && LodBias > 0f ? LodBias : 1f;
+        float local = float.IsFinite(rendererBias) && rendererBias > 0f ? rendererBias : 1f;
+        return global * local;
     }
 
     private static int FindLodLevel(Mesh source, Mesh selected)
@@ -2859,6 +2942,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _scenePreviousModels.Clear();
         _gamePreviousModels.Clear();
         _rtBuildGraphSlots.Clear();
+        _skinningPass = null;
         _graph = new RenderGraph(_device!, _log!);
         _rtGiSurface = giViaRt ? DeclareGiSurface("RtGiSurface", sceneExtent) : null;
         _gameRtGiSurface = giViaRt && _editorMode ? DeclareGiSurface("GameRtGiSurface", gameExtent) : null;
@@ -3316,6 +3400,7 @@ public sealed partial class RendererModule : IUpdatableModule
             DepthAttachmentFormat = TextureFormat.D32Float,
         });
         CreateCloudResources();
+        InitializeSkinning();
         ShaderProgramDescription debugLinesProgram = _compiler!.CompileProgram(
             Path.Combine(_shaderDirectory, "DebugLines.slang"),
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
@@ -3525,11 +3610,14 @@ public sealed partial class RendererModule : IUpdatableModule
                     item.SourceRenderer = component;
                     items[partIndex] = item;
                 }
-                item.MeshTransform = ResolvePartTransform(part);
+                item.MeshTransform = component is SkinnedMeshRenderer
+                    ? meshTransform ?? SkinnedRootTransform(component)
+                    : meshTransform ?? ResolvePartTransform(part);
                 ApplyItemSettings(item, component);
                 SyncMaterial(component, partIndex, item.Material, part.Properties, part.MaterialAsset, created);
             }
         }
+        CollectSkinningDispatches();
     }
 
     private void SyncSinglePart(MeshRenderer component, Transform? meshTransform)
@@ -3579,7 +3667,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private void ApplyItemSettings(RenderItem item, MeshRenderer component)
     {
-        item.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias);
+        item.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias, component.LodMaxDistance);
         if (item.RenderingMode != component.RenderingMode)
         {
             item.RenderingMode = component.RenderingMode;
@@ -3594,14 +3682,30 @@ public sealed partial class RendererModule : IUpdatableModule
         return part.MeshTransform.Resolve(_attachedScene)?.Transform;
     }
 
+    private static Transform SkinnedRootTransform(MeshRenderer component)
+    {
+        Transform current = component.Transform;
+        while (current.Parent is { } parent)
+            current = parent;
+        return current;
+    }
+
     private Mesh? ResolvePartMesh(MeshRenderer component, MeshPart part)
     {
-        string key = component.ResourceKey + "|" + part.PartId;
+        bool skinned = component is SkinnedMeshRenderer;
+        string key = (skinned ? "skinned|" : string.Empty) + component.ResourceKey + "|" + part.PartId;
         if (part.Mesh is not null && string.Equals(part.MeshKey, key, StringComparison.Ordinal))
             return part.Mesh;
-        part.Mesh = string.IsNullOrEmpty(part.PartId) || ModelPartRequestResolver is null
-            ? MeshRequestResolver?.Invoke(component.ResourceKey)
-            : ModelPartRequestResolver.Invoke(component.ResourceKey, part.PartId);
+        if (string.IsNullOrEmpty(part.PartId))
+        {
+            Func<string, Mesh?>? resolver = (skinned ? SkinnedMeshRequestResolver : null) ?? MeshRequestResolver;
+            part.Mesh = resolver?.Invoke(component.ResourceKey);
+        }
+        else
+        {
+            Func<string, string, Mesh?>? resolver = (skinned ? SkinnedModelPartRequestResolver : null) ?? ModelPartRequestResolver;
+            part.Mesh = resolver?.Invoke(component.ResourceKey, part.PartId);
+        }
         part.MeshKey = key;
         return part.Mesh;
     }
@@ -3902,6 +4006,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Path.Combine(_shaderDirectory, "PBR.slang"),
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], rtDefines));
         _rtPrepassPipeline = CreateRtPrepassPipeline(_rtPrepassProgram, giSurface: false);
+        InitializeRtDynamicGeometry();
         _rtGiPrepassProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
             Path.Combine(_shaderDirectory, "RtPrepass.slang"),
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
@@ -4103,6 +4208,7 @@ public sealed partial class RendererModule : IUpdatableModule
         public RenderGraphBufferResource Scratch { get; init; } = null!;
         public RenderGraphAccelerationStructureResource TopLevel { get; init; } = null!;
         public RenderGraphPass Pass { get; set; } = null!;
+        public RenderGraphPass DynamicGeometry { get; set; } = null!;
         public bool Enabled { get; set; }
         public bool Recorded { get; set; }
     }
@@ -4150,6 +4256,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _sceneItems.Clear();
         _scenePreviousModels.Clear();
         _gamePreviousModels.Clear();
+        ReleaseSkinPalettes(_attachedScene);
         _attachedScene = null;
         foreach (Material material in _materials)
             material.Dispose();
@@ -4209,6 +4316,9 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtPrepassProgram = null;
         _pbrRtProgram?.Dispose();
         _pbrRtProgram = null;
+        DisposeRtDynamicGeometry();
+        if (_sceneRayTracingScene is not null || _gameRayTracingScene is not null)
+            _log?.Information($"Ray tracing statistics: BLAS builds {BottomLevelBuilds}, BLAS refits {RtBottomLevelRefits}, TLAS builds/updates {RtTopLevelBuilds}/{RtTopLevelUpdates}, trace skips {RtTraceSkipCount}, skin draws {SkinnedDrawCount}");
         _sceneRayTracingScene?.Dispose();
         _sceneRayTracingScene = null;
         _gameRayTracingScene?.Dispose();
@@ -4223,8 +4333,13 @@ public sealed partial class RendererModule : IUpdatableModule
         _pbrRtTransparentProgram = null;
         _pbrTransparentPipeline?.Dispose();
         _tonemapPipeline?.Dispose();
+        _uiCompositePipeline?.Dispose();
+        _uiCompositePipeline = null;
+        _uiCompositeProgram?.Dispose();
+        _uiCompositeProgram = null;
         _skyPipeline?.Dispose();
         DisposeCloudResources();
+        DisposeSkinningResources();
         _debugLinesPipeline?.Dispose();
         _debugLinesProgram?.Dispose();
         _bloomPipeline?.Dispose();

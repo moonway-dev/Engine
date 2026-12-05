@@ -60,7 +60,7 @@ public class UiDocumentTests
         using AvaloniaUiSystem system = new(project.Root);
         AvaloniaUiView view = system.CreateView("Ui/Hud.xaml");
         system.InsertView(view, 0);
-        AvaloniaDocumentBackend backend = new(view.Root);
+        AvaloniaDocumentBackend backend = new(view.Root, project.Root);
         TextBlock text = Assert.Single(view.Root.GetLogicalDescendants().OfType<TextBlock>(), element => element.Name == "Speed");
 
         Assert.True(backend.HasElement("Hud"));

@@ -106,6 +106,8 @@ public static class ShaderWarmup
         }
         Compile("DebugLines.slang", vsPs);
         Compile("Sky.slang", vsPs);
+        Compile("Skinning.slang", [(ShaderStage.Compute, "csMain")], required: true);
+        Compile("RtShadingVertices.slang", [(ShaderStage.Compute, "csMain")], required: true);
         Compile("Clouds.slang", vsPs, required: true);
         Compile("Clouds.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "compositeMain")], required: true);
         Compile("Bloom.slang", cs);

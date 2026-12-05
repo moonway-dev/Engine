@@ -35,6 +35,14 @@ public sealed class InspectorGroupAttribute(string name) : Attribute
     public string Name { get; } = name;
 }
 
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = true)]
+public sealed class InspectorCategoryAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+
+    public int Order { get; set; }
+}
+
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class InspectorButtonAttribute(string label) : Attribute
 {

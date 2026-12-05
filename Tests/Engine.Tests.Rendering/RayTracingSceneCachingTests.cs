@@ -148,7 +148,7 @@ public sealed class RayTracingSceneCachingTests
     }
 
     [Fact]
-    public void Prepare_OrderedMeshChangeRepacksGeometryAndRefreshesOffsets()
+    public void Prepare_OrderedMeshChangeKeepsEverySurfaceOnItsOwnGeometry()
     {
         using SceneFixture fixture = new();
         RenderItem first = fixture.CreateItem();
@@ -157,19 +157,78 @@ public sealed class RayTracingSceneCachingTests
         RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(0);
         IBuffer vertices = frame.Vertices!;
         IBuffer indices = frame.Indices!;
-        Assert.Equal(3u, fixture.Surface(0, 1).VertexOffset);
-        Assert.Equal(3u, fixture.Surface(0, 1).IndexOffset);
+        uint firstOffset = fixture.Surface(0).VertexOffset;
+        uint secondOffset = fixture.Surface(0, 1).VertexOffset;
+        int vertexWrites = fixture.Device.Writes(vertices);
+        int indexWrites = fixture.Device.Writes(indices);
 
         fixture.Scene.Prepare(0, [second, first], true);
 
         Assert.Same(vertices, frame.Vertices);
         Assert.Same(indices, frame.Indices);
-        Assert.Equal(2, fixture.Device.Writes(vertices));
-        Assert.Equal(2, fixture.Device.Writes(indices));
-        Assert.Equal(0u, fixture.Surface(0).VertexOffset);
-        Assert.Equal(4u, fixture.Surface(0, 1).VertexOffset);
-        Assert.Equal(3u, fixture.Surface(0, 1).IndexOffset);
+        Assert.Equal(vertexWrites, fixture.Device.Writes(vertices));
+        Assert.Equal(indexWrites, fixture.Device.Writes(indices));
+        Assert.Equal(secondOffset, fixture.Surface(0).VertexOffset);
+        Assert.Equal(firstOffset, fixture.Surface(0, 1).VertexOffset);
+        Assert.Equal(second.Mesh.RayTracingVertices![0].Position, VertexAt(fixture, frame, fixture.Surface(0).VertexOffset));
+        Assert.Equal(first.Mesh.RayTracingVertices![0].Position, VertexAt(fixture, frame, fixture.Surface(0, 1).VertexOffset));
         Assert.Equal(2, fixture.Scene.BottomLevelBuildCount);
+    }
+
+    [Fact]
+    public void Prepare_LevelSwapRefitsTopLevelInsteadOfRebuildingIt()
+    {
+        using SceneFixture fixture = new();
+        (RenderItem item, Mesh level0, Mesh level1) = fixture.CreateLodItem();
+        fixture.Scene.Prepare(0, [new RayTracingDrawItem(item, level0)], true);
+        using (RecordingCommandBuffer first = new())
+        {
+            fixture.Scene.BuildTopLevel(first, 0);
+            fixture.Device.Submit(first);
+        }
+        long revision = fixture.Scene.GeometryRevision;
+        int builds = fixture.Scene.TopLevelBuildCount;
+        int updates = fixture.Scene.TopLevelUpdateCount;
+
+        fixture.Scene.Prepare(0, [new RayTracingDrawItem(item, level1)], true);
+        using (RecordingCommandBuffer second = new())
+        {
+            fixture.Scene.BuildTopLevel(second, 0);
+            fixture.Device.Submit(second);
+        }
+
+        Assert.Equal(2, fixture.Scene.BottomLevelBuildCount);
+        Assert.Equal(builds, fixture.Scene.TopLevelBuildCount);
+        Assert.True(fixture.Scene.TopLevelUpdateCount > updates, "the top level should be refitted, not rebuilt");
+        Assert.Equal(revision, fixture.Scene.GeometryRevision);
+        Assert.Same(fixture.Scene.GetFrame(0).ItemOrder[0], item);
+    }
+
+    [Fact]
+    public void Prepare_BudgetedGeometryBuildsSpreadOverFrames()
+    {
+        using SceneFixture fixture = new();
+        RenderItem first = fixture.CreateItem();
+        RenderItem second = fixture.CreateItem(vertexCount: 4);
+        fixture.Scene.GeometryBuildBudgetMs = 0.0001f;
+
+        fixture.Scene.Prepare(0, [first, second], true);
+
+        Assert.Equal(1, fixture.Scene.BottomLevelBuildCount);
+        Assert.Equal(1, fixture.Scene.PendingGeometryBuilds);
+
+        fixture.Scene.Prepare(0, [first, second], true);
+
+        Assert.Equal(2, fixture.Scene.BottomLevelBuildCount);
+        Assert.Equal(0, fixture.Scene.PendingGeometryBuilds);
+        Assert.True(fixture.Scene.LastGeometryBuildMilliseconds >= 0.0);
+        Assert.NotNull(fixture.Scene.GetFrame(0).Vertices);
+    }
+
+    private static Vector3 VertexAt(SceneFixture fixture, RayTracingScene.FrameResources frame, uint offset)
+    {
+        RayTracingVertexData[] vertices = MemoryMarshal.Cast<byte, RayTracingVertexData>(fixture.Device.Data(frame.Vertices!)).ToArray();
+        return vertices[offset].Position.XYZ;
     }
 
     [Fact]
@@ -203,13 +262,14 @@ public sealed class RayTracingSceneCachingTests
         fixture.Scene.Prepare(0, [first], true);
         fixture.Scene.Prepare(0, [second], false);
         second.Material.Roughness = 0.12f;
-        int uploads = fixture.Device.Uploads.Count;
 
         fixture.Scene.Prepare(0, [second], true);
+        RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(0);
 
-        Assert.Equal(3, fixture.Device.Uploads.Count - uploads);
         Assert.Equal(second.Material.ToData(), fixture.Surface(0).Material);
-        Assert.Equal(4 * Marshal.SizeOf<RayTracingVertexData>(), fixture.Device.Data(fixture.Scene.GetFrame(0).Vertices!).Length);
+        Assert.Equal(second.Mesh.RayTracingVertices![0].Position, VertexAt(fixture, frame, fixture.Surface(0).VertexOffset));
+        RayTracingVertexData[] vertices = MemoryMarshal.Cast<byte, RayTracingVertexData>(fixture.Device.Data(frame.Vertices!)).ToArray();
+        Assert.Equal(second.Mesh.RayTracingVertices![3].Position, vertices[fixture.Surface(0).VertexOffset + 3].Position.XYZ);
     }
 
     [Fact]
@@ -361,191 +421,13 @@ public sealed class RayTracingSceneCachingTests
         fixture.Scene.Prepare(0, [first], true);
         fixture.Scene.Prepare(1, [second], true);
         long revision = fixture.Scene.GeometryRevision;
-        int uploads = fixture.Device.Uploads.Count;
 
         Assert.False(fixture.Scene.Prepare(0, [second], true));
+        RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(0);
 
         Assert.Equal(revision, fixture.Scene.GeometryRevision);
-        Assert.Equal(3, fixture.Device.Uploads.Count - uploads);
-        RayTracingVertexData[] vertices = MemoryMarshal.Cast<byte, RayTracingVertexData>(
-            fixture.Device.Data(fixture.Scene.GetFrame(0).Vertices!)).ToArray();
-        Assert.Equal(4, vertices.Length);
-        Assert.Equal(second.Mesh.RayTracingVertices![3].Position, vertices[3].Position.XYZ);
-    }
-
-    private sealed class SceneFixture : IDisposable
-    {
-        private readonly List<Mesh> _meshes = [];
-        public TestDevice Device { get; }
-        public MaterialDefaultTextures Defaults { get; }
-        public RayTracingScene Scene { get; }
-
-        public SceneFixture(bool mapped = false)
-        {
-            Device = new TestDevice(mapped);
-            Defaults = MaterialDefaultTextures.Create(Device);
-            Scene = new RayTracingScene(Device, 2, Defaults, 24);
-        }
-
-        public RenderItem CreateItem(int vertexCount = 3)
-        {
-            Vertex[] vertices = Enumerable.Range(0, vertexCount).Select(index => new Vertex
-            {
-                Position = new Vector3(index % 2, index / 2, 0f), Normal = new Vector3(0f, 0f, 1f),
-                Tangent = new Vector4(1f, 0f, 0f, 1f), UV = new Vector2(index % 2, index / 2),
-            }).ToArray();
-            Mesh mesh = new(Device, vertices, [0u, 1u, 2u], "CacheTest");
-            _meshes.Add(mesh);
-            return new RenderItem { Mesh = mesh, Material = new Material() };
-        }
-
-        public RayTracingSurfaceData Surface(int slot, int index = 0) =>
-            MemoryMarshal.Read<RayTracingSurfaceData>(Device.Data(Scene.GetFrame(slot).Surfaces!).AsSpan(index * Marshal.SizeOf<RayTracingSurfaceData>()));
-
-        public void Dispose()
-        {
-            Scene.Dispose();
-            foreach (Mesh mesh in _meshes)
-                mesh.Dispose();
-            Defaults.Dispose();
-            Device.Dispose();
-        }
-    }
-
-    private sealed class TestDevice(bool mapped) : IDevice
-    {
-        private readonly NullDevice _inner = new();
-        private readonly List<TestBuffer> _buffers = [];
-        private ulong _address = 4096;
-        public IReadOnlyList<NullBufferUpload> Uploads => _inner.BufferUploads;
-        public int MapCalls => _buffers.Sum(buffer => buffer.MapCalls);
-        public int UnmapCalls => _buffers.Sum(buffer => buffer.UnmapCalls);
-        public string Name => _inner.Name;
-        public FeatureInfo Features { get; } = new()
-        {
-            DeviceName = "Null RT", VendorName = "Engine", ApiVersion = "Null 1.0",
-            DedicatedVideoMemory = 0, SupportsCompute = false, SupportsMeshShaders = false,
-            SupportsAccelerationStructures = true, SupportsRayTracing = true,
-            RayTracing = new RayTracingLimits { MinScratchAlignment = 256 },
-        };
-        public IMemoryAllocator MemoryAllocator => _inner.MemoryAllocator;
-        public int Writes(IBuffer buffer) => Uploads.Count(upload => ReferenceEquals(upload.Buffer, buffer)) + ((TestBuffer)buffer).UnmapCalls;
-        public byte[] Data(IBuffer buffer) => ((TestBuffer)buffer).Mapped != IntPtr.Zero
-            ? ((TestBuffer)buffer).Read()
-            : Uploads.Last(upload => ReferenceEquals(upload.Buffer, buffer)).Data;
-        public IBuffer CreateBuffer(in BufferDescription description)
-        {
-            TestBuffer buffer = new(description, _address += 4096, mapped);
-            _buffers.Add(buffer);
-            return buffer;
-        }
-        public AccelerationStructureBuildSizes GetAccelerationStructureBuildSizes(AccelerationStructureBuildDescription description) => new(256, 256, 256);
-        public IAccelerationStructure CreateAccelerationStructure(AccelerationStructureType type, ulong size) => new TestStructure(type, size, _address += 4096);
-        public ITexture CreateTexture(in TextureDescription description) => _inner.CreateTexture(description);
-        public ITextureView CreateTextureView(ITexture texture, TextureViewType type) => _inner.CreateTextureView(texture, type);
-        public ITextureView CreateTextureView(ITexture texture, in TextureViewDescription description) => _inner.CreateTextureView(texture, description);
-        public ISampler CreateSampler(in SamplerDescription description) => _inner.CreateSampler(description);
-        public IShaderProgram CreateShaderProgram(in ShaderProgramDescription description) => _inner.CreateShaderProgram(description);
-        public IGraphicsPipeline CreateGraphicsPipeline(in GraphicsPipelineDescription description) => _inner.CreateGraphicsPipeline(description);
-        public IComputePipeline CreateComputePipeline(in ComputePipelineDescription description) => _inner.CreateComputePipeline(description);
-        public ICommandBuffer CreateCommandBuffer() => new RecordingCommandBuffer();
-        public void UploadBufferData(IBuffer buffer, ReadOnlySpan<byte> data, ulong bufferOffset = 0) => _inner.UploadBufferData(buffer, data, bufferOffset);
-        public void UploadTextureData(ITexture texture, ReadOnlySpan<byte> data) => _inner.UploadTextureData(texture, data);
-        public void UploadTextureSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources) => _inner.UploadTextureSubresources(texture, subresources);
-        public void FlushUploads() => _inner.FlushUploads();
-        public void Submit(ICommandBuffer commandBuffer)
-        {
-            foreach (var build in ((RecordingCommandBuffer)commandBuffer).Builds)
-                build.Structure.IsBuilt = true;
-        }
-        public void WaitIdle() => _inner.WaitIdle();
-        public void Dispose()
-        {
-            foreach (TestBuffer buffer in _buffers)
-                buffer.Dispose();
-            _inner.Dispose();
-        }
-    }
-
-    private sealed class TestBuffer : IBuffer
-    {
-        public ulong Size { get; }
-        public BufferUsage Usage { get; }
-        public MemoryUsage Memory { get; }
-        public ulong DeviceAddress { get; }
-        public IntPtr Mapped { get; private set; }
-        public int MapCalls { get; private set; }
-        public int UnmapCalls { get; private set; }
-        public TestBuffer(in BufferDescription description, ulong address, bool mapped)
-        {
-            Size = description.Size;
-            Usage = description.Usage;
-            Memory = description.Memory;
-            DeviceAddress = address;
-            if (mapped && Memory == MemoryUsage.CpuToGpu)
-                Mapped = Marshal.AllocHGlobal(checked((int)Size));
-        }
-        public IntPtr Map()
-        {
-            MapCalls++;
-            return Mapped;
-        }
-        public void Unmap() => UnmapCalls++;
-        public byte[] Read()
-        {
-            byte[] data = new byte[checked((int)Size)];
-            Marshal.Copy(Mapped, data, 0, data.Length);
-            return data;
-        }
-        public void Dispose()
-        {
-            if (Mapped == IntPtr.Zero)
-                return;
-            Marshal.FreeHGlobal(Mapped);
-            Mapped = IntPtr.Zero;
-        }
-    }
-
-    private sealed class TestStructure(AccelerationStructureType type, ulong size, ulong address) : IAccelerationStructure
-    {
-        public AccelerationStructureType Type => type;
-        public ulong Size => size;
-        public ulong DeviceAddress => address;
-        public bool IsBuilt { get; set; }
-        public void Dispose() { }
-    }
-
-    private sealed class RecordingCommandBuffer : ICommandBuffer
-    {
-        private readonly NullCommandBuffer _inner = new();
-        public List<(TestStructure Structure, bool Update)> Builds { get; } = [];
-        public List<(PipelineStages SourceStages, ResourceAccess SourceAccess, PipelineStages DestinationStages, ResourceAccess DestinationAccess)> Barriers { get; } = [];
-        public void BuildAccelerationStructure(IAccelerationStructure destination, AccelerationStructureBuildDescription description, IBuffer scratch, ulong scratchOffset = 0, bool update = false) => Builds.Add(((TestStructure)destination, update));
-        public void MemoryBarrier(PipelineStages sourceStages, ResourceAccess sourceAccess, PipelineStages destinationStages, ResourceAccess destinationAccess) => Barriers.Add((sourceStages, sourceAccess, destinationStages, destinationAccess));
-        public void Begin() => _inner.Begin();
-        public void End() => _inner.End();
-        public void BeginRendering(in RenderPassInfo info) => _inner.BeginRendering(info);
-        public void EndRendering() => _inner.EndRendering();
-        public void BeginTimestamp(string name) => _inner.BeginTimestamp(name);
-        public void EndTimestamp() => _inner.EndTimestamp();
-        public void SetViewport(in Viewport viewport) => _inner.SetViewport(viewport);
-        public void SetScissor(in Rect scissor) => _inner.SetScissor(scissor);
-        public void BindGraphicsPipeline(IGraphicsPipeline pipeline) => _inner.BindGraphicsPipeline(pipeline);
-        public void BindComputePipeline(IComputePipeline pipeline) => _inner.BindComputePipeline(pipeline);
-        public void BindDescriptorSet(IDescriptorSet set, uint setIndex, ReadOnlySpan<uint> dynamicOffsets = default) => _inner.BindDescriptorSet(set, setIndex, dynamicOffsets);
-        public void BindVertexBuffer(uint slot, IBuffer buffer, ulong offset = 0) => _inner.BindVertexBuffer(slot, buffer, offset);
-        public void BindIndexBuffer(IBuffer buffer, IndexType indexType) => _inner.BindIndexBuffer(buffer, indexType);
-        public void PushConstants(ReadOnlySpan<byte> data, ShaderStages stages, uint offset = 0) => _inner.PushConstants(data, stages, offset);
-        public void Draw(uint vertexCount, uint instanceCount = 1, uint firstVertex = 0, uint firstInstance = 0) => _inner.Draw(vertexCount, instanceCount, firstVertex, firstInstance);
-        public void DrawIndexed(uint indexCount, uint instanceCount = 1, uint firstIndex = 0, int vertexOffset = 0, uint firstInstance = 0) => _inner.DrawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
-        public void Dispatch(uint groupCountX, uint groupCountY = 1, uint groupCountZ = 1) => _inner.Dispatch(groupCountX, groupCountY, groupCountZ);
-        public void CopyBufferToBuffer(IBuffer source, IBuffer destination, ulong size, ulong sourceOffset = 0, ulong destinationOffset = 0) => _inner.CopyBufferToBuffer(source, destination, size, sourceOffset, destinationOffset);
-        public void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset = 0) => _inner.CopyBufferToImage(source, destination, sourceOffset);
-        public void ImageBarrier(ITexture texture, ImageLayout oldLayout, ImageLayout newLayout) => _inner.ImageBarrier(texture, oldLayout, newLayout);
-        public void ImageBarrier(ITexture texture, ImageLayout oldLayout, ImageLayout newLayout, PipelineStages sourceStages, ResourceAccess sourceAccess, PipelineStages destinationStages, ResourceAccess destinationAccess, TextureSubresourceRange subresources = default) => _inner.ImageBarrier(texture, oldLayout, newLayout, sourceStages, sourceAccess, destinationStages, destinationAccess, subresources);
-        public void CopyImage(ITexture source, ImageLayout sourceLayout, ITexture destination, ImageLayout destinationLayout) => _inner.CopyImage(source, sourceLayout, destination, destinationLayout);
-        public void BufferBarrier(IBuffer buffer, ulong size, ulong offset = 0) => _inner.BufferBarrier(buffer, size, offset);
-        public void BufferBarrier(IBuffer buffer, ulong size, PipelineStages sourceStages, ResourceAccess sourceAccess, PipelineStages destinationStages, ResourceAccess destinationAccess, ulong offset = 0) => _inner.BufferBarrier(buffer, size, sourceStages, sourceAccess, destinationStages, destinationAccess, offset);
-        public void Dispose() => _inner.Dispose();
+        Assert.Equal(second.Mesh.RayTracingVertices![0].Position, VertexAt(fixture, frame, fixture.Surface(0).VertexOffset));
+        RayTracingVertexData[] vertices = MemoryMarshal.Cast<byte, RayTracingVertexData>(fixture.Device.Data(frame.Vertices!)).ToArray();
+        Assert.Equal(second.Mesh.RayTracingVertices![3].Position, vertices[fixture.Surface(0).VertexOffset + 3].Position.XYZ);
     }
 }

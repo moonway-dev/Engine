@@ -49,6 +49,7 @@ public static class PlayerApplication
         };
         LoadScriptAssembly(packs, buildInfo, scripting);
         SceneBehavioursModule behaviours = new();
+        Engine.Animation.AnimationModule animation = new();
         Engine.Audio.AudioModule audio = new(projectRoot);
         Engine.UI.UiModule ui = new(rhiModule, renderer, projectRoot);
         PlayerRuntimeModule player = new(options, rhiModule, renderer, physics, scripting, behaviours, audio, ui, projectRoot);
@@ -72,6 +73,7 @@ public static class PlayerApplication
             .AddModule(scripting)
             .AddModule(physics)
             .AddModule(behaviours)
+            .AddModule(animation)
             .AddModule(ui)
             .AddModule(player)
             .AddModule(audio)

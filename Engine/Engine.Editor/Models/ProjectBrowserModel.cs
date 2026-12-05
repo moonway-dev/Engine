@@ -1,3 +1,6 @@
+using Engine.Assets;
+using Engine.Audio;
+
 namespace Engine.Editor.Models;
 
 public enum AssetKind
@@ -10,6 +13,8 @@ public enum AssetKind
     Texture,
     Shader,
     Material,
+    AnimationClip,
+    AnimationLibrary,
     Script,
     Xaml,
     Audio,
@@ -144,17 +149,20 @@ public sealed class ProjectBrowserModel
     {
         if (isDirectory)
             return AssetKind.Folder;
-        return Path.GetExtension(path).ToLowerInvariant() switch
+        string extension = Path.GetExtension(path);
+        return extension.ToLowerInvariant() switch
         {
             ".scene" => AssetKind.Scene,
             ".prefab" => AssetKind.Prefab,
-            ".obj" or ".fbx" or ".gltf" or ".glb" => AssetKind.Mesh,
             ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".hdr" => AssetKind.Texture,
             ".slang" or ".hlsl" or ".glsl" => AssetKind.Shader,
             ".mat" or ".material" => AssetKind.Material,
+            ".anim" => AssetKind.AnimationClip,
+            ".animlib" => AssetKind.AnimationLibrary,
             ".cs" => AssetKind.Script,
             ".xaml" => AssetKind.Xaml,
-            ".wav" or ".ogg" => AssetKind.Audio,
+            _ when AudioFormats.IsSupportedExtension(extension) => AssetKind.Audio,
+            _ when ModelImporter.IsSupportedExtension(extension) => AssetKind.Mesh,
             _ => AssetKind.Unknown,
         };
     }

@@ -1,4 +1,5 @@
 using System.Text;
+using Engine.Animation;
 using Engine.Assets;
 using Engine.Mathematics;
 using Engine.Rendering;
@@ -79,6 +80,83 @@ public sealed class MeshLodChainCacheTests : IDisposable
             Assert.Equal(chain[i].Vertices, loaded[i].Vertices);
             Assert.Equal(chain[i].Indices, loaded[i].Indices);
         }
+    }
+
+    [Fact]
+    public void SaveAndLoad_RoundTripsSkinnedLevels()
+    {
+        (Vertex[] vertices, uint[] indices, SkinWeights skin) = SkinnedTorus();
+        MeshLodChainOptions options = new(MaxLevels: 2, Ratio: 0.5f);
+        MeshLodData[] chain = [.. MeshLodChainGenerator.Generate(vertices, indices, options, default, skin)];
+        Assert.NotEmpty(chain);
+
+        MeshLodChainCache.Save(_source, string.Empty, options, _directory, chain, skinned: true);
+        IReadOnlyList<MeshLodData>? loaded = MeshLodChainCache.TryLoad(_source, string.Empty, options, _directory, skinned: true);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(chain.Length, loaded!.Count);
+        for (int i = 0; i < chain.Length; i++)
+        {
+            Assert.Equal(chain[i].Vertices, loaded[i].Vertices);
+            Assert.Equal(chain[i].Indices, loaded[i].Indices);
+            Assert.NotNull(loaded[i].Skin);
+            Assert.Equal(chain[i].Skin!.JointIndices.ToArray(), loaded[i].Skin!.JointIndices.ToArray());
+            Assert.Equal(chain[i].Skin!.Weights.ToArray(), loaded[i].Skin!.Weights.ToArray());
+        }
+    }
+
+    [Fact]
+    public void TryLoad_SkinnedCacheRejectedForStaticRequest()
+    {
+        (Vertex[] vertices, uint[] indices, SkinWeights skin) = SkinnedTorus();
+        MeshLodChainOptions options = new(MaxLevels: 1, Ratio: 0.5f);
+        MeshLodData[] chain = [.. MeshLodChainGenerator.Generate(vertices, indices, options, default, skin)];
+
+        MeshLodChainCache.Save(_source, string.Empty, options, _directory, chain, skinned: true);
+
+        Assert.Null(MeshLodChainCache.TryLoad(_source, string.Empty, options, _directory));
+    }
+
+    [Fact]
+    public void TryLoad_StaticCacheRejectedForSkinnedRequest()
+    {
+        (Vertex[] vertices, uint[] indices, _) = SkinnedTorus();
+        MeshLodChainOptions options = new(MaxLevels: 1, Ratio: 0.5f);
+        MeshLodData[] chain = [.. MeshLodChainGenerator.Generate(vertices, indices, options)];
+
+        MeshLodChainCache.Save(_source, string.Empty, options, _directory, chain);
+
+        Assert.Null(MeshLodChainCache.TryLoad(_source, string.Empty, options, _directory, skinned: true));
+    }
+
+    private static (Vertex[] Vertices, uint[] Indices, SkinWeights Skin) SkinnedTorus()
+    {
+        Vertex[] vertices = new Vertex[64 * 32];
+        ushort[] joints = new ushort[vertices.Length * SkinWeights.InfluencesPerVertex];
+        float[] weights = new float[joints.Length];
+        List<uint> indices = [];
+        for (int x = 0; x < 64; x++)
+        for (int y = 0; y < 32; y++)
+        {
+            float u = x * MathF.Tau / 64;
+            float v = y * MathF.Tau / 32;
+            int index = x * 32 + y;
+            vertices[index] = new Vertex
+            {
+                Position = new Vector3((2 + MathF.Cos(v)) * MathF.Cos(u), MathF.Sin(v), (2 + MathF.Cos(v)) * MathF.Sin(u)),
+            };
+            int offset = index * SkinWeights.InfluencesPerVertex;
+            joints[offset] = (ushort)(x % 3);
+            weights[offset] = 0.6f;
+            joints[offset + 1] = (ushort)((x + 1) % 3);
+            weights[offset + 1] = 0.4f;
+            uint a = (uint)index;
+            uint b = (uint)(((x + 1) % 64) * 32 + y);
+            uint c = (uint)(((x + 1) % 64) * 32 + (y + 1) % 32);
+            uint d = (uint)(x * 32 + (y + 1) % 32);
+            indices.AddRange([a, b, c, a, c, d]);
+        }
+        return (vertices, [.. indices], new SkinWeights(joints, weights));
     }
 
     [Fact]

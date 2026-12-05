@@ -75,6 +75,31 @@ public sealed class ScriptCompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_ReadsInspectorCategoryFromTheBehaviour()
+    {
+        File.WriteAllText(Path.Combine(_root, "UntaggedProbe.cs"), SpinnerSource("UntaggedProbe", 1f));
+        File.WriteAllText(Path.Combine(_root, "TaggedProbe.cs"),
+            """
+            using Engine.Scene;
+            using Engine.Scripting;
+
+            [InspectorCategory("Vehicles", Order = 5)]
+            public sealed class TaggedProbe : ScriptBehaviour
+            {
+                public override void OnUpdate()
+                {
+                }
+            }
+            """);
+        using ScriptingModule module = CreateModule();
+        Assert.True(module.LastCompileSuccessful, string.Join(" | ", module.LastErrors));
+
+        IReadOnlyList<ScriptDescription> scripts = ScriptHost.AvailableScripts;
+        Assert.Equal(string.Empty, scripts.First(script => script.Key == "UntaggedProbe").Category);
+        Assert.Equal("Vehicles", scripts.First(script => script.Key == "TaggedProbe").Category);
+    }
+
+    [Fact]
     public void Compile_ResolvesAudioComponents()
     {
         File.WriteAllText(Path.Combine(_root, "AudioProbe.cs"),

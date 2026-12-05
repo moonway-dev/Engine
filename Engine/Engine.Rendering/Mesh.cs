@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Engine.Animation;
 using Engine.Mathematics;
 using Engine.RHI;
 using Engine.Scene;
@@ -30,6 +31,18 @@ public struct Vertex
             new VertexAttributeDescription { Offset = 32, Format = VertexFormat.Float4 },
         ],
     };
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct SkinnedVertexSource
+{
+    public Vector4 PositionUv;
+    public Vector4 NormalUv;
+    public Vector4 Tangent;
+    public Vector4 BoneIndices;
+    public Vector4 BoneWeights;
+
+    public const int SizeInBytes = 80;
 }
 
 public static class MeshTangents
@@ -258,6 +271,7 @@ public sealed class Mesh : IDisposable
         _resourcesDisposed = true;
         VertexBuffer.Dispose();
         IndexBuffer.Dispose();
+        SkinningSourceBuffer?.Dispose();
     }
 
     public int LodCount => _lods.Count + 1;
@@ -288,9 +302,39 @@ public sealed class Mesh : IDisposable
         _lodErrors = null;
     }
 
+    public void AddLod(Vertex[] vertices, uint[] indices, Engine.Animation.SkinWeights? skin, float error)
+    {
+        if (skin is null)
+        {
+            AddLod(vertices, indices, error);
+            return;
+        }
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!IsSkinned)
+            throw new InvalidOperationException("Only a skinned mesh can receive skinned LOD levels.");
+        if (skin.VertexCount != vertices.Length)
+            throw new ArgumentException("Skin weights must cover every LOD vertex.", nameof(skin));
+        float previousError = _lods.Count == 0 ? 0 : _lods[^1].Error;
+        uint previousCount = _lods.Count == 0 ? IndexCount : _lods[^1].Mesh.IndexCount;
+        if (!float.IsFinite(error) || error < previousError || indices.Length >= previousCount)
+            throw new ArgumentException("LOD must reduce geometry with a finite nondecreasing error.");
+        Mesh level = new(_device, vertices, indices, PackSkinningSource(vertices, skin), "LOD");
+        _lods.Add((level, error));
+        _lodErrors = null;
+    }
+
     public IBuffer VertexBuffer { get; }
 
     public IBuffer IndexBuffer { get; }
+
+    public IBuffer? SkinningSourceBuffer { get; }
+
+    public bool IsSkinned => SkinningSourceBuffer is not null;
+
+    public int VertexGeneration { get; private set; }
+
+    internal void MarkVertexBufferWritten() =>
+        VertexGeneration = VertexGeneration == int.MaxValue ? 1 : VertexGeneration + 1;
 
     public uint IndexCount { get; }
 
@@ -303,8 +347,15 @@ public sealed class Mesh : IDisposable
     public Vector3 BoundsMax { get; }
 
     public Mesh(IDevice device, Vertex[] vertices, uint[] indices, string debugName)
+        : this(device, vertices, indices, null, debugName)
+    {
+    }
+
+    public Mesh(IDevice device, Vertex[] vertices, uint[] indices, SkinnedVertexSource[]? skinningSource, string debugName)
     {
         _device = device;
+        if (skinningSource is not null && skinningSource.Length != vertices.Length)
+            throw new ArgumentException("Skinning source count must match the vertex count.", nameof(skinningSource));
         if (device.Features.SupportsAccelerationStructures)
         {
             RayTracingVertices = (Vertex[])vertices.Clone();
@@ -329,6 +380,7 @@ public sealed class Mesh : IDisposable
         {
             Size = checked((ulong)vertices.Length * (ulong)Marshal.SizeOf<Vertex>()),
             Usage = BufferUsage.Vertex | BufferUsage.TransferDestination
+                | (skinningSource is not null ? BufferUsage.Storage : BufferUsage.None)
                 | (device.Features.SupportsAccelerationStructures ? BufferUsage.DeviceAddress | BufferUsage.AccelerationStructureBuildInput | BufferUsage.Storage : BufferUsage.None),
             Memory = MemoryUsage.GpuOnly,
         });
@@ -343,11 +395,23 @@ public sealed class Mesh : IDisposable
             });
             try
             {
+                if (skinningSource is not null)
+                {
+                    SkinningSourceBuffer = device.CreateBuffer(new BufferDescription
+                    {
+                        Size = checked((ulong)skinningSource.Length * SkinnedVertexSource.SizeInBytes),
+                        Usage = BufferUsage.Storage | BufferUsage.TransferDestination,
+                        Memory = MemoryUsage.GpuOnly,
+                    });
+                }
                 device.UploadBufferData(VertexBuffer, MemoryMarshal.AsBytes(vertices.AsSpan()));
                 device.UploadBufferData(IndexBuffer, MemoryMarshal.AsBytes(indices.AsSpan()));
+                if (SkinningSourceBuffer is not null)
+                    device.UploadBufferData(SkinningSourceBuffer, MemoryMarshal.AsBytes(skinningSource.AsSpan()));
             }
             catch
             {
+                SkinningSourceBuffer?.Dispose();
                 IndexBuffer.Dispose();
                 throw;
             }
@@ -357,6 +421,36 @@ public sealed class Mesh : IDisposable
             VertexBuffer.Dispose();
             throw;
         }
+    }
+
+    public static SkinnedVertexSource[] PackSkinningSource(Vertex[] vertices, SkinWeights skin, ReadOnlySpan<int> sourceIndices = default)
+    {
+        ArgumentNullException.ThrowIfNull(vertices);
+        ArgumentNullException.ThrowIfNull(skin);
+        if (sourceIndices.IsEmpty && skin.VertexCount != vertices.Length)
+            throw new ArgumentException("Skin weights must cover every vertex.", nameof(skin));
+        if (!sourceIndices.IsEmpty && sourceIndices.Length != vertices.Length)
+            throw new ArgumentException("Source index map must cover every vertex.", nameof(sourceIndices));
+        SkinnedVertexSource[] sources = new SkinnedVertexSource[vertices.Length];
+        ReadOnlySpan<ushort> jointIndices = skin.JointIndices;
+        ReadOnlySpan<float> weights = skin.Weights;
+        for (int index = 0; index < vertices.Length; index++)
+        {
+            Vertex vertex = vertices[index];
+            int source = sourceIndices.IsEmpty ? index : sourceIndices[index];
+            if (source < 0 || source >= skin.VertexCount)
+                throw new ArgumentOutOfRangeException(nameof(sourceIndices), "Source index is outside the skin weights.");
+            int offset = source * SkinWeights.InfluencesPerVertex;
+            sources[index] = new SkinnedVertexSource
+            {
+                PositionUv = new Vector4(vertex.Position, vertex.UV.X),
+                NormalUv = new Vector4(vertex.Normal, vertex.UV.Y),
+                Tangent = vertex.Tangent,
+                BoneIndices = new Vector4(jointIndices[offset], jointIndices[offset + 1], jointIndices[offset + 2], jointIndices[offset + 3]),
+                BoneWeights = new Vector4(weights[offset], weights[offset + 1], weights[offset + 2], weights[offset + 3]),
+            };
+        }
+        return sources;
     }
 
     public static unsafe byte[] BytesOf<T>(T[] array) where T : unmanaged

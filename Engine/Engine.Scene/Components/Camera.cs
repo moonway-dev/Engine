@@ -3,6 +3,7 @@ using Engine.Mathematics;
 namespace Engine.Scene;
 
 [InspectorTooltip("Perspective camera used by the Game view and rendering.")]
+[InspectorCategory("Rendering", Order = 30)]
 public sealed class Camera : Component
 {
     [InspectorTooltip("Vertical field of view in degrees. Smaller values zoom in, larger values show more of the scene.")]
@@ -33,6 +34,7 @@ public enum LightKind
 }
 
 [InspectorTooltip("Scene light. Directional lights light the whole scene, point lights light around their position.")]
+[InspectorCategory("Rendering", Order = 30)]
 public sealed class Light : Component
 {
     [InspectorTooltip("Directional acts like the sun, Point emits light in all directions from the object position.")]

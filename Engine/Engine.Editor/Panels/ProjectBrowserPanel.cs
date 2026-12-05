@@ -454,10 +454,18 @@ public sealed class ProjectBrowserPanel : EditorPanel
     private void Select(AssetEntry entry)
     {
         _selectedPath = entry.FullPath;
-        if (entry.Kind == AssetKind.Material)
+        try
         {
-            try { _context.SelectMaterial(entry.RelativePath); }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException) { _error = exception.Message; }
+            if (entry.Kind == AssetKind.Material)
+                _context.SelectMaterial(entry.RelativePath);
+            else if (entry.Kind == AssetKind.AnimationClip)
+                _context.SelectClip(entry.RelativePath);
+            else if (entry.Kind == AssetKind.AnimationLibrary)
+                _context.SelectLibrary(entry.RelativePath);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
+        {
+            _error = exception.Message;
         }
     }
 
@@ -468,6 +476,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
         AssetKind.Mesh => "mesh",
         AssetKind.Texture => "texture",
         AssetKind.Material => "material",
+        AssetKind.AnimationClip => "play",
+        AssetKind.AnimationLibrary => "ios-layers",
         AssetKind.Shader => "shader",
         AssetKind.Script => "ios-script",
         AssetKind.Xaml => "ios-ui",
@@ -498,6 +508,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
             {
                 case AssetKind.Folder: Navigate(entry.RelativePath); break;
                 case AssetKind.Material: _context.SelectMaterial(entry.RelativePath); break;
+                case AssetKind.AnimationClip: _context.SelectClip(entry.RelativePath); break;
+                case AssetKind.AnimationLibrary: _context.SelectLibrary(entry.RelativePath); break;
                 case AssetKind.Scene: _context.Document.Open(entry.FullPath); break;
                 case AssetKind.Prefab: InstantiatePrefab(entry); break;
             }

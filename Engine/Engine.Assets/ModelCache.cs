@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Engine.Animation;
 using System.Security.Cryptography;
 using System.Text;
 using Engine.Mathematics;
@@ -8,7 +9,7 @@ namespace Engine.Assets;
 
 public static class ModelCache
 {
-    private const int Version = 6;
+    private const int Version = 9;
     private const int Magic = 0x454D444C;
 
     public static ModelData Load(string source, string directory, out bool cacheHit, CancellationToken cancellationToken = default)
@@ -49,10 +50,11 @@ public static class ModelCache
                 int indexCount = reader.ReadInt32();
                 int partCount = reader.ReadInt32();
                 int nodeCount = reader.ReadInt32();
+                int materialCount = reader.ReadInt32();
                 long vertexBytes = (long)vertexCount * Marshal.SizeOf<Vertex>();
                 long bytes = vertexBytes * (nodeCount == 0 ? 1 : 2) + (long)indexCount * sizeof(uint);
                 if (vertexCount < 0 || indexCount < 0 || indexCount % 3 != 0 || partCount is < 0 or > 65536
-                    || nodeCount is < 0 or > 65536 || bytes > stream.Length - stream.Position)
+                    || nodeCount is < 0 or > 65536 || materialCount is < 0 or > 4096 || bytes > stream.Length - stream.Position)
                     throw new InvalidDataException("Invalid model cache dimensions.");
                 ModelNode[] nodes = new ModelNode[nodeCount];
                 for (int i = 0; i < nodes.Length; i++)
@@ -74,12 +76,14 @@ public static class ModelCache
                     int first = reader.ReadInt32();
                     int count = reader.ReadInt32();
                     int node = reader.ReadInt32();
+                    int material = reader.ReadInt32();
                     if (first < 0 || count < 0 || first % 3 != 0 || count % 3 != 0 || (long)first + count > indexCount
-                        || (nodeCount == 0 ? node != -1 : node < 0 || node >= nodeCount))
+                        || (nodeCount == 0 ? node != -1 : node < 0 || node >= nodeCount)
+                        || material < -1 || material >= materialCount)
                         throw new InvalidDataException("Invalid model cache part.");
-                    parts[i] = new ModelPart(id, name, first, count) { NodeIndex = node };
+                    parts[i] = new ModelPart(id, name, first, count) { NodeIndex = node, MaterialIndex = material };
                 }
-                if (bytes != stream.Length - stream.Position)
+                if (bytes > stream.Length - stream.Position)
                     throw new InvalidDataException("Invalid model cache length.");
                 cancellationToken.ThrowIfCancellationRequested();
                 Vertex[] vertices = new Vertex[vertexCount];
@@ -96,8 +100,20 @@ public static class ModelCache
                     if (indices[i] >= vertexCount)
                         throw new InvalidDataException("Invalid model cache index.");
                 }
+                ModelMaterial[] materials = ReadMaterials(reader, materialCount);
+                (Skeleton? skeleton, SkinWeights? skin, AnimationClip[] clips) = ModelCacheAnimation.Read(reader);
+                if (stream.Length != stream.Position)
+                    throw new InvalidDataException("Invalid model cache length.");
                 cacheHit = true;
-                return new ModelData(vertices, indices, parts) { Nodes = nodes, LocalVertices = localVertices };
+                return new ModelData(vertices, indices, parts)
+                {
+                    Nodes = nodes,
+                    LocalVertices = localVertices,
+                    Materials = materials,
+                    Skeleton = skeleton,
+                    Skin = skin,
+                    Clips = clips,
+                };
             }
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or OverflowException)
@@ -125,6 +141,7 @@ public static class ModelCache
                     writer.Write(model.Indices.Length);
                     writer.Write(model.Parts.Length);
                     writer.Write(model.Nodes.Length);
+                    writer.Write(model.Materials.Length);
                     foreach (ModelNode node in model.Nodes)
                     {
                         WriteName(writer, node.Name);
@@ -147,11 +164,14 @@ public static class ModelCache
                         writer.Write(part.FirstIndex);
                         writer.Write(part.IndexCount);
                         writer.Write(part.NodeIndex);
+                        writer.Write(part.MaterialIndex);
                     }
                     WriteBlocks(stream, MemoryMarshal.AsBytes(model.Vertices.AsSpan()), cancellationToken);
                     if (model.LocalVertices is { } localVertices)
                         WriteBlocks(stream, MemoryMarshal.AsBytes(localVertices.AsSpan()), cancellationToken);
                     WriteBlocks(stream, MemoryMarshal.AsBytes(model.Indices.AsSpan()), cancellationToken);
+                    WriteMaterials(writer, model.Materials);
+                    ModelCacheAnimation.Write(writer, model);
                     stream.Flush(true);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
@@ -168,6 +188,82 @@ public static class ModelCache
         }
         cacheHit = false;
         return model;
+    }
+
+    private static ModelMaterial[] ReadMaterials(BinaryReader reader, int count)
+    {
+        ModelMaterial[] materials = new ModelMaterial[count];
+        for (int i = 0; i < materials.Length; i++)
+        {
+            string name = ReadName(reader);
+            Vector3 baseColor = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            float metallic = reader.ReadSingle();
+            float roughness = reader.ReadSingle();
+            float opacity = reader.ReadSingle();
+            Vector3 emission = new(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+            int textureCount = reader.ReadInt32();
+            if (textureCount is < 0 or > 32)
+                throw new InvalidDataException("Invalid model cache material.");
+            ModelMaterialTexture[] textures = new ModelMaterialTexture[textureCount];
+            for (int t = 0; t < textures.Length; t++)
+            {
+                int semantic = reader.ReadInt32();
+                if (!Enum.IsDefined(typeof(ModelTextureSemantic), semantic))
+                    throw new InvalidDataException("Invalid model cache texture semantic.");
+                byte kind = reader.ReadByte();
+                if (kind == 0)
+                {
+                    textures[t] = new ModelMaterialTexture((ModelTextureSemantic)semantic, new ModelTextureSource { Path = ReadName(reader) });
+                    continue;
+                }
+                if (kind != 1)
+                    throw new InvalidDataException("Invalid model cache texture kind.");
+                string hint = ReadName(reader);
+                int length = reader.ReadInt32();
+                if (length <= 0 || length > reader.BaseStream.Length - reader.BaseStream.Position)
+                    throw new InvalidDataException("Invalid model cache texture payload.");
+                byte[] data = reader.ReadBytes(length);
+                if (data.Length != length)
+                    throw new EndOfStreamException();
+                textures[t] = new ModelMaterialTexture((ModelTextureSemantic)semantic, new ModelTextureSource { Data = data, FormatHint = hint });
+            }
+            materials[i] = new ModelMaterial(name, baseColor, metallic, roughness, opacity, emission, textures);
+        }
+        return materials;
+    }
+
+    private static void WriteMaterials(BinaryWriter writer, ModelMaterial[] materials)
+    {
+        foreach (ModelMaterial material in materials)
+        {
+            WriteName(writer, material.Name);
+            writer.Write(material.BaseColor.X);
+            writer.Write(material.BaseColor.Y);
+            writer.Write(material.BaseColor.Z);
+            writer.Write(material.Metallic);
+            writer.Write(material.Roughness);
+            writer.Write(material.Opacity);
+            writer.Write(material.EmissionColor.X);
+            writer.Write(material.EmissionColor.Y);
+            writer.Write(material.EmissionColor.Z);
+            writer.Write(material.Textures.Length);
+            foreach (ModelMaterialTexture texture in material.Textures)
+            {
+                writer.Write((int)texture.Semantic);
+                if (texture.Source.Data is { Length: > 0 } data)
+                {
+                    writer.Write((byte)1);
+                    WriteName(writer, texture.Source.FormatHint);
+                    writer.Write(data.Length);
+                    writer.Write(data);
+                }
+                else
+                {
+                    writer.Write((byte)0);
+                    WriteName(writer, texture.Source.Path ?? string.Empty);
+                }
+            }
+        }
     }
 
     private static byte[] HashSource(string path, CancellationToken token)

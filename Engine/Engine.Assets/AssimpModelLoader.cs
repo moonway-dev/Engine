@@ -1,4 +1,6 @@
 using Assimp;
+using Engine.Animation;
+using System.Globalization;
 using Engine.Mathematics;
 using Engine.Rendering;
 using AssimpScene = Assimp.Scene;
@@ -9,19 +11,55 @@ using EngineVector3 = Engine.Mathematics.Vector3;
 
 namespace Engine.Assets;
 
-public static class FbxModelLoader
+public static class AssimpModelLoader
 {
-    public static ModelData LoadModel(string path, CancellationToken cancellationToken = default)
+    private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
+        ".fbx", ".glb", ".gltf", ".dae", ".ply", ".stl", ".3ds", ".blend",
+        ".x", ".x3d", ".3mf", ".ac", ".ms3d", ".ase", ".md2", ".md3",
+        ".md5mesh", ".off", ".lwo", ".smd", ".b3d", ".dxf",
+    };
+
+    public static IReadOnlyCollection<string> SupportedExtensions => Extensions;
+
+    public static bool Supports(string extension) =>
+        !string.IsNullOrEmpty(extension) && Extensions.Contains(extension);
+
+    public static ModelData LoadModel(string path, CancellationToken cancellationToken = default) =>
+        Load(path, requireGeometry: true, cancellationToken);
+
+    public static ModelData LoadAnimationModel(string path, CancellationToken cancellationToken = default) =>
+        Load(path, requireGeometry: false, cancellationToken);
+
+    private static ModelData Load(string path, bool requireGeometry, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
         cancellationToken.ThrowIfCancellationRequested();
+        string extension = Path.GetExtension(path);
+        string formatId = extension.TrimStart('.');
+        if (string.IsNullOrEmpty(formatId))
+            throw new NotSupportedException($"Model path '{path}' has no file extension.");
+        string displayName = Path.GetFileName(path);
         using AssimpContext context = new();
-        using Stream sourceStream = Engine.Core.VirtualFileSystem.OpenRead(path);
-        AssimpScene scene = context.ImportFileFromStream(
-            sourceStream,
-            PostProcessSteps.Triangulate | PostProcessSteps.SortByPrimitiveType,
-            Path.GetExtension(path).TrimStart('.'));
-        if (scene is null || scene.MeshCount == 0 || scene.RootNode is null)
-            throw new InvalidDataException($"FBX file '{path}' contains no meshes.");
+        if (!context.IsImportFormatSupported(formatId))
+            throw new NotSupportedException($"Model format '{extension}' is not supported by the Assimp importer.");
+        const PostProcessSteps steps = PostProcessSteps.Triangulate | PostProcessSteps.SortByPrimitiveType;
+        AssimpScene scene = !Engine.Core.VirtualFileSystem.IsMounted && File.Exists(path)
+            ? context.ImportFile(path, steps)
+            : context.ImportFileFromStream(Engine.Core.VirtualFileSystem.OpenRead(path), steps, formatId);
+        if (scene is null || scene.RootNode is null || (requireGeometry && scene.MeshCount == 0))
+            throw new InvalidDataException($"Model file '{displayName}' contains no meshes.");
+        Skeleton? skeleton = requireGeometry
+            ? AssimpSkeletonImporter.BuildSkeleton(scene, Path.GetFileNameWithoutExtension(displayName), cancellationToken)
+            : AssimpSkeletonImporter.BuildAnimationSkeleton(scene, Path.GetFileNameWithoutExtension(displayName), cancellationToken);
+        if (!requireGeometry)
+        {
+            return new ModelData([], [], [])
+            {
+                Skeleton = skeleton,
+                Clips = skeleton is null ? [] : AssimpSkeletonImporter.BuildClips(scene, skeleton, formatId, cancellationToken),
+            };
+        }
 
         List<Vertex> vertices = [];
         List<Vertex> localVertices = [];
@@ -29,7 +67,8 @@ public static class FbxModelLoader
         List<ModelPart> parts = [];
         List<ModelPart> mirroredParts = [];
         List<ModelNode> nodes = [];
-        Node root = scene.RootNode;
+        List<(int Base, ushort[] Indices, float[] Weights)> meshSkin = [];
+        Node root = scene.RootNode!;
         if (!root.HasMeshes && root.Transform == AssimpMatrix4x4.Identity)
         {
             foreach (Node child in root.Children)
@@ -40,7 +79,7 @@ public static class FbxModelLoader
             ImportNode(root, -1, AssimpMatrix4x4.Identity);
         }
         if (vertices.Count == 0 || indices.Count == 0)
-            throw new InvalidDataException($"FBX file '{path}' contains no triangle geometry.");
+            throw new InvalidDataException($"Model file '{displayName}' contains no triangle geometry.");
 
         Vertex[] result = [.. vertices];
         Vertex[] localResult = [.. localVertices];
@@ -55,7 +94,15 @@ public static class FbxModelLoader
         GenerateMissingNormals(result, resultIndices, cancellationToken);
         MeshTangents.Generate(result, resultIndices, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return new ModelData(result, resultIndices, [.. parts]) { Nodes = [.. nodes], LocalVertices = localResult };
+        return new ModelData(result, resultIndices, [.. parts])
+        {
+            Nodes = [.. nodes],
+            LocalVertices = localResult,
+            Materials = ImportMaterials(scene),
+            Skeleton = skeleton,
+            Skin = BuildSkin(result.Length, meshSkin),
+            Clips = skeleton is null ? [] : AssimpSkeletonImporter.BuildClips(scene, skeleton, formatId, cancellationToken),
+        };
 
         void ImportNode(Node node, int parentIndex, AssimpMatrix4x4 parentTransform)
         {
@@ -109,6 +156,14 @@ public static class FbxModelLoader
                     vertex.Normal = TransformDirection(normalTransform, normal).Normalized;
                     vertices.Add(vertex);
                 }
+                if (skeleton is not null)
+                {
+                    int baseVertex = vertices.Count - mesh.VertexCount;
+                    if (mesh.HasBones && AssimpSkeletonImporter.BuildInfluences(mesh, skeleton) is { } influences)
+                        meshSkin.Add((baseVertex, influences.Indices, influences.Weights));
+                    else
+                        meshSkin.Add((baseVertex, new ushort[mesh.VertexCount * SkinWeights.InfluencesPerVertex], BindToRoot(mesh.VertexCount)));
+                }
                 foreach (Face face in mesh.Faces)
                 {
                     if (face.IndexCount != 3)
@@ -124,7 +179,11 @@ public static class FbxModelLoader
                     ? string.IsNullOrWhiteSpace(mesh.Name) ? $"Mesh_{meshIndex}" : mesh.Name
                     : node.Name;
                 string id = UniqueId($"{name}#{meshIndex}", parts);
-                ModelPart part = new(id, name, firstIndex, indexCount) { NodeIndex = nodeIndex };
+                ModelPart part = new(id, name, firstIndex, indexCount)
+                {
+                    NodeIndex = nodeIndex,
+                    MaterialIndex = mesh.MaterialIndex >= 0 && mesh.MaterialIndex < scene.MaterialCount ? mesh.MaterialIndex : -1,
+                };
                 parts.Add(part);
                 if (mirrored)
                     mirroredParts.Add(part);
@@ -132,6 +191,86 @@ public static class FbxModelLoader
             foreach (Node child in node.Children)
                 ImportNode(child, nodeIndex, transform);
         }
+    }
+
+    private static float[] BindToRoot(int vertexCount)
+    {
+        float[] weights = new float[vertexCount * SkinWeights.InfluencesPerVertex];
+        for (int vertex = 0; vertex < vertexCount; vertex++)
+            weights[vertex * SkinWeights.InfluencesPerVertex] = 1f;
+        return weights;
+    }
+
+    private static SkinWeights? BuildSkin(int vertexCount, List<(int Base, ushort[] Indices, float[] Weights)> meshSkin)
+    {
+        if (meshSkin.Count == 0 || vertexCount == 0)
+            return null;
+        int influences = checked(vertexCount * SkinWeights.InfluencesPerVertex);
+        ushort[] indices = new ushort[influences];
+        float[] weights = new float[influences];
+        foreach ((int baseVertex, ushort[] meshIndices, float[] meshWeights) in meshSkin)
+        {
+            int offset = baseVertex * SkinWeights.InfluencesPerVertex;
+            if (offset < 0 || offset + meshIndices.Length > influences)
+                throw new InvalidDataException("Skin influence range is outside the vertex buffer.");
+            meshIndices.CopyTo(indices, offset);
+            meshWeights.CopyTo(weights, offset);
+        }
+        return new SkinWeights(indices, weights);
+    }
+
+    private static ModelMaterial[] ImportMaterials(AssimpScene scene)
+    {
+        if (scene.MaterialCount == 0)
+            return [];
+        ModelMaterial[] materials = new ModelMaterial[scene.MaterialCount];
+        for (int index = 0; index < materials.Length; index++)
+        {
+            Assimp.Material material = scene.Materials[index];
+            List<ModelMaterialTexture> textures = [];
+            AddTexture(scene, material.TextureDiffuse, ModelTextureSemantic.Albedo, textures);
+            AddTexture(scene, material.TextureNormal, ModelTextureSemantic.Normal, textures);
+            AddTexture(scene, material.TextureEmissive, ModelTextureSemantic.Emission, textures);
+            string name = material.HasName && !string.IsNullOrWhiteSpace(material.Name)
+                ? material.Name
+                : $"Material_{index}";
+            materials[index] = new ModelMaterial(
+                name,
+                new EngineVector3(material.ColorDiffuse.R, material.ColorDiffuse.G, material.ColorDiffuse.B),
+                0f,
+                0.5f,
+                material.HasOpacity ? Math.Clamp(material.Opacity, 0f, 1f) : 1f,
+                new EngineVector3(material.ColorEmissive.R, material.ColorEmissive.G, material.ColorEmissive.B),
+                [.. textures]);
+        }
+        return materials;
+    }
+
+    private static void AddTexture(
+        AssimpScene scene,
+        TextureSlot slot,
+        ModelTextureSemantic semantic,
+        List<ModelMaterialTexture> destination)
+    {
+        string filePath = slot.FilePath ?? string.Empty;
+        if (filePath.Length == 0)
+            return;
+        if (filePath[0] != '*')
+        {
+            destination.Add(new ModelMaterialTexture(semantic, new ModelTextureSource { Path = filePath }));
+            return;
+        }
+        if (!int.TryParse(filePath.AsSpan(1), NumberStyles.Integer, CultureInfo.InvariantCulture, out int textureIndex)
+            || textureIndex < 0 || textureIndex >= scene.TextureCount)
+            return;
+        EmbeddedTexture texture = scene.Textures[textureIndex];
+        if (!texture.HasCompressedData || texture.CompressedData.Length == 0)
+            return;
+        destination.Add(new ModelMaterialTexture(semantic, new ModelTextureSource
+        {
+            Data = texture.CompressedData,
+            FormatHint = texture.CompressedFormatHint ?? string.Empty,
+        }));
     }
 
     private static EngineVector3 ToEngine(Assimp.Vector3D value) => new(value.X, value.Y, value.Z);

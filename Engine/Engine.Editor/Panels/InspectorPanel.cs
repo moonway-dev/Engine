@@ -194,18 +194,64 @@ public sealed class InspectorPanel : EditorPanel
         if (ImGui.IsWindowAppearing())
             ImGui.SetKeyboardFocusHere();
         ImGui.InputTextWithHint("##ComponentSearch", "Find component", ref _componentSearch, 128);
-        ImGui.Separator();
+        ImGui.SeparatorText("Component");
+        string search = _componentSearch.Trim();
+        Dictionary<string, (string Category, int Order)> scriptCategories = new(StringComparer.OrdinalIgnoreCase);
+        foreach (ScriptDescription description in ScriptHost.AvailableScripts)
+        {
+            if (!string.IsNullOrEmpty(description.Category))
+                scriptCategories[description.Key] = (description.Category, description.CategoryOrder != 0 ? description.CategoryOrder : 100);
+        }
+        List<(string Key, string Category, int Order)> entries = [];
         foreach (string key in _context.Document.Scene.ComponentRegistry.RegisteredKeys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase))
         {
-            if (!key.Contains(_componentSearch.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!key.Contains(search, StringComparison.OrdinalIgnoreCase))
                 continue;
             Type? type = _context.Document.Scene.ComponentRegistry.GetRegisteredType(key);
             if (type is null || gameObject.GetComponent(type) is not null)
                 continue;
-            if (ImGui.MenuItem(key))
-                AddComponent(gameObject.Id, key);
+            InspectorCategoryAttribute? category = type.GetCustomAttribute<InspectorCategoryAttribute>(inherit: true);
+            int order = category?.Order ?? 0;
+            string name = category?.Name ?? string.Empty;
+            if (scriptCategories.TryGetValue(key, out (string Category, int Order) custom))
+            {
+                name = custom.Category;
+                order = custom.Order;
+            }
+            if (name.Length == 0)
+            {
+                name = "Other";
+                order = int.MaxValue;
+            }
+            entries.Add((key, name, order));
+        }
+        foreach (IGrouping<string, (string Key, string Category, int Order)> group in entries
+            .GroupBy(entry => entry.Category)
+            .OrderBy(group => group.Max(entry => entry.Order))
+            .ThenBy(group => group.Key, StringComparer.Ordinal))
+        {
+            List<(string Key, string Category, int Order)> items = [.. group.OrderBy(entry => entry.Key, StringComparer.OrdinalIgnoreCase)];
+            if (items.Count == 0)
+                continue;
+            if (search.Length > 0)
+            {
+                foreach ((string key, _, _) in items)
+                    DrawComponentMenuItem(gameObject, key);
+                continue;
+            }
+            if (!ImGui.BeginMenu($"{group.Key}##category"))
+                continue;
+            foreach ((string key, _, _) in items)
+                DrawComponentMenuItem(gameObject, key);
+            ImGui.EndMenu();
         }
         ImGui.EndPopup();
+    }
+
+    private void DrawComponentMenuItem(GameObject gameObject, string key)
+    {
+        if (ImGui.MenuItem(key))
+            AddComponent(gameObject.Id, key);
     }
 
     private void AddComponent(Guid objectId, string componentKey)

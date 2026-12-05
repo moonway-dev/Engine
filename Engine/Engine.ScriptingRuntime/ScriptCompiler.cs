@@ -17,7 +17,9 @@ public sealed record ScriptTypeRegistration(
     string DisplayName,
     Type ComponentType,
     Type BehaviourType,
-    Func<Component> CreateComponent);
+    Func<Component> CreateComponent,
+    string Category = "",
+    int CategoryOrder = 0);
 
 public sealed class ScriptCompilationResult
 {
@@ -160,7 +162,9 @@ public sealed class ScriptCompiler
                 componentName,
                 componentType,
                 behaviourType,
-                () => (Component)Activator.CreateInstance(componentType)!));
+                () => (Component)Activator.CreateInstance(componentType)!,
+                InspectorCategory(behaviourType),
+                InspectorCategoryOrder(behaviourType)));
         }
 
         return new ScriptCompilationResult
@@ -171,6 +175,12 @@ public sealed class ScriptCompiler
             Scripts = registrations,
         };
     }
+
+    public static string InspectorCategory(Type type) =>
+        type.GetCustomAttribute<InspectorCategoryAttribute>(inherit: true)?.Name ?? string.Empty;
+
+    public static int InspectorCategoryOrder(Type type) =>
+        type.GetCustomAttribute<InspectorCategoryAttribute>(inherit: true)?.Order ?? 0;
 
     private static IEnumerable<string> EnumerateScriptFiles(string scriptsRoot) =>
         Directory
@@ -266,6 +276,7 @@ public sealed class ScriptCompiler
             typeof(KeyCode).Assembly,
             typeof(IEngineContext).Assembly,
             typeof(Engine.Rendering.RendererModule).Assembly,
+            typeof(Engine.Animation.AnimationMixer).Assembly,
             typeof(Engine.RHI.IDevice).Assembly,
             typeof(Engine.Shaders.SlangShaderCompiler).Assembly,
         })

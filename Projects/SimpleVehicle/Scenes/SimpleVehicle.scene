@@ -201,6 +201,12 @@
                 "Values": {
                   "Intensity": 1
                 }
+              },
+              {
+                "Enabled": true,
+                "Shader": "Shaders/Blur.slang",
+                "Stage": "AfterPostProcess",
+                "Order": 4
               }
             ]
           }
@@ -302,7 +308,7 @@
             "Enabled": true,
             "AzimuthDegrees": 25,
             "DayIntensity": 2.5,
-            "DayLengthSeconds": 65.185,
+            "DayLengthSeconds": 600,
             "NightIntensity": 0.08,
             "Paused": false,
             "StartTimeOfDay": 0.1
@@ -3631,6 +3637,109 @@
             "Enabled": true,
             "ToggleKey": "Escape"
           }
+        },
+        {
+          "id": "9f4b6c2d-77e1-4c58-9d8a-6a3f1c0b5e42",
+          "type": "RadioController",
+          "enabled": true,
+          "properties": {
+            "Script": "RadioController",
+            "Enabled": true,
+            "BackgroundStations": true,
+            "BlurRadius": 9,
+            "BlurStrength": 1,
+            "Camera": "c3000000-0000-0000-0000-000000000020",
+            "HoldKey": "Tab",
+            "OpenDuration": 0.26,
+            "PowerKey": "R",
+            "StartPowered": false,
+            "Stations": [
+              {
+                "name": "RAP RADIO",
+                "logo": "Radio/Rap Radio/cover.png",
+                "tint": 0.58,
+                "tracks": [
+                  {
+                    "title": "FLA Flow (feat. 454)",
+                    "artist": "Denzel Curry",
+                    "clip": "Radio/Rap Radio/FLA Flow (feat 454) - Denzel Curry.mp3"
+                  },
+                  {
+                    "title": "One of Them Ones (feat. Quavo \u0026 Rob49)",
+                    "artist": "Mustard",
+                    "clip": "Radio/Rap Radio/One of Them Ones (feat Quavo \u0026 Rob49) - Mustard.mp3"
+                  },
+                  {
+                    "title": "soak city (feat. BlueBucksClan)",
+                    "artist": "310babii, Blueface, Tyga, OHGEESY",
+                    "clip": "Radio/Rap Radio/soak city (feat BlueBucksClan) - 310babii, Blueface, Tyga, OHGEESY.mp3"
+                  },
+                  {
+                    "title": "WHATCHU KNO ABOUT ME",
+                    "artist": "GloRilla, Sexyy Red",
+                    "clip": "Radio/Rap Radio/WHATCHU KNO ABOUT ME - GloRilla, Sexyy Red.mp3"
+                  }
+                ]
+              },
+              {
+                "name": "POP RADIO",
+                "logo": "Radio/Pop Radio/cover.png",
+                "tint": 0.58,
+                "tracks": [
+                  {
+                    "title": "Dancing In The Flames",
+                    "artist": "The Weeknd",
+                    "clip": "Radio/Pop Radio/Dancing In The Flames - The Weeknd.mp3"
+                  },
+                  {
+                    "title": "feelslikeimfallinginlove",
+                    "artist": "Coldplay",
+                    "clip": "Radio/Pop Radio/feelslikeimfallinginlove - Coldplay.mp3"
+                  },
+                  {
+                    "title": "Houdini",
+                    "artist": "Dua Lipa",
+                    "clip": "Radio/Pop Radio/Houdini - Dua Lipa.mp3"
+                  },
+                  {
+                    "title": "LUNCH",
+                    "artist": "Billie Eilish",
+                    "clip": "Radio/Pop Radio/LUNCH - Billie Eilish.mp3"
+                  }
+                ]
+              },
+              {
+                "name": "JAZZ FM",
+                "logo": "Radio/Jazz Fm/cover.png",
+                "tint": 0.58,
+                "tracks": [
+                  {
+                    "title": "Nate Smith, Kiefer, CARRTOONS, Kenny Beats",
+                    "artist": "EYE LEVEL",
+                    "clip": "Radio/Jazz Fm/EYE LEVEL - Nate Smith Kiefer CARRTOONS Kenny Beats.mp3"
+                  },
+                  {
+                    "title": "Alvin Cobb Jr.",
+                    "artist": "The Chase",
+                    "clip": "Radio/Jazz Fm/The Chase - Alvin Cobb Jr Katie Ernst Julius Tucker Aaron Day Courtney Morrison.mp3"
+                  },
+                  {
+                    "title": "Temidayo Balogun",
+                    "artist": "Words from Ancestors",
+                    "clip": "Radio/Jazz Fm/Words from Ancestors - Temidayo Balogun.mp3"
+                  }
+                ]
+              }
+            ],
+            "SwipeDuration": 0.45,
+            "SwitchSpeed": 9,
+            "Ui": "00000000-0000-0000-0000-000000000000",
+            "Volume": 0.22
+          },
+          "referenceKinds": {
+            "Camera": "Entity",
+            "Ui": "Entity"
+          }
         }
       ],
       "unknownComponents": []
@@ -3742,6 +3851,7 @@
             "Mute": false,
             "Pitch": 1,
             "PlayOnAwake": true,
+            "Preload": true,
             "ProceduralChannels": 2,
             "ProceduralChunkFrames": 512,
             "ProceduralSampleRate": 44100,
@@ -3844,7 +3954,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
+            "ForcedLodLevel": 8,
             "LodBias": 1,
             "LodMode": "Auto",
             "MaterialAsset": null,

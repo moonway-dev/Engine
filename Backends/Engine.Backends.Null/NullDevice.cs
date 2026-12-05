@@ -398,6 +398,11 @@ public sealed class NullCommandBuffer : ICommandBuffer
 
     public void Dispatch(uint groupCountX, uint groupCountY = 1, uint groupCountZ = 1) => _dispatchCalls++;
 
+    public void MemoryBarrier(PipelineStages sourceStages, ResourceAccess sourceAccess,
+        PipelineStages destinationStages, ResourceAccess destinationAccess)
+    {
+    }
+
     public void CopyBufferToBuffer(IBuffer source, IBuffer destination, ulong size, ulong sourceOffset = 0, ulong destinationOffset = 0)
     {
     }

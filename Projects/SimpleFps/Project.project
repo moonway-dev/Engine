@@ -1,6 +1,16 @@
 {
   "Exposure": 1,
-  "LodPixelBudget": 320,
+  "SettingsVersion": 2,
+  "LodPixelBudget": 32,
+  "LodBias": 1,
+  "LodMaxDistance": 0,
+  "LodCrossFadeDuration": 0.25,
+  "LodUploadBudgetMs": 2,
+  "LodGeometryBudgetMs": 2,
+  "LodMaxLevels": 4,
+  "LodChainRatio": 0.5,
+  "LodChainMinTriangles": 384,
+  "LodChainMemoryBudgetMiB": 1536,
   "Shadows": {
     "Resolution": 2048,
     "Distance": 120,

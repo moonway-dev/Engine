@@ -173,6 +173,7 @@ public enum RenderGraphMemoryUsageKind
     StorageRead,
     StorageWrite,
     StorageReadWrite,
+    VertexInput,
     TransferRead,
     TransferWrite,
     AccelerationStructureBuildInput,

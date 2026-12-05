@@ -563,7 +563,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     private IReadOnlyList<ScriptDescription> ListScripts() =>
         _current is not { Success: true } compilation
             ? []
-            : [.. compilation.Scripts.Select(script => new ScriptDescription(script.Key, script.DisplayName, script.ComponentType))];
+            : [.. compilation.Scripts.Select(script => new ScriptDescription(script.Key, script.DisplayName, script.ComponentType, script.Category, script.CategoryOrder))];
 
     private object? CreateInstance(Script component)
     {

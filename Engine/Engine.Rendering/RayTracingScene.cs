@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Engine.Mathematics;
 using Engine.RHI;
@@ -37,7 +38,25 @@ public sealed class RayTracingScene : IDisposable
         public required Mesh Mesh;
         public required IDisposable Lease;
         public required IAccelerationStructure Structure;
+        public required AccelerationStructureBuildDescription Description;
+        public required ulong UpdateScratchSize;
         public int References;
+
+        public void Dispose()
+        {
+            Structure.Dispose();
+            Lease.Dispose();
+        }
+    }
+
+    internal sealed class DynamicGeometry : IDisposable
+    {
+        public required Mesh Mesh;
+        public required IDisposable Lease;
+        public required IAccelerationStructure Structure;
+        public required AccelerationStructureBuildDescription Description;
+        public required ulong UpdateScratchSize;
+        public int RefitGeneration = -1;
 
         public void Dispose()
         {
@@ -55,14 +74,21 @@ public sealed class RayTracingScene : IDisposable
         public IBuffer? Vertices { get; internal set; }
         public IBuffer? Indices { get; internal set; }
         public IBuffer? Surfaces { get; internal set; }
+        public IBuffer? GeometryScratch { get; internal set; }
         public AccelerationStructureBuildDescription? BuildDescription { get; internal set; }
         public ulong ScratchOffset { get; internal set; }
+        public ulong GeometryScratchOffset { get; internal set; }
         public uint InstanceCount { get; internal set; }
         public IReadOnlyList<ITexture> Textures { get; internal set; } = [];
         internal bool CanUpdate;
         internal Mesh[] MeshOrder = [];
+        internal RenderItem[] ItemOrder = [];
         internal Mesh[] ShadingMeshOrder = [];
+        internal Mesh[] DynamicMeshes = [];
+        internal Dictionary<Mesh, DynamicGeometry> DynamicGeometry = [];
         internal Dictionary<Mesh, (uint Vertex, uint Index)> ShadingOffsets = [];
+        internal int UploadedShadingVertices;
+        internal int UploadedShadingIndices;
         internal RayTracingInstance[] InstanceData = [];
         internal RayTracingSurfaceData[] SurfaceData = [];
         internal bool InstancesHostWritten;
@@ -84,28 +110,37 @@ public sealed class RayTracingScene : IDisposable
         public void Dispose()
         {
             ReleaseGeometry();
+            foreach (DynamicGeometry geometry in DynamicGeometry.Values)
+                geometry.Dispose();
+            DynamicGeometry.Clear();
             TopLevel?.Dispose();
             Instances?.Dispose();
             Scratch?.Dispose();
             Vertices?.Dispose();
             Indices?.Dispose();
             Surfaces?.Dispose();
+            GeometryScratch?.Dispose();
             TopLevel = null;
             Instances = null;
             Scratch = null;
             Vertices = null;
             Indices = null;
             Surfaces = null;
+            GeometryScratch = null;
             BuildDescription = null;
             CanUpdate = false;
             MeshOrder = [];
+            ItemOrder = [];
             ShadingMeshOrder = [];
+            DynamicMeshes = [];
+            DynamicGeometry.Clear();
             ShadingOffsets.Clear();
             InstanceData = [];
             SurfaceData = [];
             Textures = [];
             InstancesHostWritten = false;
             SurfacesHostWritten = false;
+            GeometryScratchOffset = 0;
         }
     }
 
@@ -115,13 +150,82 @@ public sealed class RayTracingScene : IDisposable
     private readonly FrameResources[] _frames;
     private readonly MaterialDefaultTextures _defaults;
     private Mesh[] _activeMeshes = [];
+    private RenderItem[] _activeItems = [];
+    private readonly Queue<Mesh> _pendingGeometry = new();
+    private readonly HashSet<Mesh> _pendingGeometrySet = [];
+    private readonly Dictionary<Mesh, (uint Vertex, uint Index)> _shadingOffsets = [];
+    private readonly List<RayTracingVertexData> _shadingVertices = [];
+    private readonly List<uint> _shadingIndices = [];
     private bool _disposed;
+
+    public float GeometryBuildBudgetMs { get; set; }
+
+    public int PendingGeometryBuilds => _pendingGeometry.Count;
+
+    public double LastGeometryBuildMilliseconds { get; private set; }
+
+    public bool HasGeometry(Mesh mesh)
+    {
+        if (_geometry.ContainsKey(mesh))
+            return true;
+        foreach (FrameResources frame in _frames)
+        {
+            if (frame.DynamicGeometry.ContainsKey(mesh))
+                return true;
+        }
+        return false;
+    }
+
+    public int ReadyLevelLimit(Mesh mesh)
+    {
+        int limit = HasGeometry(mesh) ? 0 : -1;
+        for (int level = 1; level < mesh.LodCount; level++)
+        {
+            if (!HasGeometry(mesh.GetLod(level)))
+                break;
+            limit = level;
+        }
+        return Math.Max(0, limit);
+    }
+
+    public void PumpGeometryBuilds(float budgetMilliseconds)
+    {
+        if (_pendingGeometry.Count == 0)
+            return;
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        int built = 0;
+        while (_pendingGeometry.Count > 0)
+        {
+            if (built > 0 && budgetMilliseconds > 0f && !float.IsPositiveInfinity(budgetMilliseconds)
+                && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= budgetMilliseconds)
+                break;
+            Mesh mesh = _pendingGeometry.Dequeue();
+            _pendingGeometrySet.Remove(mesh);
+            if (_geometry.ContainsKey(mesh))
+                continue;
+            _geometry[mesh] = BuildGeometry(mesh, dynamic: false);
+            built++;
+            if (budgetMilliseconds <= 0f)
+                break;
+        }
+        if (built > 0)
+            LastGeometryBuildMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    private void QueueGeometryBuild(Mesh mesh)
+    {
+        if (_geometry.ContainsKey(mesh) || !_pendingGeometrySet.Add(mesh))
+            return;
+        _pendingGeometry.Enqueue(mesh);
+    }
 
     public long GeometryRevision { get; private set; }
     public int BottomLevelBuildCount { get; private set; }
+    public int BottomLevelRefitCount { get; private set; }
     public int TopLevelBuildCount { get; private set; }
     public int TopLevelUpdateCount { get; private set; }
-    public IReadOnlyList<IAccelerationStructure> BottomLevels => _activeMeshes.Select(mesh => _geometry[mesh].Structure).ToArray();
+
+    public bool DynamicGeometryEnabled { get; set; } = true;
     public IReadOnlyList<Mesh> GeometryMeshes => _activeMeshes;
 
     public RayTracingScene(IDevice device, int framesInFlight, MaterialDefaultTextures defaults, int materialTextureCapacity)
@@ -166,21 +270,49 @@ public sealed class RayTracingScene : IDisposable
             validDraws.Add(draw);
             models.Add(model);
         }
-        RayTracingDrawItem[] validItems = validDraws.ToArray();
+        foreach (RayTracingDrawItem draw in validDraws)
+        {
+            if (!IsDynamicMesh(draw.Mesh))
+                QueueGeometryBuild(draw.Mesh);
+        }
+        PumpGeometryBuilds(GeometryBuildBudgetMs <= 0f ? float.PositiveInfinity : GeometryBuildBudgetMs);
+        List<RayTracingDrawItem> usable = [];
+        List<Matrix4x4> usableModels = [];
+        foreach (RayTracingDrawItem draw in validDraws)
+        {
+            if (!IsDynamicMesh(draw.Mesh) && !HasGeometry(draw.Mesh))
+                continue;
+            usable.Add(draw);
+            usableModels.Add(draw.Item.ModelMatrix);
+        }
+        RayTracingDrawItem[] validItems = usable.ToArray();
+        models.Clear();
+        models.AddRange(usableModels);
         Mesh[] meshes = validItems.Select(draw => draw.Mesh).Distinct().ToArray();
-        bool changed = !_activeMeshes.SequenceEqual(meshes);
+        RenderItem[] itemOrder = validItems.Select(draw => draw.Item).ToArray();
+        bool changed = !_activeItems.SequenceEqual(itemOrder);
+        List<Mesh> dynamicMeshes = [];
         foreach (Mesh mesh in meshes)
         {
-            if (!_geometry.ContainsKey(mesh))
-                _geometry.Add(mesh, BuildGeometry(mesh));
+            if (IsDynamicMesh(mesh))
+            {
+                if (!frame.DynamicGeometry.ContainsKey(mesh))
+                    frame.DynamicGeometry[mesh] = BuildDynamicGeometry(mesh);
+                dynamicMeshes.Add(mesh);
+                continue;
+            }
         }
         if (changed)
         {
-            _activeMeshes = meshes;
+            _activeItems = itemOrder;
             GeometryRevision++;
         }
+        _activeMeshes = meshes;
         foreach (Mesh mesh in meshes)
-            frame.AddGeometry(_geometry[mesh]);
+        {
+            if (!frame.DynamicGeometry.ContainsKey(mesh))
+                frame.AddGeometry(_geometry[mesh]);
+        }
         HashSet<Mesh> active = meshes.ToHashSet();
         foreach (Mesh mesh in _geometry.Keys.Where(mesh => !active.Contains(mesh) && _geometry[mesh].References == 0).ToArray())
         {
@@ -192,9 +324,9 @@ public sealed class RayTracingScene : IDisposable
         {
             RayTracingDrawItem draw = validItems[index];
             instances[index] = RayTracingInstance.Create(models[index], (uint)index, draw.Item.RenderingMode.RayTracingMask(), 0,
-                RayTracingInstanceFlags.TriangleFacingCullDisable, _geometry[draw.Mesh].Structure.DeviceAddress);
+                RayTracingInstanceFlags.TriangleFacingCullDisable, BottomLevelAddress(frame, draw.Mesh));
         }
-        bool sameTopology = frame.MeshOrder.SequenceEqual(validItems.Select(draw => draw.Mesh));
+        bool sameTopology = frame.ItemOrder.SequenceEqual(itemOrder);
         bool instancesReallocated = EnsureBuffer(frame.Instances, Math.Max(64UL, checked((ulong)instances.Length * 64)),
             BufferUsage.AccelerationStructureBuildInput | BufferUsage.DeviceAddress | BufferUsage.TransferDestination,
             out IBuffer instanceBuffer, MemoryUsage.CpuToGpu);
@@ -209,7 +341,7 @@ public sealed class RayTracingScene : IDisposable
         {
             Type = AccelerationStructureType.TopLevel,
             Flags = AccelerationStructureBuildFlags.PreferFastTrace | AccelerationStructureBuildFlags.AllowUpdate,
-            Geometries = [new InstanceGeometry { Buffer = instanceBuffer, Count = (uint)instances.Length, BottomLevels = BottomLevels }],
+            Geometries = [new InstanceGeometry { Buffer = instanceBuffer, Count = (uint)instances.Length, BottomLevels = BottomLevels(frame, meshes) }],
         };
         AccelerationStructureBuildSizes sizes = _device.GetAccelerationStructureBuildSizes(description);
         bool sameInstanceCount = frame.BuildDescription is not null
@@ -233,11 +365,81 @@ public sealed class RayTracingScene : IDisposable
         frame.ScratchOffset = ShaderBindingTable.AlignUp(scratch.DeviceAddress, _device.Features.RayTracing.MinScratchAlignment) - scratch.DeviceAddress;
         frame.CanUpdate = !structureReallocated && frame.TopLevel!.IsBuilt;
         frame.MeshOrder = validItems.Select(draw => draw.Mesh).ToArray();
+        frame.ItemOrder = itemOrder;
+        frame.DynamicMeshes = dynamicMeshes.ToArray();
         frame.InstanceCount = (uint)instances.Length;
         frame.BuildDescription = description;
         if (prepareMaterials)
             PrepareShading(frame, validItems, meshes, CollectionsMarshal.AsSpan(models));
         return changed;
+    }
+
+    internal IReadOnlyList<Mesh> DynamicMeshes(int slot) => _frames[slot].DynamicMeshes;
+
+    internal bool NeedsDynamicUpdate(int slot, Mesh mesh) =>
+        _frames[slot].DynamicGeometry.TryGetValue(mesh, out DynamicGeometry? geometry)
+        && geometry.RefitGeneration != mesh.VertexGeneration;
+
+    private bool IsDynamicMesh(Mesh mesh) => DynamicGeometryEnabled && mesh.IsSkinned;
+
+    private ulong BottomLevelAddress(FrameResources frame, Mesh mesh) =>
+        frame.DynamicGeometry.TryGetValue(mesh, out DynamicGeometry? geometry)
+            ? geometry.Structure.DeviceAddress
+            : _geometry[mesh].Structure.DeviceAddress;
+
+    internal IReadOnlyList<IAccelerationStructure> BottomLevels(FrameResources frame, Mesh[] meshes)
+    {
+        return meshes
+            .Select(mesh => frame.DynamicGeometry.TryGetValue(mesh, out DynamicGeometry? geometry)
+                ? geometry.Structure
+                : _geometry[mesh].Structure)
+            .ToArray();
+    }
+
+    public bool RefitDynamicGeometry(ICommandBuffer commandBuffer, int slot)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if ((uint)slot >= (uint)_frames.Length)
+            throw new ArgumentOutOfRangeException(nameof(slot));
+        if (!DynamicGeometryEnabled)
+            return false;
+        FrameResources frame = _frames[slot];
+        if (frame.DynamicMeshes.Length == 0)
+            return false;
+        ulong alignment = Math.Max(1UL, _device.Features.RayTracing.MinScratchAlignment);
+        ulong stride = 0;
+        foreach (Mesh mesh in frame.DynamicMeshes)
+            stride = Math.Max(stride, frame.DynamicGeometry[mesh].UpdateScratchSize);
+        if (stride == 0)
+            return false;
+        stride = ShaderBindingTable.AlignUp(stride, alignment);
+        ulong total = stride * (ulong)frame.DynamicMeshes.Length + alignment;
+        EnsureBuffer(frame.GeometryScratch, total, BufferUsage.Storage | BufferUsage.DeviceAddress, out IBuffer scratch);
+        frame.GeometryScratch = scratch;
+        frame.GeometryScratchOffset = ShaderBindingTable.AlignUp(scratch.DeviceAddress, alignment) - scratch.DeviceAddress;
+        bool refit = false;
+        int refittedMeshes = 0;
+        for (int index = 0; index < frame.DynamicMeshes.Length; index++)
+        {
+            Mesh mesh = frame.DynamicMeshes[index];
+            DynamicGeometry geometry = frame.DynamicGeometry[mesh];
+            if (geometry.RefitGeneration == mesh.VertexGeneration)
+                continue;
+            commandBuffer.BuildAccelerationStructure(geometry.Structure, geometry.Description, scratch,
+                frame.GeometryScratchOffset + stride * (ulong)index, update: true);
+            geometry.RefitGeneration = mesh.VertexGeneration;
+            refit = true;
+            refittedMeshes++;
+        }
+        if (!refit)
+            return false;
+        BottomLevelRefitCount += refittedMeshes;
+        commandBuffer.MemoryBarrier(
+            PipelineStages.AccelerationStructureBuild,
+            ResourceAccess.AccelerationStructureWrite,
+            PipelineStages.AccelerationStructureBuild | PipelineStages.RayTracingShader,
+            ResourceAccess.AccelerationStructureRead);
+        return true;
     }
 
     public void BuildTopLevel(ICommandBuffer commandBuffer, int slot)
@@ -257,7 +459,36 @@ public sealed class RayTracingScene : IDisposable
             TopLevelBuildCount++;
     }
 
-    private Geometry BuildGeometry(Mesh mesh)
+    private Geometry BuildGeometry(Mesh mesh, bool dynamic)
+    {
+        (IAccelerationStructure structure, IDisposable lease, AccelerationStructureBuildDescription description, ulong updateScratchSize) =
+            BuildStructure(mesh, dynamic);
+        return new Geometry
+        {
+            Mesh = mesh,
+            Lease = lease,
+            Structure = structure,
+            Description = description,
+            UpdateScratchSize = updateScratchSize,
+        };
+    }
+
+    private DynamicGeometry BuildDynamicGeometry(Mesh mesh)
+    {
+        (IAccelerationStructure structure, IDisposable lease, AccelerationStructureBuildDescription description, ulong updateScratchSize) =
+            BuildStructure(mesh, dynamic: true);
+        return new DynamicGeometry
+        {
+            Mesh = mesh,
+            Lease = lease,
+            Structure = structure,
+            Description = description,
+            UpdateScratchSize = updateScratchSize,
+        };
+    }
+
+    private (IAccelerationStructure Structure, IDisposable Lease, AccelerationStructureBuildDescription Description, ulong UpdateScratchSize)
+        BuildStructure(Mesh mesh, bool dynamic)
     {
         IDisposable lease = mesh.RetainForRayTracing();
         IAccelerationStructure? structure = null;
@@ -267,6 +498,9 @@ public sealed class RayTracingScene : IDisposable
             AccelerationStructureBuildDescription description = new()
             {
                 Type = AccelerationStructureType.BottomLevel,
+                Flags = dynamic
+                    ? AccelerationStructureBuildFlags.PreferFastTrace | AccelerationStructureBuildFlags.AllowUpdate
+                    : AccelerationStructureBuildFlags.PreferFastTrace,
                 Geometries = [new TriangleGeometry
                 {
                     VertexBuffer = mesh.VertexBuffer,
@@ -296,7 +530,7 @@ public sealed class RayTracingScene : IDisposable
             commandBuffer.End();
             _device.Submit(commandBuffer);
             BottomLevelBuildCount++;
-            return new Geometry { Mesh = mesh, Lease = lease, Structure = structure };
+            return (structure, lease, description, sizes.UpdateScratchSize);
         }
         catch
         {
@@ -364,26 +598,75 @@ public sealed class RayTracingScene : IDisposable
 
     private void PrepareShadingGeometry(FrameResources frame, Mesh[] meshes)
     {
-        List<RayTracingVertexData> vertices = [];
-        List<uint> indices = [];
-        Dictionary<Mesh, (uint Vertex, uint Index)> offsets = [];
+        if (_shadingOffsets.Count > Math.Max(16, meshes.Length * 2))
+            RebuildShadingCache();
         foreach (Mesh mesh in meshes)
         {
+            if (_shadingOffsets.ContainsKey(mesh))
+                continue;
             Vertex[] sourceVertices = mesh.RayTracingVertices ?? throw new InvalidOperationException("RT geometry source was not retained.");
             uint[] sourceIndices = mesh.RayTracingIndices ?? throw new InvalidOperationException("RT indices were not retained.");
-            offsets[mesh] = ((uint)vertices.Count, (uint)indices.Count);
-            foreach (Vertex vertex in sourceVertices)
-                vertices.Add(new RayTracingVertexData
-                {
-                    Position = new Vector4(vertex.Position, 1f), Normal = new Vector4(vertex.Normal, 0f),
-                    Tangent = vertex.Tangent, Uv = new Vector4(vertex.UV.X, vertex.UV.Y, 0f, 0f),
-                });
-            indices.AddRange(sourceIndices);
+            AppendShadingMesh(mesh, sourceVertices, sourceIndices);
         }
-        frame.Vertices = UploadStorage(frame.Vertices, CollectionsMarshal.AsSpan(vertices));
-        frame.Indices = UploadStorage(frame.Indices, CollectionsMarshal.AsSpan(indices));
-        frame.ShadingOffsets = offsets;
+        SyncShadingBuffers(frame);
+        frame.ShadingOffsets = _shadingOffsets;
         frame.ShadingMeshOrder = meshes;
+    }
+
+    private void AppendShadingMesh(Mesh mesh, Vertex[] sourceVertices, uint[] sourceIndices)
+    {
+        _shadingOffsets[mesh] = ((uint)_shadingVertices.Count, (uint)_shadingIndices.Count);
+        foreach (Vertex vertex in sourceVertices)
+        {
+            _shadingVertices.Add(new RayTracingVertexData
+            {
+                Position = new Vector4(vertex.Position, 1f), Normal = new Vector4(vertex.Normal, 0f),
+                Tangent = vertex.Tangent, Uv = new Vector4(vertex.UV.X, vertex.UV.Y, 0f, 0f),
+            });
+        }
+        _shadingIndices.AddRange(sourceIndices);
+    }
+
+    private void RebuildShadingCache()
+    {
+        _shadingVertices.Clear();
+        _shadingIndices.Clear();
+        _shadingOffsets.Clear();
+        foreach (FrameResources frame in _frames)
+        {
+            frame.UploadedShadingVertices = 0;
+            frame.UploadedShadingIndices = 0;
+        }
+    }
+
+    private void SyncShadingBuffers(FrameResources frame)
+    {
+        ulong vertexSize = (ulong)Unsafe.SizeOf<RayTracingVertexData>();
+        ulong vertexBytes = (ulong)_shadingVertices.Count * vertexSize;
+        ulong indexBytes = (ulong)_shadingIndices.Count * sizeof(uint);
+        bool vertexGrown = EnsureBuffer(frame.Vertices, Math.Max(16UL, vertexBytes),
+            BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer vertexBuffer);
+        frame.Vertices = vertexBuffer;
+        bool indexGrown = EnsureBuffer(frame.Indices, Math.Max(16UL, indexBytes),
+            BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer indexBuffer);
+        frame.Indices = indexBuffer;
+        if (vertexGrown || indexGrown)
+        {
+            frame.UploadedShadingVertices = 0;
+            frame.UploadedShadingIndices = 0;
+        }
+        if (frame.UploadedShadingVertices < _shadingVertices.Count && _shadingVertices.Count > 0)
+        {
+            ReadOnlySpan<RayTracingVertexData> tail = CollectionsMarshal.AsSpan(_shadingVertices)[frame.UploadedShadingVertices..];
+            _device.UploadBufferData(vertexBuffer, MemoryMarshal.AsBytes(tail), (ulong)frame.UploadedShadingVertices * vertexSize);
+            frame.UploadedShadingVertices = _shadingVertices.Count;
+        }
+        if (frame.UploadedShadingIndices < _shadingIndices.Count && _shadingIndices.Count > 0)
+        {
+            ReadOnlySpan<uint> tail = CollectionsMarshal.AsSpan(_shadingIndices)[frame.UploadedShadingIndices..];
+            _device.UploadBufferData(indexBuffer, MemoryMarshal.AsBytes(tail), (ulong)frame.UploadedShadingIndices * sizeof(uint));
+            frame.UploadedShadingIndices = _shadingIndices.Count;
+        }
     }
 
     private unsafe bool WriteDynamic(IBuffer buffer, ReadOnlySpan<byte> bytes)

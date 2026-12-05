@@ -3,6 +3,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\Engine\Engine.Audio\Engine.Audio.csproj" />
+    <ProjectReference Include="..\..\Engine\Engine.Rendering\Engine.Rendering.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.ScriptingRuntime\Engine.ScriptingRuntime.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Scene\Engine.Scene.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Physics\Engine.Physics.csproj" />
@@ -11,6 +13,7 @@
   <ItemGroup>
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\CarController.cs" Link="Vehicle\CarController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\ChaseCamera.cs" Link="Vehicle\ChaseCamera.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\RadioController.cs" Link="Vehicle\RadioController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\SettingsMenu.cs" Link="Vehicle\SettingsMenu.cs" />
   </ItemGroup>
   <ItemGroup>

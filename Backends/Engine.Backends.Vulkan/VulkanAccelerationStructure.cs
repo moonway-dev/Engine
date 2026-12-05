@@ -118,7 +118,7 @@ internal unsafe sealed class VulkanAccelerationStructure : IAccelerationStructur
                 foreach (VulkanAccelerationStructure bottomLevel in description.Geometries
                     .OfType<InstanceGeometry>().SelectMany(geometry => geometry.BottomLevels)
                     .Cast<VulkanAccelerationStructure>().Distinct())
-                    leases.Add(bottomLevel.RetainBuildReference());
+                    leases.Add(bottomLevel.RetainBuildReference(owner));
                 _pendingBuild = new PendingBuild(this, owner, description, leases.ToArray());
                 return _pendingBuild;
             }
@@ -131,12 +131,14 @@ internal unsafe sealed class VulkanAccelerationStructure : IAccelerationStructur
         }
     }
 
-    private IDisposable RetainBuildReference()
+    private IDisposable RetainBuildReference(object owner)
     {
         lock (_lifetimeLock)
         {
-            if (!_isBuilt || _pendingBuild is not null)
-                throw new InvalidOperationException("TLAS references require a completed bottom-level build with no pending update.");
+            if (!_isBuilt)
+                throw new InvalidOperationException("TLAS references require a completed bottom-level build.");
+            if (_pendingBuild is not null && !ReferenceEquals(_pendingBuild.Owner, owner))
+                throw new InvalidOperationException("TLAS references require a bottom-level build with no pending update from another command buffer.");
             return Retain();
         }
     }

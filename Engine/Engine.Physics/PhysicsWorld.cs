@@ -658,7 +658,7 @@ public sealed class PhysicsWorld : IDisposable
         return inverseMass > 0f ? 1f / inverseMass : 0f;
     }
 
-    public bool RayCast(Vector3 origin, Vector3 direction, float maximumDistance, out PhysicsRayHit hit, BodyHandle? ignore = null)
+    public bool RayCast(Vector3 origin, Vector3 direction, float maximumDistance, out PhysicsRayHit hit, BodyHandle? ignore = null, int layerMask = -1)
     {
         hit = default;
         if (_disposed || maximumDistance <= 0f)
@@ -668,7 +668,7 @@ public sealed class PhysicsWorld : IDisposable
         if (length < Epsilon)
             return false;
         normalized /= length;
-        ClosestRayHitHandler handler = new(ignore, _settings);
+        ClosestRayHitHandler handler = new(ignore, _settings, layerMask);
         _simulation.RayCast(ToSystem(origin), normalized, maximumDistance, ref handler);
         if (!handler.Hit)
             return false;
@@ -690,6 +690,36 @@ public sealed class PhysicsWorld : IDisposable
         var pose = new RigidPose(ToSystem(origin), System.Numerics.Quaternion.Identity);
         var velocity = new BodyVelocity(normalized, System.Numerics.Vector3.Zero);
         _simulation.Sweep(new Sphere(radius), in pose, in velocity, maximumDistance, _bufferPool, ref handler);
+        if (!handler.Hit)
+            return false;
+        hit = new PhysicsSweepHit(handler.T, ToEngine(handler.Normal), ToEngine(handler.Position), handler.StartedIntersecting);
+        return true;
+    }
+
+    public bool SweepCapsule(
+        Vector3 origin,
+        Quaternion rotation,
+        Vector3 direction,
+        float maximumDistance,
+        float radius,
+        float length,
+        out PhysicsSweepHit hit,
+        BodyHandle? ignore = null,
+        int layerMask = -1,
+        bool includeDynamic = true)
+    {
+        hit = default;
+        if (_disposed || maximumDistance <= 0f || radius <= 0f)
+            return false;
+        NVector3 normalized = ToSystem(direction);
+        float directionLength = normalized.Length();
+        if (directionLength < Epsilon)
+            return false;
+        normalized /= directionLength;
+        ClosestSweepHitHandler handler = new(ignore, _settings, layerMask, includeDynamic);
+        var pose = new RigidPose(ToSystem(origin), ToSystemQuaternion(rotation));
+        var velocity = new BodyVelocity(normalized, System.Numerics.Vector3.Zero);
+        _simulation.Sweep(new Capsule(radius, MathF.Max(0f, length)), in pose, in velocity, maximumDistance, _bufferPool, ref handler, 0.0001f, 0.0001f, 32);
         if (!handler.Hit)
             return false;
         hit = new PhysicsSweepHit(handler.T, ToEngine(handler.Normal), ToEngine(handler.Position), handler.StartedIntersecting);
@@ -864,7 +894,7 @@ public sealed class PhysicsWorld : IDisposable
             body.UpdateBounds();
     }
 
-    private sealed class ClosestRayHitHandler(BodyHandle? ignore, PhysicsBodySettings settings) : IRayHitHandler
+    private sealed class ClosestRayHitHandler(BodyHandle? ignore, PhysicsBodySettings settings, int layerMask) : IRayHitHandler
     {
         public bool Hit;
         public float T = float.MaxValue;
@@ -873,11 +903,12 @@ public sealed class PhysicsWorld : IDisposable
         public bool AllowTest(CollidableReference collidable) =>
             settings.AllowsCollision(collidable) && (!ignore.HasValue || !(collidable.Mobility != CollidableMobility.Static && collidable.BodyHandle == ignore.Value));
 
-        public bool AllowTest(CollidableReference collidable, int child) => AllowTest(collidable);
+        public bool AllowTest(CollidableReference collidable, int child) =>
+            layerMask == -1 || (layerMask & (1 << settings.LayerOfCollidable(collidable, child))) != 0;
 
         public void OnRayHit(in RayData ray, ref float maximumT, float t, in NVector3 normal, CollidableReference collidable, int childIndex)
         {
-            if (t >= T)
+            if (t >= T || !AllowTest(collidable, childIndex))
                 return;
             T = t;
             Normal = normal;

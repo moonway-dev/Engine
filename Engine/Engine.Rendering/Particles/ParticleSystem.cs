@@ -4,6 +4,7 @@ using Engine.Scene;
 namespace Engine.Rendering;
 
 [InspectorTooltip("Unity-style particle system. Simulates on the CPU and renders billboards, stretched billboards, meshes or trails.")]
+[InspectorCategory("Rendering", Order = 30)]
 public sealed class ParticleSystem : Component
 {
     static ParticleSystem()

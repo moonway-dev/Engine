@@ -1,3 +1,4 @@
+using Engine.Animation;
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using Engine.Core;
@@ -22,6 +23,8 @@ public sealed class EditorOverlay : IDisposable
     private readonly ToolbarPanel _toolbar;
     private readonly HierarchyPanel _hierarchy;
     private readonly InspectorPanel _inspector;
+    private readonly AnimationTimelinePanel _animation;
+    private readonly AnimationGraphPanel _animationGraph;
     private readonly ProjectBrowserPanel _projectBrowser;
     private readonly ConsolePanel _console;
     private readonly StatsPanel _stats;
@@ -100,14 +103,16 @@ public sealed class EditorOverlay : IDisposable
         _projectBrowser = new ProjectBrowserPanel(context, iconResolver, previewResolver);
         _hierarchy = new HierarchyPanel(context, iconResolver);
         _inspector = new InspectorPanel(context, iconResolver);
+        _animation = new AnimationTimelinePanel(context, new EditorIcons(iconResolver));
+        _animationGraph = new AnimationGraphPanel(context);
         _console = new ConsolePanel(logSink, iconResolver);
         _stats = new StatsPanel(context, renderer, graphicsFeatures, rhi);
-        _projectSettings = new ProjectSettingsPanel(renderer, projectSettings, projectSettingsPath, playMode);
+        _projectSettings = new ProjectSettingsPanel(renderer, projectSettings, projectSettingsPath, playMode) { Assets = context.ModelAssets };
         _sceneSettings = new SceneSettingsPanel(context, renderer);
         _sceneView = new ViewportPanel("Scene View", tracksDesiredExtent: true, context);
         _gameView = new ViewportPanel("Game View", tracksDesiredExtent: false);
         _assistant = mcp is null ? null : new AssistantPanel(mcp);
-        _panels = [_hierarchy, _inspector, _projectBrowser, _console, _stats, _projectSettings, _sceneSettings, _sceneView, _gameView];
+        _panels = [_hierarchy, _inspector, _projectBrowser, _console, _stats, _projectSettings, _sceneSettings, _sceneView, _gameView, _animation, _animationGraph];
         if (_assistant is not null)
             _panels.Add(_assistant);
         _projectSettings.VSyncChanged += OnVSyncChanged;
@@ -119,7 +124,11 @@ public sealed class EditorOverlay : IDisposable
 
     public void Draw()
     {
-        try { _context.RefreshMaterials(); }
+        try
+        {
+            _context.RefreshMaterials();
+            _context.RefreshLibraries();
+        }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
         {
             _context.Error = exception.Message;
@@ -350,7 +359,15 @@ public sealed class EditorOverlay : IDisposable
             {
                 GameObject root = _context.Document.Scene.CreateObject(Path.GetFileNameWithoutExtension(pending.Path));
                 root.Transform.Position = pending.Position;
-                InstantiateModel(_context.Document.Scene, root, pending.Path, model);
+                InstantiateModel(_context.Document.Scene, root, pending.Path, model, _context.ModelAssets?.GetModelMaterials(pending.Path));
+                if (model.IsSkinned && model.Clips.Length > 0 && _context.ModelAssets is { } modelAssets)
+                {
+                    AnimationPlayer player = root.AddComponent<AnimationPlayer>();
+                    player.Model = pending.Path;
+                    player.LibraryAsset = EnsureAnimationLibrary(modelAssets, pending.Path) ?? string.Empty;
+                    if (string.IsNullOrEmpty(player.LibraryAsset))
+                        AttachRuntimeLibrary(player, model, pending.Path, modelAssets);
+                }
                 if (model.Nodes.Length == 0 && model.Parts.Length > 256)
                     _context.Error = "Model has more than 256 parts; kept combined to avoid excessive draw calls.";
                 createdId = root.Id;
@@ -360,7 +377,50 @@ public sealed class EditorOverlay : IDisposable
         }
     }
 
-    internal static void InstantiateModel(Engine.Scene.Scene scene, GameObject root, string path, Engine.Assets.ModelData model)
+    private static string? EnsureAnimationLibrary(Engine.Assets.AssetDatabase assets, string modelPath)
+    {
+        IReadOnlyList<AssetReference> clips = assets.GetModelClips(modelPath);
+        if (clips.Count == 0)
+            return null;
+        string libraryPath = Path.ChangeExtension(modelPath, ".animlib");
+        if (assets.Libraries.Exists(libraryPath))
+            return libraryPath;
+        Engine.Assets.AnimationLibraryAsset library = new() { Name = Path.GetFileNameWithoutExtension(modelPath) };
+        foreach (AssetReference clip in clips)
+        {
+            string name = Path.GetFileNameWithoutExtension(clip.Key);
+            if (!library.AddClip(name, clip.Key))
+                assets.ReportDiagnostic($"Animation library '{libraryPath}': duplicate clip '{name}'.");
+        }
+        if (library.Clips.Length == 0)
+            return null;
+        try
+        {
+            assets.Libraries.Create(libraryPath, library);
+            return libraryPath;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            assets.ReportDiagnostic($"Animation library '{libraryPath}': {exception.Message}");
+            return null;
+        }
+    }
+
+    private static void AttachRuntimeLibrary(AnimationPlayer player, Engine.Assets.ModelData model, string modelPath, Engine.Assets.AssetDatabase assets)
+    {
+        AnimationLibrary library = new();
+        Skeleton? skeleton = assets.GetModelSkeleton(modelPath);
+        foreach (AnimationClip clip in model.Clips)
+            library.AddAnimation(clip.Name, AnimationLibrary.FromClipAnimation(clip, skeleton));
+        player.AddLibrary(string.Empty, library);
+    }
+
+    internal static void InstantiateModel(
+        Engine.Scene.Scene scene,
+        GameObject root,
+        string path,
+        Engine.Assets.ModelData model,
+        IReadOnlyList<AssetReference>? materials = null)
     {
         if (model.Nodes.Length > 0)
         {
@@ -393,8 +453,9 @@ public sealed class EditorOverlay : IDisposable
                     partsByOwner[ownerIndex] = parts = [];
                 parts.Add(new MeshPart
                 {
-                    PartId = part.LocalId,
-                    MeshTransform = ownerIndex == meshIndex ? default : objects[meshIndex].Id,
+                    PartId = model.IsSkinned ? part.Id : part.LocalId,
+                    MeshTransform = model.IsSkinned || ownerIndex == meshIndex ? default : objects[meshIndex].Id,
+                    MaterialAsset = ResolveMaterial(part),
                 });
             }
             foreach ((int ownerIndex, List<MeshPart> parts) in partsByOwner)
@@ -402,15 +463,29 @@ public sealed class EditorOverlay : IDisposable
         }
         else if (model.Parts.Length is > 0 and <= 256)
         {
-            AddRenderer(root, [.. model.Parts.Select(part => new MeshPart { PartId = part.Id })]);
+            AddRenderer(root, [.. model.Parts.Select(part => new MeshPart { PartId = part.Id, MaterialAsset = ResolveMaterial(part) })]);
         }
         else
         {
             AddRenderer(root, []);
         }
 
+        AssetReference ResolveMaterial(Engine.Assets.ModelPart part) =>
+            materials is not null && part.MaterialIndex >= 0 && part.MaterialIndex < materials.Count
+                ? materials[part.MaterialIndex]
+                : default;
+
         void AddRenderer(GameObject gameObject, List<MeshPart> parts)
         {
+            if (model.IsSkinned)
+            {
+                SkinnedMeshRenderer skinned = gameObject.AddComponent<SkinnedMeshRenderer>();
+                skinned.ResourceKey = path;
+                skinned.Parts = parts;
+                skinned.Skeleton = model.Skeleton;
+                skinned.MeshTransform = root.Id;
+                return;
+            }
             MeshRenderer renderer = gameObject.AddComponent<MeshRenderer>();
             renderer.ResourceKey = path;
             renderer.Parts = parts;

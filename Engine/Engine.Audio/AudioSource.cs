@@ -12,9 +12,10 @@ public enum AudioBlendMode
 }
 
 [InspectorTooltip("Plays a WAV or OGG asset from the project. Positional playback uses the object transform and the active AudioListener.")]
+[InspectorCategory("Audio", Order = 50)]
 public sealed class AudioSource : Component
 {
-    [InspectorTooltip("Audio file path relative to the project folder. Drag a .wav or .ogg asset from the project browser here.")]
+    [InspectorTooltip("Audio file path relative to the project folder. Drag a .wav, .ogg, .mp3, .flac or .aiff asset from the project browser here.")]
     [InspectorAssetDrop("Audio")]
     public string Clip { get; set; } = string.Empty;
 
@@ -42,6 +43,10 @@ public sealed class AudioSource : Component
     [InspectorGroup("Playback")]
     [InspectorTooltip("Silence this source without stopping it.")]
     public bool Mute { get; set; }
+
+    [InspectorGroup("Playback")]
+    [InspectorTooltip("Decode the clip in the background as soon as the scene loads. Play waits for the decode instead of stalling the frame.")]
+    public bool Preload { get; set; } = true;
 
     [InspectorGroup("3D")]
     [InspectorRange(0f, 1f)]
@@ -94,6 +99,10 @@ public sealed class AudioSource : Component
     [SceneIgnore]
     [InspectorHidden]
     public bool IsPlaying { get; internal set; }
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public bool IsLoading { get; internal set; }
 
     [SceneIgnore]
     [InspectorHidden]

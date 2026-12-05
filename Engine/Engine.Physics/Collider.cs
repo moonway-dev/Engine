@@ -25,6 +25,7 @@ public sealed record PhysicsColliderSpec(
     int Layer = -1,
     bool Convex = false);
 
+[InspectorCategory("Physics", Order = 40)]
 public abstract class Collider : Component
 {
     public override bool AllowMultiplePerObject => true;

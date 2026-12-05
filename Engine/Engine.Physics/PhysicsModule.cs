@@ -138,6 +138,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         ComponentRegistry.RegisterGlobal(() => new ConfigurableJoint());
         ComponentRegistry.RegisterGlobal(() => new ConstantForce());
         ComponentRegistry.RegisterGlobal(() => new WheelCollider());
+        ComponentRegistry.RegisterGlobal(() => new CharacterController());
         _world = new PhysicsWorld(Gravity);
         _log.Information($"Physics initialized (gravity {Gravity.Y} m/s^2)");
     }
@@ -468,6 +469,8 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         {
             if (!gameObject.IsActiveInHierarchy)
                 continue;
+            if (gameObject.GetComponent<CharacterController>() is { } characterController)
+                characterController.World = _world;
             Rigidbody? rigidBody = gameObject.GetComponent<Rigidbody>();
             if (rigidBody is { Enabled: false })
                 continue;

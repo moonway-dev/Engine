@@ -1,5 +1,6 @@
 ﻿using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
+using Engine.Animation;
 using Engine.Assets;
 using Engine.Audio;
 using Engine.Backends.Null;
@@ -32,6 +33,7 @@ internal static class Program
     AssetsRoot = projectRoot,
 };
         SceneBehavioursModule behaviours = new();
+        AnimationModule animation = new();
         AudioModule audio = new(projectRoot);
         bool uiEnabled = Environment.GetEnvironmentVariable("ENGINE_NOUI") != "1";
         Engine.UI.UiModule uiModule = new(rhiModule, renderer, projectRoot) { Enabled = uiEnabled, PlayMode = !options.Editor };
@@ -59,6 +61,7 @@ internal static class Program
             .AddModule(scripting)
             .AddModule(physics)
             .AddModule(behaviours)
+            .AddModule(animation)
             .AddModule(module)
             .AddModule(uiModule)
             .AddModule(audio)
@@ -259,6 +262,7 @@ internal sealed class EditorAppModule(
     private Engine.Scene.Scene? _scene;
     private GameObject? _cameraObject;
     private string? _screenshotPath;
+    private ulong _screenshotFrame = 90;
     private long _benchmarkStart;
     private int _benchmarkFrames;
     private bool _benchmarkReported;
@@ -348,6 +352,8 @@ internal sealed class EditorAppModule(
         _log = context.Logging.CreateLogger(Name);
         _window = context.Services.Resolve<IWindow>();
         _screenshotPath = options.ScreenshotPath;
+        if (ulong.TryParse(Environment.GetEnvironmentVariable("ENGINE_SCREENSHOT_FRAME"), out ulong screenshotFrame) && screenshotFrame > 0)
+            _screenshotFrame = screenshotFrame;
         scripting.AlwaysPlay = !options.Editor;
         physics.SimulationActive = !options.Editor;
         behaviours.SimulationActive = !options.Editor;
@@ -425,6 +431,12 @@ internal sealed class EditorAppModule(
         if (int.TryParse(Environment.GetEnvironmentVariable("ENGINE_RTSAMPLES"), out int rtSamples))
             renderer.RayTracingSamples = rtSamples;
         renderer.MeshRequestResolver = _assets.RequestMesh;
+        renderer.SkinnedMeshRequestResolver = _assets.RequestSkinnedMesh;
+        renderer.SkinnedModelPartRequestResolver = (key, part) => _assets.RequestSkinnedMesh(key, part);
+        Animation.Bridge = new AnimationScriptBridge();
+        AnimationModelResolver.SkeletonResolver = _assets.GetModelSkeleton;
+        AnimationModelResolver.ClipResolver = _assets.GetClip;
+        AnimationModelResolver.LibraryResolver = _assets.GetAnimationLibrary;
         renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
         renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
         _assets.Diagnostic += message => _log!.Warning(message);
@@ -437,6 +449,12 @@ internal sealed class EditorAppModule(
             if (!physics.IsWorldInitialized || !physics.World.SweepSphere(origin, direction, distance, radius, out PhysicsSweepHit hit, layerMask: layerMask, includeDynamic: includeDynamic))
                 return null;
             return new ParticleSweepHit(hit.Position, hit.Normal, hit.Distance);
+        };
+        Engine.Animation.FootIK.GroundProbe = (origin, direction, distance, radius) =>
+        {
+            if (!physics.IsWorldInitialized || !physics.World.SweepSphere(origin, direction, distance, radius, out PhysicsSweepHit hit))
+                return null;
+            return new Engine.Animation.IKProbeHit(hit.Position, hit.Normal, hit.Distance);
         };
         renderer.ParticleTriggerResolver = ResolveParticleTriggerShape;
         if (_editor is not null)
@@ -515,6 +533,8 @@ internal sealed class EditorAppModule(
     public void Update(in FrameTime frameTime)
     {
         EnsureScene();
+        if (_editor is null)
+            _assets?.PumpLodUploads();
         if (_assets is { } assets && assets.UploadedLodLevels != _lastLoggedLodLevels)
         {
             _lastLoggedLodLevels = assets.UploadedLodLevels;
@@ -582,7 +602,7 @@ internal sealed class EditorAppModule(
             if (_benchmarkFrames == 241 && !_benchmarkReported)
             {
                 double milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(_benchmarkStart).TotalMilliseconds / 180;
-                _log!.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}, stage changes {renderer.RtStageChangeCount}, trace skips {renderer.RtTraceSkipCount}, TLAS builds/updates {renderer.RtTopLevelBuilds}/{renderer.RtTopLevelUpdates}");
+                _log!.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}, stage changes {renderer.RtStageChangeCount}, trace skips {renderer.RtTraceSkipCount}, TLAS builds/updates {renderer.RtTopLevelBuilds}/{renderer.RtTopLevelUpdates}, dynamic geometry {renderer.RayTracingDynamicGeometry}, BLAS refits {renderer.RtBottomLevelRefits}, skin draws {renderer.SkinnedDrawCount}");
                 _log.Information($"Benchmark averages: sync {_benchmarkSyncMilliseconds / 180:F2} ms, wait {_benchmarkWaitMilliseconds / 180:F2} ms, record {_benchmarkRecordMilliseconds / 180:F2} ms, uniforms/uploads {_benchmarkUploadMilliseconds / 180:F2} ms");
                 _log.Information($"CPU phases: lights {_benchmarkLightMilliseconds / 180:F2} ms, draw prepare {_benchmarkPrepareMilliseconds / 180:F2} ms, descriptors {_benchmarkDescriptorMilliseconds / 180:F2} ms, graph record {_benchmarkGraphMilliseconds / 180:F2} ms (passes {_benchmarkGraphCommandMilliseconds / 180:F2}, overhead {_benchmarkGraphOverheadMilliseconds / 180:F2}), submit {_benchmarkSubmitMilliseconds / 180:F2} ms, extents {renderer.RenderExtent.Width}x{renderer.RenderExtent.Height} / game {renderer.GameRenderExtent.Width}x{renderer.GameRenderExtent.Height}");
                 foreach ((string name, double total) in _benchmarkGpuMilliseconds.OrderByDescending(pair => pair.Value))
@@ -617,7 +637,7 @@ internal sealed class EditorAppModule(
         if (options.Frames > 0 && frameTime.FrameIndex >= (ulong)options.Frames)
             _context!.RequestExit();
 
-        if (_screenshotPath is not null && frameTime.FrameIndex >= 90 && renderer.SwapchainTargetTexture is not null)
+        if (_screenshotPath is not null && frameTime.FrameIndex >= (ulong)_screenshotFrame && renderer.SwapchainTargetTexture is not null)
         {
             _rhi!.WaitIdle();
             ITexture screenshotTexture = renderer.DebugPresentTexture!;

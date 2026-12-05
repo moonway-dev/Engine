@@ -4,6 +4,7 @@ using Engine.Scene;
 
 namespace Engine.Physics;
 
+[InspectorCategory("Physics", Order = 40)]
 public abstract class PhysicsJoint : Component
 {
     [InspectorTooltip("Connected body; drag a Hierarchy object with a Rigidbody here.")]

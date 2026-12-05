@@ -97,8 +97,20 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
                 return null;
             return new ParticleSweepHit(hit.Position, hit.Normal, hit.Distance);
         };
+        Engine.Animation.FootIK.GroundProbe = (origin, direction, distance, radius) =>
+        {
+            if (!_physics.IsWorldInitialized || !_physics.World.SweepSphere(origin, direction, distance, radius, out PhysicsSweepHit footHit))
+                return null;
+            return new Engine.Animation.IKProbeHit(footHit.Position, footHit.Normal, footHit.Distance);
+        };
         _renderer.ParticleTriggerResolver = ResolveParticleTriggerShape;
         _renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
+        _renderer.SkinnedMeshRequestResolver = _assets.RequestSkinnedMesh;
+        _renderer.SkinnedModelPartRequestResolver = (key, part) => _assets.RequestSkinnedMesh(key, part);
+        Engine.Scripting.Animation.Bridge = new Engine.Animation.AnimationScriptBridge();
+        Engine.Animation.AnimationModelResolver.SkeletonResolver = _assets.GetModelSkeleton;
+        Engine.Animation.AnimationModelResolver.ClipResolver = _assets.GetClip;
+        Engine.Animation.AnimationModelResolver.LibraryResolver = _assets.GetAnimationLibrary;
 
         string? scenePath = _options.ScenePath;
         if (scenePath is null || !VirtualFileSystem.Exists(scenePath))
@@ -146,6 +158,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Update(in FrameTime frameTime)
     {
+        _assets?.PumpLodUploads();
         EnsureScene();
         if (_scene is null)
             return;

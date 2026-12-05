@@ -17,11 +17,12 @@ public sealed class SimpleVehicleHudTests
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Projects", "SimpleVehicle")))
             directory = directory.Parent;
-        using AvaloniaUiSystem system = new(Path.Combine(directory!.FullName, "Projects", "SimpleVehicle"));
+        string projectRoot = Path.Combine(directory!.FullName, "Projects", "SimpleVehicle");
+        using AvaloniaUiSystem system = new(projectRoot);
         system.SetSize(width, height);
         AvaloniaUiView view = system.CreateView("Ui/HUD.xaml");
         system.InsertView(view, 0);
-        AvaloniaDocumentBackend backend = new(view.Root);
+        AvaloniaDocumentBackend backend = new(view.Root, projectRoot);
 
         Assert.True(backend.IsVisible("GameplayHud"));
         Assert.False(backend.IsVisible("SettingsLayer"));

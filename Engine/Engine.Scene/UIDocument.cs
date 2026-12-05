@@ -24,6 +24,8 @@ public interface IUIDocumentBackend
     float? GetValue(string id);
     void SetValue(string id, float value);
     bool AddElement(string parentId, string id, string kind);
+    bool AddImage(string parentId, string id);
+    void SetImageSource(string id, string source);
     bool RemoveElement(string id);
     void SetFill(string id, float red, float green, float blue, float alpha);
     void SetStroke(string id, float red, float green, float blue, float alpha, float thickness);
@@ -39,6 +41,7 @@ public interface IUIDocumentBackend
 }
 
 [InspectorTooltip("Renders a XAML document from the project UI folder and exposes its elements to scripts by id.")]
+[InspectorCategory("UI", Order = 60)]
 public sealed class UIDocument : Component
 {
     private IUIDocumentBackend? _backend;
@@ -104,6 +107,10 @@ public sealed class UIDocument : Component
     public bool AddEllipse(string parentId, string id) => _backend?.AddElement(parentId, id, "ellipse") ?? false;
 
     public bool AddPolygon(string parentId, string id) => _backend?.AddElement(parentId, id, "polygon") ?? false;
+
+    public bool AddImage(string parentId, string id) => _backend?.AddImage(parentId, id) ?? false;
+
+    public void SetImageSource(string id, string source) => _backend?.SetImageSource(id, source);
 
     public bool RemoveElement(string id) => _backend?.RemoveElement(id) ?? false;
 

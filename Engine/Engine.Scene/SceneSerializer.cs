@@ -443,6 +443,8 @@ public static class SceneSerializer
         return IsSupportedPropertyType(property.PropertyType);
     }
 
+    public static bool IsSupportedType(Type type) => IsSupportedPropertyType(type);
+
     private static bool IsSupportedPropertyType(Type type)
     {
         Type actual = Nullable.GetUnderlyingType(type) ?? type;

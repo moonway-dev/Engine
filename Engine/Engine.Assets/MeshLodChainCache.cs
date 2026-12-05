@@ -1,13 +1,14 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Engine.Animation;
 using Engine.Rendering;
 
 namespace Engine.Assets;
 
 public static class MeshLodChainCache
 {
-    private const int Version = 2;
+    private const int Version = 3;
     private const int Magic = 0x444F444C;
 
     public static IReadOnlyList<MeshLodData>? TryLoad(
@@ -15,7 +16,8 @@ public static class MeshLodChainCache
         string partId,
         MeshLodChainOptions options,
         string directory,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool skinned = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         (long sourceLength, long sourceStamp)? stamp = Core.VirtualFileSystem.TryGetStamp(sourcePath);
@@ -28,6 +30,8 @@ public static class MeshLodChainCache
             using BinaryReader reader = new(stream, Encoding.UTF8, true);
             if (reader.ReadInt32() != Magic || reader.ReadInt32() != Version
                 || reader.ReadInt32() != Marshal.SizeOf<Vertex>())
+                return null;
+            if (reader.ReadBoolean() != skinned)
                 return null;
             long sourceLength = reader.ReadInt64();
             long sourceStamp = reader.ReadInt64();
@@ -53,7 +57,8 @@ public static class MeshLodChainCache
                 int vertexCount = reader.ReadInt32();
                 int indexCount = reader.ReadInt32();
                 float error = reader.ReadSingle();
-                long bytes = checked((long)vertexCount * Marshal.SizeOf<Vertex>() + (long)indexCount * sizeof(uint));
+                long bytes = checked((long)vertexCount * Marshal.SizeOf<Vertex>() + (long)indexCount * sizeof(uint)
+                    + (skinned ? (long)vertexCount * SkinWeights.InfluencesPerVertex * (sizeof(ushort) + sizeof(float)) : 0L));
                 if (vertexCount <= 0 || indexCount < 0 || indexCount % 3 != 0 || indexCount / 3 >= previousTriangles
                     || !float.IsFinite(error) || error < previousError || bytes > stream.Length - stream.Position)
                     return null;
@@ -61,6 +66,20 @@ public static class MeshLodChainCache
                 uint[] indices = new uint[indexCount];
                 ReadBlocks(stream, MemoryMarshal.AsBytes(vertices.AsSpan()), cancellationToken);
                 ReadBlocks(stream, MemoryMarshal.AsBytes(indices.AsSpan()), cancellationToken);
+                SkinWeights? skin = null;
+                if (skinned)
+                {
+                    ushort[] joints = new ushort[vertexCount * SkinWeights.InfluencesPerVertex];
+                    float[] weights = new float[joints.Length];
+                    ReadBlocks(stream, MemoryMarshal.AsBytes(joints.AsSpan()), cancellationToken);
+                    ReadBlocks(stream, MemoryMarshal.AsBytes(weights.AsSpan()), cancellationToken);
+                    for (int j = 0; j < weights.Length; j++)
+                    {
+                        if (!float.IsFinite(weights[j]) || weights[j] < 0f)
+                            return null;
+                    }
+                    skin = new SkinWeights(joints, weights);
+                }
                 for (int j = 0; j < indices.Length; j++)
                 {
                     if ((j & 65535) == 0)
@@ -68,7 +87,7 @@ public static class MeshLodChainCache
                     if (indices[j] >= vertexCount)
                         return null;
                 }
-                levels[i] = new MeshLodData(vertices, indices, error);
+                levels[i] = new MeshLodData(vertices, indices, error, skin);
                 previousError = error;
                 previousTriangles = indexCount / 3;
             }
@@ -89,7 +108,8 @@ public static class MeshLodChainCache
         MeshLodChainOptions options,
         string directory,
         IReadOnlyList<MeshLodData> levels,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool skinned = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         (long infoLength, long infoStamp)? stamp = Core.VirtualFileSystem.TryGetStamp(sourcePath);
@@ -107,6 +127,7 @@ public static class MeshLodChainCache
                 writer.Write(Magic);
                 writer.Write(Version);
                 writer.Write(Marshal.SizeOf<Vertex>());
+                writer.Write(skinned);
                 writer.Write(stamp.Value.Item1);
                 writer.Write(stamp.Value.Item2);
                 writer.Write(sourceHash);
@@ -123,6 +144,12 @@ public static class MeshLodChainCache
                     writer.Write(level.Error);
                     WriteBlocks(stream, MemoryMarshal.AsBytes(level.Vertices.AsSpan()), cancellationToken);
                     WriteBlocks(stream, MemoryMarshal.AsBytes(level.Indices.AsSpan()), cancellationToken);
+                    if (skinned)
+                    {
+                        SkinWeights skin = level.Skin ?? throw new InvalidOperationException("Skinned LOD levels must carry skin weights.");
+                        WriteBlocks(stream, MemoryMarshal.AsBytes(skin.JointIndices), cancellationToken);
+                        WriteBlocks(stream, MemoryMarshal.AsBytes(skin.Weights), cancellationToken);
+                    }
                 }
                 stream.Flush(true);
             }

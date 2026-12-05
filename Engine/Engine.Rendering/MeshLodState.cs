@@ -2,7 +2,7 @@ using Engine.Mathematics;
 
 namespace Engine.Rendering;
 
-public sealed record MeshLodSettings(MeshLodMode Mode = MeshLodMode.Auto, int ForcedLevel = 0, float Bias = 1f);
+public sealed record MeshLodSettings(MeshLodMode Mode = MeshLodMode.Auto, int ForcedLevel = 0, float Bias = 1f, float MaxDistance = 0f);
 
 public sealed class MeshLodState
 {
@@ -10,21 +10,24 @@ public sealed class MeshLodState
 
     public int PreviousLevel => _previous;
 
-    public int Select(Mesh mesh, in MeshLodSettings settings, float pixelsPerUnit, float scale, float pixelBudget)
+    public int Select(Mesh mesh, in MeshLodSettings settings, float pixelsPerUnit, float scale, float pixelBudget,
+        int levelLimit = int.MaxValue)
     {
         if (mesh.LodCount <= 1)
         {
             _previous = 0;
             return 0;
         }
+        int limit = Math.Clamp(levelLimit, 0, mesh.LodCount - 1);
         int level = settings.Mode switch
         {
             MeshLodMode.Off => 0,
-            MeshLodMode.Forced => Math.Clamp(settings.ForcedLevel, 0, mesh.LodCount - 1),
-            _ => MeshLodSelection.Select(mesh.LodErrors, pixelsPerUnit, scale, PixelBudget(settings, pixelBudget), _previous),
+            MeshLodMode.Forced => Math.Clamp(settings.ForcedLevel, 0, limit),
+            _ => MeshLodSelection.Select(mesh.LodErrors, pixelsPerUnit, scale, PixelBudget(settings, pixelBudget), Math.Min(_previous, limit)),
         };
+        level = Math.Min(level, limit);
         _previous = level;
-        return Math.Min(level, mesh.LodCount - 1);
+        return level;
     }
 
     private static float PixelBudget(in MeshLodSettings settings, float pixelBudget) =>
@@ -33,6 +36,8 @@ public sealed class MeshLodState
 
 public static class MeshLodProjection
 {
+    public static float Distance(Camera camera, Vector3 position) => Vector3.Distance(camera.Position, position);
+
     public static float PixelsPerUnit(Camera camera, Size2D extent, Vector3 position)
     {
         if (extent.Height <= 0 || !float.IsFinite(camera.FieldOfViewY) || camera.FieldOfViewY <= 0f)

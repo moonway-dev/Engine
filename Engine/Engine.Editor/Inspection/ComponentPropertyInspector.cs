@@ -1,6 +1,9 @@
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
+using System.Collections;
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Engine.Audio;
 using Engine.Editor.DragDrop;
 using Engine.Editor.Models;
@@ -12,6 +15,7 @@ using ImGuiNET;
 using NumericsVector2 = System.Numerics.Vector2;
 using NumericsVector3 = System.Numerics.Vector3;
 using NumericsVector4 = System.Numerics.Vector4;
+using MathJsonConverterFactory = Engine.Mathematics.MathJsonConverterFactory;
 
 namespace Engine.Editor.Inspection;
 
@@ -49,6 +53,15 @@ public static class ComponentInspectorHooks
 public static class ComponentPropertyInspector
 {
     private static readonly Dictionary<Type, IReadOnlyList<PropertyInfo>> PropertyCache = [];
+
+    private static readonly JsonSerializerOptions CloneOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { MathJsonConverterFactory.Instance, new JsonStringEnumConverter() },
+    };
+
+    private static bool _directEdit;
+    private static bool _directChanged;
 
     public static void Draw(EditorContext context, Component component)
     {
@@ -123,22 +136,48 @@ public static class ComponentPropertyInspector
     private static bool IsSupported(Type type)
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
-        if (type.IsEnum)
+        if (IsLeaf(type))
             return true;
-        return type == typeof(bool)
-            || type == typeof(int)
-            || type == typeof(float)
-            || type == typeof(double)
-            || type == typeof(string)
-            || type == typeof(Vector2)
-            || type == typeof(Vector3)
-            || type == typeof(Vector4)
-            || type == typeof(Quaternion)
-            || type == typeof(AssetReference)
-            || type == typeof(EntityReference)
-            || type == typeof(GameObject)
-            || type == typeof(Transform);
+        if (!SceneSerializer.IsSupportedType(type))
+            return false;
+        return IsList(type) ? IsEditable(ElementType(type)) : IsRecord(type);
     }
+
+    private static bool IsLeaf(Type type) =>
+        type.IsEnum
+        || type == typeof(bool)
+        || type == typeof(int)
+        || type == typeof(float)
+        || type == typeof(double)
+        || type == typeof(string)
+        || type == typeof(Vector2)
+        || type == typeof(Vector3)
+        || type == typeof(Vector4)
+        || type == typeof(Quaternion)
+        || type == typeof(AssetReference)
+        || type == typeof(EntityReference)
+        || type == typeof(GameObject)
+        || type == typeof(Transform);
+
+    private static bool IsEditable(Type type)
+    {
+        type = Nullable.GetUnderlyingType(type) ?? type;
+        return IsLeaf(type) || (SceneSerializer.IsSupportedType(type) && (IsList(type) ? IsEditable(ElementType(type)) : IsRecord(type)));
+    }
+
+    private static bool IsRecord(Type type) =>
+        type.IsClass
+        && type != typeof(string)
+        && !type.IsAbstract
+        && !typeof(Component).IsAssignableFrom(type)
+        && !typeof(GameObject).IsAssignableFrom(type)
+        && type.GetConstructor(Type.EmptyTypes) is not null;
+
+    internal static bool IsList(Type type) =>
+        type.IsArray || (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>));
+
+    private static Type ElementType(Type type) =>
+        type.IsArray ? type.GetElementType()! : type.GetGenericArguments()[0];
 
     public static void DrawProperty(EditorContext context, Component component, PropertyInfo property) =>
         DrawMember(context, component, component, property);
@@ -151,14 +190,28 @@ public static class ComponentPropertyInspector
         Type type = Nullable.GetUnderlyingType(MemberType(member)) ?? MemberType(member);
         string label = member.GetCustomAttribute<InspectorLabelAttribute>()?.Label ?? Humanize(member.Name);
         string? tooltip = member.GetCustomAttribute<InspectorTooltipAttribute>()?.Tooltip;
-        InspectorEditing.PrepareField(label);
-        string id = $"##{member.Name}";
-        Func<Component, object> read = ReferenceEquals(target, component)
+        bool sameTarget = ReferenceEquals(target, component);
+        Func<Component, object> read = sameTarget
             ? current => MemberValue(current, member)!
             : current => MemberValue(ScriptTarget(current), member)!;
-        Action<Component, object> write = ReferenceEquals(target, component)
+        Action<Component, object> write = sameTarget
             ? (current, value) => SetMemberValue(current, member, value)
             : (current, value) => SetMemberValue(ScriptTarget(current), member, value);
+        DrawValue(context, component, member, $"##{member.Name}", type, read, write, label, tooltip);
+    }
+
+    private static void DrawValue(
+        EditorContext context,
+        Component component,
+        MemberInfo member,
+        string id,
+        Type type,
+        Func<Component, object> read,
+        Action<Component, object> write,
+        string label,
+        string? tooltip)
+    {
+        InspectorEditing.PrepareField(label);
         if (type == typeof(bool))
             DrawBool(context, component, member, id, read, write);
         else if (type == typeof(int))
@@ -183,8 +236,217 @@ public static class ComponentPropertyInspector
             DrawObjectReference(context, component, member, id, read, write, type);
         else if (type == typeof(EntityReference))
             DrawEntityReference(context, component, member, id, read, write);
+        else if (IsList(type))
+            DrawList(context, component, member, id, type, read, write);
+        else if (IsRecord(type))
+            DrawRecordMember(context, component, member, id, type, read, write);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(tooltip ?? $"{label} ({type.Name})");
+    }
+
+    private static void DrawList(
+        EditorContext context,
+        Component component,
+        MemberInfo member,
+        string id,
+        Type type,
+        Func<Component, object> read,
+        Action<Component, object> write)
+    {
+        Type elementType = ElementType(type);
+        bool isArray = type.IsArray;
+        object? current = read(component);
+        IList list = isArray
+            ? ToList(current as IList, elementType)
+            : (IList)Clone(CloneSource(current, type, elementType), type);
+        ImGui.PushID(id);
+        bool changed = false;
+        ImGui.SeparatorText($"{Humanize(member.Name)} ({list.Count})");
+        int removeIndex = -1;
+        for (int index = 0; index < list.Count; index++)
+        {
+            ImGui.PushID(index);
+            object? element = list[index];
+            bool elementChanged = false;
+            if (IsRecord(elementType))
+            {
+                object clone = CloneRecord(element, elementType);
+                if (ImGui.TreeNode($"{Humanize(elementType.Name)} {index}"))
+                {
+                    elementChanged = DrawRecord(context, component, elementType, clone);
+                    ImGui.TreePop();
+                }
+                if (elementChanged)
+                    list[index] = clone;
+            }
+            else
+            {
+                object?[] box = [element];
+                DrawValue(context, component, member, $"##E{index}", Nullable.GetUnderlyingType(elementType) ?? elementType,
+                    _ => box[0] ?? NewElement(elementType),
+                    (_, value) => box[0] = value,
+                    $"{index}", null);
+                if (!Equals(box[0], element))
+                {
+                    list[index] = box[0];
+                    elementChanged = true;
+                }
+            }
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Remove"))
+                removeIndex = index;
+            changed |= elementChanged;
+            ImGui.PopID();
+        }
+        if (removeIndex >= 0)
+        {
+            list.RemoveAt(removeIndex);
+            changed = true;
+        }
+        if (ImGui.SmallButton($"+ Add {Humanize(elementType.Name)}"))
+        {
+            list.Add(NewElement(elementType));
+            changed = true;
+        }
+        ImGui.PopID();
+        if (!changed)
+            return;
+        Execute(context, component, member, read, write, isArray ? ToArray(list, elementType) : list, false);
+    }
+
+    private static void DrawRecordMember(
+        EditorContext context,
+        Component component,
+        MemberInfo member,
+        string id,
+        Type type,
+        Func<Component, object> read,
+        Action<Component, object> write)
+    {
+        object clone = CloneRecord(read(component), type);
+        bool open = ImGui.TreeNode($"{Humanize(member.Name)}{id}");
+        bool changed = false;
+        if (open)
+        {
+            changed = DrawRecord(context, component, type, clone);
+            ImGui.TreePop();
+        }
+        if (changed)
+            Execute(context, component, member, read, write, clone, false);
+    }
+
+    private static bool DrawRecord(EditorContext context, Component component, Type type, object target)
+    {
+        bool previousMode = _directEdit;
+        bool previousChanged = _directChanged;
+        _directEdit = true;
+        _directChanged = false;
+        try
+        {
+            foreach (MemberInfo nested in GetRecordMembers(type))
+            {
+                Type nestedType = Nullable.GetUnderlyingType(MemberType(nested)) ?? MemberType(nested);
+                string label = nested.GetCustomAttribute<InspectorLabelAttribute>()?.Label ?? Humanize(nested.Name);
+                string? tooltip = nested.GetCustomAttribute<InspectorTooltipAttribute>()?.Tooltip;
+                MemberInfo captured = nested;
+                DrawValue(context, component, captured, $"##{captured.Name}", nestedType,
+                    _ => MemberValue(target, captured)!,
+                    (_, value) => SetMemberValue(target, captured, value),
+                    label,
+                    tooltip);
+            }
+            return _directChanged;
+        }
+        finally
+        {
+            _directEdit = previousMode;
+            _directChanged = previousChanged || _directChanged;
+        }
+    }
+
+    private static IReadOnlyList<MemberInfo> GetRecordMembers(Type type)
+    {
+        List<MemberInfo> members = [];
+        HashSet<string> names = [];
+        foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(candidate => candidate.MetadataToken))
+        {
+            if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length != 0)
+                continue;
+            if (property.GetCustomAttribute<InspectorHiddenAttribute>() is not null
+                || property.GetCustomAttribute<JsonIgnoreAttribute>() is not null)
+                continue;
+            if (!IsSupported(property.PropertyType))
+                continue;
+            members.Add(property);
+            names.Add(property.Name);
+        }
+        foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (field.IsInitOnly || field.IsLiteral || field.IsStatic)
+                continue;
+            if (field.GetCustomAttribute<InspectorHiddenAttribute>() is not null
+                || field.GetCustomAttribute<JsonIgnoreAttribute>() is not null)
+                continue;
+            if (!IsSupported(field.FieldType) || !names.Add(field.Name))
+                continue;
+            members.Add(field);
+        }
+        return members.OrderBy(candidate => candidate.MetadataToken).ToList();
+    }
+
+    private static object CloneSource(object? current, Type type, Type elementType)
+    {
+        if (current is not null)
+            return current;
+        return type.IsArray
+            ? Array.CreateInstance(elementType, 0)
+            : Activator.CreateInstance(typeof(List<>).MakeGenericType(elementType))!;
+    }
+
+    private static IList ToList(IList? source, Type elementType)
+    {
+        IList list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(elementType))!;
+        if (source is null)
+            return list;
+        foreach (object? element in source)
+            list.Add(element is null ? NewElement(elementType) : CloneRecord(element, elementType));
+        return list;
+    }
+
+    private static object ToArray(IList list, Type elementType)
+    {
+        Array array = Array.CreateInstance(elementType, list.Count);
+        for (int index = 0; index < list.Count; index++)
+            array.SetValue(list[index], index);
+        return array;
+    }
+
+    private static object NewElement(Type elementType)
+    {
+        Type actual = Nullable.GetUnderlyingType(elementType) ?? elementType;
+        if (actual.IsArray)
+            return Array.CreateInstance(actual.GetElementType()!, 0);
+        if (actual == typeof(string))
+            return string.Empty;
+        return Activator.CreateInstance(actual)!;
+    }
+
+    private static object CloneRecord(object? value, Type type)
+    {
+        if (value is null)
+            return Activator.CreateInstance(type)!;
+        if (!IsRecord(type))
+            return value;
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(value, type, CloneOptions);
+        return JsonSerializer.Deserialize(json, type, CloneOptions)!;
+    }
+
+    private static object Clone(object value, Type type)
+    {
+        if (value is not IList list)
+            return value;
+        Type elementType = ElementType(type);
+        return type.IsArray ? ToArray(list, elementType) : ToList(list, elementType);
     }
 
     internal static Type MemberType(MemberInfo member) => member switch
@@ -536,6 +798,12 @@ public static class ComponentPropertyInspector
         object? value,
         bool merge = true)
     {
+        if (_directEdit)
+        {
+            write(component, value!);
+            _directChanged = true;
+            return;
+        }
         InspectorEditing.SetComponentProperty(
             context,
             component.Id,

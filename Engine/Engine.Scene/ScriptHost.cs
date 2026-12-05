@@ -1,6 +1,6 @@
 namespace Engine.Scene;
 
-public sealed record ScriptDescription(string Key, string DisplayName, Type ComponentType);
+public sealed record ScriptDescription(string Key, string DisplayName, Type ComponentType, string Category = "", int CategoryOrder = 0);
 
 public static class ScriptHost
 {

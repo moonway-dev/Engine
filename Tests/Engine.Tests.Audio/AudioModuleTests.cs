@@ -296,6 +296,58 @@ public sealed class AudioModuleTests : IDisposable
         Assert.False(restoredSource.IsPlaying);
     }
 
+    [Fact]
+    public void PreloadsClipsInTheBackgroundSoPlaybackDoesNotStall()
+    {
+        _module.SimulationActive = true;
+        Assert.False(_module.IsClipReady("Audio/other.wav"));
+
+        _module.Preload("Audio/other.wav");
+        Assert.True(WaitForClipReady("Audio/other.wav"));
+        Assert.True(_module.DecodedBytes > 0);
+
+        AudioSource source = AddSource("Audio/other.wav");
+        _module.Update(_frame);
+
+        Assert.Equal(AudioPlaybackState.Playing, SingleVoice().State);
+        Assert.True(source.IsPlaying);
+        Assert.False(source.IsLoading);
+        Assert.Single(_backend.Uploads);
+    }
+
+    [Fact]
+    public void ClipThatIsStillDecodingReportsLoadingAndStartsWhenReady()
+    {
+        _module.SimulationActive = true;
+        AudioSource source = AddSource("Audio/other.wav");
+        source.Preload = false;
+
+        _module.Update(_frame);
+        Assert.False(source.IsPlaying);
+
+        for (int frame = 0; frame < 400 && !source.IsPlaying; frame++)
+        {
+            _module.Update(_frame);
+            Thread.Sleep(2);
+        }
+
+        Assert.Equal(AudioPlaybackState.Playing, SingleVoice().State);
+        Assert.True(source.IsPlaying);
+        Assert.False(source.IsLoading);
+    }
+
+    private bool WaitForClipReady(string clip)
+    {
+        for (int attempt = 0; attempt < 400; attempt++)
+        {
+            if (_module.IsClipReady(clip))
+                return true;
+            _module.Update(_frame);
+            Thread.Sleep(2);
+        }
+        return _module.IsClipReady(clip);
+    }
+
     private void WriteTone(string relativePath, float frequency, float seconds)
     {
         const int sampleRate = 44100;

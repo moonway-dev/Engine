@@ -294,7 +294,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         }
         AvaloniaUiView previous = entry.View;
         entry.View = replacement;
-        entry.Backend = new AvaloniaDocumentBackend(replacement.Root);
+        entry.Backend = new AvaloniaDocumentBackend(replacement.Root, _projectRoot);
         entry.Document.Backend = entry.Backend;
         replacement.Visible = entry.Document.IsActiveInHierarchy;
         previous.Dispose();
@@ -366,7 +366,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             DocumentEntry entry = new(document, source)
             {
                 View = view,
-                Backend = new AvaloniaDocumentBackend(view.Root),
+                Backend = new AvaloniaDocumentBackend(view.Root, _projectRoot),
             };
             view.Visible = document.IsActiveInHierarchy;
             document.Backend = entry.Backend;

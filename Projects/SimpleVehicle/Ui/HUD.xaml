@@ -386,4 +386,47 @@
             </Canvas>
         </Viewbox>
     </Grid>
+
+    <Grid x:Name="RadioLayer" IsVisible="False" Opacity="0" Background="Transparent" IsHitTestVisible="False">
+        <Border x:Name="RadioBackdrop" Opacity="0">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                    <GradientStop Color="#D9070A11" Offset="0"/>
+                    <GradientStop Color="#8F05080E" Offset="0.42"/>
+                    <GradientStop Color="#D90A0E16" Offset="1"/>
+                </LinearGradientBrush>
+            </Border.Background>
+        </Border>
+
+        <Viewbox x:Name="RadioViewbox" Margin="0,42,0,0" Stretch="Uniform" StretchDirection="DownOnly"
+                 HorizontalAlignment="Center" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0">
+            <Canvas x:Name="RadioPanel" Width="760" Height="140">
+                <Canvas.Styles>
+                    <Style Selector="TextBlock">
+                        <Setter Property="FontFamily" Value="avares://Engine.UI/Fonts#Roboto"/>
+                        <Setter Property="Foreground" Value="#FFFFFF"/>
+                    </Style>
+                </Canvas.Styles>
+
+                <Canvas x:Name="LogoRow" Width="760" Height="80" ClipToBounds="True"/>
+
+                <TextBlock x:Name="RadioInitials0" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials1" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials2" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials3" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials4" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials5" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials6" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+                <TextBlock x:Name="RadioInitials7" Width="52" FontSize="20" FontWeight="Black" TextAlignment="Center" Opacity="0"/>
+
+                <TextBlock x:Name="ArrowLeft" Text="&#8249;" FontSize="18" Foreground="#B9C6D8" Canvas.Left="228" Canvas.Top="96"/>
+                <TextBlock x:Name="ArrowRight" Text="&#8250;" FontSize="18" Foreground="#B9C6D8" Canvas.Left="520" Canvas.Top="96"/>
+
+                <TextBlock x:Name="TitleA" FontSize="14" FontWeight="SemiBold" Canvas.Left="250" Canvas.Top="90"/>
+                <TextBlock x:Name="TitleB" FontSize="14" FontWeight="SemiBold" Canvas.Left="250" Canvas.Top="90" IsVisible="False"/>
+                <TextBlock x:Name="ArtistA" FontSize="11" Foreground="#93A2B8" Canvas.Left="250" Canvas.Top="109"/>
+                <TextBlock x:Name="ArtistB" FontSize="11" Foreground="#93A2B8" Canvas.Left="250" Canvas.Top="109" IsVisible="False"/>
+            </Canvas>
+        </Viewbox>
+    </Grid>
 </Grid>

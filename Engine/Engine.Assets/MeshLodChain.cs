@@ -1,4 +1,5 @@
 using System.Globalization;
+using Engine.Animation;
 using Engine.Rendering;
 
 namespace Engine.Assets;
@@ -19,7 +20,8 @@ public static class MeshLodChainGenerator
         Vertex[] vertices,
         uint[] indices,
         MeshLodChainOptions options,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        SkinWeights? skin = null)
     {
         ArgumentNullException.ThrowIfNull(vertices);
         ArgumentNullException.ThrowIfNull(indices);
@@ -32,8 +34,10 @@ public static class MeshLodChainGenerator
         int floor = Math.Max(options.MinTriangles, 4);
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         List<MeshLodData> levels = [];
-        Vertex[] levelVertices = vertices;
-        uint[] levelIndices = indices;
+        MeshLodData welded = MeshSimplifier.Weld(vertices, indices, skin);
+        Vertex[] levelVertices = welded.Vertices;
+        uint[] levelIndices = welded.Indices;
+        SkinWeights? levelSkin = welded.Skin;
         float error = 0f;
         for (int level = 0; level < options.MaxLevels; level++)
         {
@@ -55,13 +59,15 @@ public static class MeshLodChainGenerator
                 ratio,
                 options.MemoryBudget,
                 cancellationToken,
-                remaining);
+                remaining,
+                levelSkin);
             if (data.Indices.Length / 3 >= triangles)
                 break;
             error += data.Error;
             levels.Add(data with { Error = error });
             levelVertices = data.Vertices;
             levelIndices = data.Indices;
+            levelSkin = data.Skin;
         }
         return levels;
     }

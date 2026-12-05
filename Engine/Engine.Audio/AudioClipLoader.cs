@@ -27,6 +27,9 @@ internal static class AudioClipLoader
             {
                 ".wav" => WavDecoder.Decode(path, data, out error),
                 ".ogg" => OggDecoder.Decode(path, data, out error),
+                ".mp3" => Mp3Decoder.Decode(path, data, out error),
+                ".flac" => FlacDecoder.Decode(path, data, out error),
+                ".aiff" or ".aif" or ".aifc" => AiffDecoder.Decode(path, data, out error),
                 _ => null,
             };
             if (clip is null && error is null)

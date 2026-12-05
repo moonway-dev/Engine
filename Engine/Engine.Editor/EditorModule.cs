@@ -125,6 +125,30 @@ public sealed class EditorModule : IUpdatableModule
 
     private bool _suppressActiveSceneChanged;
 
+    private void OpenDiagnosticClip(EditorContext context)
+    {
+        string? requested = Environment.GetEnvironmentVariable("ENGINE_OPEN_ASSET") ?? Environment.GetEnvironmentVariable("ENGINE_OPEN_CLIP");
+        if (string.IsNullOrWhiteSpace(requested))
+            return;
+        string path = Path.IsPathRooted(requested) ? requested : Path.Combine(context.AssetsRoot, requested);
+        if (!File.Exists(path))
+        {
+            _log?.Warning($"Asset '{requested}' was not found for the diagnostic asset request.");
+            return;
+        }
+        try
+        {
+            if (path.EndsWith(".anim", StringComparison.OrdinalIgnoreCase))
+                context.SelectClip(path);
+            else if (path.EndsWith(".animlib", StringComparison.OrdinalIgnoreCase))
+                context.SelectLibrary(path);
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+        {
+            _log?.Warning($"Asset '{requested}' could not be opened: {exception.Message}");
+        }
+    }
+
     public void SetAssetsRoot(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -232,6 +256,7 @@ public sealed class EditorModule : IUpdatableModule
         SceneDocument document = new(_sceneHostAdapter, _scene, _pendingScenePath);
         _pendingScenePath = null;
         EditorContext editorContext = new(document, ResolveAssetsPath(), MaterialStore) { ModelAssets = ModelAssets };
+        OpenDiagnosticClip(editorContext);
         if (_resourceRetirement is not null && _rhiModule.Instance is { } rhi)
         {
             _previews = new AssetPreviewCache(rhi.Device, editorContext.Materials, editorContext.AssetsRoot,
@@ -242,7 +267,7 @@ public sealed class EditorModule : IUpdatableModule
         ProjectSettings projectSettings = LoadProjectSettings(projectSettingsPath);
         projectSettings.NormalizeLayers();
         Engine.Physics.PhysicsLayers.SetNames(projectSettings.PhysicsLayers);
-        projectSettings.ApplyTo(_renderer);
+        projectSettings.ApplyTo(_renderer, ModelAssets);
         OnVSyncChanged(projectSettings.VSync);
         PlayMode?.Dispose();
         PlayMode = null;

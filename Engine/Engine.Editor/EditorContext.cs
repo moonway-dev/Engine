@@ -16,20 +16,31 @@ public sealed class EditorContext : IDisposable
     public SceneDocument Document { get; }
 
     private readonly Dictionary<string, MaterialDocument> _materials = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AnimationClipDocument> _clips = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AnimationLibraryDocument> _libraries = new(StringComparer.OrdinalIgnoreCase);
 
     public MaterialAssetStore Materials { get; }
+    public AnimationClipAssetStore Clips { get; }
+    public AnimationLibraryAssetStore Libraries { get; }
     public AssetDatabase? ModelAssets { get; set; }
     public MaterialDocument? SelectedMaterial { get; private set; }
-    public CommandHistory History => SelectedMaterial?.History ?? Document.History;
-    public string ActiveTitle => SelectedMaterial?.Title ?? Document.Title;
+    public AnimationClipDocument? SelectedClip { get; private set; }
+    public AnimationLibraryDocument? SelectedLibrary { get; private set; }
+    public CommandHistory History => SelectedMaterial?.History ?? SelectedClip?.History ?? SelectedLibrary?.History ?? Document.History;
+    public string ActiveTitle => SelectedMaterial?.Title ?? SelectedClip?.Title ?? SelectedLibrary?.Title ?? Document.Title;
     public string? Error { get; set; }
     public bool ShowColliderGizmos { get; set; }
     public bool Undo() => History.Undo();
     public bool Redo() => History.Redo();
+
     public void SaveActive()
     {
         if (SelectedMaterial is { } material)
             material.Save();
+        else if (SelectedClip is { } clip)
+            clip.Save();
+        else if (SelectedLibrary is { } library)
+            library.Save();
         else
             Document.Save();
     }
@@ -38,6 +49,10 @@ public sealed class EditorContext : IDisposable
     {
         foreach (MaterialDocument material in _materials.Values.Where(value => value.IsDirty))
             material.Save();
+        foreach (AnimationClipDocument clip in _clips.Values.Where(value => value.IsDirty))
+            clip.Save();
+        foreach (AnimationLibraryDocument library in _libraries.Values.Where(value => value.IsDirty))
+            library.Save();
         if (Document.IsDirty)
             Document.Save();
     }
@@ -52,18 +67,71 @@ public sealed class EditorContext : IDisposable
         }
         History.EndMergeGroup();
         SelectedMaterial = document;
+        SelectedClip = null;
+    }
+
+    public void SelectClip(AssetReference reference)
+    {
+        AssetReference canonical = Clips.GetReference(Clips.ResolvePath(reference));
+        if (!_clips.TryGetValue(canonical.Key, out AnimationClipDocument? document))
+        {
+            document = new AnimationClipDocument(Clips, canonical);
+            _clips.Add(canonical.Key, document);
+        }
+        History.EndMergeGroup();
+        SelectedClip = document;
+        SelectedMaterial = null;
+        SelectedLibrary = null;
+    }
+
+    public void SelectLibrary(AssetReference reference)
+    {
+        AssetReference canonical = Libraries.GetReference(Libraries.ResolvePath(reference));
+        if (!_libraries.TryGetValue(canonical.Key, out AnimationLibraryDocument? document))
+        {
+            document = new AnimationLibraryDocument(Libraries, canonical);
+            _libraries.Add(canonical.Key, document);
+        }
+        History.EndMergeGroup();
+        SelectedLibrary = document;
+        SelectedClip = null;
+        SelectedMaterial = null;
     }
 
     public void SelectScene()
     {
         History.EndMergeGroup();
         SelectedMaterial = null;
+        SelectedClip = null;
+        SelectedLibrary = null;
+    }
+
+    public void RefreshLibraries()
+    {
+        Libraries.Refresh();
+        foreach (AnimationLibraryDocument document in _libraries.Values)
+            document.Refresh();
+    }
+
+    public AssetReference CreateAnimationLibrary(string path, AnimationLibraryAsset asset, bool select = true)
+    {
+        AssetReference reference = Libraries.Create(path, asset);
+        if (select)
+            SelectLibrary(reference);
+        return reference;
     }
 
     public void RefreshMaterials()
     {
         Materials.Refresh();
         foreach (MaterialDocument document in _materials.Values)
+            document.Refresh();
+    }
+
+    public void RefreshClips()
+    {
+        Clips.Refresh();
+        foreach (AnimationClipDocument document in _clips.Values)
             document.Refresh();
     }
 
@@ -119,6 +187,8 @@ public sealed class EditorContext : IDisposable
         Document = document ?? throw new ArgumentNullException(nameof(document));
         AssetsRoot = materials?.Catalog.RootDirectory ?? Path.GetFullPath(assetsRoot ?? throw new ArgumentNullException(nameof(assetsRoot)));
         Materials = materials ?? new MaterialAssetStore(AssetsRoot);
+        Clips = materials is not null ? new AnimationClipAssetStore(materials.Catalog) : new AnimationClipAssetStore(AssetsRoot);
+        Libraries = materials is not null ? new AnimationLibraryAssetStore(materials.Catalog) : new AnimationLibraryAssetStore(AssetsRoot);
         Hierarchy = new HierarchyCommands(document);
         Document.SelectionChanged += OnSceneSelectionChanged;
         Document.SceneChanged += OnSceneChanged;
@@ -136,6 +206,10 @@ public sealed class EditorContext : IDisposable
         Document.SceneChanged -= OnSceneChanged;
         foreach (MaterialDocument document in _materials.Values)
             document.Dispose();
+        foreach (AnimationClipDocument clip in _clips.Values)
+            clip.Dispose();
+        foreach (AnimationLibraryDocument library in _libraries.Values)
+            library.Dispose();
         Document.Dispose();
     }
 }

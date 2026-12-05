@@ -170,6 +170,8 @@ public sealed class ChaseCamera : ScriptBehaviour
     {
         if (Input.HasWindow && !Input.IsCursorLocked)
             return;
+        if (RadioController.CapturesInput)
+            return;
         float scroll = Input.GetAxis("Mouse ScrollWheel");
         if (MathF.Abs(scroll) > 0.001f)
         {

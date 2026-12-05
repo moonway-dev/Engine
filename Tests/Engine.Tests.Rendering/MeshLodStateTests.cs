@@ -165,4 +165,25 @@ public class MeshLodProjectionTests
         Matrix4x4 matrix = Matrix4x4.CreateScale(new Vector3(2f, 5f, 3f));
         Assert.Equal(5f, MeshLodProjection.ScaleOf(matrix), 3);
     }
+
+    [Fact]
+    public void SelectNeverExceedsTheReadyLevelLimit()
+    {
+        using NullDevice device = new();
+        Vertex[] vertices =
+        [
+            new Vertex { Position = new Vector3(0f, 0f, 0f) },
+            new Vertex { Position = new Vector3(1f, 0f, 0f) },
+            new Vertex { Position = new Vector3(1f, 1f, 0f) },
+            new Vertex { Position = new Vector3(0f, 1f, 0f) },
+        ];
+        using Mesh mesh = new(device, vertices, [0u, 1u, 2u, 0u, 2u, 3u], "LimitTest");
+        mesh.AddLod(vertices, [0u, 1u, 2u], 0.5f);
+        MeshLodState state = new();
+        MeshLodSettings settings = new();
+
+        Assert.Equal(2, mesh.LodCount);
+        Assert.Equal(1, state.Select(mesh, settings, 0.001f, 1f, 1f, levelLimit: 5));
+        Assert.Equal(0, state.Select(mesh, settings, 0.001f, 1f, 1f, levelLimit: 0));
+    }
 }

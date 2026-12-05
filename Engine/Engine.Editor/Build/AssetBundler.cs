@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Engine.Assets;
+using Engine.Audio;
 using Engine.Scene;
 using Engine.Scripting;
 
@@ -10,7 +11,7 @@ public static class AssetBundler
 {
     private static readonly string[] SkippedExtensions =
     [
-        ".csproj", ".sln", ".user", ".tmp", ".log", ".pdb", ".exe", ".dll", ".cache", ".pack", ".bin",
+        ".csproj", ".sln", ".user", ".tmp", ".log", ".pdb", ".exe", ".dll", ".cache", ".pack",
     ];
 
     public sealed record BundleResult(Dictionary<string, byte[]> Entries, List<string> Scenes, List<string> ReferencedAssets, int ScriptCount);
@@ -79,6 +80,7 @@ public static class AssetBundler
                 AddFile(entries, projectRoot, resolvedPath);
                 referenced.Add(resolvedRelative);
                 if (resolvedPath.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)
+                    || resolvedPath.EndsWith(".animlib", StringComparison.OrdinalIgnoreCase)
                     || resolvedPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)
                     || resolvedPath.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
                     toScan.Enqueue(resolvedRelative);
@@ -299,14 +301,17 @@ public static class AssetBundler
         string extension = Path.GetExtension(value);
         if (extension.Length < 2 || SkippedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
             return false;
-        return extension.Equals(".obj", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".fbx", StringComparison.OrdinalIgnoreCase)
+        return ModelImporter.IsSupportedExtension(extension)
+            || AudioFormats.IsSupportedExtension(extension)
             || extension.Equals(".png", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".tga", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".bmp", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".hdr", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".mat", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".wav", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".ogg", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".anim", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".animlib", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".prefab", StringComparison.OrdinalIgnoreCase);
     }
 

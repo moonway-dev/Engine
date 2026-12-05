@@ -7,8 +7,10 @@ public abstract class ScriptBase : Component
     public string Script { get; set; } = string.Empty;
 }
 
+[InspectorCategory("Scripts", Order = 70)]
 public class Script : ScriptBase
 {
+    public override bool AllowMultiplePerObject => true;
 
     public object? Instance { get; internal set; }
 

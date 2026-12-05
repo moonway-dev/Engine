@@ -411,6 +411,9 @@ public sealed class RenderGraph : IDisposable
     public void ReadsWritesStorage(RenderGraphPass pass, RenderGraphBufferResource resource, PipelineStages stages = PipelineStages.None) =>
         AddMemoryAccess(pass, resource, RenderGraphMemoryUsageKind.StorageReadWrite, stages);
 
+    public void ReadsVertexInput(RenderGraphPass pass, RenderGraphBufferResource resource) =>
+        AddMemoryAccess(pass, resource, RenderGraphMemoryUsageKind.VertexInput);
+
     public void ReadsTransfer(RenderGraphPass pass, RenderGraphBufferResource resource) =>
         AddMemoryAccess(pass, resource, RenderGraphMemoryUsageKind.TransferRead);
 
@@ -1143,6 +1146,7 @@ public sealed class RenderGraph : IDisposable
             RenderGraphMemoryUsageKind.StorageRead => new(stages, ResourceAccess.ShaderRead),
             RenderGraphMemoryUsageKind.StorageWrite => new(stages, ResourceAccess.ShaderWrite),
             RenderGraphMemoryUsageKind.StorageReadWrite => new(stages, ResourceAccess.ShaderRead | ResourceAccess.ShaderWrite),
+            RenderGraphMemoryUsageKind.VertexInput => new(PipelineStages.VertexInput, ResourceAccess.VertexRead),
             RenderGraphMemoryUsageKind.TransferRead => new(PipelineStages.Transfer, ResourceAccess.TransferRead),
             RenderGraphMemoryUsageKind.TransferWrite => new(PipelineStages.Transfer, ResourceAccess.TransferWrite),
             RenderGraphMemoryUsageKind.AccelerationStructureBuildInput => new(PipelineStages.AccelerationStructureBuild, ResourceAccess.ShaderRead),
