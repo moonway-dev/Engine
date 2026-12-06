@@ -21,9 +21,9 @@ internal static unsafe class D3D11Readback
             ArraySize = 1,
             Format = D3D11Map.Format(texture.Format),
             SampleDesc = new Silk.NET.DXGI.SampleDesc { Count = 1, Quality = 0 },
-            Usage = Usage.UsageStaging,
+            Usage = Usage.Staging,
             BindFlags = 0,
-            CPUAccessFlags = (uint)CpuAccessFlag.CpuAccessRead,
+            CPUAccessFlags = (uint)CpuAccessFlag.Read,
             MiscFlags = 0,
         };
         ID3D11Texture2D* stagingPointer = null;

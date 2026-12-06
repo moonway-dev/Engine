@@ -100,7 +100,7 @@ internal sealed unsafe class D3D11Buffer : IBuffer
             UnorderedAccessViewDesc description = new()
             {
                 Format = ElementStride == 0 ? Silk.NET.DXGI.Format.FormatR32Typeless : Silk.NET.DXGI.Format.FormatUnknown,
-                ViewDimension = UavDimension.UavDimensionBuffer,
+                ViewDimension = UavDimension.Buffer,
                 Anonymous = new UnorderedAccessViewDescUnion
                 {
                     Buffer = new BufferUav
@@ -250,7 +250,7 @@ internal sealed unsafe class D3D11Texture : ITexture
             {
                 Format = D3D11Map.Format(Format),
                 ViewDimension = ArrayLayers > 1 && Dimension is TextureDimension.Texture2DArray or TextureDimension.Cube
-                    ? UavDimension.UavDimensionTexture2Darray : UavDimension.UavDimensionTexture2D,
+                    ? UavDimension.Texture2Darray : UavDimension.Texture2D,
                 Anonymous = new UnorderedAccessViewDescUnion
                 {
                     Texture2D = new Tex2DUav { MipSlice = 0 },
@@ -274,7 +274,7 @@ internal sealed unsafe class D3D11Texture : ITexture
             RenderTargetViewDesc description = new()
             {
                 Format = D3D11Map.Format(Format),
-                ViewDimension = IsMultisampled ? RtvDimension.RtvDimensionTexture2Dms : RtvDimension.RtvDimensionTexture2D,
+                ViewDimension = IsMultisampled ? RtvDimension.Texture2Dms : RtvDimension.Texture2D,
                 Anonymous = new RenderTargetViewDescUnion
                 {
                     Texture2D = new Tex2DRtv { MipSlice = 0 },
@@ -301,7 +301,7 @@ internal sealed unsafe class D3D11Texture : ITexture
         DepthStencilViewDesc description = new()
         {
             Format = D3D11Map.Format(Format),
-            ViewDimension = IsMultisampled ? DsvDimension.DsvDimensionTexture2Dms : DsvDimension.DsvDimensionTexture2D,
+            ViewDimension = IsMultisampled ? DsvDimension.Texture2Dms : DsvDimension.Texture2D,
             Flags = readOnly ? (hasStencil ? 3u : 1u) : 0u,
         };
         ID3D11DepthStencilView* pointer = null;
@@ -414,7 +414,7 @@ internal sealed unsafe class D3D11TextureView : ITextureView
             UnorderedAccessViewDesc description = new()
             {
                 Format = D3D11Map.Format(texture.Format),
-                ViewDimension = array ? UavDimension.UavDimensionTexture2Darray : UavDimension.UavDimensionTexture2D,
+                ViewDimension = array ? UavDimension.Texture2Darray : UavDimension.Texture2D,
                 Anonymous = new UnorderedAccessViewDescUnion
                 {
                     Texture2D = new Tex2DUav { MipSlice = BaseMipLevel },

@@ -12,8 +12,8 @@ namespace Engine.Backends.Direct3D11;
 
 internal sealed unsafe class D3D11RHI : IRHI
 {
-    private static readonly D3D11 D3D11Api = D3D11.GetApi();
-    private static readonly DXGI DxgiApi = DXGI.GetApi();
+    private static readonly D3D11 D3D11Api = D3D11.GetApi(window: null);
+    private static readonly DXGI DxgiApi = DXGI.GetApi(window: null);
 
     private readonly ILogger _log;
     private readonly D3D11DebugMessages _debug = new();

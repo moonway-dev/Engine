@@ -90,8 +90,17 @@ public static class ShaderWarmup
         }
 
         (ShaderStage, string)[] vsPs = [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")];
+        (ShaderStage, string)[] vgVsPs = [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")];
         (ShaderStage, string)[] cs = [(ShaderStage.Compute, "csMain")];
         (ShaderStage, string)[] raySet = [(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")];
+
+        void CompilePbr(Dictionary<string, string?> defines)
+        {
+            Compile("PBR.slang", vsPs, defines);
+            Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(defines) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
+            defines["TRANSPARENT_PASS"] = "1";
+            Compile("PBR.slang", vsPs, defines);
+        }
 
         log?.Invoke("shaders: compiling pipeline variants…");
         Compile("Shadow.slang", vsPs);
@@ -110,8 +119,10 @@ public static class ShaderWarmup
         Compile("ParticleTrail.slang", vsPs, required: true);
         Compile("ParticleMesh.slang", vsPs, required: true);
         Compile("ParticleMotion.slang", vsPs, required: true);
-        Compile("ParticleShadow.slang", vsPs, required: true);
+        foreach (string entry in new[] { "vsMain", "vsMesh", "vsTrail" })
+            Compile("ParticleShadow.slang", [(ShaderStage.Vertex, entry), (ShaderStage.Fragment, "psMain")], required: true);
         Compile("Skinning.slang", [(ShaderStage.Compute, "csMain")], required: true);
+        Compile("ClusterSkinning.slang", cs, required: true);
         Compile("Clouds.slang", vsPs, required: true);
         Compile("Clouds.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "compositeMain")], required: true);
         Compile("Bloom.slang", cs);
@@ -127,9 +138,7 @@ public static class ShaderWarmup
             foreach (bool rt in new[] { false, true })
             {
                 Dictionary<string, string?> defines = DefineCombo(temporal, rt);
-                Compile("PBR.slang", vsPs, defines);
-                defines["TRANSPARENT_PASS"] = "1";
-                Compile("PBR.slang", vsPs, defines);
+                CompilePbr(defines);
             }
         }
 
@@ -138,6 +147,12 @@ public static class ShaderWarmup
             Compile("RtShadingVertices.slang", [(ShaderStage.Compute, "csMain")], required: true);
             Compile("RtPrepass.slang", vsPs);
             Compile("RtPrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);
+            Compile("RtPrepass.slang", vgVsPs, new Dictionary<string, string?> { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
+            Compile("RtPrepass.slang", vgVsPs, new Dictionary<string, string?>
+            {
+                ["VIRTUALIZED_GEOMETRY"] = "1",
+                ["RT_GI_SURFACE"] = "1",
+            }, required: true);
             Compile("RtShadows.slang", raySet);
             Compile("RtFilter.slang", cs);
             Compile("RtTemporal.slang", cs);
@@ -148,9 +163,7 @@ public static class ShaderWarmup
                 {
                     Dictionary<string, string?> defines = DefineCombo(temporal, rt);
                     defines["RT_SHADOWS"] = "1";
-                    Compile("PBR.slang", vsPs, defines);
-                    defines["TRANSPARENT_PASS"] = "1";
-                    Compile("PBR.slang", vsPs, defines);
+                    CompilePbr(defines);
                 }
             }
             foreach (int capacity in ReflectionCapacities)

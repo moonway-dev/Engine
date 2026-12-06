@@ -1,6 +1,7 @@
 namespace Engine.Scripting;
 
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.Loader;
 using Engine.Mathematics;
@@ -260,6 +261,8 @@ public sealed class ScriptCompiler
         }
     }
 
+    [UnconditionalSuppressMessage("SingleFile", "IL3000:Avoid accessing Assembly file path when publishing as a single file",
+        Justification = "Packaged players load precompiled scripts. Runtime script compilation requires file-backed assemblies.")]
     private static IReadOnlyList<MetadataReference> BuildReferences()
     {
         if (_referenceCache is not null)

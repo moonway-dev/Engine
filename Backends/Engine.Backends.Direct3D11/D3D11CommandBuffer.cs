@@ -108,12 +108,12 @@ internal sealed unsafe class D3D11CommandBuffer : ICommandBuffer, ID3D11BindingS
                 _pendingResolves.Add((depthTexture, resolveDepth, true));
         }
         _device.ContextPointer->OMSetRenderTargets((uint)colorCount, views, depth);
+        float* clear = stackalloc float[4];
         for (int index = 0; index < colorCount; index++)
         {
             ColorAttachmentInfo attachment = info.ColorAttachments[index];
             if (attachment.LoadOp != AttachmentLoadOp.Clear)
                 continue;
-            float* clear = stackalloc float[4];
             clear[0] = attachment.ClearColor.X;
             clear[1] = attachment.ClearColor.Y;
             clear[2] = attachment.ClearColor.Z;
@@ -286,9 +286,9 @@ internal sealed unsafe class D3D11CommandBuffer : ICommandBuffer, ID3D11BindingS
             BufferDesc description = new()
             {
                 ByteWidth = PushRingCapacity,
-                Usage = Usage.UsageDynamic,
-                BindFlags = (uint)BindFlag.BindConstantBuffer,
-                CPUAccessFlags = (uint)CpuAccessFlag.CpuAccessWrite,
+                Usage = Usage.Dynamic,
+                BindFlags = (uint)BindFlag.ConstantBuffer,
+                CPUAccessFlags = (uint)CpuAccessFlag.Write,
                 MiscFlags = 0,
                 StructureByteStride = 0,
             };

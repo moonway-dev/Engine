@@ -85,22 +85,22 @@ internal static class D3D11Map
 
     public static Usage BufferUsageOf(MemoryUsage memory) => memory switch
     {
-        MemoryUsage.CpuToGpu or MemoryUsage.CpuOnly => Usage.UsageDynamic,
-        MemoryUsage.GpuToCpu => Usage.UsageStaging,
-        _ => Usage.UsageDefault,
+        MemoryUsage.CpuToGpu or MemoryUsage.CpuOnly => Usage.Dynamic,
+        MemoryUsage.GpuToCpu => Usage.Staging,
+        _ => Usage.Default,
     };
 
     public static uint BufferBindFlags(BufferUsage usage)
     {
         uint flags = 0;
         if ((usage & BufferUsage.Vertex) != 0)
-            flags |= (uint)BindFlag.BindVertexBuffer;
+            flags |= (uint)BindFlag.VertexBuffer;
         if ((usage & BufferUsage.Index) != 0)
-            flags |= (uint)BindFlag.BindIndexBuffer;
+            flags |= (uint)BindFlag.IndexBuffer;
         if ((usage & BufferUsage.Uniform) != 0)
-            flags |= (uint)BindFlag.BindConstantBuffer;
+            flags |= (uint)BindFlag.ConstantBuffer;
         if ((usage & BufferUsage.Storage) != 0)
-            flags |= (uint)BindFlag.BindShaderResource | (uint)BindFlag.BindUnorderedAccess;
+            flags |= (uint)BindFlag.ShaderResource | (uint)BindFlag.UnorderedAccess;
         return flags;
     }
 
@@ -116,8 +116,8 @@ internal static class D3D11Map
 
     public static uint CpuAccessFlags(MemoryUsage memory) => memory switch
     {
-        MemoryUsage.CpuToGpu or MemoryUsage.CpuOnly => (uint)CpuAccessFlag.CpuAccessWrite,
-        MemoryUsage.GpuToCpu => (uint)CpuAccessFlag.CpuAccessRead,
+        MemoryUsage.CpuToGpu or MemoryUsage.CpuOnly => (uint)CpuAccessFlag.Write,
+        MemoryUsage.GpuToCpu => (uint)CpuAccessFlag.Read,
         _ => 0u,
     };
 
@@ -125,15 +125,15 @@ internal static class D3D11Map
     {
         uint flags = 0;
         if ((usage & TextureUsage.Sampled) != 0)
-            flags |= (uint)BindFlag.BindShaderResource;
+            flags |= (uint)BindFlag.ShaderResource;
         if ((usage & TextureUsage.Storage) != 0)
-            flags |= (uint)BindFlag.BindUnorderedAccess;
+            flags |= (uint)BindFlag.UnorderedAccess;
         if ((usage & TextureUsage.ColorAttachment) != 0)
-            flags |= (uint)BindFlag.BindRenderTarget;
+            flags |= (uint)BindFlag.RenderTarget;
         if ((usage & TextureUsage.DepthAttachment) != 0)
-            flags |= (uint)BindFlag.BindDepthStencil;
+            flags |= (uint)BindFlag.DepthStencil;
         if (depth)
-            flags |= (uint)BindFlag.BindShaderResource;
+            flags |= (uint)BindFlag.ShaderResource;
         return flags;
     }
 
@@ -158,95 +158,95 @@ internal static class D3D11Map
 
     public static ComparisonFunc Comparison(CompareOp op) => op switch
     {
-        CompareOp.Never => ComparisonFunc.ComparisonNever,
-        CompareOp.Less => ComparisonFunc.ComparisonLess,
-        CompareOp.Equal => ComparisonFunc.ComparisonEqual,
-        CompareOp.LessOrEqual => ComparisonFunc.ComparisonLessEqual,
-        CompareOp.Greater => ComparisonFunc.ComparisonGreater,
-        CompareOp.NotEqual => ComparisonFunc.ComparisonNotEqual,
-        CompareOp.GreaterOrEqual => ComparisonFunc.ComparisonGreaterEqual,
-        _ => ComparisonFunc.ComparisonAlways,
+        CompareOp.Never => ComparisonFunc.Never,
+        CompareOp.Less => ComparisonFunc.Less,
+        CompareOp.Equal => ComparisonFunc.Equal,
+        CompareOp.LessOrEqual => ComparisonFunc.LessEqual,
+        CompareOp.Greater => ComparisonFunc.Greater,
+        CompareOp.NotEqual => ComparisonFunc.NotEqual,
+        CompareOp.GreaterOrEqual => ComparisonFunc.GreaterEqual,
+        _ => ComparisonFunc.Always,
     };
 
     public static Silk.NET.Direct3D11.StencilOp Stencil(RHI.StencilOp op) => op switch
     {
-        RHI.StencilOp.Zero => Silk.NET.Direct3D11.StencilOp.StencilOpZero,
-        RHI.StencilOp.Replace => Silk.NET.Direct3D11.StencilOp.StencilOpReplace,
-        RHI.StencilOp.IncrementSaturate => Silk.NET.Direct3D11.StencilOp.StencilOpIncrSat,
-        RHI.StencilOp.DecrementSaturate => Silk.NET.Direct3D11.StencilOp.StencilOpDecrSat,
-        _ => Silk.NET.Direct3D11.StencilOp.StencilOpKeep,
+        RHI.StencilOp.Zero => Silk.NET.Direct3D11.StencilOp.Zero,
+        RHI.StencilOp.Replace => Silk.NET.Direct3D11.StencilOp.Replace,
+        RHI.StencilOp.IncrementSaturate => Silk.NET.Direct3D11.StencilOp.IncrSat,
+        RHI.StencilOp.DecrementSaturate => Silk.NET.Direct3D11.StencilOp.DecrSat,
+        _ => Silk.NET.Direct3D11.StencilOp.Keep,
     };
 
     public static FillMode Fill(PolygonMode mode) => mode switch
     {
-        PolygonMode.Line => FillMode.FillWireframe,
-        PolygonMode.Point => FillMode.FillWireframe,
-        _ => FillMode.FillSolid,
+        PolygonMode.Line => FillMode.Wireframe,
+        PolygonMode.Point => FillMode.Wireframe,
+        _ => FillMode.Solid,
     };
 
     public static Silk.NET.Direct3D11.CullMode Cull(RHI.CullMode mode) => mode switch
     {
-        RHI.CullMode.None => Silk.NET.Direct3D11.CullMode.CullNone,
-        RHI.CullMode.Front => Silk.NET.Direct3D11.CullMode.CullFront,
-        _ => Silk.NET.Direct3D11.CullMode.CullBack,
+        RHI.CullMode.None => Silk.NET.Direct3D11.CullMode.None,
+        RHI.CullMode.Front => Silk.NET.Direct3D11.CullMode.Front,
+        _ => Silk.NET.Direct3D11.CullMode.Back,
     };
 
     public static Filter SamplerFilter(FilterMode mag, FilterMode min, bool compare, uint anisotropy)
     {
         if (anisotropy > 1)
-            return compare ? Filter.FilterComparisonAnisotropic : Filter.FilterAnisotropic;
+            return compare ? Filter.ComparisonAnisotropic : Filter.Anisotropic;
         bool magLinear = mag == FilterMode.Linear;
         bool minLinear = min == FilterMode.Linear;
         if (compare)
-            return magLinear && minLinear ? Filter.FilterComparisonMinMagMipLinear
-                : minLinear ? Filter.FilterComparisonMinLinearMagMipPoint
-                : magLinear ? Filter.FilterComparisonMinMagLinearMipPoint
-                : Filter.FilterComparisonMinMagMipPoint;
-        return magLinear && minLinear ? Filter.FilterMinMagMipLinear
-            : minLinear ? Filter.FilterMinLinearMagMipPoint
-            : magLinear ? Filter.FilterMinMagLinearMipPoint
-            : Filter.FilterMinMagMipPoint;
+            return magLinear && minLinear ? Filter.ComparisonMinMagMipLinear
+                : minLinear ? Filter.ComparisonMinLinearMagMipPoint
+                : magLinear ? Filter.ComparisonMinMagLinearMipPoint
+                : Filter.ComparisonMinMagMipPoint;
+        return magLinear && minLinear ? Filter.MinMagMipLinear
+            : minLinear ? Filter.MinLinearMagMipPoint
+            : magLinear ? Filter.MinMagLinearMipPoint
+            : Filter.MinMagMipPoint;
     }
 
     public static TextureAddressMode Address(AddressMode mode) => mode switch
     {
-        AddressMode.MirroredRepeat => TextureAddressMode.TextureAddressMirror,
-        AddressMode.Clamp => TextureAddressMode.TextureAddressClamp,
-        _ => TextureAddressMode.TextureAddressWrap,
+        AddressMode.MirroredRepeat => TextureAddressMode.Mirror,
+        AddressMode.Clamp => TextureAddressMode.Clamp,
+        _ => TextureAddressMode.Wrap,
     };
 
     public static Blend SourceBlend(BlendMode mode) => mode switch
     {
-        BlendMode.Alpha => Blend.BlendSrcAlpha,
-        BlendMode.Premultiplied => Blend.BlendOne,
-        BlendMode.Additive => Blend.BlendOne,
-        BlendMode.Overwrite => Blend.BlendOne,
-        BlendMode.Multiply => Blend.BlendDestColor,
-        BlendMode.Screen => Blend.BlendInvDestColor,
-        _ => Blend.BlendOne,
+        BlendMode.Alpha => Blend.SrcAlpha,
+        BlendMode.Premultiplied => Blend.One,
+        BlendMode.Additive => Blend.One,
+        BlendMode.Overwrite => Blend.One,
+        BlendMode.Multiply => Blend.DestColor,
+        BlendMode.Screen => Blend.InvDestColor,
+        _ => Blend.One,
     };
 
     public static Blend DestinationBlend(BlendMode mode) => mode switch
     {
-        BlendMode.Alpha or BlendMode.Premultiplied => Blend.BlendInvSrcAlpha,
-        BlendMode.Additive => Blend.BlendOne,
-        BlendMode.Multiply => Blend.BlendZero,
-        BlendMode.Screen => Blend.BlendOne,
-        _ => Blend.BlendZero,
+        BlendMode.Alpha or BlendMode.Premultiplied => Blend.InvSrcAlpha,
+        BlendMode.Additive => Blend.One,
+        BlendMode.Multiply => Blend.Zero,
+        BlendMode.Screen => Blend.One,
+        _ => Blend.Zero,
     };
 
     public static Blend SourceBlendAlpha(BlendMode mode) => mode switch
     {
-        BlendMode.Alpha => Blend.BlendSrcAlpha,
-        BlendMode.Premultiplied or BlendMode.Additive or BlendMode.Overwrite => Blend.BlendOne,
-        _ => Blend.BlendOne,
+        BlendMode.Alpha => Blend.SrcAlpha,
+        BlendMode.Premultiplied or BlendMode.Additive or BlendMode.Overwrite => Blend.One,
+        _ => Blend.One,
     };
 
     public static Blend DestinationBlendAlpha(BlendMode mode) => mode switch
     {
-        BlendMode.Alpha or BlendMode.Premultiplied => Blend.BlendInvSrcAlpha,
-        BlendMode.Additive => Blend.BlendOne,
-        _ => Blend.BlendZero,
+        BlendMode.Alpha or BlendMode.Premultiplied => Blend.InvSrcAlpha,
+        BlendMode.Additive => Blend.One,
+        _ => Blend.Zero,
     };
 
     public static string VendorName(uint vendorId) => vendorId switch

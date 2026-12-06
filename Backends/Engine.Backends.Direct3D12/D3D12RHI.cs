@@ -13,7 +13,7 @@ namespace Engine.Backends.Direct3D12;
 internal sealed unsafe class D3D12RHI : IRHI
 {
     private static readonly D3D12 D3D12Api = D3D12.GetApi();
-    private static readonly DXGI DxgiApi = DXGI.GetApi();
+    private static readonly DXGI DxgiApi = DXGI.GetApi(window: null);
 
     private readonly ILogger _log;
     private D3D12Device? _device;

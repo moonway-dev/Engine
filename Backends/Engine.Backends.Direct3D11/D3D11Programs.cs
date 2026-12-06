@@ -340,7 +340,6 @@ internal sealed unsafe class D3D11GraphicsPipeline : IGraphicsPipeline
 
 internal sealed class D3D11ComputePipeline : IComputePipeline
 {
-    private bool _disposed;
 
     public D3D11ComputePipeline(D3D11ShaderProgram program) => Program = program;
 
@@ -348,5 +347,5 @@ internal sealed class D3D11ComputePipeline : IComputePipeline
 
     IShaderProgram IComputePipeline.ShaderProgram => Program;
 
-    public void Dispose() => _disposed = true;
+    public void Dispose() { }
 }

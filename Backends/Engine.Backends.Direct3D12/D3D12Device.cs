@@ -296,7 +296,7 @@ internal sealed unsafe class D3D12Device : IDevice
             Flags = PipelineStateFlags.None,
             PrimitiveTopologyType = D3D12Map.TopologyType(description.Topology),
             SampleDesc = D3D12Map.SampleDesc(description.SampleCount),
-            IBStripCutValue = IndexBufferStripCutValue.IndexBufferStripCutValueDisabled,
+            IBStripCutValue = IndexBufferStripCutValue.ValueDisabled,
             RasterizerState = new RasterizerDesc
             {
                 FillMode = FillMode.Solid,

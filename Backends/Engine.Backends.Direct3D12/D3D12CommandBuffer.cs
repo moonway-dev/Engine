@@ -4,7 +4,6 @@ using Silk.NET.Core;
 using Silk.NET.Core.Native;
 using Silk.NET.Maths;
 using DxViewport = Silk.NET.Direct3D12.Viewport;
-using Silk.NET.Core.Native;
 using Silk.NET.Direct3D12;
 
 namespace Engine.Backends.Direct3D12;
@@ -16,7 +15,6 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
     private readonly ComPtr<ID3D12CommandAllocator> _allocator;
     private readonly Dictionary<uint, (D3D12Buffer Buffer, ulong Offset)> _vertexBuffers = [];
     private readonly List<(D3D12Texture Source, D3D12Texture Destination)> _pendingResolves = [];
-    private (D3D12Buffer Buffer, uint Count, IndexType Type)? _indexBuffer;
     private D3D12GraphicsPipeline? _graphicsPipeline;
     private D3D12ComputePipeline? _computePipeline;
     private D3D12RayTracingPipeline? _rayTracingPipeline;
@@ -48,7 +46,6 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
         _pushOffset = 0;
         _heapsSet = false;
         _vertexBuffers.Clear();
-        _indexBuffer = null;
         _graphicsPipeline = null;
         _computePipeline = null;
         _rayTracingPipeline = null;
@@ -176,6 +173,7 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
             (int)(info.RenderArea.Y + info.RenderArea.Height));
         _list.RSSetScissorRects(1, ref scissor);
         _scissor = info.RenderArea;
+        float* color = stackalloc float[4];
         for (int index = 0; index < colorCount; index++)
         {
             ColorAttachmentInfo attachment = info.ColorAttachments[index];
@@ -183,7 +181,6 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
                 _pendingResolves.Add((resolveSource, resolveTarget));
             if (attachment.LoadOp == AttachmentLoadOp.Clear && attachment.Texture is D3D12Texture texture && texture.RenderTargetView is { } view)
             {
-                float* color = stackalloc float[4];
                 color[0] = attachment.ClearColor.X;
                 color[1] = attachment.ClearColor.Y;
                 color[2] = attachment.ClearColor.Z;
@@ -441,7 +438,6 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
             SizeInBytes = (uint)d3d12.Size,
         };
         _list.IASetIndexBuffer(ref view);
-        _indexBuffer = (d3d12, 0, indexType);
     }
 
     public void PushConstants(ReadOnlySpan<byte> data, ShaderStages stages, uint offset = 0)

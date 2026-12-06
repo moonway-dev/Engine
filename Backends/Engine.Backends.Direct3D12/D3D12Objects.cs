@@ -737,11 +737,12 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
         ulong size = range == 0 ? d3d.Size - offset : range;
         try
         {
-            _device.Device.CreateConstantBufferView(new ConstantBufferViewDesc
+            ConstantBufferViewDesc viewDescription = new()
             {
                 BufferLocation = d3d.DeviceAddress + offset,
                 SizeInBytes = (uint)((Math.Min(size, uint.MaxValue) + 255) & ~255ul),
-            }, ResourceHandle(binding));
+            };
+            _device.Device.CreateConstantBufferView(in viewDescription, ResourceHandle(binding));
         }
         catch (Exception exception) when (exception is System.Runtime.InteropServices.SEHException or D3D12Exception)
         {
@@ -763,7 +764,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
             if (_emptyViews.Add((_layout.SetIndex, binding)))
                 _device.Logger?.Warning($"Descriptor set {_layout.SetIndex} ('{_program.Name}') binds buffer '{descriptor.Name}' of binding {binding} " +
                     $"with {size} byte(s), which cannot hold one {elementSize} byte element; the binding was left empty for this frame.");
-            _device.Device.CreateShaderResourceView(default(ComPtr<ID3D12Resource>), new ShaderResourceViewDesc
+            ShaderResourceViewDesc emptyDescription = new()
             {
                 Format = stride == 0 ? Silk.NET.DXGI.Format.FormatR32Typeless : Silk.NET.DXGI.Format.FormatUnknown,
                 ViewDimension = SrvDimension.Buffer,
@@ -777,12 +778,13 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                         StructureByteStride = stride,
                     },
                 },
-            }, ResourceHandle(binding));
+            };
+            _device.Device.CreateShaderResourceView(default(ComPtr<ID3D12Resource>), in emptyDescription, ResourceHandle(binding));
             return;
         }
         if (register.Class == ShaderRegisterClass.ShaderResource)
         {
-            _device.Device.CreateShaderResourceView(d3d.Resource, new ShaderResourceViewDesc
+            ShaderResourceViewDesc srvDescription = new()
             {
                 Format = stride == 0 ? Silk.NET.DXGI.Format.FormatR32Typeless : Silk.NET.DXGI.Format.FormatUnknown,
                 ViewDimension = SrvDimension.Buffer,
@@ -796,10 +798,11 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                         StructureByteStride = stride,
                     },
                 },
-            }, ResourceHandle(binding));
+            };
+            _device.Device.CreateShaderResourceView(d3d.Resource, in srvDescription, ResourceHandle(binding));
             return;
         }
-        _device.Device.CreateUnorderedAccessView(d3d.Resource, default, new UnorderedAccessViewDesc
+        UnorderedAccessViewDesc uavDescription = new()
         {
             Format = stride == 0 ? Silk.NET.DXGI.Format.FormatR32Typeless : Silk.NET.DXGI.Format.FormatUnknown,
             ViewDimension = UavDimension.Buffer,
@@ -814,7 +817,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                     Flags = stride == 0 ? BufferUavFlags.Raw : BufferUavFlags.None,
                 },
             },
-        }, ResourceHandle(binding));
+        };
+        _device.Device.CreateUnorderedAccessView(d3d.Resource, default, in uavDescription, ResourceHandle(binding));
     }
 
     public void WriteTexture(uint binding, ITexture texture, ISampler? sampler = null)
@@ -823,7 +827,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
         CreateSampledView(d3d, ResourceHandle(binding));
         SampledImages.Add(d3d);
         if (sampler is D3D12Sampler d3dSampler && Binding(binding).SamplerRegister is not null)
-            _device.Device.CreateSampler(d3dSampler.Description, SamplerHandle(binding));
+            WriteSamplerDescription(binding, d3dSampler);
     }
 
     public void WriteTexture(uint binding, ITextureView view, ISampler? sampler = null)
@@ -839,7 +843,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
             TextureViewType.Texture2DArray => SrvDimension.Texture2Darray,
             _ => SrvDimension.Texture2D,
         };
-        _device.Device.CreateShaderResourceView(d3d.Resource, new ShaderResourceViewDesc
+        ShaderResourceViewDesc srvDescription = new()
         {
             Format = d3d.ShaderResourceFormat,
             ViewDimension = dimension,
@@ -857,17 +861,18 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                         PlaneSlice = 0,
                     },
                 },
-        }, ResourceHandle(binding));
+        };
+        _device.Device.CreateShaderResourceView(d3d.Resource, in srvDescription, ResourceHandle(binding));
         SampledImages.Add(d3d);
         if (sampler is D3D12Sampler d3dSampler && Binding(binding).SamplerRegister is not null)
-            _device.Device.CreateSampler(d3dSampler.Description, SamplerHandle(binding));
+            WriteSamplerDescription(binding, d3dSampler);
     }
 
     public void WriteStorageImage(uint binding, ITexture texture)
     {
         D3D12Texture d3d = (D3D12Texture)texture;
         bool array = d3d.Dimension is TextureDimension.Texture2DArray or TextureDimension.Cube;
-        _device.Device.CreateUnorderedAccessView(d3d.Resource, default, new UnorderedAccessViewDesc
+        UnorderedAccessViewDesc uavDescription = new()
         {
             Format = D3D12Map.Format(d3d.Format),
             ViewDimension = d3d.Dimension == TextureDimension.Texture3D ? UavDimension.Texture3D
@@ -881,7 +886,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                 {
                     Texture2D = new Tex2DUav { MipSlice = 0, PlaneSlice = 0 },
                 },
-        }, ResourceHandle(binding));
+        };
+        _device.Device.CreateUnorderedAccessView(d3d.Resource, default, in uavDescription, ResourceHandle(binding));
         StorageImages.Add(d3d);
     }
 
@@ -890,7 +896,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
         D3D12Texture d3d = (D3D12Texture)view.Texture;
         bool array = d3d.Dimension is TextureDimension.Texture2DArray or TextureDimension.Cube;
         uint arrayLayers = view.ArrayLayerCount == 0 ? Math.Max(1u, d3d.ArrayLayers - view.BaseArrayLayer) : view.ArrayLayerCount;
-        _device.Device.CreateUnorderedAccessView(d3d.Resource, default, new UnorderedAccessViewDesc
+        UnorderedAccessViewDesc uavDescription = new()
         {
             Format = D3D12Map.Format(d3d.Format),
             ViewDimension = view.Type == TextureViewType.Texture3D ? UavDimension.Texture3D
@@ -910,7 +916,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                 {
                     Texture2D = new Tex2DUav { MipSlice = view.BaseMipLevel, PlaneSlice = 0 },
                 },
-        }, ResourceHandle(binding));
+        };
+        _device.Device.CreateUnorderedAccessView(d3d.Resource, default, in uavDescription, ResourceHandle(binding));
         StorageImages.Add(d3d);
     }
 
@@ -918,7 +925,13 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
     {
         if (sampler is not D3D12Sampler d3dSampler)
             throw new D3D12Exception("Unsupported sampler type.");
-        _device.Device.CreateSampler(d3dSampler.Description, SamplerHandle(binding));
+        WriteSamplerDescription(binding, d3dSampler);
+    }
+
+    private void WriteSamplerDescription(uint binding, D3D12Sampler sampler)
+    {
+        Silk.NET.Direct3D12.SamplerDesc description = sampler.Description;
+        _device.Device.CreateSampler(in description, SamplerHandle(binding));
     }
 
     public void WriteTextureArray(uint binding, IReadOnlyList<ITexture> textures)
@@ -941,7 +954,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
     private void CreateSampledView(D3D12Texture d3d, CpuDescriptorHandle handle)
     {
         bool multisampled = d3d.Description.SampleCount > 1;
-        _device.Device.CreateShaderResourceView(d3d.Resource, new ShaderResourceViewDesc
+        ShaderResourceViewDesc srvDescription = new()
         {
             Format = d3d.ShaderResourceFormat,
             ViewDimension = multisampled ? SrvDimension.Texture2Dms : d3d.Dimension switch
@@ -958,14 +971,15 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                 {
                     Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = d3d.MipLevels, PlaneSlice = 0 },
                 },
-        }, handle);
+        };
+        _device.Device.CreateShaderResourceView(d3d.Resource, in srvDescription, handle);
     }
 
     public void WriteAccelerationStructure(uint binding, IAccelerationStructure accelerationStructure)
     {
         if (accelerationStructure is not D3D12AccelerationStructure d3d12)
             throw new D3D12Exception("Acceleration structure was created by another backend.");
-        _device.Device.CreateShaderResourceView(default(ComPtr<ID3D12Resource>), new ShaderResourceViewDesc
+        ShaderResourceViewDesc srvDescription = new()
         {
             ViewDimension = SrvDimension.RaytracingAccelerationStructure,
             Shader4ComponentMapping = 5768,
@@ -976,7 +990,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                     Location = d3d12.DeviceAddress,
                 },
             },
-        }, ResourceHandle(binding));
+        };
+        _device.Device.CreateShaderResourceView(default(ComPtr<ID3D12Resource>), in srvDescription, ResourceHandle(binding));
     }
 
     private bool _disposed;
