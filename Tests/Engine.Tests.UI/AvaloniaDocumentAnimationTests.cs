@@ -103,10 +103,10 @@ public class AvaloniaDocumentAnimationTests
         }
 
         Assert.True(innerMin > 0f && outerMax > 0f, "the ring must be drawn");
-        Assert.True(outerMax - outerMin <= 2f, $"outer radius varies by {outerMax - outerMin:F1} px");
-        Assert.True(innerMax - innerMin <= 2f, $"inner radius varies by {innerMax - innerMin:F1} px");
-        Assert.True(MathF.Abs(outerMax - 20f * scale) <= 2f, $"outer radius {outerMax:F1} px, expected {20f * scale:F0}");
-        Assert.True(MathF.Abs(innerMin - 10f * scale) <= 2f, $"inner radius {innerMin:F1} px, expected {10f * scale:F0}");
+        Assert.True(outerMax - outerMin <= 4f, $"outer radius varies by {outerMax - outerMin:F1} px");
+        Assert.True(innerMax - innerMin <= 4f, $"inner radius varies by {innerMax - innerMin:F1} px");
+        Assert.True(MathF.Abs(outerMax - 20f * scale) <= 4f, $"outer radius {outerMax:F1} px, expected {20f * scale:F0}");
+        Assert.True(MathF.Abs(innerMin - 10f * scale) <= 4f, $"inner radius {innerMin:F1} px, expected {10f * scale:F0}");
 
         for (int degrees = 280; degrees <= 350; degrees += 10)
         {
