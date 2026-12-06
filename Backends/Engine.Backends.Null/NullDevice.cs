@@ -20,6 +20,8 @@ public sealed class NullDevice : IDevice
         SupportsCompute = false,
         SupportsRayTracing = false,
         SupportsMeshShaders = false,
+        SupportsIndirectDraw = true,
+        SupportsIndirectDrawCount = true,
         SupportsVolumeTextures = false,
         SupportsFloatBlending = false,
         SupportsPresentation = false,
@@ -304,6 +306,15 @@ public sealed class NullCommandBuffer : ICommandBuffer
     private uint _drawCalls;
     private uint _drawIndexedCalls;
     private uint _dispatchCalls;
+    private uint _indirectDrawCalls;
+    private uint _indirectDispatchCalls;
+
+    public readonly record struct IndirectDrawRecord(ulong Offset, uint DrawCount, bool Indexed, ulong? CountOffset);
+
+    public uint IndirectDrawCalls => _indirectDrawCalls;
+    public uint IndirectDispatchCalls => _indirectDispatchCalls;
+    public IndirectDrawRecord? LastIndirectDraw { get; private set; }
+    public ulong LastIndirectDispatchOffset { get; private set; }
 
     public Vector4? LastClearColor => _lastClearColor;
     public uint DrawCalls => _drawCalls;
@@ -400,6 +411,37 @@ public sealed class NullCommandBuffer : ICommandBuffer
     public void DrawIndexed(uint indexCount, uint instanceCount = 1, uint firstIndex = 0, int vertexOffset = 0, uint firstInstance = 0) => _drawIndexedCalls++;
 
     public void Dispatch(uint groupCountX, uint groupCountY = 1, uint groupCountZ = 1) => _dispatchCalls++;
+
+    public void DrawIndirect(IBuffer arguments, ulong offset = 0, uint drawCount = 1)
+    {
+        if (drawCount == 0)
+            return;
+        _indirectDrawCalls++;
+        LastIndirectDraw = new IndirectDrawRecord(offset, drawCount, Indexed: false, CountOffset: null);
+        HasRecorded = true;
+    }
+
+    public void DrawIndexedIndirect(
+        IBuffer arguments,
+        ulong offset = 0,
+        uint drawCount = 1,
+        IBuffer? countBuffer = null,
+        ulong countOffset = 0)
+    {
+        if (drawCount == 0)
+            return;
+        _indirectDrawCalls++;
+        LastIndirectDraw = new IndirectDrawRecord(offset, drawCount, Indexed: true,
+            countBuffer is null ? null : countOffset);
+        HasRecorded = true;
+    }
+
+    public void DispatchIndirect(IBuffer arguments, ulong offset = 0)
+    {
+        _indirectDispatchCalls++;
+        LastIndirectDispatchOffset = offset;
+        HasRecorded = true;
+    }
 
     public void MemoryBarrier(PipelineStages sourceStages, ResourceAccess sourceAccess,
         PipelineStages destinationStages, ResourceAccess destinationAccess)

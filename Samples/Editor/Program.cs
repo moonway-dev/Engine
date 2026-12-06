@@ -367,7 +367,6 @@ internal sealed class EditorAppModule(
     private readonly Dictionary<string, double> _benchmarkGpuMilliseconds = new(StringComparer.Ordinal);
     private long _benchmarkGpuFrame = -1;
     private int _benchmarkGpuFrames;
-    private int _lastLoggedLodLevels = -1;
 
     public string Name => "Editor";
 
@@ -469,8 +468,6 @@ internal sealed class EditorAppModule(
         IDevice device = _rhi.Device;
 
         _assets = new AssetDatabase(device, ResolveAssetsDirectory());
-        if (Environment.GetEnvironmentVariable("ENGINE_NOLOD") == "1")
-            _assets.LodOptions = _assets.LodOptions with { MinTriangles = int.MaxValue };
 
         string? scenePath = options.ScenePath;
         if (scenePath is null || !File.Exists(scenePath))
@@ -516,6 +513,10 @@ internal sealed class EditorAppModule(
         if (Enum.TryParse(Environment.GetEnvironmentVariable("ENGINE_AA"), true, out AntialiasingMode antialiasingMode))
             renderer.Antialiasing = antialiasingMode;
         renderer.MeshRequestResolver = _assets.RequestMesh;
+        renderer.ClusterProxyResolver = _assets.GetClusterProxyMesh;
+        renderer.ClusterResidencyResolver = _assets.TryRestoreClusters;
+        ProjectSettings editorSettings = ProjectSettings.Load(Path.Combine(projectRoot, "Project.project"));
+        editorSettings.ApplyTo(renderer, _assets);
         renderer.SkinnedMeshRequestResolver = _assets.RequestSkinnedMesh;
         renderer.SkinnedModelPartRequestResolver = (key, part) => _assets.RequestSkinnedMesh(key, part);
         Animation.Bridge = new AnimationScriptBridge();
@@ -602,6 +603,7 @@ internal sealed class EditorAppModule(
             MaterialTextureSlot.Normal => TextureSemantic.Normal,
             MaterialTextureSlot.AmbientOcclusion => TextureSemantic.AmbientOcclusion,
             MaterialTextureSlot.Emission => TextureSemantic.Emission,
+            MaterialTextureSlot.Height => TextureSemantic.Height,
             _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
         };
         try
@@ -618,13 +620,7 @@ internal sealed class EditorAppModule(
     public void Update(in FrameTime frameTime)
     {
         EnsureScene();
-        if (_editor is null)
-            _assets?.PumpLodUploads();
-        if (_assets is { } assets && assets.UploadedLodLevels != _lastLoggedLodLevels)
-        {
-            _lastLoggedLodLevels = assets.UploadedLodLevels;
-            _log!.Information($"LOD levels uploaded: {assets.UploadedLodLevels}; chains {assets.LodChainCount}, generating {assets.GeneratingLodChains}, pending {assets.PendingLodUploads}, generation {assets.LastLodGenerationMilliseconds:F0} ms ({(assets.LastLodCacheHit ? "cache" : "source")})");
-        }
+        _assets?.PumpClusterUploads();
         if (_scene is null)
             return;
 
@@ -697,7 +693,9 @@ internal sealed class EditorAppModule(
                 foreach ((string name, double total) in _benchmarkModuleMilliseconds.OrderByDescending(pair => pair.Value))
                     _log.Information($"CPU module {name}: {total / 180:F3} ms");
                 _log!.Information($"Particles: live {renderer.ParticleCount}, draws {renderer.ParticleDrawCount}");
-                _log!.Information($"Mesh benchmark: source {renderer.SceneSourceVertexCount} vertices/{renderer.SceneSourceTriangleCount} triangles; submitted Scene/Game/Shadow {renderer.SceneDrawnTriangleCount}/{renderer.GameDrawnTriangleCount}/{renderer.ShadowDrawnTriangleCount} triangles; max LOD Scene/Game {renderer.SceneLodLevel}/{renderer.GameLodLevel}; views {renderer.SceneViewVisible}/{renderer.GameViewVisible}, drawn {renderer.DrawnObjects}, culled {renderer.CulledObjects}; {milliseconds:F2} ms/frame, {1000 / milliseconds:F2} FPS; sync {renderer.SceneSyncMilliseconds:F2} ms, wait {renderer.FrameWaitMilliseconds:F2} ms, record {renderer.RenderCpuMilliseconds:F2} ms; import/cache {_assets!.LastMeshImportMilliseconds:F2} ms, cache hit {_assets.LastMeshCacheHit}; upload {_assets.LastMeshUploadMilliseconds:F2} ms; LOD chains {_assets.LodChainCount}, levels uploaded {_assets.UploadedLodLevels}, generating {_assets.GeneratingLodChains}, pending {_assets.PendingLodUploads}, LOD meshes {renderer.LodMeshCount}");
+                _log!.Information($"Mesh benchmark: source {renderer.SceneSourceVertexCount} vertices/{renderer.SceneSourceTriangleCount} triangles; submitted Scene/Game/Shadow {renderer.SceneDrawnTriangleCount}/{renderer.GameDrawnTriangleCount}/{renderer.ShadowDrawnTriangleCount} triangles; views {renderer.SceneViewVisible}/{renderer.GameViewVisible}, drawn {renderer.DrawnObjects}, culled {renderer.CulledObjects}; {milliseconds:F2} ms/frame, {1000 / milliseconds:F2} FPS; sync {renderer.SceneSyncMilliseconds:F2} ms, wait {renderer.FrameWaitMilliseconds:F2} ms, record {renderer.RenderCpuMilliseconds:F2} ms; import/cache {_assets!.LastMeshImportMilliseconds:F2} ms, cache hit {_assets.LastMeshCacheHit}; upload {_assets.LastMeshUploadMilliseconds:F2} ms; virtualized geometry {(renderer.VirtualizedGeometry.Enabled ? "on" : "off")}, preset {renderer.VirtualizedGeometry.Preset}, {renderer.VirtualizedGeometry.MaxPixelsPerEdge:F2} px/edge");
+                _log!.Information($"Virtualized geometry pass: {(renderer.VirtualGeometryActive ? "active" : "inactive")}, items {renderer.VirtualGeometryDrawnItems}, clusters {renderer.VirtualGeometryVisibleClusters}, triangles {renderer.VirtualGeometryDrawnTriangles}");
+                _log!.Information($"Cluster DAGs: sets {_assets.ClusterSetCount} uploaded {_assets.UploadedClusterSets}, building {_assets.GeneratingClusterBuilds}, pending upload {_assets.PendingClusterUploads}, build {_assets.LastClusterBuildMilliseconds:F1} ms, cache hits/misses {_assets.ClusterCacheHits}/{_assets.ClusterCacheMisses}, resident {_assets.ResidentClusterBytes / (1024.0 * 1024.0):F1} MiB, pool {_assets.StreamingPoolBytes / (1024.0 * 1024.0):F0} MiB, evicted {_assets.EvictedClusterSets}");
                 _benchmarkReported = true;
                 if (options.Frames <= 0)
                     _context!.RequestExit();
@@ -915,8 +913,6 @@ internal sealed class EditorAppModule(
     public void Shutdown()
     {
         _rhi?.WaitIdle();
-        if (_assets is { } assets)
-            _log?.Information($"LOD final: chains {assets.LodChainCount}, generating {assets.GeneratingLodChains}, pending {assets.PendingLodUploads}, uploaded {assets.UploadedLodLevels}, generation {assets.LastLodGenerationMilliseconds:F0} ms ({(assets.LastLodCacheHit ? "cache" : "source")})");
         _assets?.Dispose();
         _assets = null;
         _log?.Information("Editor stopped");

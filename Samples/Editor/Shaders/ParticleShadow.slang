@@ -1,9 +1,13 @@
+import Common;
+
+#include "ParticleMeshRotation.slang"
+
 struct ParticleShadowPush
 {
     float4x4 lightViewProjection;
     uint instanceOffset;
     float alphaCutoff;
-    uint padding0;
+    float opacity;
     uint padding1;
     float3 lightRight;
     float padding2;
@@ -59,10 +63,40 @@ ParticleShadowOutput vsMain(uint vertexId : SV_VertexID, uint instanceId : SV_In
     return output;
 }
 
+[shader("vertex")]
+ParticleShadowOutput vsMesh(VertexInput input, uint instanceId : SV_InstanceID)
+{
+    ParticleShadowInstance instance = instances[push.instanceOffset + instanceId];
+    float3 world = instance.positionSize.xyz
+        + mul(eulerMatrix(instance.rotationEuler.xyz), input.position * instance.sizeRotation.xyz);
+    ParticleShadowOutput output;
+    output.position = mul(push.lightViewProjection, float4(world, 1.0));
+    output.color = instance.color;
+    output.uv = instance.uvRect.xy + input.uv * instance.uvRect.zw;
+    return output;
+}
+
+struct ParticleShadowTrailVertex
+{
+    float3 position : POSITION;
+    float4 color : COLOR0;
+    float2 uv : TEXCOORD0;
+};
+
+[shader("vertex")]
+ParticleShadowOutput vsTrail(ParticleShadowTrailVertex input)
+{
+    ParticleShadowOutput output;
+    output.position = mul(push.lightViewProjection, float4(input.position, 1.0));
+    output.color = input.color;
+    output.uv = input.uv;
+    return output;
+}
+
 [shader("fragment")]
 void psMain(ParticleShadowOutput input)
 {
     float4 color = albedoTexture.Sample(materialSampler, input.uv) * input.color;
-    if (color.a < push.alphaCutoff)
+    if (color.a * push.opacity < push.alphaCutoff)
         discard;
 }

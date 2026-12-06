@@ -27,7 +27,9 @@ public sealed class QualityTests : IDisposable
         public QualityPreset RayTracingReflectionQuality { get; set; }
         public QualityPreset RayTracingGiQuality { get; set; }
         public float Exposure { get; set; }
-        public float LodPixelBudget { get; set; }
+        public bool VirtualizedGeometryEnabled { get; set; }
+        public float MaxPixelsPerEdge { get; set; }
+        public int StreamingPoolSizeMiB { get; set; }
     }
 
     private readonly FakeBackend _backend = new();
@@ -64,7 +66,9 @@ public sealed class QualityTests : IDisposable
         Quality.RayTracingReflectionQuality = QualityPreset.Medium;
         Quality.RayTracingGiQuality = QualityPreset.Ultra;
         Quality.Exposure = 1.5f;
-        Quality.LodPixelBudget = 480f;
+        Quality.VirtualizedGeometryEnabled = false;
+        Quality.MaxPixelsPerEdge = 2.5f;
+        Quality.StreamingPoolSizeMiB = 768;
 
         Assert.False(_backend.RayTracingEnabled);
         Assert.False(_backend.RayTracingReflectionsEnabled);
@@ -85,7 +89,9 @@ public sealed class QualityTests : IDisposable
         Assert.Equal(QualityPreset.Medium, _backend.RayTracingReflectionQuality);
         Assert.Equal(QualityPreset.Ultra, _backend.RayTracingGiQuality);
         Assert.Equal(1.5f, _backend.Exposure);
-        Assert.Equal(480f, _backend.LodPixelBudget);
+        Assert.False(_backend.VirtualizedGeometryEnabled);
+        Assert.Equal(2.5f, _backend.MaxPixelsPerEdge);
+        Assert.Equal(768, _backend.StreamingPoolSizeMiB);
     }
 
     [Fact]

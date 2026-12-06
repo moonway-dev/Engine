@@ -52,6 +52,20 @@ public interface ICommandBuffer : IDisposable
 
     void Dispatch(uint groupCountX, uint groupCountY = 1, uint groupCountZ = 1);
 
+    void DrawIndirect(IBuffer arguments, ulong offset = 0, uint drawCount = 1) =>
+        throw new NotSupportedException("Indirect draws are unavailable.");
+
+    void DrawIndexedIndirect(
+        IBuffer arguments,
+        ulong offset = 0,
+        uint drawCount = 1,
+        IBuffer? countBuffer = null,
+        ulong countOffset = 0) =>
+        throw new NotSupportedException("Indirect draws are unavailable.");
+
+    void DispatchIndirect(IBuffer arguments, ulong offset = 0) =>
+        throw new NotSupportedException("Indirect dispatches are unavailable.");
+
     void CopyBufferToBuffer(IBuffer source, IBuffer destination, ulong size, ulong sourceOffset = 0, ulong destinationOffset = 0);
 
     void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset = 0);

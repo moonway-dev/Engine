@@ -4,19 +4,19 @@ using Engine.Rendering;
 
 namespace Engine.Assets;
 
-public sealed record MeshLodData(Vertex[] Vertices, uint[] Indices, float Error, SkinWeights? Skin = null);
+public sealed record SimplifiedMesh(Vertex[] Vertices, uint[] Indices, float Error, SkinWeights? Skin = null);
 
-public sealed class MeshLodGenerationTimeoutException : TimeoutException
+public sealed class SimplifyTimeoutException : TimeoutException
 {
-    public MeshLodGenerationTimeoutException() : base("LOD generation exceeded its time budget.") { }
+    public SimplifyTimeoutException() : base("LOD generation exceeded its time budget.") { }
 }
 
-public sealed class MeshLodMemoryBudgetException : InvalidOperationException
+public sealed class SimplifyMemoryBudgetException : InvalidOperationException
 {
     public long EstimatedBytes { get; }
     public long MemoryBudget { get; }
 
-    public MeshLodMemoryBudgetException(long estimatedBytes, long memoryBudget)
+    public SimplifyMemoryBudgetException(long estimatedBytes, long memoryBudget)
         : base($"LOD generation skipped: estimated working set {estimatedBytes / (1024.0 * 1024.0):F0} MiB exceeds memory budget {memoryBudget / (1024.0 * 1024.0):F0} MiB.")
     {
         EstimatedBytes = estimatedBytes;
@@ -26,11 +26,13 @@ public sealed class MeshLodMemoryBudgetException : InvalidOperationException
 
 public static class MeshSimplifier
 {
-    private const float UvTolerance = 1e-3f;
+    private const float DefaultUvWeight = 1f;
+    internal const float DefaultAttributeNormalWeight = 0.5f;
 
     private struct Quadric
     {
         public double XX, XY, XZ, XW, YY, YZ, YW, ZZ, ZW, WW;
+        public double Weight;
 
         public void Add(Vector3 normal, double d)
         {
@@ -38,6 +40,7 @@ public static class MeshSimplifier
             XX += x * x; XY += x * y; XZ += x * z; XW += x * d;
             YY += y * y; YZ += y * z; YW += y * d;
             ZZ += z * z; ZW += z * d; WW += d * d;
+            Weight += 1d;
         }
 
         public readonly double Evaluate(Vector3 p) => Math.Max(0,
@@ -46,27 +49,34 @@ public static class MeshSimplifier
             + ZZ * p.Z * p.Z + 2 * ZW * p.Z + WW);
     }
 
-    public static MeshLodData Weld(Vertex[] sourceVertices, uint[] sourceIndices, SkinWeights? skin = null,
-        float positionTolerance = 1e-4f, float uvTolerance = 1e-3f)
+    public static SimplifiedMesh Weld(Vertex[] sourceVertices, uint[] sourceIndices, SkinWeights? skin = null,
+        float positionTolerance = 1e-4f, float uvTolerance = 1e-3f, float normalTolerance = -1f)
     {
         ArgumentNullException.ThrowIfNull(sourceVertices);
         ArgumentNullException.ThrowIfNull(sourceIndices);
         if (skin is not null && skin.VertexCount != sourceVertices.Length)
             throw new ArgumentException("Skin weights must cover every vertex.", nameof(skin));
-        Dictionary<(long X, long Y, long Z, long U, long V), int> groups = [];
+        bool mergeAttributes = uvTolerance >= 0f;
+        bool mergeNormals = normalTolerance > 0f;
+        Dictionary<(long X, long Y, long Z, long U, long V, long NX, long NY, long NZ, long TW), int> groups = [];
         int[] remap = new int[sourceVertices.Length];
         List<int> representatives = [];
         long positionScale = Math.Max(1f, 1f / Math.Max(positionTolerance, 1e-6f)) is var scale ? (long)scale : 1L;
-        long uvScale = (long)Math.Max(1f, 1f / Math.Max(uvTolerance, 1e-6f));
+        long uvScale = mergeAttributes ? (long)Math.Max(1f, 1f / Math.Max(uvTolerance, 1e-6f)) : 0L;
+        long normalScale = mergeNormals ? (long)Math.Max(1f, 1f / Math.Max(normalTolerance, 1e-6f)) : 0L;
         for (int index = 0; index < sourceVertices.Length; index++)
         {
             Vertex vertex = sourceVertices[index];
-            (long X, long Y, long Z, long U, long V) key = (
+            (long X, long Y, long Z, long U, long V, long NX, long NY, long NZ, long TW) key = (
                 (long)MathF.Round(vertex.Position.X * positionScale),
                 (long)MathF.Round(vertex.Position.Y * positionScale),
                 (long)MathF.Round(vertex.Position.Z * positionScale),
-                (long)MathF.Round(vertex.UV.X * uvScale),
-                (long)MathF.Round(vertex.UV.Y * uvScale));
+                mergeAttributes ? (long)MathF.Round(vertex.UV.X * uvScale) : 0L,
+                mergeAttributes ? (long)MathF.Round(vertex.UV.Y * uvScale) : 0L,
+                mergeNormals ? (long)MathF.Round(vertex.Normal.X * normalScale) : 0L,
+                mergeNormals ? (long)MathF.Round(vertex.Normal.Y * normalScale) : 0L,
+                mergeNormals ? (long)MathF.Round(vertex.Normal.Z * normalScale) : 0L,
+                mergeNormals ? (vertex.Tangent.W >= 0f ? 1L : -1L) : 0L);
             if (!groups.TryGetValue(key, out int group))
             {
                 group = representatives.Count;
@@ -137,7 +147,7 @@ public static class MeshSimplifier
                 NormalizeInfluences(joints, weights, group);
             weldedSkin = new SkinWeights(joints, weights);
         }
-        return new MeshLodData([.. vertices], indices, 0f, weldedSkin);
+        return new SimplifiedMesh([.. vertices], indices, 0f, weldedSkin);
     }
 
     private static void AddInfluence(ushort[] joints, float[] weights, int vertex, ushort joint, float weight)
@@ -190,9 +200,10 @@ public static class MeshSimplifier
             weights[offset + index] /= total;
     }
 
-    public static MeshLodData Simplify(Vertex[] sourceVertices, uint[] sourceIndices, float ratio,
+    public static SimplifiedMesh Simplify(Vertex[] sourceVertices, uint[] sourceIndices, float ratio,
         long memoryBudget = 1536L * 1024 * 1024, CancellationToken cancellationToken = default,
-        TimeSpan? timeBudget = null, SkinWeights? skin = null)
+        TimeSpan? timeBudget = null, SkinWeights? skin = null, float uvWeight = DefaultUvWeight,
+        float maximumError = float.PositiveInfinity, bool allowBoundaryTargets = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!(ratio > 0 && ratio < 1))
@@ -202,26 +213,28 @@ public static class MeshSimplifier
         if (skin is not null && skin.VertexCount != sourceVertices.Length)
             throw new ArgumentException("Skin weights must cover every vertex.", nameof(skin));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(memoryBudget);
+        ArgumentOutOfRangeException.ThrowIfNegative(uvWeight);
         if (timeBudget is { } requestedTime && requestedTime < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(timeBudget));
         long estimate = checked((long)sourceVertices.Length * 240 + (long)sourceIndices.Length * 24);
         if (estimate > memoryBudget)
-            throw new MeshLodMemoryBudgetException(estimate, memoryBudget);
+            throw new SimplifyMemoryBudgetException(estimate, memoryBudget);
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         TimeSpan limit = timeBudget ?? TimeSpan.FromMinutes(2);
         int target = Math.Max(4, (int)(sourceIndices.Length / 3 * ratio));
+        double uvScale = AttributeScale(sourceVertices, sourceIndices, uvWeight);
         Vertex[] vertices = sourceVertices;
         uint[] indices = sourceIndices;
         ushort[]? jointIndices = skin is null ? null : skin.JointIndices.ToArray();
         float[]? jointWeights = skin is null ? null : skin.Weights.ToArray();
-        float error = 0;
+        float[] vertexError = new float[vertices.Length];
         if (limit <= TimeSpan.Zero)
-            throw new MeshLodGenerationTimeoutException();
+            throw new SimplifyTimeoutException();
         for (int pass = 0; pass < 48 && indices.Length / 3 > target; pass++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (System.Diagnostics.Stopwatch.GetElapsedTime(started) > limit)
-                throw new MeshLodGenerationTimeoutException();
+                throw new SimplifyTimeoutException();
             int[] offsets = new int[vertices.Length + 1];
             for (int i = 0; i < indices.Length; i++)
             {
@@ -229,7 +242,7 @@ public static class MeshSimplifier
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (System.Diagnostics.Stopwatch.GetElapsedTime(started) > limit)
-                        throw new MeshLodGenerationTimeoutException();
+                        throw new SimplifyTimeoutException();
                 }
                 uint index = indices[i];
                 if (index >= vertices.Length)
@@ -247,7 +260,7 @@ public static class MeshSimplifier
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (System.Diagnostics.Stopwatch.GetElapsedTime(started) > limit)
-                        throw new MeshLodGenerationTimeoutException();
+                        throw new SimplifyTimeoutException();
                 }
                 int a = (int)indices[i], b = (int)indices[i + 1], c = (int)indices[i + 2];
                 adjacency[cursor[a]++] = i;
@@ -287,7 +300,6 @@ public static class MeshSimplifier
                 }
             }
             int[] remap = new int[vertices.Length];
-            float[] radii = new float[vertices.Length];
             Array.Fill(remap, -1);
             bool[] touched = new bool[vertices.Length];
             int removed = 0;
@@ -305,12 +317,12 @@ public static class MeshSimplifier
                     for (int k = 0; k < 3; k++)
                     {
                         int b = (int)indices[triangle + k];
-                        if (a == b || locked[b] || touched[b]
-                            || UvDistance(vertices[a].UV, vertices[b].UV) > UvTolerance
-                            || Vector3.Dot(vertices[a].Normal, vertices[b].Normal) < 0)
+                        if (a == b || (locked[b] && !allowBoundaryTargets) || touched[b])
                             continue;
-                        double candidate = quadrics[a].Evaluate(vertices[b].Position) + quadrics[b].Evaluate(vertices[b].Position);
-                        if (candidate < cost && CanCollapse(a, b, vertices, indices, offsets, adjacency))
+                        double candidate = CollapseCost(quadrics, vertices, a, b, uvScale);
+                        if (candidate < cost && (float.IsPositiveInfinity(maximumError)
+                                || SurfaceDeviation(quadrics, vertices, a, b) <= maximumError)
+                            && CanCollapse(a, b, vertices, indices, offsets, adjacency))
                         {
                             cost = candidate;
                             best = b;
@@ -320,8 +332,9 @@ public static class MeshSimplifier
                 if (best < 0)
                     continue;
                 remap[a] = best;
-                radii[best] = Math.Max(radii[best], (vertices[a].Position - vertices[best].Position).Length);
-                if (jointWeights is not null)
+                vertexError[best] = MathF.Max(vertexError[best],
+                    MathF.Max(vertexError[a], SurfaceDeviation(quadrics, vertices, a, best)));
+                if (jointWeights is not null && !locked[best])
                     MergeInfluences(jointIndices!, jointWeights, a, best);
                 MarkRing(a, touched, indices, offsets, adjacency);
                 MarkRing(best, touched, indices, offsets, adjacency);
@@ -329,10 +342,6 @@ public static class MeshSimplifier
             }
             if (removed == 0)
                 break;
-            float passError = 0;
-            foreach (float radius in radii)
-                passError = Math.Max(passError, radius);
-            error += passError;
             List<uint> output = new(indices.Length - removed * 3);
             for (int i = 0; i < indices.Length; i += 3)
             {
@@ -345,6 +354,7 @@ public static class MeshSimplifier
             }
             Array.Fill(remap, -1);
             List<Vertex> compact = [];
+            List<float> compactError = [];
             List<ushort>? compactJoints = jointWeights is null ? null : [];
             List<float>? compactWeights = jointWeights is null ? null : [];
             for (int i = 0; i < output.Count; i++)
@@ -354,6 +364,7 @@ public static class MeshSimplifier
                 {
                     remap[index] = compact.Count;
                     compact.Add(vertices[index]);
+                    compactError.Add(vertexError[index]);
                     if (jointWeights is not null)
                     {
                         int offset = index * SkinWeights.InfluencesPerVertex;
@@ -368,6 +379,7 @@ public static class MeshSimplifier
             }
             vertices = [.. compact];
             indices = [.. output];
+            vertexError = [.. compactError];
             if (jointWeights is not null)
             {
                 jointIndices = [.. compactJoints!];
@@ -376,8 +388,11 @@ public static class MeshSimplifier
 
             uint Map(uint index) => remap[index] < 0 ? index : (uint)remap[index];
         }
+        float error = 0f;
+        foreach (float deviation in vertexError)
+            error = MathF.Max(error, deviation);
         SkinWeights? resultSkin = jointWeights is null ? null : new SkinWeights(jointIndices!, jointWeights);
-        return new MeshLodData(vertices, indices, error, resultSkin);
+        return new SimplifiedMesh(vertices, indices, error, resultSkin);
     }
 
     private static void MergeInfluences(ushort[] jointIndices, float[] weights, int source, int destination)
@@ -437,8 +452,49 @@ public static class MeshSimplifier
             weights[destinationOffset + slot] /= total;
     }
 
-    private static float UvDistance(Vector2 left, Vector2 right) =>
-        MathF.Max(MathF.Abs(left.X - right.X), MathF.Abs(left.Y - right.Y));
+    private static float SurfaceDeviation(Quadric[] quadrics, Vertex[] vertices, int a, int b)
+    {
+        double weight = Math.Max(1d, quadrics[a].Weight + quadrics[b].Weight);
+        Vector3 position = vertices[b].Position;
+        double squared = quadrics[a].Evaluate(position) + quadrics[b].Evaluate(position);
+        return (float)Math.Sqrt(Math.Max(0d, squared) / weight);
+    }
+
+    private static double AttributeScale(Vertex[] vertices, uint[] indices, float uvWeight)
+    {
+        if (!(uvWeight > 0f))
+            return 0d;
+        double uvArea = 0d;
+        double worldArea = 0d;
+        for (int i = 0; i + 2 < indices.Length; i += 3)
+        {
+            Vertex a = vertices[indices[i]];
+            Vertex b = vertices[indices[i + 1]];
+            Vertex c = vertices[indices[i + 2]];
+            Vector2 uvAb = b.UV - a.UV;
+            Vector2 uvAc = c.UV - a.UV;
+            uvArea += Math.Abs(uvAb.X * uvAc.Y - uvAb.Y * uvAc.X);
+            worldArea += Vector3.Cross(b.Position - a.Position, c.Position - a.Position).Length;
+        }
+        if (!(uvArea > 1e-12) || !(worldArea > 1e-12))
+            return 0d;
+        return Math.Sqrt(worldArea / uvArea) * uvWeight;
+    }
+
+    private static double CollapseCost(Quadric[] quadrics, Vertex[] vertices, int a, int b, double uvScale)
+    {
+        Vector3 position = vertices[b].Position;
+        double cost = quadrics[a].Evaluate(position) + quadrics[b].Evaluate(position);
+        double weight = quadrics[a].Weight + quadrics[b].Weight;
+        if (weight <= 0d)
+            return cost;
+        Vector2 uv = vertices[a].UV - vertices[b].UV;
+        Vector3 normal = vertices[a].Normal - vertices[b].Normal;
+        double attribute = uvScale * uvScale * (uv.X * uv.X + uv.Y * uv.Y);
+        double normalWeight = DefaultAttributeNormalWeight;
+        attribute += normalWeight * normalWeight * Vector3.Dot(normal, normal);
+        return cost + weight * attribute;
+    }
 
     private static int EdgeFaces(int a, int b, int[] offsets, int[] adjacency, uint[] indices)
     {

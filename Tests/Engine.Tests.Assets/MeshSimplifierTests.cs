@@ -29,7 +29,7 @@ public class MeshSimplifierTests
             uint d = (uint)(x * rings + (y + 1) % rings);
             indices.AddRange([a, b, c, a, c, d]);
         }
-        MeshLodData result = MeshSimplifier.Simplify(vertices, [.. indices], 0.5f);
+        SimplifiedMesh result = MeshSimplifier.Simplify(vertices, [.. indices], 0.5f);
         Assert.True(result.Indices.Length < indices.Count);
         Assert.True(result.Vertices.Length < vertices.Length);
         Assert.True(result.Error > 0);
@@ -66,7 +66,7 @@ public class MeshSimplifierTests
             new() { Position = new Vector3(1, -1, -1) },
         ];
         uint[] indices = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
-        MeshLodData result = MeshSimplifier.Simplify(vertices, indices, 0.5f);
+        SimplifiedMesh result = MeshSimplifier.Simplify(vertices, indices, 0.5f);
         Assert.Equal(indices, result.Indices);
     }
 
@@ -81,7 +81,7 @@ public class MeshSimplifierTests
             new() { Position = new Vector3(0, 1, 0) },
         ];
         uint[] indices = [0, 1, 2, 0, 2, 3];
-        MeshLodData result = MeshSimplifier.Simplify(vertices, indices, 0.5f);
+        SimplifiedMesh result = MeshSimplifier.Simplify(vertices, indices, 0.5f);
         Assert.Equal(indices, result.Indices);
     }
 
@@ -90,7 +90,7 @@ public class MeshSimplifierTests
     {
         Vertex[] vertices = new Vertex[3];
         uint[] indices = [0, 1, 2];
-        MeshLodMemoryBudgetException exception = Assert.Throws<MeshLodMemoryBudgetException>(() => MeshSimplifier.Simplify(vertices, indices, 0.5f, 1));
+        SimplifyMemoryBudgetException exception = Assert.Throws<SimplifyMemoryBudgetException>(() => MeshSimplifier.Simplify(vertices, indices, 0.5f, 1));
         Assert.True(exception.EstimatedBytes > exception.MemoryBudget);
         Assert.Throws<OperationCanceledException>(() => MeshSimplifier.Simplify(vertices, indices, 0.5f,
             cancellationToken: new CancellationToken(true)));

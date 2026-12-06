@@ -1,3 +1,4 @@
+import Common;
 import RtData;
 
 [[vk::binding(0, 0)]] ConstantBuffer<RtViewData> view;
@@ -6,6 +7,13 @@ import RtData;
 [[vk::binding(3, 0)]] Texture2D<float4> normalRoughness;
 [[vk::binding(5, 0)]] RWTexture2D<float4> shadowOutput;
 [[vk::binding(6, 0)]] RWTexture2D<float4> validityOutput;
+
+[[vk::binding(7, 0)]] ConstantBuffer<ShadowData> shadow;
+[[vk::binding(8, 0)]] Texture2D shadowMap;
+[[vk::binding(9, 0)]] SamplerComparisonState shadowSampler;
+[[vk::binding(10, 0)]] ConstantBuffer<RtShadowControl> shadowControl;
+
+#include "CascadedShadowSampling.slang"
 
 struct ShadowPayload
 {
@@ -72,6 +80,15 @@ void rayGen()
     visibility = eligibleSamples == 0u ? 1.0 : visibility / float(eligibleSamples);
     float penumbra = blockedSamples == 0u ? 65504.0 : min(32768.0,
         blockerDistance / float(blockedSamples) * 0.5 * tan(view.lightDirectionAndAngularRadius.w) / max(pixelSize, 1e-6));
+    if (directionalActive && shadowControl.particleCascades != 0u && visibility > 0.0)
+    {
+        float particleVisibility = sampleCascadedVisibility(position, normal);
+        if (particleVisibility < visibility)
+        {
+            visibility = particleVisibility;
+            penumbra = min(penumbra, 2.0);
+        }
+    }
     float pointVisibility = 1.0;
     float4 pointLight = view.pointLightPositionAndRange;
     if (pointLight.w > 0.0)

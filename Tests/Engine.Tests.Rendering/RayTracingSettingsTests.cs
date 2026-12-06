@@ -158,15 +158,51 @@ public sealed class RayTracingSettingsTests
         }
     }
 
-    [Theory]
-    [InlineData(8)]
-    [InlineData(320)]
-    [InlineData(0)]
-    [InlineData(-4)]
-    [InlineData(4096)]
-    public void ProjectSettings_RepairsLegacyLodPixelBudget(float stored)
+    [Fact]
+    public void ProjectSettings_IgnoresRetiredLevelOfDetailKeys()
     {
-        string directory = Path.Combine(Path.GetTempPath(), "EngineLodSettings", Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(Path.GetTempPath(), "EngineGeometrySettings", Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "Project.project");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(path, """
+                {
+                  "SettingsVersion": 2,
+                  "Exposure": 0.8,
+                  "LodPixelBudget": 24,
+                  "LodBias": 1.25,
+                  "LodMaxDistance": 900,
+                  "LodCrossFadeDuration": 0.25,
+                  "LodUploadBudgetMs": 2,
+                  "LodGeometryBudgetMs": 2,
+                  "LodMaxLevels": 5,
+                  "LodChainRatio": 0.5,
+                  "LodChainMinTriangles": 384,
+                  "LodChainMemoryBudgetMiB": 1536,
+                  "VSync": true
+                }
+                """);
+            ProjectSettings loaded = ProjectSettings.Load(path);
+            Assert.Equal(0.8f, loaded.Exposure);
+            Assert.Equal(ProjectSettings.CurrentVersion, loaded.SettingsVersion);
+            Assert.Equal(VirtualizedGeometrySettings.Default, loaded.VirtualizedGeometry);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(0.01f, 64)]
+    [InlineData(0.01f, 1024)]
+    [InlineData(64f, 64)]
+    [InlineData(64f, 1024)]
+    public void ProjectSettings_ClampsVirtualizedGeometryReadFromDisk(float pixelsPerEdge, int poolSize)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "EngineGeometrySettings", Guid.NewGuid().ToString("N"));
         string path = Path.Combine(directory, "Project.project");
         try
         {
@@ -174,15 +210,26 @@ public sealed class RayTracingSettingsTests
             File.WriteAllText(path, $$"""
                 {
                   "Exposure": 1.2,
-                  "LodPixelBudget": {{stored.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                  "VirtualizedGeometry": {
+                    "Enabled": true,
+                    "Preset": 1,
+                    "MaxPixelsPerEdge": {{pixelsPerEdge.ToString(System.Globalization.CultureInfo.InvariantCulture)}},
+                    "StreamingPoolSizeMiB": {{poolSize}},
+                    "TrianglesPerCluster": 4096
+                  },
                   "VSync": true
                 }
                 """);
             ProjectSettings loaded = ProjectSettings.Load(path);
-            Assert.Equal(32f, loaded.LodPixelBudget);
             Assert.Equal(ProjectSettings.CurrentVersion, loaded.SettingsVersion);
-            Assert.Equal(1f, loaded.LodBias);
-            Assert.Equal(4, loaded.LodMaxLevels);
+            Assert.Equal(1.2f, loaded.Exposure);
+            Assert.Equal(VirtualizedGeometryPreset.Medium, loaded.VirtualizedGeometry.Preset);
+            Assert.InRange(loaded.VirtualizedGeometry.MaxPixelsPerEdge,
+                VirtualizedGeometrySettings.MinimumPixelsPerEdge, VirtualizedGeometrySettings.MaximumPixelsPerEdge);
+            Assert.InRange(loaded.VirtualizedGeometry.StreamingPoolSizeMiB,
+                VirtualizedGeometrySettings.MinimumStreamingPoolMiB, VirtualizedGeometrySettings.MaximumStreamingPoolMiB);
+            Assert.InRange(loaded.VirtualizedGeometry.TrianglesPerCluster,
+                VirtualizedGeometrySettings.MinimumTrianglesPerCluster, VirtualizedGeometrySettings.MaximumTrianglesPerCluster);
         }
         finally
         {
@@ -192,19 +239,27 @@ public sealed class RayTracingSettingsTests
     }
 
     [Fact]
-    public void ProjectSettings_KeepsVersionedLodSettings()
+    public void ProjectSettings_KeepsSavedVirtualizedGeometry()
     {
-        string directory = Path.Combine(Path.GetTempPath(), "EngineLodSettings", Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(Path.GetTempPath(), "EngineGeometrySettings", Guid.NewGuid().ToString("N"));
         string path = Path.Combine(directory, "Project.project");
         try
         {
             Directory.CreateDirectory(directory);
-            new ProjectSettings { LodPixelBudget = 16f, LodBias = 0.5f, LodMaxDistance = 250f, LodMaxLevels = 3 }.Save(path);
+            VirtualizedGeometrySettings geometry = VirtualizedGeometrySettings.ForPreset(VirtualizedGeometryPreset.Ultra) with
+            {
+                Preset = VirtualizedGeometryPreset.Custom,
+                MaxPixelsPerEdge = 0.75f,
+                TrianglesPerCluster = 64,
+                ProxyTrianglePercent = 25f,
+                StreamingPoolSizeMiB = 4096,
+                Tessellation = true,
+                DicingRate = 2.5f,
+                ForcedClusterLevel = 3,
+            };
+            new ProjectSettings { VirtualizedGeometry = geometry }.Save(path);
             ProjectSettings loaded = ProjectSettings.Load(path);
-            Assert.Equal(16f, loaded.LodPixelBudget);
-            Assert.Equal(0.5f, loaded.LodBias);
-            Assert.Equal(250f, loaded.LodMaxDistance);
-            Assert.Equal(3, loaded.LodMaxLevels);
+            Assert.Equal(geometry, loaded.VirtualizedGeometry);
         }
         finally
         {
@@ -214,45 +269,32 @@ public sealed class RayTracingSettingsTests
     }
 
     [Fact]
-    public void ProjectSettings_AppliesLodSettingsToRendererAndAssets()
+    public void ProjectSettings_AppliesVirtualizedGeometryToRenderer()
     {
-        string directory = Path.Combine(Path.GetTempPath(), "EngineLodSettings", Guid.NewGuid().ToString("N"));
+        string directory = Path.Combine(Path.GetTempPath(), "EngineGeometrySettings", Guid.NewGuid().ToString("N"));
         string path = Path.Combine(directory, "Project.project");
         try
         {
             Directory.CreateDirectory(directory);
             new ProjectSettings
             {
-                LodPixelBudget = 48f,
-                LodBias = 0.75f,
-                LodMaxDistance = 300f,
-                LodGeometryBudgetMs = 4f,
-                LodUploadBudgetMs = 3f,
-                LodMaxLevels = 6,
-                LodChainRatio = 0.4f,
-                LodChainMinTriangles = 128,
-                LodChainMemoryBudgetMiB = 512,
+                VirtualizedGeometry = VirtualizedGeometrySettings.ForPreset(VirtualizedGeometryPreset.Low) with
+                {
+                    Tessellation = true,
+                    DicingRate = 1.75f,
+                    BuildBudgetMs = 4f,
+                },
             }.Save(path);
             RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
-            NullRHIFactory factory = new();
-            using IRHI rhi = factory.Create(new LoggerFactory(new MemoryLogSink()).CreateLogger("Lod settings"));
-            using Engine.Assets.AssetDatabase assets = new(rhi.Device, Path.GetTempPath());
             ProjectSettings loaded = ProjectSettings.Load(path);
-            loaded.ApplyTo(renderer, assets);
-            Assert.Equal(48f, renderer.LodPixelBudget);
-            Assert.Equal(0.75f, renderer.LodBias);
-            Assert.Equal(300f, renderer.LodMaxDistance);
-            Assert.Equal(4f, renderer.LodGeometryBudgetMs);
-            Assert.Equal(3f, assets.LodUploadBudgetMs);
-            Assert.Equal(6, assets.LodOptions.MaxLevels);
-            Assert.Equal(0.4f, assets.LodOptions.Ratio);
-            Assert.Equal(128, assets.LodOptions.MinTriangles);
-            Assert.Equal(512L * 1024L * 1024L, assets.LodOptions.MemoryBudget);
-            ProjectSettings captured = ProjectSettings.FromRenderer(renderer, false, assets);
-            Assert.Equal(48f, captured.LodPixelBudget);
-            Assert.Equal(300f, captured.LodMaxDistance);
-            Assert.Equal(6, captured.LodMaxLevels);
-            Assert.Equal(512, captured.LodChainMemoryBudgetMiB);
+            loaded.ApplyTo(renderer);
+            Assert.Equal(VirtualizedGeometryPreset.Low, renderer.VirtualizedGeometry.Preset);
+            Assert.Equal(4f, renderer.VirtualizedGeometry.MaxPixelsPerEdge);
+            Assert.Equal(256, renderer.VirtualizedGeometry.StreamingPoolSizeMiB);
+            Assert.True(renderer.VirtualizedGeometry.Tessellation);
+            Assert.Equal(1.75f, renderer.VirtualizedGeometry.DicingRate);
+            ProjectSettings captured = ProjectSettings.FromRenderer(renderer, false);
+            Assert.Equal(loaded.VirtualizedGeometry, captured.VirtualizedGeometry);
         }
         finally
         {
@@ -344,7 +386,7 @@ public sealed class RayTracingSettingsTests
         RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
         AssetReference asset = new("guid:0123456789abcdef0123456789abcdef");
         AssetReference texture = new("guid:fedcba9876543210fedcba9876543210");
-        MaterialProperties properties = new() { AlbedoTexture = texture, Roughness = 0.4f };
+        MaterialProperties properties = new() { AlbedoTexture = texture, HeightTexture = texture, Roughness = 0.4f };
         int materialCalls = 0;
         int textureCalls = 0;
         renderer.MaterialResolver = _ => { materialCalls++; return new(properties, 1); };
@@ -356,7 +398,7 @@ public sealed class RayTracingSettingsTests
             .GetField("_sceneMaterialStates", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
         Type revisionsType = typeof(RendererModule).GetNestedType("TextureRevisions", BindingFlags.NonPublic)!;
         Type stateType = typeof(RendererModule).GetNestedType("SceneMaterialState", BindingFlags.NonPublic)!;
-        object revisions = Activator.CreateInstance(revisionsType, [1L, 0L, 0L, 0L, 0L, 0L])!;
+        object revisions = Activator.CreateInstance(revisionsType, [1L, 0L, 0L, 0L, 0L, 0L, 1L])!;
         states[(first, 0)] = Activator.CreateInstance(stateType, [properties, 1L, revisions]);
         states[(second, 0)] = Activator.CreateInstance(stateType, [properties, 1L, revisions]);
         Material material = new();
@@ -364,11 +406,11 @@ public sealed class RayTracingSettingsTests
         sync.Invoke(renderer, [first, 0, material, properties, partAsset, false]);
         sync.Invoke(renderer, [second, 0, material, properties, partAsset, false]);
         Assert.Equal(1, materialCalls);
-        Assert.Equal(1, textureCalls);
+        Assert.Equal(2, textureCalls);
         typeof(RendererModule).GetMethod("SyncScene", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null);
         sync.Invoke(renderer, [second, 0, material, properties, partAsset, false]);
         Assert.Equal(2, materialCalls);
-        Assert.Equal(2, textureCalls);
+        Assert.Equal(4, textureCalls);
     }
 
     [Fact]

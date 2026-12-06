@@ -47,6 +47,7 @@ public enum MaterialTextureSlot
     Normal,
     AmbientOcclusion,
     Emission,
+    Height,
 }
 
 public readonly record struct MaterialTextureSet(
@@ -55,7 +56,8 @@ public readonly record struct MaterialTextureSet(
     ITexture Roughness,
     ITexture Normal,
     ITexture AmbientOcclusion,
-    ITexture? Emission = null)
+    ITexture? Emission = null,
+    ITexture? Height = null)
 {
     public ITexture this[MaterialTextureSlot slot] => slot switch
     {
@@ -65,6 +67,7 @@ public readonly record struct MaterialTextureSet(
         MaterialTextureSlot.Normal => Normal,
         MaterialTextureSlot.AmbientOcclusion => AmbientOcclusion,
         MaterialTextureSlot.Emission => Emission ?? Albedo,
+        MaterialTextureSlot.Height => Height ?? Albedo,
         _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
     };
 }
@@ -78,6 +81,7 @@ public sealed class MaterialDefaultTextures : IDisposable
     public ITexture WhiteLinear => _whiteLinear;
     public ITexture BlackLinear { get; }
     public ITexture FlatNormal { get; }
+    public ITexture NeutralHeight { get; }
 
     public MaterialTextureSet TextureSet => new(
         WhiteSrgb,
@@ -85,18 +89,21 @@ public sealed class MaterialDefaultTextures : IDisposable
         _whiteLinear,
         FlatNormal,
         _whiteLinear,
-        WhiteSrgb);
+        WhiteSrgb,
+        NeutralHeight);
 
     private MaterialDefaultTextures(
         ITexture whiteSrgb,
         ITexture whiteLinear,
         ITexture blackLinear,
-        ITexture flatNormal)
+        ITexture flatNormal,
+        ITexture neutralHeight)
     {
         WhiteSrgb = whiteSrgb;
         _whiteLinear = whiteLinear;
         BlackLinear = blackLinear;
         FlatNormal = flatNormal;
+        NeutralHeight = neutralHeight;
     }
 
     public static MaterialDefaultTextures Create(IDevice device)
@@ -106,13 +113,15 @@ public sealed class MaterialDefaultTextures : IDisposable
         ITexture? whiteLinear = null;
         ITexture? blackLinear = null;
         ITexture? flatNormal = null;
+        ITexture? neutralHeight = null;
         try
         {
             whiteSrgb = CreateTexture(device, TextureFormat.R8G8B8A8Srgb, [255, 255, 255, 255]);
             whiteLinear = CreateTexture(device, TextureFormat.R8G8B8A8UNorm, [255, 255, 255, 255]);
             blackLinear = CreateTexture(device, TextureFormat.R8G8B8A8UNorm, [0, 0, 0, 255]);
             flatNormal = CreateTexture(device, TextureFormat.R8G8B8A8UNorm, [128, 128, 255, 255]);
-            return new MaterialDefaultTextures(whiteSrgb, whiteLinear, blackLinear, flatNormal);
+            neutralHeight = CreateTexture(device, TextureFormat.R8G8B8A8UNorm, [128, 128, 128, 255]);
+            return new MaterialDefaultTextures(whiteSrgb, whiteLinear, blackLinear, flatNormal, neutralHeight);
         }
         catch
         {
@@ -120,6 +129,7 @@ public sealed class MaterialDefaultTextures : IDisposable
             whiteLinear?.Dispose();
             blackLinear?.Dispose();
             flatNormal?.Dispose();
+            neutralHeight?.Dispose();
             throw;
         }
     }
@@ -133,6 +143,7 @@ public sealed class MaterialDefaultTextures : IDisposable
         _whiteLinear.Dispose();
         BlackLinear.Dispose();
         FlatNormal.Dispose();
+        NeutralHeight.Dispose();
     }
 
     private static ITexture CreateTexture(IDevice device, TextureFormat format, byte[] pixels)
@@ -173,6 +184,7 @@ public sealed class Material : IDisposable
     public float NormalScale { get; set; } = 1f;
     public float AoStrength { get; set; } = 1f;
     public ITexture? EmissionTexture { get; set; }
+    public ITexture? HeightTexture { get; set; }
     public ITexture? AlbedoTexture { get; set; }
     public ITexture? MetallicTexture { get; set; }
     public ITexture? RoughnessTexture { get; set; }
@@ -189,7 +201,8 @@ public sealed class Material : IDisposable
             RoughnessTexture ?? fallback.Roughness,
             NormalTexture ?? fallback.Normal,
             AmbientOcclusionTexture ?? fallback.AmbientOcclusion,
-            EmissionTexture ?? fallback.Emission);
+            EmissionTexture ?? fallback.Emission,
+            HeightTexture ?? fallback.Height);
     }
 
     public ITexture? GetTexture(MaterialTextureSlot slot) => slot switch
@@ -200,6 +213,7 @@ public sealed class Material : IDisposable
         MaterialTextureSlot.Normal => NormalTexture,
         MaterialTextureSlot.AmbientOcclusion => AmbientOcclusionTexture,
         MaterialTextureSlot.Emission => EmissionTexture,
+        MaterialTextureSlot.Height => HeightTexture,
         _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
     };
 
@@ -225,6 +239,9 @@ public sealed class Material : IDisposable
             case MaterialTextureSlot.Emission:
                 EmissionTexture = texture;
                 break;
+            case MaterialTextureSlot.Height:
+                HeightTexture = texture;
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(slot), slot, null);
         }
@@ -235,8 +252,12 @@ public sealed class Material : IDisposable
     internal IDescriptorSet? RtSet { get; set; }
     internal IDescriptorSet? TransparentSet { get; set; }
     internal IDescriptorSet? RtTransparentSet { get; set; }
+    internal IDescriptorSet? VgSet { get; set; }
+    internal IDescriptorSet? RtVgSet { get; set; }
     internal IDescriptorSet? RtPrepassSet { get; set; }
     internal IDescriptorSet? RtGiPrepassSet { get; set; }
+    internal IDescriptorSet? RtVgPrepassSet { get; set; }
+    internal IDescriptorSet? RtVgGiPrepassSet { get; set; }
     internal bool ParamsDirty { get; set; } = true;
 
     public MaterialData ToData()
@@ -270,10 +291,14 @@ public sealed class Material : IDisposable
         _disposed = true;
         Set?.Dispose();
         RtSet?.Dispose();
+        VgSet?.Dispose();
+        RtVgSet?.Dispose();
         TransparentSet?.Dispose();
         RtTransparentSet?.Dispose();
         RtPrepassSet?.Dispose();
         RtGiPrepassSet?.Dispose();
+        RtVgPrepassSet?.Dispose();
+        RtVgGiPrepassSet?.Dispose();
         ParamsBuffer?.Dispose();
     }
 }
@@ -285,12 +310,7 @@ public sealed class RenderItem
     public Vector3 Position { get; set; } = Vector3.Zero;
     public Quaternion Rotation { get; set; } = Quaternion.Identity;
     public Vector3 Scale { get; set; } = Vector3.One;
-    public MeshLodSettings Lod { get; set; } = new();
     public MeshRenderingMode RenderingMode { get; set; } = MeshRenderingMode.Full;
-
-    internal readonly MeshLodState SceneLodState = new();
-    internal readonly MeshLodState GameLodState = new();
-    internal readonly MeshLodState ShadowLodState = new();
 
     internal Transform? BoundTransform { get; set; }
     internal Transform? MeshTransform { get; set; }

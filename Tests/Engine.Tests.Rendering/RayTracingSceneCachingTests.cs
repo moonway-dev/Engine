@@ -176,11 +176,11 @@ public sealed class RayTracingSceneCachingTests
     }
 
     [Fact]
-    public void Prepare_LevelSwapRefitsTopLevelInsteadOfRebuildingIt()
+    public void Prepare_GeometrySwapRefitsTopLevelInsteadOfRebuildingIt()
     {
         using SceneFixture fixture = new();
-        (RenderItem item, Mesh level0, Mesh level1) = fixture.CreateLodItem();
-        fixture.Scene.Prepare(0, [new RayTracingDrawItem(item, level0)], true);
+        (RenderItem item, Mesh source, Mesh proxy) = fixture.CreateProxyItem();
+        fixture.Scene.Prepare(0, [new RayTracingDrawItem(item, source)], true);
         using (RecordingCommandBuffer first = new())
         {
             fixture.Scene.BuildTopLevel(first, 0);
@@ -190,7 +190,7 @@ public sealed class RayTracingSceneCachingTests
         int builds = fixture.Scene.TopLevelBuildCount;
         int updates = fixture.Scene.TopLevelUpdateCount;
 
-        fixture.Scene.Prepare(0, [new RayTracingDrawItem(item, level1)], true);
+        fixture.Scene.Prepare(0, [new RayTracingDrawItem(item, proxy)], true);
         using (RecordingCommandBuffer second = new())
         {
             fixture.Scene.BuildTopLevel(second, 0);
@@ -223,6 +223,27 @@ public sealed class RayTracingSceneCachingTests
         Assert.Equal(0, fixture.Scene.PendingGeometryBuilds);
         Assert.True(fixture.Scene.LastGeometryBuildMilliseconds >= 0.0);
         Assert.NotNull(fixture.Scene.GetFrame(0).Vertices);
+    }
+
+    [Fact]
+    public void Prepare_SkipsRetiredProxyWhileBuildingItsReplacement()
+    {
+        using SceneFixture fixture = new();
+        RenderItem first = fixture.CreateItem();
+        (RenderItem item, Mesh source, Mesh proxy) = fixture.CreateProxyItem();
+        fixture.Scene.GeometryBuildBudgetMs = 0.0001f;
+
+        fixture.Scene.Prepare(0, [new RayTracingDrawItem(first, first.Mesh), new RayTracingDrawItem(item, proxy)], true);
+        Assert.Equal(1, fixture.Scene.PendingGeometryBuilds);
+
+        proxy.Dispose();
+        fixture.Scene.Prepare(1, [new RayTracingDrawItem(first, first.Mesh), new RayTracingDrawItem(item, source)], true);
+
+        Assert.Equal(0, fixture.Scene.PendingGeometryBuilds);
+        Assert.Equal(2, fixture.Scene.BottomLevelBuildCount);
+        Assert.True(fixture.Scene.HasGeometry(source));
+        Assert.False(fixture.Scene.HasGeometry(proxy));
+        Assert.Equal([first, item], fixture.Scene.GetFrame(1).ItemOrder);
     }
 
     private static Vector3 VertexAt(SceneFixture fixture, RayTracingScene.FrameResources frame, uint offset)

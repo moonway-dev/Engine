@@ -99,9 +99,18 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             return;
 
         _wired = true;
-        _assets = new AssetDatabase(rhi.Device, _projectRoot) { HotReloadEnabled = false };
+        VirtualizedGeometrySettings geometry = _renderer.VirtualizedGeometry;
+        _assets = new AssetDatabase(rhi.Device, _projectRoot)
+        {
+            HotReloadEnabled = false,
+            ClusterOptions = MeshClusterOptions.FromSettings(geometry),
+            ClusterUploadBudgetMs = geometry.UploadBudgetMs,
+        };
+        _assets.SetStreamingPool((long)geometry.StreamingPoolSizeMiB * 1024 * 1024);
         _renderer.MeshResolver = _assets.LoadMesh;
         _renderer.MeshRequestResolver = _assets.RequestMesh;
+        _renderer.ClusterProxyResolver = _assets.GetClusterProxyMesh;
+        _renderer.ClusterResidencyResolver = _assets.TryRestoreClusters;
         _renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
         _assets.Diagnostic += message => _log!.Warning(message);
         _physics.MeshDataResolver = _assets.RequestPhysicsMesh;
@@ -216,7 +225,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         if (_sceneReady || _scene is null || _load is { IsCompleted: false })
             return;
         bool settled = _renderer.LoadingMeshCount == 0
-            && _assets is { PendingMeshImports: 0, GeneratingLodChains: 0, PendingLodUploads: 0 };
+            && _assets is { PendingMeshImports: 0, GeneratingClusterBuilds: 0, PendingClusterUploads: 0 };
         _settledFrames = settled ? _settledFrames + 1 : 0;
         bool timedOut = Stopwatch.GetElapsedTime(_settleStart) > SettleTimeout;
         if (_settledFrames < 2 && !timedOut)
@@ -249,7 +258,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Update(in FrameTime frameTime)
     {
-        _assets?.PumpLodUploads();
+        _assets?.PumpClusterUploads();
         if (!_wired)
             StartSceneLoad();
         PollSceneLoad(frameTime);

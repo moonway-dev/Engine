@@ -17,14 +17,14 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
 
     public int TotalAssets { get; private set; }
 
-    public int ResolvedAssets => _satisfied + (LodDrained ? 1 : 0);
+    public int ResolvedAssets => _satisfied + (ClustersDrained ? 1 : 0);
 
     public int PendingAssets => Math.Max(0, TotalAssets - ResolvedAssets);
 
-    private bool LodDrained =>
+    private bool ClustersDrained =>
         _satisfied >= _requests.Count
-        && assets.GeneratingLodChains == 0
-        && assets.PendingLodUploads == 0;
+        && assets.GeneratingClusterBuilds == 0
+        && assets.PendingClusterUploads == 0;
 
     public void BeginSceneAssets(SceneModel scene)
     {
@@ -70,7 +70,7 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
             _requests.RemoveAt(index);
             _satisfied++;
         }
-        assets.PumpLodUploads();
+        assets.PumpClusterUploads();
     }
 
     private bool Evaluate(Func<bool> request)
@@ -134,6 +134,7 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
         AddTexture(resolved.NormalTexture, TextureSemantic.Normal);
         AddTexture(resolved.AmbientOcclusionTexture, TextureSemantic.AmbientOcclusion);
         AddTexture(resolved.EmissionTexture, TextureSemantic.Emission);
+        AddTexture(resolved.HeightTexture, TextureSemantic.Height);
     }
 
     private void AddTexture(AssetReference reference, TextureSemantic semantic)

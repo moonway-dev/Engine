@@ -17,6 +17,7 @@ public enum TextureSemantic
     Normal,
     AmbientOcclusion,
     Emission,
+    Height,
 }
 
 public sealed class AssetDatabase : IDisposable
@@ -28,8 +29,6 @@ public sealed class AssetDatabase : IDisposable
     private readonly HashSet<string> _failedMeshes = new(StringComparer.OrdinalIgnoreCase);
     private readonly CancellationTokenSource _importCancellation = new();
     private readonly SemaphoreSlim _importGate = new(1, 1);
-    private readonly Dictionary<(string Path, string Part), LodChainState> _lodChains = [];
-    private readonly SemaphoreSlim _lodGate = new(1, 1);
 
     public int PendingMeshImports => _meshImports.Count;
     public double LastMeshUploadMilliseconds { get; private set; }
@@ -46,152 +45,325 @@ public sealed class AssetDatabase : IDisposable
     private readonly Dictionary<string, Mesh> _skinnedMeshes = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Path, string Part), Mesh> _skinnedPartMeshes = [];
     private readonly Dictionary<string, Skeleton?> _modelSkeletons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Path, string Part, bool Skinned), ClusterState> _clusterBuilds = [];
+    private readonly Dictionary<Mesh, ClusterState> _clusterStatesByMesh = [];
+    private readonly Dictionary<Mesh, SimplifiedMesh> _clusterProxies = [];
+    private readonly Dictionary<Mesh, Mesh> _proxyMeshes = [];
+    private readonly SemaphoreSlim _clusterGate = new(1, 1);
 
-    public MeshLodChainOptions LodOptions { get; set; } = new();
-    public int LodUploadBudget { get; set; } = 2;
+    public MeshClusterOptions ClusterOptions { get; set; } = MeshClusterOptions.FromSettings(VirtualizedGeometrySettings.Default);
+    public int ClusterUploadBudget { get; set; } = 2;
+    public float ClusterUploadBudgetMs { get; set; } = 2f;
+    public int GeneratingClusterBuilds => _clusterBuilds.Values.Count(state => state.Build is not null);
+    public int PendingClusterUploads => _clusterBuilds.Values.Count(state => state.Result is not null && !state.Uploaded && !state.Failed);
+    public int UploadedClusterSets { get; private set; }
+    public int EvictedClusterSets { get; private set; }
+    public long StreamingPoolBytes { get; private set; } = 512L * 1024 * 1024;
+    private readonly List<(Mesh Mesh, long Stamp)> _clusterResidency = [];
+    private long _clusterResidencyClock;
+    private const long HotFrames = 120;
 
-    public float LodUploadBudgetMs { get; set; } = 2f;
-    public int PendingLodUploads => _lodChains.Values.Sum(state => state.Pending.Count);
-    public int GeneratingLodChains => _lodChains.Values.Count(state => state.Generation is not null);
-    public int UploadedLodLevels { get; private set; }
+    public void SetStreamingPool(long bytes)
+    {
+        StreamingPoolBytes = Math.Max(0L, bytes);
+    }
 
-    public double LastLodUploadMilliseconds { get; private set; }
-    public double LastLodGenerationMilliseconds { get; private set; }
-    public bool LastLodCacheHit { get; private set; }
-    public int LodChainCount => _lodChains.Count;
+    private void TrackClusterResidency(Mesh mesh)
+    {
+        mesh.ClusterStamp = ++_clusterResidencyClock;
+        _clusterResidency.RemoveAll(entry => ReferenceEquals(entry.Mesh, mesh));
+        _clusterResidency.Add((mesh, mesh.ClusterStamp));
+    }
 
-    private sealed class LodChainState
+    public int EvictClustersToFitPool()
+    {
+        if (_clusterResidency.Count < 2)
+            return 0;
+        int evicted = 0;
+        long residentBytes = ResidentClusterBytes;
+        long softLimit = _clusterResidencyClock - HotFrames;
+        while (residentBytes > StreamingPoolBytes && _clusterResidency.Count > 1)
+        {
+            int oldest = -1;
+            for (int index = 0; index < _clusterResidency.Count; index++)
+            {
+                if (_clusterResidency[index].Stamp > softLimit)
+                    continue;
+                if (oldest < 0 || _clusterResidency[index].Stamp < _clusterResidency[oldest].Stamp)
+                    oldest = index;
+            }
+            if (oldest < 0)
+            {
+                if (residentBytes <= StreamingPoolBytes * 2)
+                    break;
+                for (int index = 1; index < _clusterResidency.Count; index++)
+                {
+                    if (oldest < 0 || _clusterResidency[index].Stamp < _clusterResidency[oldest].Stamp)
+                        oldest = index;
+                }
+                oldest = Math.Max(0, oldest);
+            }
+            Mesh victim = _clusterResidency[oldest].Mesh;
+            _clusterResidency.RemoveAt(oldest);
+            if (victim.Clusters is null)
+                continue;
+            residentBytes -= victim.Clusters.ResidentBytes;
+            victim.SetClusters(null);
+            victim.ClusterStamp = 0;
+            EvictedClusterSets++;
+            evicted++;
+        }
+        return evicted;
+    }
+
+    public bool TryRestoreClusters(Mesh mesh)
+    {
+        if (mesh is null || mesh.Clusters is not null)
+            return false;
+        if (!_clusterStatesByMesh.TryGetValue(mesh, out ClusterState? state) || state.Result is not { Clusters.IsEmpty: false } result)
+            return false;
+        mesh.SetClusters(MeshClusters.Create(_device, result.Clusters));
+        TrackClusterResidency(mesh);
+        UploadedClusterSets++;
+        return mesh.Clusters is not null;
+    }
+    public int ClusterSetCount => _clusterBuilds.Values.Count(state => state.Mesh is { } mesh
+        && (mesh.HasVirtualizedGeometry || CanBuildClusters(mesh, state.Options)));
+    public double LastClusterBuildMilliseconds { get; private set; }
+    public double LastClusterUploadMilliseconds { get; private set; }
+    public bool LastClusterCacheHit { get; private set; }
+    public int ClusterCacheHits { get; private set; }
+    public int ClusterCacheMisses { get; private set; }
+
+    public long ResidentClusterBytes
+    {
+        get
+        {
+            long bytes = 0;
+            foreach (Mesh mesh in _meshes.Values)
+                bytes += mesh.Clusters?.ResidentBytes ?? 0;
+            foreach (Mesh mesh in _partMeshes.Values)
+                bytes += mesh.Clusters?.ResidentBytes ?? 0;
+            foreach (Mesh mesh in _skinnedMeshes.Values)
+                bytes += mesh.Clusters?.ResidentBytes ?? 0;
+            foreach (Mesh mesh in _skinnedPartMeshes.Values)
+                bytes += mesh.Clusters?.ResidentBytes ?? 0;
+            return bytes;
+        }
+    }
+
+    private sealed class ClusterState
     {
         public required string Path { get; init; }
         public required string PartId { get; init; }
-        public required MeshLodChainOptions Options { get; init; }
+        public required MeshClusterOptions Options { get; set; }
+        public required ModelData Model { get; init; }
         public bool Skinned { get; init; }
         public Mesh? Mesh { get; set; }
-        public Task<IReadOnlyList<MeshLodData>>? Generation { get; set; }
+        public Task<MeshClusterBuildResult>? Build { get; set; }
+        public MeshClusterBuildResult? Result { get; set; }
+        public bool Uploaded { get; set; }
         public bool Failed { get; set; }
-        public Queue<MeshLodData> Pending { get; } = new();
-        public bool HasUploadedLevels { get; set; }
     }
 
-    private void BeginLodChain(string path, string partId, ModelData model, Mesh mesh, bool skinned = false)
+    public SimplifiedMesh? GetClusterProxy(Mesh mesh) =>
+        mesh is not null && _clusterProxies.TryGetValue(mesh, out SimplifiedMesh? proxy) ? proxy : null;
+
+    public Mesh? GetClusterProxyMesh(Mesh mesh)
     {
-        if (mesh.IndexCount / 3 <= Math.Max(LodOptions.MinTriangles, 4))
-            return;
-        (string Path, string Part) key = (path, partId);
-        if (_lodChains.TryGetValue(key, out LodChainState? existing))
+        if (mesh is null || mesh.IsSkinned)
+            return null;
+        if (_proxyMeshes.TryGetValue(mesh, out Mesh? cached))
+            return cached;
+        if (!_clusterProxies.TryGetValue(mesh, out SimplifiedMesh? proxy) || proxy.Indices.Length < 3)
+            return null;
+        try
         {
+            Mesh proxyMesh = new(_device, proxy.Vertices, proxy.Indices, mesh.DebugName + " (proxy)");
+            _proxyMeshes[mesh] = proxyMesh;
+            return proxyMesh;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            Diagnostic?.Invoke($"Cluster proxy '{mesh.DebugName}': {exception.Message}");
+            return null;
+        }
+    }
+
+    private void BeginClusterBuild(string path, string partId, ModelData model, Mesh mesh, bool skinned = false)
+    {
+        if (mesh.IndexCount < 3)
+            return;
+        (string Path, string Part, bool Skinned) key = (path, partId, skinned);
+        if (_clusterBuilds.TryGetValue(key, out ClusterState? existing))
+        {
+            if (existing.Mesh is { } previous)
+                _clusterStatesByMesh.Remove(previous);
             existing.Mesh = mesh;
+            _clusterStatesByMesh[mesh] = existing;
             return;
         }
-        LodChainState state = new()
+        ClusterState state = new()
         {
             Path = path,
             PartId = partId,
-            Options = LodOptions,
+            Options = ClusterOptions,
+            Model = model,
             Skinned = skinned,
             Mesh = mesh,
         };
-        _lodChains[key] = state;
+        _clusterBuilds[key] = state;
+        _clusterStatesByMesh[mesh] = state;
+        if (CanBuildClusters(mesh, state.Options))
+            StartClusterBuild(state);
+    }
+
+    private static bool CanBuildClusters(Mesh mesh, MeshClusterOptions options) =>
+        options.DicingSubdivisions > 1
+        || mesh.IndexCount / 3 > Math.Max(options.MinimumTrianglesPerGroup, options.TrianglesPerCluster);
+
+    private void StartClusterBuild(ClusterState state)
+    {
         CancellationToken token = _importCancellation.Token;
-        string sourcePath = path;
-        state.Generation = Task.Run(async () =>
+        string sourcePath = state.Path;
+        string partId = state.PartId;
+        ModelData model = state.Model;
+        bool skinned = state.Skinned;
+        MeshClusterOptions options = state.Options;
+        state.Build = Task.Run(() =>
         {
-            await _lodGate.WaitAsync(token).ConfigureAwait(false);
+            _clusterGate.Wait(token);
             try
             {
                 long start = System.Diagnostics.Stopwatch.GetTimestamp();
                 bool cacheable = !PrimitiveMeshAssets.IsEngineKey(sourcePath);
-                IReadOnlyList<MeshLodData>? chain = cacheable
-                    ? MeshLodChainCache.TryLoad(sourcePath, partId, state.Options, ModelCacheDirectory, token, skinned)
+                MeshClusterBuildResult? result = cacheable
+                    ? MeshClusterCache.TryLoad(sourcePath, partId, options, ModelCacheDirectory, token, skinned)
                     : null;
-                bool cacheHit = chain is not null;
-                if (chain is null)
+                bool cacheHit = result is not null;
+                if (result is null)
                 {
                     (Vertex[] vertices, uint[] indices) = model.ExtractPart(partId);
                     SkinWeights? partSkin = skinned ? model.ExtractPartSkin(partId) : null;
-                    chain = MeshLodChainGenerator.Generate(vertices, indices, state.Options, token, partSkin);
-                    if (cacheable && chain.Count > 0)
-                        MeshLodChainCache.Save(sourcePath, partId, state.Options, ModelCacheDirectory, chain, token, skinned);
+                    result = MeshClusterBuilder.Build(vertices, indices, options, token, partSkin);
+                    if (cacheable && !result.Clusters.IsEmpty)
+                        MeshClusterCache.Save(sourcePath, partId, options, ModelCacheDirectory, result, token, skinned);
                 }
                 double milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                LastLodGenerationMilliseconds = milliseconds;
-                LastLodCacheHit = cacheHit;
-                System.Diagnostics.Trace.WriteLine($"LOD chain {sourcePath}#{partId}: {milliseconds:F1} ms; levels {chain.Count}; cache {cacheHit}");
-                return chain;
+                LastClusterBuildMilliseconds = milliseconds;
+                LastClusterCacheHit = cacheHit;
+                if (cacheHit)
+                    ClusterCacheHits++;
+                else
+                    ClusterCacheMisses++;
+                System.Diagnostics.Trace.WriteLine(
+                    $"Cluster DAG {sourcePath}#{partId}: {milliseconds:F1} ms; clusters {result.Clusters.ClusterCount}; levels {result.Clusters.Levels}; cache {cacheHit}");
+                return result;
             }
             finally
             {
-                _lodGate.Release();
+                _clusterGate.Release();
             }
         }, token);
     }
 
-    public void PumpLodUploads()
+    public void PumpClusterUploads()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_lodChains.Count == 0)
+        if (_clusterBuilds.Count == 0)
             return;
-        int budget = Math.Max(1, LodUploadBudget);
+        int budget = Math.Max(1, ClusterUploadBudget);
         int uploaded = 0;
+        bool deviceIdle = false;
         long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
-        float uploadBudgetMs = float.IsFinite(LodUploadBudgetMs) && LodUploadBudgetMs > 0f ? LodUploadBudgetMs : 0f;
-        foreach (LodChainState state in _lodChains.Values)
+        float uploadBudgetMs = float.IsFinite(ClusterUploadBudgetMs) && ClusterUploadBudgetMs > 0f ? ClusterUploadBudgetMs : 0f;
+        foreach (ClusterState state in _clusterBuilds.Values)
         {
-            if (state.Generation is { } generation)
+            if (state.Options != ClusterOptions && (state.Build is null || state.Build.IsCompleted))
             {
-                if (!generation.IsCompleted)
+                if (state.Build is { IsFaulted: true } previous)
+                    _ = previous.Exception;
+                state.Options = ClusterOptions;
+                state.Result = null;
+                state.Uploaded = false;
+                state.Failed = false;
+                if (state.Mesh is { } source)
+                {
+                    if (CanBuildClusters(source, state.Options))
+                        StartClusterBuild(state);
+                    else if (source.HasVirtualizedGeometry || _clusterProxies.ContainsKey(source))
+                        state.Result = new MeshClusterBuildResult(MeshClusterData.Empty(), null);
+                }
+                continue;
+            }
+            if (state.Build is { } build)
+            {
+                if (!build.IsCompleted)
                     continue;
-                state.Generation = null;
+                state.Build = null;
                 try
                 {
-                    IReadOnlyList<MeshLodData> chain = generation.GetAwaiter().GetResult();
-                    if (state.HasUploadedLevels && chain.Count > 0)
-                    {
-                        state.Failed = true;
-                        Diagnostic?.Invoke($"LOD chain '{state.Path}#{state.PartId}': received a replacement chain after upload started.");
-                        continue;
-                    }
-                    foreach (MeshLodData entry in chain)
-                        state.Pending.Enqueue(entry);
+                    state.Result = build.GetAwaiter().GetResult();
                 }
-                catch (MeshLodMemoryBudgetException exception)
+                catch (SimplifyMemoryBudgetException exception)
                 {
                     state.Failed = true;
-                    Diagnostic?.Invoke($"LOD chain '{state.Path}#{state.PartId}': {exception.Message} Source: {exception.EstimatedBytes / (1024.0 * 1024.0):F0} MiB estimated, {exception.MemoryBudget / (1024.0 * 1024.0):F0} MiB budget.");
+                    Diagnostic?.Invoke($"Cluster DAG '{state.Path}#{state.PartId}': {exception.Message}");
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     state.Failed = true;
-                    Diagnostic?.Invoke($"LOD chain '{state.Path}#{state.PartId}': {exception.Message}");
+                    Diagnostic?.Invoke($"Cluster DAG '{state.Path}#{state.PartId}': {exception.Message}");
                 }
             }
-            if (state.Mesh is null || state.Failed)
+            if (state.Result is null || state.Uploaded || state.Failed)
                 continue;
-            while (uploaded < budget && state.Pending.Count > 0)
+            if (uploaded > 0 && uploadBudgetMs > 0f
+                && System.Diagnostics.Stopwatch.GetElapsedTime(uploadStart).TotalMilliseconds >= uploadBudgetMs)
+                break;
+            Mesh? mesh = state.Mesh;
+            if (mesh is null)
             {
-                if (uploaded > 0 && uploadBudgetMs > 0f
-                    && System.Diagnostics.Stopwatch.GetElapsedTime(uploadStart).TotalMilliseconds >= uploadBudgetMs)
-                    break;
-                MeshLodData entry = state.Pending.Dequeue();
-                try
+                state.Failed = true;
+                continue;
+            }
+            try
+            {
+                MeshClusters? clusters = MeshClusters.Create(_device, state.Result.Clusters);
+                if (!deviceIdle && (mesh.Clusters is not null || _proxyMeshes.ContainsKey(mesh)))
                 {
-                    state.Mesh.AddLod(entry.Vertices, entry.Indices, entry.Skin, entry.Error);
-                    state.HasUploadedLevels = true;
-                    uploaded++;
-                    UploadedLodLevels++;
-                    LastLodUploadMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(uploadStart).TotalMilliseconds;
+                    _device.WaitIdle();
+                    deviceIdle = true;
                 }
-                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
-                {
-                    state.Failed = true;
-                    Diagnostic?.Invoke($"LOD upload '{state.Path}#{state.PartId}': {exception.Message}");
-                    break;
-                }
+                mesh.SetClusters(clusters);
+                if (clusters is not null)
+                    TrackClusterResidency(mesh);
+                else
+                    _clusterResidency.RemoveAll(entry => ReferenceEquals(entry.Mesh, mesh));
+                if (_proxyMeshes.Remove(mesh, out Mesh? previousProxy))
+                    previousProxy.Dispose();
+                if (state.Result.Proxy is { } proxy)
+                    _clusterProxies[mesh] = proxy;
+                else
+                    _clusterProxies.Remove(mesh);
+                state.Uploaded = true;
+                UploadedClusterSets++;
+                uploaded++;
+                LastClusterUploadMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(uploadStart).TotalMilliseconds;
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+                or NotSupportedException)
+            {
+                state.Failed = true;
+                Diagnostic?.Invoke($"Cluster upload '{state.Path}#{state.PartId}': {exception.Message}");
             }
             if (uploaded >= budget)
                 break;
         }
+        EvictClustersToFitPool();
     }
+
+
     private readonly Dictionary<(string Path, TextureSemantic Semantic), ITexture> _textures = [];
     private readonly Dictionary<string, TextureFileState> _textureFiles = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<string> _textureRefreshQueue = [];
@@ -270,7 +442,7 @@ public sealed class AssetDatabase : IDisposable
         }
         mesh = new Mesh(_device, data.Vertices, data.Indices, Path.GetFileNameWithoutExtension(path));
         _meshes[path] = mesh;
-        BeginLodChain(path, string.Empty, data, mesh);
+        BeginClusterBuild(path, string.Empty, data, mesh);
         return mesh;
     }
 
@@ -299,7 +471,7 @@ public sealed class AssetDatabase : IDisposable
                 _meshes.Add(path, mesh);
             else
                 _partMeshes.Add((path, partId), mesh);
-            BeginLodChain(path, partId, model, mesh);
+            BeginClusterBuild(path, partId, model, mesh);
             return mesh;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -340,7 +512,7 @@ public sealed class AssetDatabase : IDisposable
             else
                 _skinnedPartMeshes.Add((path, partId), mesh);
             if (skinningSource is not null)
-                BeginLodChain(path, partId, model, mesh, skinned: true);
+                BeginClusterBuild(path, partId, model, mesh, skinned: true);
             return mesh;
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -756,7 +928,8 @@ public sealed class AssetDatabase : IDisposable
     public static TextureFormat GetTextureFormat(TextureSemantic semantic) => semantic switch
     {
         TextureSemantic.Albedo or TextureSemantic.Emission => TextureFormat.R8G8B8A8Srgb,
-        TextureSemantic.Metallic or TextureSemantic.Roughness or TextureSemantic.Normal or TextureSemantic.AmbientOcclusion => TextureFormat.R8G8B8A8UNorm,
+        TextureSemantic.Metallic or TextureSemantic.Roughness or TextureSemantic.Normal
+            or TextureSemantic.AmbientOcclusion or TextureSemantic.Height => TextureFormat.R8G8B8A8UNorm,
         _ => throw new ArgumentOutOfRangeException(nameof(semantic), semantic, null),
     };
 
@@ -776,20 +949,25 @@ public sealed class AssetDatabase : IDisposable
         _meshImports.Clear();
         try
         {
-            Task[] lodGenerations = _lodChains.Values
-                .Select(state => state.Generation)
-                .Where(task => task is not null)
-                .Select(task => (Task)task!)
+            Task[] clusterBuilds = _clusterBuilds.Values
+                .Select(state => state.Build)
+                .Where(build => build is not null)
+                .Select(build => (Task)build!)
                 .ToArray();
-            Task.WhenAll(lodGenerations).GetAwaiter().GetResult();
+            Task.WhenAll(clusterBuilds).GetAwaiter().GetResult();
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
         }
-        _lodChains.Clear();
+        _clusterBuilds.Clear();
+        _clusterStatesByMesh.Clear();
+        _clusterProxies.Clear();
+        foreach (Mesh proxy in _proxyMeshes.Values)
+            proxy.Dispose();
+        _proxyMeshes.Clear();
+        _clusterGate.Dispose();
         _importCancellation.Dispose();
         _importGate.Dispose();
-        _lodGate.Dispose();
         foreach (Mesh mesh in _meshes.Values)
             mesh.Dispose();
         foreach (Mesh mesh in _partMeshes.Values)

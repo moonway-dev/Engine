@@ -77,29 +77,6 @@ public sealed partial class RendererModule
         }
     }
 
-    private void CollectSkinnedLodDispatches()
-    {
-        if (_device is null || _skinningPipeline is null || _skinDispatches.Count == 0)
-            return;
-        AddPrepared(_scenePreparedDrawItems);
-        AddPrepared(_gamePreparedDrawItems);
-
-        void AddPrepared(List<RayTracingDrawItem> draws)
-        {
-            foreach (RayTracingDrawItem draw in draws)
-            {
-                if (!draw.Mesh.IsSkinned || ReferenceEquals(draw.Mesh, draw.Item.Mesh))
-                    continue;
-                if (draw.Item.SourceRenderer is not SkinnedMeshRenderer { Enabled: true } skinned)
-                    continue;
-                SkinPalette? palette = skinned.EnsurePalette(_device);
-                if (palette is null)
-                    continue;
-                AddSkinDispatch(draw.Mesh, palette);
-            }
-        }
-    }
-
     private void AddSkinDispatch(Mesh mesh, SkinPalette palette)
     {
         if (_skinDispatchSeen.Add(mesh))

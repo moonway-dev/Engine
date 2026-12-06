@@ -125,10 +125,37 @@ internal sealed class RendererQualityBackend(RendererModule renderer) : IQuality
         set => renderer.Exposure = value;
     }
 
-    public float LodPixelBudget
+    public bool VirtualizedGeometryEnabled
     {
-        get => renderer.LodPixelBudget;
-        set => renderer.LodPixelBudget = value;
+        get => renderer.VirtualizedGeometry.Enabled;
+        set => renderer.VirtualizedGeometry = Sanitize(renderer.VirtualizedGeometry with { Enabled = value });
+    }
+
+    public float MaxPixelsPerEdge
+    {
+        get => renderer.VirtualizedGeometry.MaxPixelsPerEdge;
+        set => renderer.VirtualizedGeometry = Sanitize(renderer.VirtualizedGeometry with
+        {
+            Preset = VirtualizedGeometryPreset.Custom,
+            MaxPixelsPerEdge = value,
+        });
+    }
+
+    public int StreamingPoolSizeMiB
+    {
+        get => renderer.VirtualizedGeometry.StreamingPoolSizeMiB;
+        set => renderer.VirtualizedGeometry = Sanitize(renderer.VirtualizedGeometry with
+        {
+            Preset = VirtualizedGeometryPreset.Custom,
+            StreamingPoolSizeMiB = value,
+        });
+    }
+
+    private static VirtualizedGeometrySettings Sanitize(VirtualizedGeometrySettings settings)
+    {
+        VirtualizedGeometrySettings normalized = settings.Normalized();
+        normalized.Validate();
+        return normalized;
     }
 
     private static QualityShadowMode FromShadowMode(RenderShadowMode mode) => mode switch

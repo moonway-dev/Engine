@@ -174,18 +174,6 @@ public sealed class RayTracingScene : IDisposable
         return false;
     }
 
-    public int ReadyLevelLimit(Mesh mesh)
-    {
-        int limit = HasGeometry(mesh) ? 0 : -1;
-        for (int level = 1; level < mesh.LodCount; level++)
-        {
-            if (!HasGeometry(mesh.GetLod(level)))
-                break;
-            limit = level;
-        }
-        return Math.Max(0, limit);
-    }
-
     public void PumpGeometryBuilds(float budgetMilliseconds)
     {
         if (_pendingGeometry.Count == 0)
@@ -199,7 +187,7 @@ public sealed class RayTracingScene : IDisposable
                 break;
             Mesh mesh = _pendingGeometry.Dequeue();
             _pendingGeometrySet.Remove(mesh);
-            if (_geometry.ContainsKey(mesh))
+            if (mesh.IsDisposed || _geometry.ContainsKey(mesh))
                 continue;
             _geometry[mesh] = BuildGeometry(mesh, dynamic: false);
             built++;
@@ -260,7 +248,7 @@ public sealed class RayTracingScene : IDisposable
         List<Matrix4x4> models = [];
         foreach (RayTracingDrawItem draw in items)
         {
-            if (draw.Item.RenderingMode.RayTracingMask() == 0 || draw.Mesh.IndexCount < 3)
+            if (draw.Mesh.IsDisposed || draw.Item.RenderingMode.RayTracingMask() == 0 || draw.Mesh.IndexCount < 3)
                 continue;
             Matrix4x4 model = draw.Item.ModelMatrix;
             if (!IsInvertible(model))
@@ -727,6 +715,8 @@ public sealed class RayTracingScene : IDisposable
         foreach (Geometry geometry in _geometry.Values)
             geometry.Dispose();
         _geometry.Clear();
+        _pendingGeometry.Clear();
+        _pendingGeometrySet.Clear();
         _activeMeshes = [];
     }
 }

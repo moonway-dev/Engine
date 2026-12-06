@@ -174,8 +174,6 @@ public sealed class Mesh : IDisposable
     }
 
     private readonly IDevice _device;
-    private readonly List<(Mesh Mesh, float Error)> _lods = [];
-    private float[]? _lodErrors;
     private bool _disposed;
     private bool _resourcesDisposed;
     private int _rayTracingReferences;
@@ -244,6 +242,8 @@ public sealed class Mesh : IDisposable
         return new PhysicsMeshData(positions, indices);
     }
 
+    internal bool IsDisposed => _disposed;
+
     internal IDisposable RetainForRayTracing()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -274,55 +274,24 @@ public sealed class Mesh : IDisposable
         VertexBuffer.Dispose();
         IndexBuffer.Dispose();
         SkinningSourceBuffer?.Dispose();
+        _clusters?.Dispose();
+        _clusters = null;
     }
 
-    public int LodCount => _lods.Count + 1;
+    private MeshClusters? _clusters;
 
-    public ReadOnlySpan<float> LodErrors => _lodErrors ??= BuildLodErrors();
+    public MeshClusters? Clusters => _clusters;
 
-    private float[] BuildLodErrors()
+    public long ClusterStamp { get; set; }
+
+    public bool HasVirtualizedGeometry => _clusters is not null;
+
+    public void SetClusters(MeshClusters? clusters)
     {
-        float[] errors = new float[_lods.Count + 1];
-        for (int index = 0; index < _lods.Count; index++)
-            errors[index + 1] = _lods[index].Error;
-        return errors;
-    }
-
-    public float GetLodError(int level) => level == 0 ? 0 : _lods[level - 1].Error;
-
-    public Mesh GetLod(int level) => level == 0 ? this : _lods[level - 1].Mesh;
-
-    public void AddLod(Vertex[] vertices, uint[] indices, float error)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        float previousError = _lods.Count == 0 ? 0 : _lods[^1].Error;
-        uint previousCount = _lods.Count == 0 ? IndexCount : _lods[^1].Mesh.IndexCount;
-        if (!float.IsFinite(error) || error < previousError || indices.Length >= previousCount)
-            throw new ArgumentException("LOD must reduce geometry with a finite nondecreasing error.");
-        Mesh level = new(_device, vertices, indices, "LOD");
-        _lods.Add((level, error));
-        _lodErrors = null;
-    }
-
-    public void AddLod(Vertex[] vertices, uint[] indices, Engine.Animation.SkinWeights? skin, float error)
-    {
-        if (skin is null)
-        {
-            AddLod(vertices, indices, error);
+        if (ReferenceEquals(_clusters, clusters))
             return;
-        }
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!IsSkinned)
-            throw new InvalidOperationException("Only a skinned mesh can receive skinned LOD levels.");
-        if (skin.VertexCount != vertices.Length)
-            throw new ArgumentException("Skin weights must cover every LOD vertex.", nameof(skin));
-        float previousError = _lods.Count == 0 ? 0 : _lods[^1].Error;
-        uint previousCount = _lods.Count == 0 ? IndexCount : _lods[^1].Mesh.IndexCount;
-        if (!float.IsFinite(error) || error < previousError || indices.Length >= previousCount)
-            throw new ArgumentException("LOD must reduce geometry with a finite nondecreasing error.");
-        Mesh level = new(_device, vertices, indices, PackSkinningSource(vertices, skin), "LOD");
-        _lods.Add((level, error));
-        _lodErrors = null;
+        _clusters?.Dispose();
+        _clusters = clusters;
     }
 
     public IBuffer VertexBuffer { get; }
@@ -353,9 +322,12 @@ public sealed class Mesh : IDisposable
     {
     }
 
+    public string DebugName { get; }
+
     public Mesh(IDevice device, Vertex[] vertices, uint[] indices, SkinnedVertexSource[]? skinningSource, string debugName)
     {
         _device = device;
+        DebugName = debugName;
         if (skinningSource is not null && skinningSource.Length != vertices.Length)
             throw new ArgumentException("Skinning source count must match the vertex count.", nameof(skinningSource));
         if (device.Features.SupportsAccelerationStructures)
@@ -478,9 +450,6 @@ public sealed class Mesh : IDisposable
         if (_disposed)
             return;
         _disposed = true;
-        foreach (var level in _lods)
-            level.Mesh.Dispose();
-        _lods.Clear();
         if (_rayTracingReferences == 0)
             DisposeResources();
     }

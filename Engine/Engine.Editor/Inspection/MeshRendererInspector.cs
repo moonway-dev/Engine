@@ -62,38 +62,6 @@ internal static class MeshRendererInspector
             ImGui.EndCombo();
         }
 
-        InspectorEditing.PrepareField("LOD");
-        MeshLodMode lodMode = renderer.LodMode;
-        if (ImGui.BeginCombo("##lod", lodMode.ToString()))
-        {
-            foreach (MeshLodMode value in Enum.GetValues<MeshLodMode>())
-            {
-                if (ImGui.Selectable(value.ToString(), value == lodMode) && value != lodMode)
-                {
-                    SetProperty(context, renderer, nameof(MeshRenderer.LodMode), component => ((MeshRenderer)component).LodMode,
-                        (component, next) => ((MeshRenderer)component).LodMode = next, value);
-                }
-            }
-            ImGui.EndCombo();
-        }
-        if (lodMode == MeshLodMode.Forced)
-        {
-            InspectorEditing.PrepareField("LOD level");
-            int level = renderer.ForcedLodLevel;
-            if (ImGui.DragInt("##lodLevel", ref level, 0.2f, 0, 8))
-            {
-                int clamped = Math.Clamp(level, 0, 8);
-                SetProperty(context, renderer, nameof(MeshRenderer.ForcedLodLevel), component => ((MeshRenderer)component).ForcedLodLevel,
-                    (component, next) => ((MeshRenderer)component).ForcedLodLevel = next, clamped);
-            }
-        }
-        InspectorEditing.PrepareField("LOD bias");
-        float bias = renderer.LodBias;
-        if (ImGui.SliderFloat("##lodBias", ref bias, 0.05f, 4f))
-        {
-            SetProperty(context, renderer, nameof(MeshRenderer.LodBias), component => ((MeshRenderer)component).LodBias,
-                (component, next) => ((MeshRenderer)component).LodBias = next, bias);
-        }
         InspectorEditing.EndMergeAfterEdit(context);
     }
 

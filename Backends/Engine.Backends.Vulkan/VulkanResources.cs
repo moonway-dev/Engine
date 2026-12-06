@@ -1152,6 +1152,43 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
         HasRecorded = true;
     }
 
+    public void DrawIndirect(IBuffer arguments, ulong offset = 0, uint drawCount = 1)
+    {
+        if (drawCount == 0)
+            return;
+        _vk.CmdDrawIndirect(_handle, ResolveBuffer(arguments), offset, drawCount, DrawIndirectArguments.SizeInBytes);
+        HasRecorded = true;
+    }
+
+    public void DrawIndexedIndirect(
+        IBuffer arguments,
+        ulong offset = 0,
+        uint drawCount = 1,
+        IBuffer? countBuffer = null,
+        ulong countOffset = 0)
+    {
+        if (drawCount == 0)
+            return;
+        VkBuffer argumentBuffer = ResolveBuffer(arguments);
+        if (countBuffer is { } counted)
+        {
+            _vk.CmdDrawIndexedIndirectCount(_handle, argumentBuffer, offset, ResolveBuffer(counted), countOffset,
+                drawCount, DrawIndexedIndirectArguments.SizeInBytes);
+        }
+        else
+        {
+            _vk.CmdDrawIndexedIndirect(_handle, argumentBuffer, offset, drawCount,
+                DrawIndexedIndirectArguments.SizeInBytes);
+        }
+        HasRecorded = true;
+    }
+
+    public void DispatchIndirect(IBuffer arguments, ulong offset = 0)
+    {
+        _vk.CmdDispatchIndirect(_handle, ResolveBuffer(arguments), offset);
+        HasRecorded = true;
+    }
+
     public void BuildAccelerationStructure(IAccelerationStructure destination,
         AccelerationStructureBuildDescription description, IBuffer scratch, ulong scratchOffset = 0, bool update = false)
     {

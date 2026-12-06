@@ -401,8 +401,9 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
         if (set is not D3D12DescriptorSet d3d12)
             throw new D3D12Exception("Descriptor set was created by another backend.");
         bool computePath = _rayTracingPipeline is not null || _computePipeline is not null && _graphicsPipeline is null;
-        bool nonPixel = computePath;
-        ResourceStates sampledState = nonPixel ? ResourceStates.NonPixelShaderResource : ResourceStates.PixelShaderResource;
+        ResourceStates sampledState = ResourceStates.NonPixelShaderResource;
+        if (!computePath)
+            sampledState |= ResourceStates.PixelShaderResource;
         foreach (D3D12Texture sampled in d3d12.SampledImages)
             Transition(sampled, sampledState);
         foreach (D3D12Texture storage in d3d12.StorageImages)
@@ -477,6 +478,59 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
     {
         EnsureDescriptorHeaps();
         _list.Dispatch(groupCountX, groupCountY, groupCountZ);
+    }
+
+    public void DrawIndirect(IBuffer arguments, ulong offset = 0, uint drawCount = 1)
+    {
+        if (drawCount == 0)
+            return;
+        EnsureDescriptorHeaps();
+        ApplyVertexBuffers();
+        ExecuteIndirect(_device.DrawCommandSignature, arguments, offset, drawCount, null, 0);
+    }
+
+    public void DrawIndexedIndirect(
+        IBuffer arguments,
+        ulong offset = 0,
+        uint drawCount = 1,
+        IBuffer? countBuffer = null,
+        ulong countOffset = 0)
+    {
+        if (drawCount == 0)
+            return;
+        EnsureDescriptorHeaps();
+        ApplyVertexBuffers();
+        ExecuteIndirect(_device.DrawIndexedCommandSignature, arguments, offset, drawCount, countBuffer, countOffset);
+    }
+
+    public void DispatchIndirect(IBuffer arguments, ulong offset = 0)
+    {
+        EnsureDescriptorHeaps();
+        ExecuteIndirect(_device.DispatchCommandSignature, arguments, offset, 1, null, 0);
+    }
+
+    private void ExecuteIndirect(
+        ComPtr<ID3D12CommandSignature> signature,
+        IBuffer arguments,
+        ulong offset,
+        uint drawCount,
+        IBuffer? countBuffer,
+        ulong countOffset)
+    {
+        if (arguments is not D3D12Buffer argumentBuffer)
+            throw new D3D12Exception("Indirect arguments were created by another backend.");
+        Transition(argumentBuffer, ResourceStates.IndirectArgument);
+        ID3D12Resource* count = null;
+        ulong countBufferOffset = 0;
+        if (countBuffer is { } counted)
+        {
+            if (counted is not D3D12Buffer countResource)
+                throw new D3D12Exception("Indirect draw counts were created by another backend.");
+            Transition(countResource, ResourceStates.IndirectArgument);
+            count = countResource.Resource;
+            countBufferOffset = countOffset;
+        }
+        _list.ExecuteIndirect(signature, drawCount, argumentBuffer.Resource, offset, count, countBufferOffset);
     }
 
     public void CopyBufferToBuffer(IBuffer source, IBuffer destination, ulong size, ulong sourceOffset = 0, ulong destinationOffset = 0)

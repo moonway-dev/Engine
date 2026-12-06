@@ -59,21 +59,6 @@ public class MeshRenderer : Component, ISceneReferenceRemappable
     [InspectorTooltip("Base color used when no albedo texture is assigned.")]
     [InspectorColor]
     public Vector3 AlbedoColor { get; set; } = new(0.8f, 0.8f, 0.8f);
-    [InspectorGroup("Level of Detail")]
-    [InspectorTooltip("Auto picks a level of detail from screen size, Forced renders a specific LOD.")]
-    public MeshLodMode LodMode { get; set; } = MeshLodMode.Auto;
-    [InspectorGroup("Level of Detail")]
-    [InspectorTooltip("Level of detail rendered when LOD Mode is Forced.")]
-    [InspectorRange(0, 8)]
-    public int ForcedLodLevel { get; set; }
-    [InspectorGroup("Level of Detail")]
-    [InspectorTooltip("Multiplier applied to the automatic LOD selection distance. Above 1 switches to lower detail earlier.")]
-    [InspectorRange(0.05f, 4f)]
-    public float LodBias { get; set; } = 1f;
-    [InspectorGroup("Level of Detail")]
-    [InspectorTooltip("Distance beyond which the coarsest level is used. Zero uses the project setting.")]
-    [InspectorRange(0f, 4000f)]
-    public float LodMaxDistance { get; set; }
     [InspectorGroup("Material")]
     [InspectorTooltip("How metallic the surface is: 0 is dielectric (plastic, wood), 1 is full metal.")]
     [InspectorRange(0f, 1f)]
@@ -112,6 +97,9 @@ public class MeshRenderer : Component, ISceneReferenceRemappable
     [InspectorGroup("Textures")]
     [InspectorTooltip("Ambient occlusion texture baked for the mesh.")]
     public AssetReference AmbientOcclusionTexture { get; set; }
+    [InspectorGroup("Textures")]
+    [InspectorTooltip("Height map used to displace tessellated clusters. Mid grey leaves the surface unchanged.")]
+    public AssetReference HeightTexture { get; set; }
 
     internal Mesh? Mesh { get; set; }
     internal Material? Material { get; set; }

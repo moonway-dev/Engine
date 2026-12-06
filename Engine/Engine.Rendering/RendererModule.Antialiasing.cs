@@ -258,11 +258,15 @@ public sealed partial class RendererModule
             _msaaForwardPipeline = GetMsaaPipeline(_pbrProgram!, "PBRForwardMSAA");
             if (_pbrRtProgram is not null)
                 _msaaRtForwardPipeline = GetMsaaPipeline(_pbrRtProgram, "PBRForwardRtMSAA");
+            if (_pbrVgProgram is not null)
+                _msaaVgForwardPipeline = GetMsaaPipeline(_pbrVgProgram, "PBRForwardVgMSAA", vertexPulling: true);
+            if (_pbrRtVgProgram is not null)
+                _msaaRtVgForwardPipeline = GetMsaaPipeline(_pbrRtVgProgram, "PBRForwardRtVgMSAA", vertexPulling: true);
             _msaaSkyPipeline = GetMsaaPipeline(_skyProgram!, "ProceduralSkyMSAA", sky: true);
         }
     }
 
-    private IGraphicsPipeline GetMsaaPipeline(IShaderProgram program, string name, bool sky = false)
+    private IGraphicsPipeline GetMsaaPipeline(IShaderProgram program, string name, bool sky = false, bool vertexPulling = false)
     {
         uint samples = ActiveMsaaSamples;
         if (_msaaPipelines.TryGetValue((program, samples), out IGraphicsPipeline? pipeline))
@@ -271,7 +275,7 @@ public sealed partial class RendererModule
         {
             Name = $"{name}{samples}x",
             ShaderProgram = program,
-            VertexLayouts = sky ? [] : [Vertex.Layout],
+            VertexLayouts = sky || vertexPulling ? [] : [Vertex.Layout],
             CullMode = CullMode.None,
             DepthWrite = !sky,
             DepthCompare = sky ? CompareOp.LessOrEqual : CompareOp.Less,

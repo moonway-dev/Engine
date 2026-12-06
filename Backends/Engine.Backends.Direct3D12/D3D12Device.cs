@@ -52,6 +52,52 @@ internal sealed unsafe class D3D12Device : IDevice
 
     internal ComPtr<ID3D12Device5> Device5 => _device5;
 
+    private ComPtr<ID3D12CommandSignature> _drawSignature;
+    private ComPtr<ID3D12CommandSignature> _drawIndexedSignature;
+    private ComPtr<ID3D12CommandSignature> _dispatchSignature;
+
+    internal ComPtr<ID3D12CommandSignature> DrawCommandSignature =>
+        CommandSignature(ref _drawSignature, IndirectArgumentType.Draw, Engine.RHI.DrawIndirectArguments.SizeInBytes);
+
+    internal ComPtr<ID3D12CommandSignature> DrawIndexedCommandSignature =>
+        CommandSignature(ref _drawIndexedSignature, IndirectArgumentType.DrawIndexed,
+            Engine.RHI.DrawIndexedIndirectArguments.SizeInBytes);
+
+    internal ComPtr<ID3D12CommandSignature> DispatchCommandSignature =>
+        CommandSignature(ref _dispatchSignature, IndirectArgumentType.Dispatch,
+            Engine.RHI.DispatchIndirectArguments.SizeInBytes);
+
+    private unsafe ComPtr<ID3D12CommandSignature> CommandSignature(
+        ref ComPtr<ID3D12CommandSignature> signature,
+        IndirectArgumentType type,
+        uint stride)
+    {
+        if (signature.Handle is not null)
+            return signature;
+        ComPtr<ID3D12Device10> device = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_device.Handle,
+            typeof(ID3D12Device10).GUID);
+        if (device.Handle is null)
+            throw new NotSupportedException("Indirect draws require the ID3D12Device10 interface.");
+        IndirectArgumentDesc argument = new() { Type = type };
+        CommandSignatureDesc description = new()
+        {
+            ByteStride = stride,
+            NumArgumentDescs = 1,
+            PArgumentDescs = &argument,
+            NodeMask = 0,
+        };
+        Guid iid = typeof(ID3D12CommandSignature).GUID;
+        void* created = null;
+        D3D12Map.Throw(device.CreateCommandSignature(&description, (ID3D12RootSignature*)null, &iid, &created),
+            "CreateCommandSignature");
+        if (created is null)
+            throw new D3D12Exception("CreateCommandSignature returned no signature.");
+        ComPtr<ID3D12CommandSignature> wrapper = default;
+        wrapper.Handle = (ID3D12CommandSignature*)created;
+        signature = wrapper;
+        return signature;
+    }
+
     internal ulong CompletedSubmissions => _submitFence.GetCompletedValue();
 
     internal void DeferRelease(ComPtr<ID3D12Resource> resource, int renderTargetIndex = -1, int depthStencilIndex = -1) =>

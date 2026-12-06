@@ -193,7 +193,7 @@ public struct RtShadowControl
     public uint PointLightEnabled;
     public uint PointLightIndex;
     public uint RasterDisabled;
-    public uint Padding1;
+    public uint ParticleCascades;
     public uint Padding2;
 
     public static int SizeInBytes => Marshal.SizeOf<RtShadowControl>();

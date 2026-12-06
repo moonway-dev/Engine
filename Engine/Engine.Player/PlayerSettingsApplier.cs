@@ -26,7 +26,30 @@ internal static class PlayerSettingsApplier
             renderer.Antialiasing = (AntialiasingMode)antialiasing;
         if (TryGetInt(root, "SmaaQuality", out int smaaQuality))
             renderer.SmaaQuality = (SmaaQuality)smaaQuality;
-        renderer.LodPixelBudget = GetFloat(root, "LodPixelBudget", renderer.LodPixelBudget);
+        if (root.TryGetProperty("VirtualizedGeometry", out JsonElement geometry) && geometry.ValueKind == JsonValueKind.Object)
+        {
+            VirtualizedGeometrySettings current = renderer.VirtualizedGeometry;
+            VirtualizedGeometrySettings settings = current with
+            {
+                Enabled = GetBool(geometry, "Enabled", current.Enabled),
+                Preset = TryGetInt(geometry, "Preset", out int preset) ? (VirtualizedGeometryPreset)preset : current.Preset,
+                MaxPixelsPerEdge = GetFloat(geometry, "MaxPixelsPerEdge", current.MaxPixelsPerEdge),
+                FullDetailDistance = GetFloat(geometry, "FullDetailDistance", current.FullDetailDistance),
+                TrianglesPerCluster = GetInt(geometry, "TrianglesPerCluster", current.TrianglesPerCluster),
+                ClustersPerGroup = GetInt(geometry, "ClustersPerGroup", current.ClustersPerGroup),
+                ProxyTrianglePercent = GetFloat(geometry, "ProxyTrianglePercent", current.ProxyTrianglePercent),
+                PreserveArea = GetBool(geometry, "PreserveArea", current.PreserveArea),
+                StreamingPoolSizeMiB = GetInt(geometry, "StreamingPoolSizeMiB", current.StreamingPoolSizeMiB),
+                Tessellation = GetBool(geometry, "Tessellation", current.Tessellation),
+                DicingRate = GetFloat(geometry, "DicingRate", current.DicingRate),
+                DisplacementScale = GetFloat(geometry, "DisplacementScale", current.DisplacementScale),
+                MaxDisplacement = GetFloat(geometry, "MaxDisplacement", current.MaxDisplacement),
+                UploadBudgetMs = GetFloat(geometry, "UploadBudgetMs", current.UploadBudgetMs),
+                BuildBudgetMs = GetFloat(geometry, "BuildBudgetMs", current.BuildBudgetMs),
+                ForcedClusterLevel = GetInt(geometry, "ForcedClusterLevel", current.ForcedClusterLevel),
+            };
+            renderer.VirtualizedGeometry = settings.Normalized();
+        }
         renderer.ShadowIntensity = GetFloat(root, "ShadowIntensity", renderer.ShadowIntensity);
         renderer.ShadowConstantBias = GetFloat(root, "ShadowConstantBias", renderer.ShadowConstantBias);
         renderer.ShadowSlopeBias = GetFloat(root, "ShadowSlopeBias", renderer.ShadowSlopeBias);

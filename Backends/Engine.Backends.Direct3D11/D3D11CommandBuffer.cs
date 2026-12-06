@@ -335,6 +335,49 @@ internal sealed unsafe class D3D11CommandBuffer : ICommandBuffer, ID3D11BindingS
         _commands.Add(() => _device.ContextPointer->Dispatch(groupCountX, groupCountY, groupCountZ));
     }
 
+    public void DrawIndirect(IBuffer arguments, ulong offset = 0, uint drawCount = 1) =>
+        DrawIndirectCore(arguments, offset, drawCount, indexed: false);
+
+    public void DrawIndexedIndirect(
+        IBuffer arguments,
+        ulong offset = 0,
+        uint drawCount = 1,
+        IBuffer? countBuffer = null,
+        ulong countOffset = 0) =>
+        DrawIndirectCore(arguments, offset, drawCount, indexed: true);
+
+    public void DispatchIndirect(IBuffer arguments, ulong offset = 0)
+    {
+        if (arguments is not D3D11Buffer buffer)
+            throw new ArgumentException("Indirect arguments were created by another backend.", nameof(arguments));
+        _commands.Add(() =>
+        {
+            ID3D11Buffer* resource = buffer.Handle;
+            _device.ContextPointer->DispatchIndirect(resource, (uint)offset);
+        });
+    }
+
+    private void DrawIndirectCore(IBuffer arguments, ulong offset, uint drawCount, bool indexed)
+    {
+        if (drawCount == 0)
+            return;
+        if (arguments is not D3D11Buffer buffer)
+            throw new ArgumentException("Indirect arguments were created by another backend.", nameof(arguments));
+        uint stride = indexed ? DrawIndexedIndirectArguments.SizeInBytes : DrawIndirectArguments.SizeInBytes;
+        _commands.Add(() =>
+        {
+            ID3D11Buffer* resource = buffer.Handle;
+            for (uint draw = 0; draw < drawCount; draw++)
+            {
+                uint drawOffset = (uint)(offset + draw * stride);
+                if (indexed)
+                    _device.ContextPointer->DrawIndexedInstancedIndirect(resource, drawOffset);
+                else
+                    _device.ContextPointer->DrawInstancedIndirect(resource, drawOffset);
+            }
+        });
+    }
+
     public void CopyBufferToBuffer(IBuffer source, IBuffer destination, ulong size, ulong sourceOffset = 0, ulong destinationOffset = 0)
     {
         D3D11Buffer sourceBuffer = (D3D11Buffer)source;

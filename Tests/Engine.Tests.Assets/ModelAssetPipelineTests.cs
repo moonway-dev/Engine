@@ -18,7 +18,6 @@ public sealed class ModelAssetPipelineTests
         using ProjectDirectory project = new();
         project.Write("Models/model.glb", GltfFixtures.TexturedGlb());
         using AssetDatabase assets = new(rhi.Device, project.Path);
-        assets.LodOptions = assets.LodOptions with { MinTriangles = int.MaxValue };
 
         Mesh? mesh = null;
         for (int attempt = 0; attempt < 400 && mesh is null; attempt++)
@@ -46,6 +45,44 @@ public sealed class ModelAssetPipelineTests
     }
 
     [Fact]
+    public async Task SwitchingToUltraRebuildsTheResidentMeshWithTessellation()
+    {
+        NullRHIFactory factory = new();
+        using IRHI rhi = factory.Create(new LoggerFactory(new MemoryLogSink()).CreateLogger("Assets"));
+        using ProjectDirectory project = new();
+        System.Text.StringBuilder obj = new();
+        const int triangleCount = 192;
+        for (int i = 0; i < triangleCount; i++)
+        {
+            obj.AppendLine($"v {i} 0 0");
+            obj.AppendLine($"v {i + 1} 0 0");
+            obj.AppendLine($"v {i} 1 0");
+            obj.AppendLine($"f {i * 3 + 1} {i * 3 + 2} {i * 3 + 3}");
+        }
+        project.Write("mesh.obj", System.Text.Encoding.UTF8.GetBytes(obj.ToString()));
+        using AssetDatabase assets = new(rhi.Device, project.Path);
+
+        Mesh mesh = assets.LoadMesh("mesh.obj");
+        await PumpUntil(triangleCount);
+        assets.ClusterOptions = MeshClusterOptions.FromSettings(
+            VirtualizedGeometrySettings.ForPreset(VirtualizedGeometryPreset.Ultra));
+        await PumpUntil(triangleCount * 4);
+        Assert.Same(mesh, assets.LoadMesh("mesh.obj"));
+
+        async Task PumpUntil(int expectedTriangles)
+        {
+            for (int attempt = 0; attempt < 400; attempt++)
+            {
+                assets.PumpClusterUploads();
+                if (mesh.Clusters?.Data.SourceTriangleCount == expectedTriangles)
+                    return;
+                await Task.Delay(10);
+            }
+            Assert.Equal(expectedTriangles, mesh.Clusters?.Data.SourceTriangleCount);
+        }
+    }
+
+    [Fact]
     public void PartMeshAndGeneratedMaterialAreBothResolvable()
     {
         NullRHIFactory factory = new();
@@ -53,7 +90,6 @@ public sealed class ModelAssetPipelineTests
         using ProjectDirectory project = new();
         project.Write("model.glb", GltfFixtures.TexturedGlb());
         using AssetDatabase assets = new(rhi.Device, project.Path);
-        assets.LodOptions = assets.LodOptions with { MinTriangles = int.MaxValue };
 
         ModelData? model = null;
         for (int attempt = 0; attempt < 400 && model is null; attempt++)
@@ -88,7 +124,6 @@ public sealed class ModelAssetPipelineTests
         using ProjectDirectory project = new();
         string source = project.Write("model.glb", GltfFixtures.TexturedGlb());
         using AssetDatabase first = new(rhi.Device, project.Path);
-        first.LodOptions = first.LodOptions with { MinTriangles = int.MaxValue };
         first.RequestModel("model.glb");
         for (int attempt = 0; attempt < 400 && first.RequestModel("model.glb") is null; attempt++)
             Thread.Sleep(25);
@@ -99,7 +134,6 @@ public sealed class ModelAssetPipelineTests
         Assert.NotEmpty(Directory.GetFiles(cacheDirectory, "*.model"));
 
         using AssetDatabase second = new(rhi.Device, project.Path);
-        second.LodOptions = second.LodOptions with { MinTriangles = int.MaxValue };
         second.RequestModel("model.glb");
         for (int attempt = 0; attempt < 400 && second.RequestModel("model.glb") is null; attempt++)
             Thread.Sleep(25);

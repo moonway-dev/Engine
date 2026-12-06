@@ -330,21 +330,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public float Exposure { get; set; } = 1f;
 
-    public float LodPixelBudget { get; set; } = 32f;
-
-    public float LodBias { get; set; } = 1f;
-
-    public float LodMaxDistance { get; set; }
-
-    public float LodCrossFadeDuration { get; set; } = 0.25f;
-
-    public float LodGeometryBudgetMs { get; set; } = 2f;
-
-    public int LodForcedLevelOverride { get; set; } = -1;
-
-    private readonly int[] _lodLevelCounts = new int[9];
-
-    public IReadOnlyList<int> LodLevelCounts => _lodLevelCounts;
+    public VirtualizedGeometrySettings VirtualizedGeometry { get; set; } = VirtualizedGeometrySettings.Default;
 
     public float ShadowStrength
     {
@@ -668,17 +654,15 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public long ShadowDrawnTriangleCount { get; private set; }
 
-    public int SceneLodLevel { get; private set; }
-
-    public int GameLodLevel { get; private set; }
-
     public int SceneDrawnObjects { get; private set; }
 
     public int GameDrawnObjects { get; private set; }
 
     public int ShadowDrawnObjects { get; private set; }
 
-    public int LodMeshCount => AllSceneItems().Count(item => item.Mesh.LodCount > 1);
+    public Func<Mesh, Mesh?>? ClusterProxyResolver { get; set; }
+
+    public Func<Mesh, bool>? ClusterResidencyResolver { get; set; }
 
     public Func<AssetReference, MaterialTextureSlot, ITexture?>? TextureResolver { get; set; }
 
@@ -954,8 +938,6 @@ public sealed partial class RendererModule : IUpdatableModule
         SceneDrawnTriangleCount = 0;
         GameDrawnTriangleCount = 0;
         ShadowDrawnTriangleCount = 0;
-        SceneLodLevel = 0;
-        GameLodLevel = 0;
         SceneDrawnObjects = 0;
         GameDrawnObjects = 0;
         ShadowDrawnObjects = 0;
@@ -997,11 +979,13 @@ public sealed partial class RendererModule : IUpdatableModule
         }
 
         _activeFrameSlot = (int)_rhi.CurrentFrameSlot;
+        UploadParticleBuffers();
         PrepareEditorResources?.Invoke(_activeFrameSlot);
         foreach (IDescriptorSet frameSet in _frameSets[_activeFrameSlot])
             frameSet.Dispose();
         _frameSets[_activeFrameSlot].Clear();
         _uniformRing!.BeginFrame(_activeFrameSlot);
+        BeginVirtualizedGeometryFrame(_activeFrameSlot, _frameSets.Length);
         if (_editorMode && !SceneViewVisible)
         {
             _sceneHistory.Invalidate();
@@ -1017,7 +1001,6 @@ public sealed partial class RendererModule : IUpdatableModule
             _gamePreviousModels.Clear();
         }
         AllocateFrameUniforms();
-        _uniformRing.FlushFrame();
         _device!.FlushUploads();
         UniformUploadMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         start = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1041,10 +1024,17 @@ public sealed partial class RendererModule : IUpdatableModule
         _sceneRtDrawItems.Clear();
         _gameRtDrawItems.Clear();
         if (!_editorMode || SceneViewVisible)
-            PrepareViewDrawItems(_scenePreparedDrawItems, _sceneRtDrawItems, _editorMode ? EditorCamera : Camera, _lastTargetExtent);
+        {
+            Camera sceneCamera = _editorMode ? EditorCamera : Camera;
+            PrepareViewDrawItems(_scenePreparedDrawItems, _sceneRtDrawItems, sceneCamera, _lastTargetExtent);
+            PrepareVirtualizedGeometry(_scenePreparedDrawItems, gameView: false, sceneCamera, _lastTargetExtent);
+        }
         if (_editorMode && GameViewVisible && _gameCameraPresent)
-            PrepareViewDrawItems(_gamePreparedDrawItems, _gameRtDrawItems, Camera, _gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent);
-        CollectSkinnedLodDispatches();
+        {
+            Size2D gameExtent = _gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent;
+            PrepareViewDrawItems(_gamePreparedDrawItems, _gameRtDrawItems, Camera, gameExtent);
+            PrepareVirtualizedGeometry(_gamePreparedDrawItems, gameView: true, Camera, gameExtent);
+        }
         foreach (RayTracingBuildGraphSlot buildSlot in _rtBuildGraphSlots)
         {
             buildSlot.Enabled = false;
@@ -1060,10 +1050,10 @@ public sealed partial class RendererModule : IUpdatableModule
         {
             Size2D sceneControlExtent = _rtVisibility?.Description.Extent ?? _lastTargetExtent;
             Size2D gameControlExtent = _gameRtVisibility?.Description.Extent ?? _lastTargetExtent;
-            WriteRtShadowControl(_rtSceneControlAllocation, _sceneRtCanTraceThisFrame, _currentShadowData, sceneControlExtent);
-            WriteRtShadowControl(_rtGameControlAllocation, _gameRtCanTraceThisFrame, _currentGameShadowData, gameControlExtent);
-            _uniformRing!.FlushFrame();
+            WriteRtShadowControl(_rtSceneControlAllocation, _sceneRtCanTraceThisFrame, _currentShadowData, sceneControlExtent, gameView: false);
+            WriteRtShadowControl(_rtGameControlAllocation, _gameRtCanTraceThisFrame, _currentGameShadowData, gameControlExtent, gameView: true);
         }
+        _uniformRing.FlushFrame();
         _device!.FlushUploads();
         DrawPrepareMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(prepareStart).TotalMilliseconds;
         ICommandBuffer commandBuffer = _rhi.GetFrameCommandBuffer();
@@ -1138,6 +1128,8 @@ public sealed partial class RendererModule : IUpdatableModule
             if (renderItem.RenderingMode.CastsShadows())
                 casterBounds.Add(CascadedShadows.TransformBounds(renderItem.Mesh.BoundsMin, renderItem.Mesh.BoundsMax, renderItem.ModelMatrix));
         }
+        if (EffectiveShadowMode != ShadowMode.Off)
+            AddParticleShadowBounds(casterBounds);
         _currentShadowData = BuildShadowData(sceneCamera, casterBounds);
         _currentGameShadowData = _editorMode ? BuildShadowData(Camera, casterBounds) : _currentShadowData;
         _cameraAllocation = _uniformRing!.Allocate(CameraData.SizeInBytes);
@@ -1311,9 +1303,10 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtSceneGiPass = null;
         _rtGameGiPass = null;
         _skinningPass = _graph!.AddComputePass("Skinning", ExecuteSkinningPass);
-        RenderGraphPass shadowPass = _graph!.AddGraphicsPass("SceneShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentShadowData));
+        RenderGraphPass shadowPass = _graph!.AddGraphicsPass("SceneShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentShadowData, gameView: false));
         _graph.WritesDepth(shadowPass, _shadowDepth!, clear: true, 1f);
 
+        _graph.AddComputePass("ClusterSkinning", (commandBuffer, _) => ExecuteClusterSkinningPass(commandBuffer));
         _forwardPass = _graph.AddGraphicsPass("ForwardPass", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, sceneExtent));
         AddForwardHdr(_forwardPass, _hdrTarget!, _mainDepth!, gameView: false);
         AddForwardColor(_forwardPass, _motionTarget!);
@@ -1492,9 +1485,9 @@ public sealed partial class RendererModule : IUpdatableModule
 
         if (_editorMode)
         {
-            RenderGraphPass gameShadowPass = _graph.AddGraphicsPass("GameShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentGameShadowData));
+            RenderGraphPass gameShadowPass = _graph.AddGraphicsPass("GameShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentGameShadowData, gameView: true));
             _graph.WritesDepth(gameShadowPass, _gameShadowDepth!, clear: true, 1f);
-            gameShadowPass.ShouldExecute = () => GameViewVisible && _gameCameraPresent && EffectiveShadowMode == ShadowMode.Cascaded;
+            gameShadowPass.ShouldExecute = () => GameViewVisible && _gameCameraPresent && ShouldRenderShadowAtlas(_currentGameShadowData, gameView: true);
             _gameForwardPass = _graph.AddGraphicsPass("GameForward", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, _gameRenderExtent.Width > 8 ? _gameRenderExtent : sceneExtent, _gameCameraAllocation));
             AddForwardHdr(_gameForwardPass, _gameHdrTarget!, _gameDepth!, gameView: true);
             AddForwardColor(_gameForwardPass, _gameMotionTarget!);
@@ -1729,7 +1722,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 graph.GetTexture(_swapchainTarget!),
                 ImageLayout.TransferDstOptimal);
         });
-        shadowPass.ShouldExecute = () => (!_editorMode || SceneViewVisible) && EffectiveShadowMode == ShadowMode.Cascaded;
+        shadowPass.ShouldExecute = () => (!_editorMode || SceneViewVisible) && ShouldRenderShadowAtlas(_currentShadowData, gameView: false);
         _forwardPass.ShouldExecute = () => !_editorMode || SceneViewVisible;
         if (TaaActive && temporalPass is not null)
             temporalPass.ShouldExecute = _forwardPass.ShouldExecute;
@@ -1746,35 +1739,47 @@ public sealed partial class RendererModule : IUpdatableModule
         _graph.WritesTransfer(presentPass, _swapchainTarget!);
     }
 
-    private void ExecuteShadowPass(ICommandBuffer commandBuffer, ShadowData shadow)
+    private readonly List<(Mesh Mesh, Matrix4x4 Model)> _shadowDrawScratch = [];
+
+    private void ExecuteShadowPass(ICommandBuffer commandBuffer, ShadowData shadow, bool gameView)
     {
         if (shadow.LightIndex < 0 || shadow.LightDirectionAndStrength.W <= 0f)
             return;
+        _shadowDrawScratch.Clear();
+        if (UseRasterShadows(gameView ? _gameRtCanTraceThisFrame : _sceneRtCanTraceThisFrame))
+        {
+            foreach (RenderItem item in AllSceneItems())
+            {
+                if (item.RenderingMode.CastsShadows() && !IsTransparentMaterial(item.Material))
+                    _shadowDrawScratch.Add((ProxyMeshOf(item), item.ModelMatrix));
+            }
+        }
         for (int cascade = 0; cascade < CascadedShadows.CascadeCount; cascade++)
         {
             Rect tile = CascadedShadows.Tile(cascade, ShadowMapSize);
             commandBuffer.SetViewport(new Viewport(tile.X, tile.Y, tile.Width, tile.Height, 0f, 1f));
             commandBuffer.SetScissor(tile);
-            commandBuffer.BindGraphicsPipeline(_shadowPipeline!);
-            foreach (RenderItem renderItem in AllSceneItems())
+            if (_shadowDrawScratch.Count > 0)
+                commandBuffer.BindGraphicsPipeline(_shadowPipeline!);
+            Matrix4x4 lightViewProjection = shadow.LightViewProjections[cascade];
+            foreach ((Mesh shadowMesh, Matrix4x4 model) in _shadowDrawScratch)
             {
-                if (!renderItem.RenderingMode.CastsShadows() || IsTransparentMaterial(renderItem.Material))
-                    continue;
-                Matrix4x4 matrix = shadow.LightViewProjections[cascade] * renderItem.ModelMatrix;
-                if (!FrustumCulling.IsVisible(renderItem.Mesh.BoundsMin, renderItem.Mesh.BoundsMax, matrix))
+                Matrix4x4 matrix = lightViewProjection * model;
+                if (!FrustumCulling.IsVisible(shadowMesh.BoundsMin, shadowMesh.BoundsMax, matrix))
                 {
                     CulledObjects++;
                     continue;
                 }
                 DrawnObjects++;
                 ShadowDrawnObjects++;
-                ShadowDrawnTriangleCount += renderItem.Mesh.TriangleCount;
+                ShadowDrawnTriangleCount += shadowMesh.TriangleCount;
                 ShadowModelConstants constants = new() { ModelViewProjection = matrix };
                 commandBuffer.PushConstants(StructuredSpan(in constants), _shadowPushStages);
-                renderItem.Mesh.Draw(commandBuffer);
+                shadowMesh.Draw(commandBuffer);
             }
-            DrawParticleShadows(commandBuffer, shadow, cascade);
+            DrawParticleShadows(commandBuffer, shadow, cascade, gameView);
         }
+        _shadowDrawScratch.Clear();
     }
 
 
@@ -1815,11 +1820,14 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         _frameSets[_activeFrameSlot].Add(frameSet);
         commandBuffer.BindDescriptorSet(frameSet, 0);
+        IDescriptorSet? virtualGeometryFrameSet = CreateVirtualGeometryFrameSet(gameView, rtActive, cameraAllocation,
+            shadowAllocation, shadowDepth);
 
         Dictionary<RenderItem, Matrix4x4> previousModels = gameView ? _gamePreviousModels : _scenePreviousModels;
         IReadOnlyList<RayTracingDrawItem> preparedDrawItems = gameView ? _gamePreparedDrawItems : _scenePreparedDrawItems;
         List<(RayTracingDrawItem Draw, float Depth)> transparentItems = _transparentItems;
         transparentItems.Clear();
+        bool geometryPipelineBound = false;
         Vector3 sortOrigin = gameView ? _gameSkyCameraPosition : _sceneSkyCameraPosition;
         foreach (RayTracingDrawItem preparedDraw in preparedDrawItems)
         {
@@ -1828,17 +1836,18 @@ public sealed partial class RendererModule : IUpdatableModule
             if (IsTransparentMaterial(renderItem.Material) != transparent)
                 continue;
             DrawnObjects++;
+            bool hasVirtualGeometryDraw = VirtualGeometryDrawsFor(gameView, renderItem, out VirtualGeometryDraw virtualGeometry);
+            bool virtualGeometryDraw = hasVirtualGeometryDraw && virtualGeometryFrameSet is not null;
+            long drawnTriangles = virtualGeometryDraw ? 0 : drawMesh.TriangleCount;
             if (_editorMode && cameraAllocation != _gameCameraAllocation)
             {
                 SceneDrawnObjects++;
-                SceneDrawnTriangleCount += drawMesh.TriangleCount;
-                SceneLodLevel = Math.Max(SceneLodLevel, FindLodLevel(renderItem.Mesh, drawMesh));
+                SceneDrawnTriangleCount += drawnTriangles;
             }
             else
             {
                 GameDrawnObjects++;
-                GameDrawnTriangleCount += drawMesh.TriangleCount;
-                GameLodLevel = Math.Max(GameLodLevel, FindLodLevel(renderItem.Mesh, drawMesh));
+                GameDrawnTriangleCount += drawnTriangles;
             }
             if (IsTransparentMaterial(renderItem.Material))
             {
@@ -1852,10 +1861,32 @@ public sealed partial class RendererModule : IUpdatableModule
                 _device!.UploadBufferData(renderItem.Material.ParamsBuffer, StructuredSpan(in materialData));
                 renderItem.Material.ParamsDirty = false;
             }
-            commandBuffer.BindDescriptorSet((rtActive ? renderItem.Material.RtSet : renderItem.Material.Set)!, 1);
+            if (virtualGeometryDraw && !geometryPipelineBound)
+            {
+                commandBuffer.BindGraphicsPipeline(VirtualGeometryPipeline!);
+                geometryPipelineBound = true;
+            }
+            else if (!virtualGeometryDraw && geometryPipelineBound)
+            {
+                commandBuffer.BindGraphicsPipeline(transparent
+                    ? (rtActive ? _pbrRtTransparentPipeline! : _pbrTransparentPipeline!)
+                    : MsaaActive ? (rtActive ? _msaaRtForwardPipeline! : _msaaForwardPipeline!)
+                    : (rtActive ? _pbrRtPipeline! : _pbrPipeline!));
+                commandBuffer.BindDescriptorSet(frameSet, 0);
+                geometryPipelineBound = false;
+            }
             Matrix4x4 model = renderItem.ModelMatrix;
             Matrix4x4 previousModel = previousModels.TryGetValue(renderItem, out Matrix4x4 previous) ? previous : model;
             ModelConstants constants = ModelConstants.FromModel(model, previousModel);
+            if (virtualGeometryDraw)
+            {
+                commandBuffer.PushConstants(StructuredSpan(in constants), _vgPushStages);
+                DrawVirtualizedGeometry(commandBuffer, virtualGeometry, virtualGeometryFrameSet!);
+                AddVirtualGeometryTriangles(gameView, virtualGeometry.SelectedTriangles);
+                (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
+                continue;
+            }
+            commandBuffer.BindDescriptorSet((rtActive ? renderItem.Material.RtSet : renderItem.Material.Set)!, 1);
             commandBuffer.PushConstants(StructuredSpan(in constants), _pbrPushStages);
             drawMesh.Draw(commandBuffer);
             (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
@@ -1864,6 +1895,7 @@ public sealed partial class RendererModule : IUpdatableModule
         {
             transparentItems.Sort((a, b) => b.Depth.CompareTo(a.Depth));
             commandBuffer.BindGraphicsPipeline(rtActive ? _pbrRtTransparentPipeline! : _pbrTransparentPipeline!);
+            commandBuffer.BindDescriptorSet(frameSet, 0);
             foreach ((RayTracingDrawItem preparedDraw, _) in transparentItems)
             {
                 RenderItem renderItem = preparedDraw.Item;
@@ -1895,6 +1927,12 @@ public sealed partial class RendererModule : IUpdatableModule
         set.WriteSampler(6, _linearSampler!);
         WriteMaterialTextures(set, material.ResolveTextures(_defaultMaterialTextures!));
         return set;
+    }
+
+    private static void WriteVirtualGeometryMaterialTextures(IDescriptorSet set, MaterialTextureSet textures)
+    {
+        WriteMaterialTextures(set, textures);
+        set.WriteTexture(8, textures[MaterialTextureSlot.Height]);
     }
 
     private static void WriteMaterialTextures(IDescriptorSet set, MaterialTextureSet textures)
@@ -1929,6 +1967,11 @@ public sealed partial class RendererModule : IUpdatableModule
         return target;
     }
 
+    private Mesh ProxyMeshOf(RenderItem item) =>
+        item.Mesh.HasVirtualizedGeometry && ClusterProxyResolver?.Invoke(item.Mesh) is { } proxy
+            ? proxy
+            : item.Mesh;
+
     private static bool IsTransparentMaterial(Material material) =>
         material is not null && (material.Transparent || material.Opacity < 0.999f);
 
@@ -1943,7 +1986,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
         RayTracingScene.FrameResources frame = scene.GetFrame(_activeFrameSlot);
         IAccelerationStructure? previousTopLevel = frame.TopLevel;
-        scene.GeometryBuildBudgetMs = LodGeometryBudgetMs;
+        scene.GeometryBuildBudgetMs = VirtualizedGeometry.BuildBudgetMs;
         scene.Prepare(_activeFrameSlot, drawItems, prepareMaterials: _rtReflectionsEnabled || _lastRtGiActive);
         if (!ReferenceEquals(previousTopLevel, frame.TopLevel))
             readiness.Invalidate(_activeFrameSlot);
@@ -1988,6 +2031,7 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderGraphPass trace = _graph.AddRayTracingPassBefore(forward, $"Rt{prefix}Trace", (commandBuffer, graph) => ExecuteRtTracePass(commandBuffer, graph, gameView));
         _graph.ReadsSampled(trace, depth);
         _graph.ReadsSampled(trace, normalRoughness);
+        _graph.ReadsSampled(trace, (gameView ? _gameShadowDepth : _shadowDepth)!, PipelineStages.RayTracingShader);
         _graph.ReadsShaderBindingTable(trace, _rtSbt!);
         _graph.WritesStorage(trace, visibility);
         _graph.WritesStorage(trace, validity);
@@ -2143,7 +2187,10 @@ public sealed partial class RendererModule : IUpdatableModule
     private void ExecuteRtPrepassPass(ICommandBuffer commandBuffer, Size2D extent, bool gameView)
     {
         bool giSurface = (gameView ? _gameRtGiSurface : _rtGiSurface) is not null;
-        commandBuffer.BindGraphicsPipeline((giSurface ? _rtGiPrepassPipeline : _rtPrepassPipeline)!);
+        IGraphicsPipeline pipeline = (giSurface ? _rtGiPrepassPipeline : _rtPrepassPipeline)!;
+        IGraphicsPipeline vgPipeline = (giSurface ? _rtVgGiPrepassPipeline : _rtVgPrepassPipeline)!;
+        IShaderProgram vgProgram = (giSurface ? _rtVgGiPrepassProgram : _rtVgPrepassProgram)!;
+        commandBuffer.BindGraphicsPipeline(pipeline);
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
         FrameAllocation cameraAllocation = gameView ? _gameCameraAllocation : _cameraAllocation;
@@ -2152,6 +2199,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _frameSets[_activeFrameSlot].Add(cameraSet);
         commandBuffer.BindDescriptorSet(cameraSet, 0);
         IReadOnlyList<RayTracingDrawItem> preparedDrawItems = gameView ? _gamePreparedDrawItems : _scenePreparedDrawItems;
+        IDescriptorSet? vgCameraSet = null;
+        bool virtualGeometryBound = false;
         foreach (RayTracingDrawItem preparedDraw in preparedDrawItems)
         {
             RenderItem renderItem = preparedDraw.Item;
@@ -2163,12 +2212,39 @@ public sealed partial class RendererModule : IUpdatableModule
                 _device!.UploadBufferData(renderItem.Material.ParamsBuffer, StructuredSpan(in materialData));
                 renderItem.Material.ParamsDirty = false;
             }
+            Dictionary<RenderItem, Matrix4x4> models = gameView ? _gamePreviousModels : _scenePreviousModels;
+            Matrix4x4 model = renderItem.ModelMatrix;
+            Matrix4x4 previous = models.TryGetValue(renderItem, out Matrix4x4 previousModel) ? previousModel : model;
+            ModelConstants modelConstants = ModelConstants.FromModel(model, previous);
+            bool useVirtualGeometry = VirtualGeometryDrawsFor(gameView, renderItem, out VirtualGeometryDraw draw)
+                && draw.RtPrepassSet is not null;
+            if (useVirtualGeometry != virtualGeometryBound)
+            {
+                commandBuffer.BindGraphicsPipeline(useVirtualGeometry ? vgPipeline : pipeline);
+                if (useVirtualGeometry && vgCameraSet is null)
+                {
+                    vgCameraSet = vgProgram.CreateDescriptorSet(0);
+                    vgCameraSet.WriteUniformBuffer(0, _uniformRing.Buffer, cameraAllocation.Offset, (ulong)CameraData.SizeInBytes);
+                    _frameSets[_activeFrameSlot].Add(vgCameraSet);
+                }
+                commandBuffer.BindDescriptorSet(useVirtualGeometry ? vgCameraSet! : cameraSet, 0);
+                virtualGeometryBound = useVirtualGeometry;
+            }
+            if (useVirtualGeometry)
+            {
+                Material material = renderItem.Material;
+                IDescriptorSet vgMaterial = giSurface
+                    ? material.RtVgGiPrepassSet ??= CreateRtVgPrepassSet(vgProgram, material)
+                    : material.RtVgPrepassSet ??= CreateRtVgPrepassSet(vgProgram, material);
+                commandBuffer.BindDescriptorSet(vgMaterial, 1);
+                commandBuffer.BindDescriptorSet(draw.RtPrepassSet!, 2);
+                commandBuffer.PushConstants(StructuredSpan(in modelConstants), vgProgram.Reflection.PushConstants[0].Stages);
+                commandBuffer.Draw(draw.VertexCount, draw.InstanceCount);
+                continue;
+            }
             IDescriptorSet? materialSet = giSurface ? renderItem.Material.RtGiPrepassSet : renderItem.Material.RtPrepassSet;
             if (materialSet is not null)
                 commandBuffer.BindDescriptorSet(materialSet, 1);
-            Dictionary<RenderItem, Matrix4x4> models = gameView ? _gamePreviousModels : _scenePreviousModels;
-            Matrix4x4 previous = models.TryGetValue(renderItem, out Matrix4x4 previousModel) ? previousModel : renderItem.ModelMatrix;
-            ModelConstants modelConstants = ModelConstants.FromModel(renderItem.ModelMatrix, previous);
             commandBuffer.PushConstants(StructuredSpan(in modelConstants), _rtPrepassPushStages);
             preparedDraw.Mesh.Draw(commandBuffer);
         }
@@ -2194,6 +2270,12 @@ public sealed partial class RendererModule : IUpdatableModule
         set.WriteTexture(3, graph.GetTexture(normalRoughness));
         set.WriteStorageImage(5, graph.GetTexture(visibility));
         set.WriteStorageImage(6, graph.GetTexture(validity));
+        FrameAllocation shadowAllocation = gameView ? _gameShadowAllocation : _shadowAllocation;
+        FrameAllocation controlAllocation = gameView ? _rtGameControlAllocation : _rtSceneControlAllocation;
+        set.WriteUniformBuffer(7, _uniformRing.Buffer, shadowAllocation.Offset, (ulong)Marshal.SizeOf<ShadowData>());
+        set.WriteTexture(8, graph.GetTexture((gameView ? _gameShadowDepth : _shadowDepth)!));
+        set.WriteSampler(9, _shadowCompareSampler!);
+        set.WriteUniformBuffer(10, _uniformRing.Buffer, controlAllocation.Offset, (ulong)RtShadowControl.SizeInBytes);
         _frameSets[_activeFrameSlot].Add(set);
         commandBuffer.BindRayTracingPipeline(_rtShadowPipeline);
         commandBuffer.BindDescriptorSet(set, 0);
@@ -2450,7 +2532,7 @@ public sealed partial class RendererModule : IUpdatableModule
         return profile.LogicalExtent(full);
     }
 
-    private void WriteRtShadowControl(FrameAllocation allocation, bool canTrace, ShadowData shadow, Size2D extent)
+    private void WriteRtShadowControl(FrameAllocation allocation, bool canTrace, ShadowData shadow, Size2D extent, bool gameView)
     {
         bool shadowsActive = canTrace && _lastRtMasterEnabled && ShadowMode == ShadowMode.RayTraced;
         RtShadowControl control = new()
@@ -2460,7 +2542,8 @@ public sealed partial class RendererModule : IUpdatableModule
             ExtentHeight = (uint)extent.Height,
             PointLightEnabled = shadowsActive && _rtPointLightIndex >= 0 ? 1u : 0u,
             PointLightIndex = unchecked((uint)_rtPointLightIndex),
-            RasterDisabled = _lastRtMasterEnabled && ShadowMode != ShadowMode.Cascaded ? 1u : 0u,
+            RasterDisabled = UseRasterShadows(canTrace) ? 0u : 1u,
+            ParticleCascades = UseParticleCascades(canTrace, shadow, gameView) ? 1u : 0u,
         };
         _uniformRing!.Write(allocation, StructuredSpan(in control));
     }
@@ -2468,78 +2551,25 @@ public sealed partial class RendererModule : IUpdatableModule
     private void PrepareViewDrawItems(List<RayTracingDrawItem> drawItems, List<RayTracingDrawItem> rtItems, Camera camera, Size2D extent)
     {
         Matrix4x4 viewProjection = camera.ViewProjection;
-        Array.Clear(_lodLevelCounts);
         foreach (RenderItem renderItem in AllSceneItems())
         {
             if (renderItem.RenderingMode == MeshRenderingMode.Off)
                 continue;
-            MeshLodState lodState = ReferenceEquals(camera, Camera) && _editorMode
-                ? renderItem.GameLodState
-                : renderItem.SceneLodState;
-            Mesh drawMesh = SelectLodMesh(renderItem, lodState, camera, extent);
-            RayTracingDrawItem draw = new(renderItem, drawMesh);
+            RayTracingDrawItem draw = new(renderItem, renderItem.Mesh);
             if (_lastRtMasterEnabled && !IsTransparentMaterial(renderItem.Material))
-                rtItems.Add(draw);
+                rtItems.Add(new RayTracingDrawItem(renderItem, ProxyMeshOf(renderItem)));
             if (!renderItem.RenderingMode.RendersCamera())
                 continue;
-            if (!FrustumCulling.IsVisible(renderItem.Mesh.BoundsMin, renderItem.Mesh.BoundsMax, viewProjection * renderItem.ModelMatrix))
+            float expansion = VirtualGeometryBoundsExpansion(VirtualizedGeometry, renderItem.Material);
+            Vector3 boundsPadding = new(expansion, expansion, expansion);
+            if (!FrustumCulling.IsVisible(renderItem.Mesh.BoundsMin - boundsPadding,
+                    renderItem.Mesh.BoundsMax + boundsPadding, viewProjection * renderItem.ModelMatrix))
             {
                 CulledObjects++;
                 continue;
             }
             drawItems.Add(draw);
         }
-    }
-
-    private Mesh SelectLodMesh(RenderItem renderItem, MeshLodState state, Camera camera, Size2D extent) =>
-        renderItem.Mesh.GetLod(SelectLodLevel(renderItem, state, camera, extent));
-
-    internal int SelectLodLevel(RenderItem renderItem, MeshLodState state, Camera camera, Size2D extent)
-    {
-        Mesh mesh = renderItem.Mesh;
-        if (mesh.LodCount <= 1)
-            return 0;
-        if (LodForcedLevelOverride >= 0)
-            return Math.Min(LodForcedLevelOverride, mesh.LodCount - 1);
-        Matrix4x4 modelMatrix = renderItem.ModelMatrix;
-        MeshLodSettings settings = renderItem.Lod with { Bias = GlobalLodBias(renderItem.Lod.Bias) };
-        float maxDistance = settings.MaxDistance > 0f ? settings.MaxDistance : LodMaxDistance;
-        if (maxDistance > 0f
-            && MeshLodProjection.Distance(camera, MeshLodProjection.CenterOf(mesh, modelMatrix)) > maxDistance)
-            return mesh.LodCount - 1;
-        float pixelsPerUnit = MeshLodProjection.PixelsPerUnit(camera, extent, mesh, modelMatrix);
-        float pixelBudget = float.IsFinite(LodPixelBudget) && LodPixelBudget > 0f ? LodPixelBudget : 32f;
-        int selected = state.Select(mesh, settings, pixelsPerUnit, 1f, pixelBudget, ReadyLevelLimit(mesh));
-        if ((uint)selected < (uint)_lodLevelCounts.Length)
-            _lodLevelCounts[selected]++;
-        return selected;
-    }
-
-    private int ReadyLevelLimit(Mesh mesh)
-    {
-        if (!_lastRtMasterEnabled)
-            return int.MaxValue;
-        int limit = int.MaxValue;
-        if (_sceneRayTracingScene is not null)
-            limit = Math.Min(limit, _sceneRayTracingScene.ReadyLevelLimit(mesh));
-        if (_gameRayTracingScene is not null)
-            limit = Math.Min(limit, _gameRayTracingScene.ReadyLevelLimit(mesh));
-        return limit;
-    }
-
-    private float GlobalLodBias(float rendererBias)
-    {
-        float global = float.IsFinite(LodBias) && LodBias > 0f ? LodBias : 1f;
-        float local = float.IsFinite(rendererBias) && rendererBias > 0f ? rendererBias : 1f;
-        return global * local;
-    }
-
-    private static int FindLodLevel(Mesh source, Mesh selected)
-    {
-        for (int level = 0; level < source.LodCount; level++)
-            if (ReferenceEquals(source.GetLod(level), selected))
-                return level;
-        return 0;
     }
 
     private void ExecuteTemporalPass(
@@ -3361,6 +3391,22 @@ public sealed partial class RendererModule : IUpdatableModule
             ColorAttachmentFormats = PbrColorFormats(),
             DepthAttachmentFormat = TextureFormat.D32Float,
         });
+        InitializeVirtualizedGeometry(_compiler.CompileProgram(
+            Path.Combine(_shaderDirectory, "PBR.slang"),
+            [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
+            VirtualizedGeometryDefines(PbrDefines())), rayTracing: false);
+        InitializeClusterSkinning();
+        _pbrVgPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            Name = "PBRForwardVg",
+            ShaderProgram = _pbrVgProgram!,
+            VertexLayouts = [],
+            CullMode = CullMode.None,
+            DepthTest = true,
+            DepthWrite = true,
+            ColorAttachmentFormats = PbrColorFormats(),
+            DepthAttachmentFormat = TextureFormat.D32Float,
+        });
         _pbrTransparentPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             Name = "PBRForwardTransparent",
@@ -3671,7 +3717,6 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private void ApplyItemSettings(RenderItem item, MeshRenderer component)
     {
-        item.Lod = new MeshLodSettings(component.LodMode, component.ForcedLodLevel, component.LodBias, component.LodMaxDistance);
         if (item.RenderingMode != component.RenderingMode)
         {
             item.RenderingMode = component.RenderingMode;
@@ -3794,7 +3839,8 @@ public sealed partial class RendererModule : IUpdatableModule
             TextureRevision(references.Roughness, MaterialTextureSlot.Roughness),
             TextureRevision(references.Normal, MaterialTextureSlot.Normal),
             TextureRevision(references.AmbientOcclusion, MaterialTextureSlot.AmbientOcclusion),
-            TextureRevision(references.Emission, MaterialTextureSlot.Emission));
+            TextureRevision(references.Emission, MaterialTextureSlot.Emission),
+            TextureRevision(references.Height, MaterialTextureSlot.Height));
         SceneMaterialState state = new(properties, resolved?.Revision ?? 0, revisions);
         (MeshRenderer Component, int Part) stateKey = (component, partIndex);
         _sceneMaterialStates.TryGetValue(stateKey, out SceneMaterialState? previous);
@@ -3852,6 +3898,7 @@ public sealed partial class RendererModule : IUpdatableModule
         material.NormalTexture = ResolveTexture(references.Normal, MaterialTextureSlot.Normal);
         material.AmbientOcclusionTexture = ResolveTexture(references.AmbientOcclusion, MaterialTextureSlot.AmbientOcclusion);
         material.EmissionTexture = ResolveTexture(references.Emission, MaterialTextureSlot.Emission);
+        material.HeightTexture = ResolveTexture(references.Height, MaterialTextureSlot.Height);
         MaterialTextureSet textures = material.ResolveTextures(_defaultMaterialTextures!);
         if (material.TransparentSet is not null)
             WriteMaterialTextures(material.TransparentSet, textures);
@@ -3867,6 +3914,10 @@ public sealed partial class RendererModule : IUpdatableModule
             WriteRtPrepassTextures(prepassSet, textures);
         if (material.RtGiPrepassSet is { } giPrepassSet)
             WriteRtPrepassTextures(giPrepassSet, textures);
+        if (material.RtVgPrepassSet is { } vgPrepassSet)
+            WriteRtVgPrepassTextures(vgPrepassSet, textures);
+        if (material.RtVgGiPrepassSet is { } vgGiPrepassSet)
+            WriteRtVgPrepassTextures(vgGiPrepassSet, textures);
         if (material.RtSet is not null)
         {
             material.RtSet.WriteTexture(1, textures.Albedo);
@@ -3876,6 +3927,10 @@ public sealed partial class RendererModule : IUpdatableModule
             material.RtSet.WriteTexture(5, textures.AmbientOcclusion);
             material.RtSet.WriteTexture(7, textures[MaterialTextureSlot.Emission]);
         }
+        if (material.VgSet is not null)
+            WriteVirtualGeometryMaterialTextures(material.VgSet, textures);
+        if (material.RtVgSet is not null)
+            WriteVirtualGeometryMaterialTextures(material.RtVgSet, textures);
     }
 
     private ITexture? ResolveTexture(AssetReference reference, MaterialTextureSlot slot) =>
@@ -3954,6 +4009,20 @@ public sealed partial class RendererModule : IUpdatableModule
         return set;
     }
 
+    private IDescriptorSet CreateRtVgPrepassSet(IShaderProgram program, Material material)
+    {
+        MaterialTextureSet textures = material.ResolveTextures(_defaultMaterialTextures!);
+        IDescriptorSet set = CreateRtPrepassSet(program, material, textures);
+        set.WriteTexture(8, textures[MaterialTextureSlot.Height]);
+        return set;
+    }
+
+    private static void WriteRtVgPrepassTextures(IDescriptorSet set, MaterialTextureSet textures)
+    {
+        WriteRtPrepassTextures(set, textures);
+        set.WriteTexture(8, textures[MaterialTextureSlot.Height]);
+    }
+
     private static void WriteRtPrepassTextures(IDescriptorSet set, MaterialTextureSet textures)
     {
         set.WriteTexture(3, textures.Roughness);
@@ -3966,11 +4035,11 @@ public sealed partial class RendererModule : IUpdatableModule
         Format = TextureFormat.R32G32B32A32Float,
     });
 
-    private IGraphicsPipeline CreateRtPrepassPipeline(IShaderProgram program, bool giSurface) => _device!.CreateGraphicsPipeline(new GraphicsPipelineDescription
+    private IGraphicsPipeline CreateRtPrepassPipeline(IShaderProgram program, bool giSurface, bool virtualGeometry = false) => _device!.CreateGraphicsPipeline(new GraphicsPipelineDescription
     {
-        Name = giSurface ? "RtGiPrepass" : "RtPrepass",
+        Name = (giSurface ? "RtGiPrepass" : "RtPrepass") + (virtualGeometry ? "Vg" : ""),
         ShaderProgram = program,
-        VertexLayouts = [Vertex.Layout],
+        VertexLayouts = virtualGeometry ? [] : [Vertex.Layout],
         CullMode = CullMode.None,
         ColorAttachmentFormats = giSurface
             ? [TextureFormat.R16G16B16A16Float, TextureFormat.R16G16B16A16Float, TextureFormat.R32G32B32A32Float]
@@ -4010,10 +4079,10 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtShadowProgram = _device.CreateShaderProgram(rtShadowProgram);
         _rtReflectionProgram = _device.CreateShaderProgram(rtReflectionProgram);
         _pbrRtProgram = _device.CreateShaderProgram(pbrRtProgram);
-        rtDefines["TRANSPARENT_PASS"] = "1";
+        Dictionary<string, string?> transparentDefines = new(rtDefines) { ["TRANSPARENT_PASS"] = "1" };
         _pbrRtTransparentProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
             Path.Combine(_shaderDirectory, "PBR.slang"),
-            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], rtDefines));
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], transparentDefines));
         _rtPrepassPipeline = CreateRtPrepassPipeline(_rtPrepassProgram, giSurface: false);
         InitializeRtDynamicGeometry();
         _rtGiPrepassProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
@@ -4021,6 +4090,15 @@ public sealed partial class RendererModule : IUpdatableModule
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
             new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }));
         _rtGiPrepassPipeline = CreateRtPrepassPipeline(_rtGiPrepassProgram, giSurface: true);
+        string prepassPath = Path.Combine(_shaderDirectory, "RtPrepass.slang");
+        _rtVgPrepassProgram = _device.CreateShaderProgram(_compiler.CompileProgram(prepassPath,
+            [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
+            VirtualizedGeometryDefines(new())));
+        _rtVgGiPrepassProgram = _device.CreateShaderProgram(_compiler.CompileProgram(prepassPath,
+            [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
+            VirtualizedGeometryDefines(new() { ["RT_GI_SURFACE"] = "1" })));
+        _rtVgPrepassPipeline = CreateRtPrepassPipeline(_rtVgPrepassProgram, giSurface: false, virtualGeometry: true);
+        _rtVgGiPrepassPipeline = CreateRtPrepassPipeline(_rtVgGiPrepassProgram, giSurface: true, virtualGeometry: true);
         _rtShadowPipeline = _device.CreateRayTracingPipeline(new RayTracingPipelineDescription
         {
             Name = "RtShadows",
@@ -4077,6 +4155,21 @@ public sealed partial class RendererModule : IUpdatableModule
             Name = "PBRForwardRt",
             ShaderProgram = _pbrRtProgram,
             VertexLayouts = [Vertex.Layout],
+            CullMode = CullMode.None,
+            DepthTest = true,
+            DepthWrite = true,
+            ColorAttachmentFormats = pbrColorFormats,
+            DepthAttachmentFormat = TextureFormat.D32Float,
+        });
+        InitializeVirtualizedGeometry(_compiler.CompileProgram(
+            Path.Combine(_shaderDirectory, "PBR.slang"),
+            [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
+            VirtualizedGeometryDefines(rtDefines)), rayTracing: true);
+        _pbrRtVgPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            Name = "PBRForwardRtVg",
+            ShaderProgram = _pbrRtVgProgram!,
+            VertexLayouts = [],
             CullMode = CullMode.None,
             DepthTest = true,
             DepthWrite = true,
@@ -4171,6 +4264,20 @@ public sealed partial class RendererModule : IUpdatableModule
         ? (_shadowMode == ShadowMode.RayTraced ? ShadowMode.Cascaded : _shadowMode)
         : _shadowMode;
 
+    private bool UseRasterShadows(bool canTrace) => EffectiveShadowMode == ShadowMode.Cascaded
+        || (EffectiveShadowMode == ShadowMode.RayTraced && !canTrace);
+
+    private bool ShouldRenderShadowAtlas(ShadowData shadow, bool gameView)
+    {
+        bool canTrace = gameView ? _gameRtCanTraceThisFrame : _sceneRtCanTraceThisFrame;
+        return UseRasterShadows(canTrace) || UseParticleCascades(canTrace, shadow, gameView);
+    }
+
+    private bool UseParticleCascades(bool canTrace, ShadowData shadow, bool gameView) =>
+        canTrace && EffectiveShadowMode == ShadowMode.RayTraced
+        && shadow.LightIndex >= 0 && shadow.LightDirectionAndStrength.W > 0f
+        && HasParticleShadowCasters(gameView);
+
     private ShadowData BuildShadowData(Camera camera, IReadOnlyList<ShadowCasterBounds> casterBounds)
     {
         int lightIndex = LightSelection.FindShadowLightIndex(_activeLights);
@@ -4204,7 +4311,8 @@ public sealed partial class RendererModule : IUpdatableModule
         AssetReference Roughness,
         AssetReference Normal,
         AssetReference AmbientOcclusion,
-        AssetReference Emission)
+        AssetReference Emission,
+        AssetReference Height)
     {
         public static MaterialTextureReferences From(MaterialProperties component) => new(
             component.AlbedoTexture,
@@ -4212,7 +4320,8 @@ public sealed partial class RendererModule : IUpdatableModule
             component.RoughnessTexture,
             component.NormalTexture,
             component.AmbientOcclusionTexture,
-            component.EmissionTexture);
+            component.EmissionTexture,
+            component.HeightTexture);
     }
 
     private sealed class RayTracingBuildGraphSlot(RayTracingScene scene, RayTracingFrameSlotReadiness readiness, int frameSlot)
@@ -4231,7 +4340,7 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private sealed record SceneMaterialState(MaterialProperties Properties, long Revision, TextureRevisions TextureRevisions);
 
-    private readonly record struct TextureRevisions(long Albedo, long Metallic, long Roughness, long Normal, long AmbientOcclusion, long Emission);
+    private readonly record struct TextureRevisions(long Albedo, long Metallic, long Roughness, long Normal, long AmbientOcclusion, long Emission, long Height);
 
     private static string ResolveShaderDirectory(string requested)
     {
@@ -4313,6 +4422,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtFilterPipeline = null;
         _rtCompositePipeline?.Dispose();
         _rtCompositePipeline = null;
+        DisposeVirtualizedGeometry();
         _pbrRtPipeline?.Dispose();
         _pbrRtTransparentPipeline?.Dispose();
         _pbrRtPipeline = null;

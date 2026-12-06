@@ -9,6 +9,11 @@ import Common;
 [[vk::binding(3, 1)]] Texture2D roughnessTexture;
 [[vk::binding(4, 1)]] Texture2D normalTexture;
 [[vk::binding(6, 1)]] SamplerState materialSampler;
+#if defined(VIRTUALIZED_GEOMETRY) && VIRTUALIZED_GEOMETRY
+[[vk::binding(8, 1)]] Texture2D heightTexture;
+#include "VirtualizedGeometry.slang"
+#endif
+
 [[vk::push_constant]] ModelConstants pushConstants;
 
 struct FragmentInput
@@ -32,8 +37,7 @@ struct FragmentOutput
 #endif
 };
 
-[shader("vertex")]
-FragmentInput vsMain(VertexInput input)
+static FragmentInput shadeVertex(VertexInput input)
 {
     FragmentInput output;
     float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
@@ -60,6 +64,20 @@ FragmentInput vsMain(VertexInput input)
     output.uv = input.uv * material.uvScale + material.uvOffset;
     return output;
 }
+
+[shader("vertex")]
+FragmentInput vsMain(VertexInput input)
+{
+    return shadeVertex(input);
+}
+
+#if defined(VIRTUALIZED_GEOMETRY) && VIRTUALIZED_GEOMETRY
+[shader("vertex")]
+FragmentInput vsVg(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
+{
+    return shadeVertex(loadClusterVertex(vertexId, instanceId));
+}
+#endif
 
 [shader("fragment")]
 FragmentOutput psMain(FragmentInput input)

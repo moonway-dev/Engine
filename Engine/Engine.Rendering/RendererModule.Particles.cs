@@ -28,7 +28,7 @@ public sealed partial class RendererModule
         public Matrix4x4 LightViewProjection;
         public uint InstanceOffset;
         public float AlphaCutoff;
-        public uint Padding0;
+        public float Opacity;
         public uint Padding1;
         public Vector3 LightRight;
         public float Padding2;
@@ -52,9 +52,9 @@ public sealed partial class RendererModule
     private IShaderProgram? _particleMeshProgram;
     private IShaderProgram? _particleMotionProgram;
     private IGraphicsPipeline? _particleMotionPipeline;
-    private IShaderProgram? _particleShadowProgram;
-    private IGraphicsPipeline? _particleShadowPipeline;
-    private ShaderStages _particleShadowPushStages = ShaderStages.Vertex | ShaderStages.Fragment;
+    private (IShaderProgram Program, IGraphicsPipeline Pipeline) _particleBillboardShadow;
+    private (IShaderProgram Program, IGraphicsPipeline Pipeline) _particleMeshShadow;
+    private (IShaderProgram Program, IGraphicsPipeline Pipeline) _particleTrailShadow;
     private ShaderStages _particlePushStages = ShaderStages.Vertex | ShaderStages.Fragment;
     private ParticleGpuBuffers? _particleBuffers;
     private ParticleInstance[] _particleInstances = [];
@@ -92,26 +92,9 @@ public sealed partial class RendererModule
             Path.Combine(_shaderDirectory, "ParticleMotion.slang"),
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
         _particleMotionProgram = _device.CreateShaderProgram(motionProgram);
-        ShaderProgramDescription shadowParticleProgram = _compiler.CompileProgram(
-            Path.Combine(_shaderDirectory, "ParticleShadow.slang"),
-            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
-        _particleShadowProgram = _device.CreateShaderProgram(shadowParticleProgram);
-        _particleShadowPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
-        {
-            Name = "ParticleShadow",
-            ShaderProgram = _particleShadowProgram,
-            VertexLayouts = [],
-            Topology = PrimitiveTopology.TriangleStrip,
-            CullMode = CullMode.None,
-            DepthTest = true,
-            DepthWrite = true,
-            DepthBiasEnabled = true,
-            DepthBiasConstant = _shadowConstantBias,
-            DepthBiasSlope = _shadowSlopeBias,
-            DepthAttachmentFormat = TextureFormat.D32Float,
-        });
-        if (shadowParticleProgram.Reflection.PushConstants.Count > 0)
-            _particleShadowPushStages = shadowParticleProgram.Reflection.PushConstants[0].Stages;
+        _particleBillboardShadow = CreateParticleShadowPipeline("vsMain", PrimitiveTopology.TriangleStrip, []);
+        _particleMeshShadow = CreateParticleShadowPipeline("vsMesh", PrimitiveTopology.TriangleList, [Vertex.Layout]);
+        _particleTrailShadow = CreateParticleShadowPipeline("vsTrail", PrimitiveTopology.TriangleList, [ParticleTrailVertex.Layout]);
         _particleMotionPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             Name = "ParticleMotion",
@@ -206,6 +189,8 @@ public sealed partial class RendererModule
         _sceneParticleDraws.Clear();
         _gameParticleDraws.Clear();
         _particleLights.Clear();
+        _particleInstanceTotal = 0;
+        _particleTrailVertexTotal = 0;
         ParticleCount = 0;
         if (_particleSystems.Count == 0 || _particleBuffers is null)
             return;
@@ -238,7 +223,6 @@ public sealed partial class RendererModule
             ParticleCount += system.Runtime.Count;
         }
 
-        int slot = _activeFrameSlot;
         int instanceBytes = 0;
         int trailBytes = 0;
         foreach (ParticleSystem system in _particleSystems)
@@ -259,13 +243,8 @@ public sealed partial class RendererModule
         if (_particleTrailVertices.Length < trailBytes / ParticleTrailVertex.SizeInBytes)
             _particleTrailVertices = new ParticleTrailVertex[Math.Max(trailBytes / ParticleTrailVertex.SizeInBytes, 64)];
 
-        _particleInstanceBuffer = _particleBuffers.EnsureInstances(slot, instanceBytes);
-        _particleTrailBuffer = _particleBuffers.EnsureTrails(slot, Math.Max(trailBytes, ParticleTrailVertex.SizeInBytes));
-
         _particleFrameTextures.Clear();
         _particleFrameMeshes.Clear();
-        _particleInstanceTotal = 0;
-        _particleTrailVertexTotal = 0;
         _particleSystems.Sort(static (left, right) => left.Renderer.SortingOrder.CompareTo(right.Renderer.SortingOrder));
         foreach (ParticleSystem system in _particleSystems)
         {
@@ -321,16 +300,31 @@ public sealed partial class RendererModule
                     _gameParticleDraws.Add(trailDraw);
             }
         }
-        if (_particleInstanceTotal > 0)
-            _particleBuffers.WriteInstances(slot, 0, MemoryMarshal.AsBytes(_particleInstances.AsSpan(0, _particleInstanceTotal)));
-        if (_particleTrailVertexTotal > 0)
-            _particleBuffers.WriteTrails(slot, 0, MemoryMarshal.AsBytes(_particleTrailVertices.AsSpan(0, _particleTrailVertexTotal)));
         CollectParticleLights();
         for (int index = _particleSystems.Count - 1; index >= 0; index--)
         {
             ParticleSystem system = _particleSystems[index];
             if (system.Runtime.DestroyRequested)
                 system.Owner.RemoveComponent(system);
+        }
+    }
+
+    private void UploadParticleBuffers()
+    {
+        if (_particleBuffers is null || (_particleInstanceTotal == 0 && _particleTrailVertexTotal == 0))
+            return;
+        int slot = _activeFrameSlot;
+        if (_particleInstanceTotal > 0)
+        {
+            ReadOnlySpan<byte> instances = MemoryMarshal.AsBytes(_particleInstances.AsSpan(0, _particleInstanceTotal));
+            _particleInstanceBuffer = _particleBuffers.EnsureInstances(slot, instances.Length);
+            _particleBuffers.WriteInstances(slot, 0, instances);
+        }
+        if (_particleTrailVertexTotal > 0)
+        {
+            ReadOnlySpan<byte> trails = MemoryMarshal.AsBytes(_particleTrailVertices.AsSpan(0, _particleTrailVertexTotal));
+            _particleTrailBuffer = _particleBuffers.EnsureTrails(slot, trails.Length);
+            _particleBuffers.WriteTrails(slot, 0, trails);
         }
     }
 
@@ -624,7 +618,7 @@ public sealed partial class RendererModule
     private void ExecuteParticlePass(ICommandBuffer commandBuffer, RenderGraph graph, bool gameView)
     {
         IReadOnlyList<ParticleDraw> draws = gameView ? _gameParticleDraws : _sceneParticleDraws;
-        if (draws.Count == 0 || _particleInstanceBuffer is null)
+        if (draws.Count == 0)
             return;
         FrameAllocation frameAllocation = gameView ? _particleGameAllocation : _particleSceneAllocation;
         RenderGraphResource depth = gameView ? _gameDepth! : _mainDepth!;
@@ -632,12 +626,11 @@ public sealed partial class RendererModule
         Size2D extent = gameView ? (_gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent) : _lastTargetExtent;
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
-        IBuffer trailBuffer = _particleBuffers!.EnsureTrails(_activeFrameSlot, Math.Max(_particleTrailVertexTotal * ParticleTrailVertex.SizeInBytes, ParticleTrailVertex.SizeInBytes));
         foreach (ParticleDraw draw in draws)
         {
             bool meshRequested = draw.System.Renderer.RenderMode == ParticleRenderMode.Mesh;
             bool meshDraw = meshRequested && draw.Mesh is not null;
-            if ((!meshRequested || meshDraw) && draw.InstanceCount > 0)
+            if ((!meshRequested || meshDraw) && draw.InstanceCount > 0 && _particleInstanceBuffer is not null)
             {
                 IGraphicsPipeline pipeline = meshDraw
                     ? _particleMeshPipelines[draw.System.Renderer.BlendMode]
@@ -667,7 +660,7 @@ public sealed partial class RendererModule
                     commandBuffer.Draw(4, (uint)draw.InstanceCount);
                 }
             }
-            if (draw.TrailCount > 0)
+            if (draw.TrailCount > 0 && _particleTrailBuffer is { } trailBuffer)
             {
                 IShaderProgram trailProgram = _particleTrailProgram!;
                 IDescriptorSet set = trailProgram.CreateDescriptorSet(0);
@@ -685,36 +678,122 @@ public sealed partial class RendererModule
         }
     }
 
-    private void DrawParticleShadows(ICommandBuffer commandBuffer, ShadowData shadow, int cascade)
+    private (IShaderProgram Program, IGraphicsPipeline Pipeline) CreateParticleShadowPipeline(
+        string vertexEntry, PrimitiveTopology topology, IReadOnlyList<VertexLayoutDescription> layouts)
     {
-        if (_particleShadowPipeline is null || _particleInstanceBuffer is null || _sceneParticleDraws.Count == 0)
-            return;
-        Matrix4x4 lightViewProjection = shadow.LightViewProjections[cascade];
-        Vector3 lightRight = Vector3.TransformDirection(Vector3.Right, lightViewProjection);
-        Vector3 lightUp = Vector3.TransformDirection(Vector3.Up, lightViewProjection);
-        lightRight = lightRight.LengthSquared > 1e-8f ? lightRight.Normalized : Vector3.Right;
-        lightUp = lightUp.LengthSquared > 1e-8f ? lightUp.Normalized : Vector3.Up;
+        IShaderProgram program = _device!.CreateShaderProgram(_compiler!.CompileProgram(
+            Path.Combine(_shaderDirectory, "ParticleShadow.slang"),
+            [(ShaderStage.Vertex, vertexEntry), (ShaderStage.Fragment, "psMain")]));
+        IGraphicsPipeline pipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            Name = $"ParticleShadow.{vertexEntry}",
+            ShaderProgram = program,
+            VertexLayouts = layouts,
+            Topology = topology,
+            CullMode = CullMode.None,
+            DepthTest = true,
+            DepthWrite = true,
+            DepthBiasEnabled = true,
+            DepthBiasConstant = _shadowConstantBias,
+            DepthBiasSlope = _shadowSlopeBias,
+            DepthAttachmentFormat = TextureFormat.D32Float,
+        });
+        return (program, pipeline);
+    }
+
+    private static bool CastsParticleShadow(ParticleDraw draw) => draw.System.Renderer.CastShadows
+        && draw.Push.Opacity > 0f && (draw.TrailCount > 0 || (draw.InstanceCount > 0
+            && (draw.System.Renderer.RenderMode != ParticleRenderMode.Mesh || draw.Mesh is not null)));
+
+    private bool HasParticleShadowCasters(bool gameView) =>
+        (gameView ? _gameParticleDraws : _sceneParticleDraws).Exists(CastsParticleShadow);
+
+    private void AddParticleShadowBounds(List<ShadowCasterBounds> bounds)
+    {
         foreach (ParticleDraw draw in _sceneParticleDraws)
         {
-            if (draw.InstanceCount == 0 || draw.System.Renderer.RenderMode == ParticleRenderMode.Mesh || !draw.System.Renderer.CastShadows)
+            if (!CastsParticleShadow(draw))
                 continue;
-            IDescriptorSet set = _particleShadowProgram!.CreateDescriptorSet(0);
-            set.WriteTexture(0, draw.Albedo);
+            Vector3 minimum = new(float.PositiveInfinity);
+            Vector3 maximum = new(float.NegativeInfinity);
+            if (draw.TrailCount > 0)
+            {
+                foreach (ParticleTrailVertex vertex in _particleTrailVertices.AsSpan(draw.TrailOffset, draw.TrailCount))
+                {
+                    minimum = Vector3.Min(minimum, vertex.Position);
+                    maximum = Vector3.Max(maximum, vertex.Position);
+                }
+            }
+            else
+            {
+                float meshRadius = draw.Mesh is { } mesh
+                    ? Vector3.Max(-mesh.BoundsMin, mesh.BoundsMax).Length : 1f;
+                foreach (ParticleInstance instance in _particleInstances.AsSpan(draw.InstanceOffset, draw.InstanceCount))
+                {
+                    Vector3 size = instance.SizeRotation.XYZ;
+                    float radius = meshRadius * MathF.Max(MathF.Abs(size.X),
+                        MathF.Max(MathF.Abs(size.Y), MathF.Abs(size.Z)));
+                    Vector3 extent = new(radius);
+                    minimum = Vector3.Min(minimum, instance.PositionSize.XYZ - extent);
+                    maximum = Vector3.Max(maximum, instance.PositionSize.XYZ + extent);
+                }
+            }
+            bounds.Add(new ShadowCasterBounds(minimum, maximum));
+        }
+    }
+
+    private void DrawParticleShadows(ICommandBuffer commandBuffer, ShadowData shadow, int cascade, bool gameView)
+    {
+        List<ParticleDraw> draws = gameView ? _gameParticleDraws : _sceneParticleDraws;
+        if (_particleBillboardShadow.Pipeline is null || draws.Count == 0)
+            return;
+        Matrix4x4 lightViewProjection = shadow.LightViewProjections[cascade];
+        Vector3 lightRight = new(lightViewProjection.M11, lightViewProjection.M12, lightViewProjection.M13);
+        Vector3 lightUp = new(-lightViewProjection.M21, -lightViewProjection.M22, -lightViewProjection.M23);
+        lightRight = lightRight.LengthSquared > 1e-8f ? lightRight.Normalized : Vector3.Right;
+        lightUp = lightUp.LengthSquared > 1e-8f ? lightUp.Normalized : Vector3.Up;
+        foreach (ParticleDraw draw in draws)
+        {
+            if (!CastsParticleShadow(draw))
+                continue;
+            bool trail = draw.TrailCount > 0;
+            if (trail ? _particleTrailBuffer is null : _particleInstanceBuffer is null)
+                continue;
+            (IShaderProgram program, IGraphicsPipeline pipeline) = trail ? _particleTrailShadow
+                : draw.Mesh is not null ? _particleMeshShadow : _particleBillboardShadow;
+            IDescriptorSet set = program.CreateDescriptorSet(0);
+            set.WriteTexture(0, trail ? draw.TrailAlbedo : draw.Albedo);
             set.WriteSampler(1, _linearSampler!);
-            set.WriteStorageBuffer(2, _particleInstanceBuffer);
+            if (!trail)
+                set.WriteStorageBuffer(2, _particleInstanceBuffer!);
             _frameSets[_activeFrameSlot].Add(set);
             ParticleShadowPush push = new()
             {
                 LightViewProjection = lightViewProjection,
                 InstanceOffset = (uint)draw.InstanceOffset,
                 AlphaCutoff = 0.1f,
+                Opacity = draw.Push.Opacity,
                 LightRight = lightRight,
                 LightUp = lightUp,
             };
-            commandBuffer.BindGraphicsPipeline(_particleShadowPipeline);
+            commandBuffer.BindGraphicsPipeline(pipeline);
             commandBuffer.BindDescriptorSet(set, 0);
-            commandBuffer.PushConstants(StructuredSpan(in push), _particleShadowPushStages);
-            commandBuffer.Draw(4, (uint)draw.InstanceCount);
+            commandBuffer.PushConstants(StructuredSpan(in push), program.Reflection.PushConstants[0].Stages);
+            if (trail)
+            {
+                commandBuffer.BindVertexBuffer(0, _particleTrailBuffer!, (ulong)(draw.TrailOffset * ParticleTrailVertex.SizeInBytes));
+                commandBuffer.Draw((uint)draw.TrailCount);
+            }
+            else if (draw.Mesh is { } mesh)
+            {
+                commandBuffer.BindVertexBuffer(0, mesh.VertexBuffer);
+                commandBuffer.BindIndexBuffer(mesh.IndexBuffer, IndexType.UInt32);
+                commandBuffer.DrawIndexed(mesh.IndexCount, (uint)draw.InstanceCount);
+            }
+            else
+            {
+                commandBuffer.Draw(4, (uint)draw.InstanceCount);
+            }
         }
     }
 
@@ -766,10 +845,15 @@ public sealed partial class RendererModule
         _particleMotionProgram?.Dispose();
         _particleMotionPipeline?.Dispose();
         _particleMotionPipeline = null;
-        _particleShadowProgram?.Dispose();
-        _particleShadowPipeline?.Dispose();
-        _particleShadowProgram = null;
-        _particleShadowPipeline = null;
+        _particleBillboardShadow.Pipeline?.Dispose();
+        _particleMeshShadow.Pipeline?.Dispose();
+        _particleTrailShadow.Pipeline?.Dispose();
+        _particleBillboardShadow.Program?.Dispose();
+        _particleMeshShadow.Program?.Dispose();
+        _particleTrailShadow.Program?.Dispose();
+        _particleBillboardShadow = default;
+        _particleMeshShadow = default;
+        _particleTrailShadow = default;
         _particleBillboardProgram = null;
         _particleTrailProgram = null;
         _particleMeshProgram = null;

@@ -33,6 +33,7 @@ public sealed record MaterialProperties
     public AssetReference NormalTexture { get; init; }
     public AssetReference AmbientOcclusionTexture { get; init; }
     public AssetReference EmissionTexture { get; init; }
+    public AssetReference HeightTexture { get; init; }
     public bool LegacyEmission { get; init; }
 
     public static MaterialProperties FromComponent(MeshRenderer component)
@@ -52,6 +53,7 @@ public sealed record MaterialProperties
             RoughnessTexture = component.RoughnessTexture,
             NormalTexture = component.NormalTexture,
             AmbientOcclusionTexture = component.AmbientOcclusionTexture,
+            HeightTexture = component.HeightTexture,
             LegacyEmission = true,
         };
     }

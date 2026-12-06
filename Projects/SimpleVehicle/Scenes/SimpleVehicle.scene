@@ -56,10 +56,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -381,10 +378,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -492,10 +486,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -603,10 +594,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -714,10 +702,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -825,10 +810,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -936,10 +918,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1047,10 +1026,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1158,10 +1134,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1265,10 +1238,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1397,10 +1367,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1508,10 +1475,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1619,10 +1583,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1730,10 +1691,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1841,10 +1799,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -1977,10 +1932,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2088,10 +2040,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2199,10 +2148,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2310,10 +2256,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2421,10 +2364,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2532,10 +2472,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2643,10 +2580,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2754,10 +2688,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2865,10 +2796,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -2976,10 +2904,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -3087,10 +3012,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -3198,10 +3120,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -3309,10 +3228,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -3420,10 +3336,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -3531,10 +3444,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0.02,
@@ -3989,10 +3899,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 8,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -4040,6 +3947,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4082,6 +3990,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4124,6 +4033,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4166,6 +4076,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4208,6 +4119,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4250,6 +4162,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4292,6 +4205,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4334,6 +4248,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4376,6 +4291,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4418,6 +4334,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4460,6 +4377,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4502,6 +4420,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -4544,6 +4463,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -4627,10 +4547,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "71f290ec-01d5-40e4-a1d1-f7b262881966",
             "Metallic": 0,
@@ -4745,10 +4662,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "63696771-aaf9-4648-aaee-7bf9e20e0525",
             "Metallic": 0,
@@ -4863,10 +4777,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "44aabd24-3b3d-4440-8fab-a44319955a34",
             "Metallic": 0,
@@ -4981,10 +4892,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "33052f6d-3849-4241-93fb-1e9d79a2be57",
             "Metallic": 0,
@@ -5125,10 +5033,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -5176,6 +5081,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5218,6 +5124,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5260,6 +5167,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5302,6 +5210,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5344,6 +5253,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5386,6 +5296,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5428,6 +5339,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5470,6 +5382,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5512,6 +5425,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -5622,10 +5536,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -5673,6 +5584,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5715,6 +5627,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5757,6 +5670,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5799,6 +5713,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5841,6 +5756,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5883,6 +5799,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5925,6 +5842,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -5967,6 +5885,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6009,6 +5928,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -6119,10 +6039,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -6170,6 +6087,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6212,6 +6130,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6254,6 +6173,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6296,6 +6216,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6338,6 +6259,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6380,6 +6302,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6422,6 +6345,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6464,6 +6388,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -6574,10 +6499,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -6625,6 +6547,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6667,6 +6590,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6709,6 +6633,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6751,6 +6676,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6793,6 +6719,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6835,6 +6762,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6877,6 +6805,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -6919,6 +6848,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7029,10 +6959,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -7080,6 +7007,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7122,6 +7050,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7164,6 +7093,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7274,10 +7204,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -7325,6 +7252,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7367,6 +7295,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7409,6 +7338,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7451,6 +7381,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7493,6 +7424,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7535,6 +7467,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7645,10 +7578,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -7696,6 +7626,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7738,6 +7669,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -7903,10 +7835,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -7954,6 +7883,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -7996,6 +7926,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -8161,10 +8092,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -8212,6 +8140,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -8254,6 +8183,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -8445,10 +8375,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -8496,6 +8423,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -8538,6 +8466,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -8729,10 +8658,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
             "MeshTransform": "3a5e531b-e97d-453b-beae-2d2e04d097d5",
             "Metallic": 0,
@@ -8873,10 +8799,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
             "MeshTransform": "d01d187a-6120-46f4-8435-d2982c6e1091",
             "Metallic": 0,
@@ -8939,10 +8862,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
             "MeshTransform": "3ea3a17f-01f1-4d47-b5ec-a909ca4cc1ce",
             "Metallic": 0,
@@ -9083,10 +9003,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f19bf2b4c5b24f7a9c99c3edb93c7421",
             "MeshTransform": "9d823e06-e18a-448b-a90c-bb1f5a5f0928",
             "Metallic": 0,
@@ -9357,10 +9274,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -9408,6 +9322,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9450,6 +9365,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -9560,10 +9476,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
             "MeshTransform": "c01235f4-9b03-4542-b0ef-b655a14c4dd7",
             "Metallic": 0,
@@ -9678,10 +9591,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:48b355f564304a0f82ac1b238c0b506d",
             "MeshTransform": "3093c59c-75ed-40dc-87fb-335f722f6a3c",
             "Metallic": 0,
@@ -9796,10 +9706,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": null,
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
             "Metallic": 0,
@@ -9847,6 +9754,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9889,6 +9797,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9931,6 +9840,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               },
@@ -9973,6 +9883,7 @@
                   "normalTexture": "",
                   "ambientOcclusionTexture": "",
                   "emissionTexture": "",
+                  "heightTexture": "",
                   "legacyEmission": true
                 }
               }
@@ -10109,10 +10020,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
             "MeshTransform": "a0eca9a4-7c6c-46bf-bca4-77adb0d2dcef",
             "Metallic": 0,
@@ -10253,10 +10161,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
             "MeshTransform": "32dae818-19de-478e-ac77-50bdf045c62e",
             "Metallic": 0,
@@ -10397,10 +10302,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
             "MeshTransform": "dce42245-dd94-454e-86c5-129b077f3c8c",
             "Metallic": 0,
@@ -10541,10 +10443,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:f95fbc059c594aca8a54548702d339c2",
             "MeshTransform": "06a765d2-92c8-4b1b-a7b0-e751819ed73d",
             "Metallic": 0,
@@ -10685,10 +10584,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "f926a932-53cc-48b5-a1ac-20d510133ce7",
             "Metallic": 0,
@@ -10803,10 +10699,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "f130a2da-e3ef-4e37-b385-c175bdb1c6df",
             "Metallic": 0,
@@ -10947,10 +10840,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "9413a5fb-5b5a-45dd-87e6-9d9f4315471e",
             "Metallic": 0,
@@ -11065,10 +10955,7 @@
             "AmbientOcclusionTexture": null,
             "AoStrength": 1,
             "EmissiveIntensity": 0,
-            "ForcedLodLevel": 0,
-            "LodBias": 1,
-            "LodMaxDistance": 0,
-            "LodMode": "Auto",
+            "HeightTexture": null,
             "MaterialAsset": "guid:d332877067e141cc8386b23b925a5ff8",
             "MeshTransform": "53c299fc-43f7-498b-a1e0-7e007536f9b1",
             "Metallic": 0,

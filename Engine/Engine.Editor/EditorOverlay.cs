@@ -134,7 +134,7 @@ public sealed class EditorOverlay : IDisposable
             _context.Error = exception.Message;
         }
         ProcessPendingModels();
-        _context.ModelAssets?.PumpLodUploads();
+        _context.ModelAssets?.PumpClusterUploads();
         ImGui.DockSpaceOverViewport(0, ImGui.GetMainViewport(), ImGuiDockNodeFlags.None);
         _toolbar.Draw(DrawWindowMenu);
         HandlePlayStateTransition();

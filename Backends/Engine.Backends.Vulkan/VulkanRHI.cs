@@ -179,6 +179,8 @@ internal unsafe sealed class VulkanRHI : IRHI
             RayTracing = supportsRayTracing ? physical.RayTracing.Limits : new RayTracingLimits(),
             RayTracingUnavailableReason = device.RayTracingUnavailableReason,
             SupportsMeshShaders = physical.GetDeviceExtensions().Contains(VulkanHelpers.ExtensionMeshShader),
+            SupportsIndirectDraw = true,
+            SupportsIndirectDrawCount = true,
             SupportsVolumeTextures = SupportsVolumeTextures(physical, VulkanHelpers.ToVulkanFormat(TextureFormat.R8Unorm), 128),
             SupportsFloatBlending = SupportsFloatBlending(physical, VulkanHelpers.ToVulkanFormat(TextureFormat.R16G16B16A16Float)),
             SupportsPresentation = true,

@@ -34,17 +34,18 @@ internal sealed class SceneFixture : IDisposable
         return new RenderItem { Mesh = mesh, Material = new Material() };
     }
 
-    public (RenderItem Item, Mesh Level0, Mesh Level1) CreateLodItem()
+    public (RenderItem Item, Mesh Source, Mesh Proxy) CreateProxyItem()
     {
         Vertex[] vertices = Enumerable.Range(0, 6).Select(index => new Vertex
         {
             Position = new Vector3(index % 2, index / 2, 0f), Normal = new Vector3(0f, 0f, 1f),
             Tangent = new Vector4(1f, 0f, 0f, 1f), UV = new Vector2(index % 2, index / 2),
         }).ToArray();
-        Mesh mesh = new(Device, vertices, [0u, 1u, 2u, 3u, 4u, 5u], "LodTest");
-        mesh.AddLod(vertices, [0u, 1u, 2u], 0.5f);
-        _meshes.Add(mesh);
-        return (new RenderItem { Mesh = mesh, Material = new Material() }, mesh, mesh.GetLod(1));
+        Mesh source = new(Device, vertices, [0u, 1u, 2u, 3u, 4u, 5u], "ProxySource");
+        Mesh proxy = new(Device, vertices, [0u, 1u, 2u], "Proxy");
+        _meshes.Add(source);
+        _meshes.Add(proxy);
+        return (new RenderItem { Mesh = source, Material = new Material() }, source, proxy);
     }
 
     public RenderItem CreateSkinnedItem(int vertexCount = 3)

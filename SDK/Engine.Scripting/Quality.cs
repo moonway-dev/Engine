@@ -65,7 +65,9 @@ internal interface IQualityBackend
     QualityPreset RayTracingReflectionQuality { get; set; }
     QualityPreset RayTracingGiQuality { get; set; }
     float Exposure { get; set; }
-    float LodPixelBudget { get; set; }
+    bool VirtualizedGeometryEnabled { get; set; }
+    float MaxPixelsPerEdge { get; set; }
+    int StreamingPoolSizeMiB { get; set; }
 }
 
 public static class Quality
@@ -84,7 +86,9 @@ public static class Quality
     private const float DefaultScreenSpaceGIIntensity = 0.5f;
     private const float DefaultScreenSpaceGIRadius = 1.5f;
     private const float DefaultExposure = 1f;
-    private const float DefaultLodPixelBudget = 320f;
+    private const bool DefaultVirtualizedGeometryEnabled = true;
+    private const float DefaultMaxPixelsPerEdge = 0.75f;
+    private const int DefaultStreamingPoolSizeMiB = 1024;
 
     internal static IQualityBackend? Backend { get; set; }
 
@@ -282,13 +286,33 @@ public static class Quality
         }
     }
 
-    public static float LodPixelBudget
+    public static bool VirtualizedGeometryEnabled
     {
-        get => Backend?.LodPixelBudget ?? DefaultLodPixelBudget;
+        get => Backend?.VirtualizedGeometryEnabled ?? DefaultVirtualizedGeometryEnabled;
         set
         {
             if (Backend is { } backend)
-                backend.LodPixelBudget = value;
+                backend.VirtualizedGeometryEnabled = value;
+        }
+    }
+
+    public static float MaxPixelsPerEdge
+    {
+        get => Backend?.MaxPixelsPerEdge ?? DefaultMaxPixelsPerEdge;
+        set
+        {
+            if (Backend is { } backend)
+                backend.MaxPixelsPerEdge = value;
+        }
+    }
+
+    public static int StreamingPoolSizeMiB
+    {
+        get => Backend?.StreamingPoolSizeMiB ?? DefaultStreamingPoolSizeMiB;
+        set
+        {
+            if (Backend is { } backend)
+                backend.StreamingPoolSizeMiB = value;
         }
     }
 
@@ -330,6 +354,20 @@ public static class Quality
             QualityPreset.Medium => 2,
             QualityPreset.High => 2,
             _ => 4,
+        };
+        MaxPixelsPerEdge = preset switch
+        {
+            QualityPreset.Low => 4f,
+            QualityPreset.Medium => 2.5f,
+            QualityPreset.High => 0.75f,
+            _ => 0.35f,
+        };
+        StreamingPoolSizeMiB = preset switch
+        {
+            QualityPreset.Low => 256,
+            QualityPreset.Medium => 512,
+            QualityPreset.High => 1024,
+            _ => 2048,
         };
     }
 }

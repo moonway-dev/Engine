@@ -23,6 +23,32 @@ public class FrustumCullingTests
     }
 
     [Fact]
+    public void CachedPlanesKeepEveryBoxVisibleToTheCornerTest()
+    {
+        Camera camera = new() { Position = new Vector3(3f, 4f, 8f) };
+        camera.LookAt(Vector3.Zero);
+        Matrix4x4 matrix = camera.ViewProjection * Matrix4x4.CreateRotationZ(0.7f)
+            * Matrix4x4.CreateScale(new Vector3(-2f, 0.5f, 0.25f));
+        FrustumCulling.BoxPlanes planes = new(matrix);
+        Random random = new(481);
+        int culled = 0;
+        for (int i = 0; i < 10_000; i++)
+        {
+            Vector3 center = new(Offset(), Offset(), Offset());
+            float extent = 0.001f + random.NextSingle() * 3f;
+            Vector3 radius = new(extent);
+            bool cornerVisible = FrustumCulling.IsVisible(center - radius, center + radius, matrix);
+            bool planeVisible = planes.IsVisible(center, extent);
+            Assert.Equal(cornerVisible, planeVisible);
+            if (!planeVisible)
+                culled++;
+        }
+        Assert.InRange(culled, 1, 9999);
+
+        float Offset() => (random.NextSingle() - 0.5f) * 55f;
+    }
+
+    [Fact]
     public void NonFiniteTransform_IsNotCulled()
     {
         Matrix4x4 matrix = Matrix4x4.Identity;

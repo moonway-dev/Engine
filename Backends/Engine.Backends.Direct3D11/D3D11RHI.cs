@@ -95,6 +95,8 @@ internal sealed unsafe class D3D11RHI : IRHI
             MaxPerStageSampledImages = 128,
             MaxDescriptorSetSampledImages = 128,
             SupportsMeshShaders = false,
+            SupportsIndirectDraw = true,
+            SupportsIndirectDrawCount = false,
             SupportsVolumeTextures = true,
             SupportsFloatBlending = true,
             SupportsPresentation = true,

@@ -45,7 +45,7 @@ public sealed class SkinnedMeshSimplifierTests
     {
         (Vertex[] vertices, uint[] indices, SkinWeights skin) = Torus();
 
-        MeshLodData result = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
+        SimplifiedMesh result = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
 
         Assert.NotNull(result.Skin);
         SkinWeights simplified = result.Skin!;
@@ -69,7 +69,7 @@ public sealed class SkinnedMeshSimplifierTests
     {
         (Vertex[] vertices, uint[] indices, SkinWeights skin) = Torus();
 
-        MeshLodData result = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
+        SimplifiedMesh result = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
 
         Assert.NotNull(result.Skin);
         HashSet<int> joints = [];
@@ -88,7 +88,7 @@ public sealed class SkinnedMeshSimplifierTests
     {
         (Vertex[] vertices, uint[] indices, _) = Torus();
 
-        MeshLodData result = MeshSimplifier.Simplify(vertices, indices, 0.5f);
+        SimplifiedMesh result = MeshSimplifier.Simplify(vertices, indices, 0.5f);
 
         Assert.Null(result.Skin);
     }
@@ -102,71 +102,88 @@ public sealed class SkinnedMeshSimplifierTests
     }
 
     [Fact]
-    public void Generate_ChainsSkinThroughEveryLevel()
+    public void RepeatedSimplificationKeepsSkinOnEveryStage()
     {
         (Vertex[] vertices, uint[] indices, SkinWeights skin) = Torus(64, 32);
-        MeshLodChainOptions options = new(MaxLevels: 3, Ratio: 0.5f, MinTriangles: 64);
 
-        IReadOnlyList<MeshLodData> levels = MeshLodChainGenerator.Generate(vertices, indices, options, default, skin);
-
-        Assert.Equal(3, levels.Count);
+        SimplifiedMesh previous = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
         uint previousTriangles = (uint)(indices.Length / 3);
-        for (int level = 0; level < levels.Count; level++)
+        for (int stage = 0; stage < 3; stage++)
         {
-            MeshLodData data = levels[level];
-            Assert.NotNull(data.Skin);
-            Assert.Equal(data.Vertices.Length, data.Skin!.VertexCount);
-            Assert.True(data.Indices.Length / 3 < previousTriangles);
-            previousTriangles = (uint)(data.Indices.Length / 3);
+            Assert.NotNull(previous.Skin);
+            Assert.Equal(previous.Vertices.Length, previous.Skin!.VertexCount);
+            Assert.True(previous.Indices.Length / 3 < previousTriangles);
+            previousTriangles = (uint)(previous.Indices.Length / 3);
+            previous = MeshSimplifier.Simplify(previous.Vertices, previous.Indices, 0.5f, skin: previous.Skin);
         }
     }
 
     [Fact]
-    public void AddLod_BuildsSkinnedLevelWithItsOwnSourceBuffer()
-    {
-        using Engine.Backends.Null.NullRHI rhi = new(new Engine.Core.LoggerFactory(new Engine.Core.MemoryLogSink())
-            .CreateLogger("Lod"));
-        (Vertex[] vertices, uint[] indices, SkinWeights skin) = Torus(48, 24);
-        SkinnedVertexSource[] source = Mesh.PackSkinningSource(vertices, skin);
-        using Mesh mesh = new(rhi.Device, vertices, indices, source, "skinned");
-        MeshLodData simplified = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
-
-        mesh.AddLod(simplified.Vertices, simplified.Indices, simplified.Skin, 1f);
-
-        Assert.Equal(2, mesh.LodCount);
-        Mesh level = mesh.GetLod(1);
-        Assert.True(level.IsSkinned);
-        Assert.NotNull(level.SkinningSourceBuffer);
-        Assert.Equal(simplified.Vertices.Length, level.VertexCount);
-        Assert.True(level.VertexCount < mesh.VertexCount);
-    }
-
-    [Fact]
-    public void AddLod_RejectsSkinnedLevelOnStaticMesh()
-    {
-        using Engine.Backends.Null.NullRHI rhi = new(new Engine.Core.LoggerFactory(new Engine.Core.MemoryLogSink())
-            .CreateLogger("Lod"));
-        (Vertex[] vertices, uint[] indices, SkinWeights skin) = Torus(48, 24);
-        using Mesh mesh = new(rhi.Device, vertices, indices, "static");
-        MeshLodData simplified = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
-
-        Assert.Throws<InvalidOperationException>(() => mesh.AddLod(simplified.Vertices, simplified.Indices, simplified.Skin, 1f));
-    }
-
-    [Fact]
-    public void SimplifyAllowsNearlyEqualUvsAndKeepsRealSeams()
+    public void SimplifyAllowsNearlyEqualUvsAndDenseUvLayouts()
     {
         (Vertex[] vertices, uint[] indices, SkinWeights skin) = Torus();
         for (int index = 0; index < vertices.Length; index++)
             vertices[index].UV = new Vector2(0.5f + index * 1e-6f, 0.25f - index * 1e-6f);
 
-        MeshLodData near = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
+        SimplifiedMesh near = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
         Assert.True(near.Indices.Length < indices.Length, "nearly equal UVs must not block collapsing");
 
         for (int index = 0; index < vertices.Length; index++)
             vertices[index].UV = new Vector2(index * 0.01f, 1f - index * 0.01f);
-        MeshLodData seamed = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
-        Assert.Equal(indices.Length, seamed.Indices.Length);
+        SimplifiedMesh dense = MeshSimplifier.Simplify(vertices, indices, 0.5f, skin: skin);
+        Assert.True(dense.Indices.Length < indices.Length, "a dense UV atlas must not stall collapsing");
+    }
+
+    [Fact]
+    public void SimplifyKeepsVerticesAcrossAUvSeam()
+    {
+        List<Vertex> vertices = [];
+        List<uint> indices = [];
+        int[] columnX = [0, 1, 2, 2, 3, 4];
+        const int rows = 8;
+        for (int row = 0; row <= rows; row++)
+        {
+            for (int column = 0; column < columnX.Length; column++)
+            {
+                float x = columnX[column] / 4f;
+                float v = (float)row / rows;
+                bool right = column == 3;
+                float u = column <= 2 ? x * 0.5f : 0.5f + x * 0.5f;
+                if (right)
+                    u += 0.01f;
+                vertices.Add(new Vertex
+                {
+                    Position = new Vector3(x, v, 0f),
+                    Normal = Vector3.UnitZ,
+                    UV = new Vector2(u, v),
+                    Tangent = new Vector4(1f, 0f, 0f, 1f),
+                });
+            }
+        }
+        for (int row = 0; row < rows; row++)
+        for (int column = 0; column < columnX.Length - 1; column++)
+        {
+            if (columnX[column] == columnX[column + 1])
+                continue;
+            uint a = (uint)(row * columnX.Length + column);
+            uint b = a + 1;
+            uint c = a + (uint)columnX.Length;
+            uint d = c + 1;
+            indices.AddRange([a, c, b, b, c, d]);
+        }
+
+        SimplifiedMesh result = MeshSimplifier.Simplify([.. vertices], [.. indices], 0.5f);
+        Assert.True(result.Indices.Length < indices.Count, "the charts themselves must still simplify");
+        Dictionary<float, int> seam = [];
+        foreach (Vertex vertex in result.Vertices)
+        {
+            if (MathF.Abs(vertex.Position.X - 0.5f) > 1e-4f)
+                continue;
+            seam[vertex.Position.Y] = seam.GetValueOrDefault(vertex.Position.Y) + 1;
+        }
+        Assert.NotEmpty(seam);
+        foreach ((float row, int count) in seam)
+            Assert.Equal(2, count);
     }
 
 
@@ -194,7 +211,7 @@ public sealed class SkinnedMeshSimplifierTests
         }
         SkinWeights skin = new(joints, weights);
 
-        MeshLodData welded = MeshSimplifier.Weld(vertices, indices, skin);
+        SimplifiedMesh welded = MeshSimplifier.Weld(vertices, indices, skin);
 
         Assert.Equal(4, welded.Vertices.Length);
         Assert.Equal(6, welded.Indices.Length);
@@ -235,8 +252,8 @@ public sealed class SkinnedMeshSimplifierTests
             }
         }
 
-        MeshLodData welded = MeshSimplifier.Weld(split, splitIndices, new SkinWeights(splitJoints, splitWeights));
-        MeshLodData simplified = MeshSimplifier.Simplify(welded.Vertices, welded.Indices, 0.5f, skin: welded.Skin);
+        SimplifiedMesh welded = MeshSimplifier.Weld(split, splitIndices, new SkinWeights(splitJoints, splitWeights));
+        SimplifiedMesh simplified = MeshSimplifier.Simplify(welded.Vertices, welded.Indices, 0.5f, skin: welded.Skin);
 
         Assert.True(welded.Vertices.Length < split.Length);
         Assert.True(simplified.Indices.Length < welded.Indices.Length);

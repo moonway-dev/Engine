@@ -305,7 +305,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         ],
         [
             Range("Exposure", 0.25f, 3f, 0.05f, () => Quality.Exposure, value => Quality.Exposure = value),
-            Range("LOD pixel budget", 64f, 1024f, 16f, () => Quality.LodPixelBudget, value => Quality.LodPixelBudget = value, "0"),
+            Range("Geometry detail (px/edge)", 0.5f, 8f, 0.25f, () => Quality.MaxPixelsPerEdge, value => Quality.MaxPixelsPerEdge = value, "0.00"),
         ],
     ];
 

@@ -25,6 +25,18 @@ struct ShadowData
     float padding0;
 };
 
+struct RtShadowControl
+{
+    uint enabled;
+    uint extentX;
+    uint extentY;
+    uint pointLightEnabled;
+    uint pointLightIndex;
+    uint rasterDisabled;
+    uint particleCascades;
+    uint padding2;
+};
+
 struct MaterialData
 {
     float3 albedoColor;

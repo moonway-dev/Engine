@@ -311,12 +311,16 @@ public sealed class StatsPanel : EditorPanel
         {
             ImGui.TextUnformatted($"Render items / lights: {_renderer.Items.Count} / {_renderer.Lights.Count} ({_renderer.ActiveLights.Count} selected)");
             ImGui.TextUnformatted($"Source: {_renderer.SceneSourceVertexCount:N0} vertices / {_renderer.SceneSourceTriangleCount:N0} triangles");
-            ImGui.TextUnformatted($"Submitted triangles: Scene {_renderer.SceneDrawnTriangleCount:N0} (LOD ≤ {_renderer.SceneLodLevel}), Game {_renderer.GameDrawnTriangleCount:N0} (LOD ≤ {_renderer.GameLodLevel}), Shadow {_renderer.ShadowDrawnTriangleCount:N0} (LOD0)");
+            ImGui.TextUnformatted($"Submitted triangles: Scene {_renderer.SceneDrawnTriangleCount:N0}, Game {_renderer.GameDrawnTriangleCount:N0}, Shadow {_renderer.ShadowDrawnTriangleCount:N0}");
             ImGui.TextUnformatted($"Drawn objects: Scene {_renderer.SceneDrawnObjects}, Game {_renderer.GameDrawnObjects}, Shadow {_renderer.ShadowDrawnObjects}; culled {_renderer.CulledObjects}");
-            IReadOnlyList<int> levels = _renderer.LodLevelCounts;
-            string histogram = string.Join("  ", levels.Select((count, level) => count > 0 ? $"L{level}:{count}" : null).Where(value => value is not null));
-            ImGui.TextUnformatted($"LOD levels in use: {(histogram.Length == 0 ? "none" : histogram)}");
-            ImGui.TextUnformatted($"LOD: budget {_renderer.LodPixelBudget:F0} px, bias {_renderer.LodBias:F2}, max distance {(_renderer.LodMaxDistance <= 0f ? "unlimited" : _renderer.LodMaxDistance.ToString("F0"))}, {(_renderer.LodForcedLevelOverride < 0 ? "auto" : $"forced level {_renderer.LodForcedLevelOverride}")}");
+            VirtualizedGeometrySettings geometry = _renderer.VirtualizedGeometry;
+            ImGui.TextUnformatted($"Virtualized geometry: {(geometry.Enabled ? "on" : "off")}, preset {geometry.Preset}, {geometry.MaxPixelsPerEdge:F2} px/edge, pool {geometry.StreamingPoolSizeMiB} MiB, {(geometry.ForcedClusterLevel < 0 ? "auto cut" : $"forced cut {geometry.ForcedClusterLevel}")}");
+            if (geometry.Enabled)
+            {
+                ImGui.TextUnformatted(_renderer.VirtualGeometryActive
+                    ? $"Cluster pass: {_renderer.VirtualGeometryDrawnItems:N0} items / {_renderer.VirtualGeometryVisibleClusters:N0} clusters / {_renderer.VirtualGeometryDrawnTriangles:N0} triangles"
+                    : "Cluster pass: no visible cluster meshes");
+            }
             if (_renderer.RayTracingAvailable)
             {
                 ImGui.TextUnformatted($"RT geometry: BLAS builds {_renderer.BottomLevelBuilds}, refits {_renderer.RtBottomLevelRefits}, TLAS builds {_renderer.RtTopLevelBuilds}, updates {_renderer.RtTopLevelUpdates}, trace skips {_renderer.RtTraceSkipCount}");
@@ -325,17 +329,16 @@ public sealed class StatsPanel : EditorPanel
                     : $"RT geometry queue: empty, last build {_renderer.LastRtGeometryBuildMilliseconds:F2} ms");
             }
         }
-        if (ImGui.CollapsingHeader("Assets and LOD", ImGuiTreeNodeFlags.DefaultOpen))
+        if (ImGui.CollapsingHeader("Assets", ImGuiTreeNodeFlags.DefaultOpen))
         {
             ImGui.TextUnformatted($"Pending / failed meshes: {_renderer.LoadingMeshCount} / {_renderer.FailedMeshCount}");
             if (_context.ModelAssets is { } assets)
             {
                 ImGui.TextUnformatted($"Import/cache: {assets.LastMeshImportMilliseconds:F1} ms ({(assets.LastMeshCacheHit ? "cache hit" : "source")})");
                 ImGui.TextUnformatted($"Mesh GPU upload: {assets.LastMeshUploadMilliseconds:F1} ms");
-                ImGui.TextUnformatted($"LOD chains: {assets.LodChainCount} ({assets.GeneratingLodChains} generating, {assets.PendingLodUploads} pending upload)");
-                ImGui.TextUnformatted($"LOD generation: {assets.LastLodGenerationMilliseconds:F1} ms ({(assets.LastLodCacheHit ? "cache hit" : "source")})");
-                ImGui.TextUnformatted($"LOD upload: {assets.LastLodUploadMilliseconds:F2} ms (budget {assets.LodUploadBudgetMs:F1} ms)");
-                ImGui.TextUnformatted($"Uploaded levels / LOD meshes: {assets.UploadedLodLevels} / {_renderer.LodMeshCount}");
+                ImGui.TextUnformatted($"Cluster sets: {assets.ClusterSetCount} uploaded {assets.UploadedClusterSets}, building {assets.GeneratingClusterBuilds}, pending upload {assets.PendingClusterUploads}");
+                ImGui.TextUnformatted($"Cluster build: {assets.LastClusterBuildMilliseconds:F1} ms ({(assets.LastClusterCacheHit ? "cache hit" : "source")}), upload {assets.LastClusterUploadMilliseconds:F2} ms");
+                ImGui.TextUnformatted($"Cluster memory: {assets.ResidentClusterBytes / (1024.0 * 1024.0):F1} MiB resident");
             }
         }
         if (ImGui.CollapsingHeader("GPU pass timings"))
@@ -438,10 +441,14 @@ public sealed class ProjectSettingsPanel : EditorPanel
                 _renderer.Exposure = _active.Exposure;
                 _dirty = true;
             }
-            DrawLodSettings();
             DrawRayTracingSettings(rtAvailable);
             DrawShadowSettings(rtAvailable);
             DrawGiSettings(rtAvailable);
+            ImGui.EndTabItem();
+        }
+        if (ImGui.BeginTabItem("Virtualized geometry"))
+        {
+            DrawVirtualizedGeometrySettings();
             ImGui.EndTabItem();
         }
         if (ImGui.BeginTabItem("Physics"))
@@ -500,83 +507,205 @@ public sealed class ProjectSettingsPanel : EditorPanel
         }
     }
 
-    private static readonly (string Label, float Budget, float Bias, float MaxDistance, int Levels, float Ratio)[] LodPresets =
+    private static readonly (VirtualizedGeometryPreset Preset, string Label)[] VirtualizedGeometryPresets =
     [
-        ("Low", 96f, 1.6f, 220f, 3, 0.4f),
-        ("Medium", 48f, 1.25f, 400f, 4, 0.5f),
-        ("High", 24f, 1f, 900f, 5, 0.5f),
-        ("Ultra", 12f, 0.8f, 0f, 6, 0.55f),
+        (VirtualizedGeometryPreset.Low, "Low"),
+        (VirtualizedGeometryPreset.Medium, "Medium"),
+        (VirtualizedGeometryPreset.High, "High"),
+        (VirtualizedGeometryPreset.Ultra, "Ultra"),
+        (VirtualizedGeometryPreset.Custom, "Custom"),
     ];
 
-    private void DrawLodSettings()
+    private void DrawVirtualizedGeometrySettings()
     {
+        ImGui.TextDisabled("Virtualized geometry draws clustered meshes, selected per frame by their projected error.");
         ImGui.Separator();
-        ImGui.TextDisabled("Level of detail. The budget is the projected geometry error in pixels that still counts as acceptable.");
-        if (ImGui.BeginCombo("LOD quality preset", "Apply preset"))
+        VirtualizedGeometrySettings geometry = _active.VirtualizedGeometry;
+        bool changed = false;
+
+        bool enabled = geometry.Enabled;
+        if (ImGui.Checkbox("Enabled", ref enabled))
         {
-            foreach ((string label, float budget, float bias, float maxDistance, int levels, float ratio) in LodPresets)
-            {
-                if (!ImGui.Selectable(label))
-                    continue;
-                _active.LodPixelBudget = budget;
-                _active.LodBias = bias;
-                _active.LodMaxDistance = maxDistance;
-                _active.LodMaxLevels = levels;
-                _active.LodChainRatio = ratio;
-                ApplyActiveLod();
-            }
-            ImGui.EndCombo();
+            geometry = geometry with { Enabled = enabled };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Off draws every mesh at its full source resolution.");
+
+        int presetIndex = Array.FindIndex(VirtualizedGeometryPresets, option => option.Preset == geometry.Preset);
+        if (ImGui.Combo("Preset", ref presetIndex, "Low\0Medium\0High\0Ultra\0Custom\0"))
+        {
+            VirtualizedGeometryPreset picked = VirtualizedGeometryPresets[Math.Clamp(presetIndex, 0, VirtualizedGeometryPresets.Length - 1)].Preset;
+            geometry = picked == VirtualizedGeometryPreset.Custom
+                ? geometry with { Preset = picked }
+                : VirtualizedGeometrySettings.ForPreset(picked) with { Enabled = geometry.Enabled };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("A preset fills every value below. Custom keeps them editable by hand.");
+
+        bool custom = geometry.Preset == VirtualizedGeometryPreset.Custom;
+        if (!custom && !geometry.MatchesPreset(geometry.Preset) && ImGui.Button("Apply preset defaults"))
+        {
+            geometry = VirtualizedGeometrySettings.ForPreset(geometry.Preset) with { Enabled = geometry.Enabled };
+            changed = true;
+        }
+        if (!custom)
+            ImGui.TextDisabled($"Preset {geometry.Preset} is applied. Select Custom to edit the values by hand.");
+        ImGui.BeginDisabled(!custom);
+
+        ImGui.TextDisabled("Detail");
+        ImGui.SetNextItemWidth(240f);
+        float pixelsPerEdge = geometry.MaxPixelsPerEdge;
+        if (ImGui.SliderFloat("Max pixels per edge", ref pixelsPerEdge,
+            VirtualizedGeometrySettings.MinimumPixelsPerEdge, VirtualizedGeometrySettings.MaximumPixelsPerEdge, "%.2f"))
+        {
+            geometry = geometry with { MaxPixelsPerEdge = pixelsPerEdge };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Screen size at which a cluster stops being subdivided. Smaller keeps detail longer and costs more.");
+        ImGui.SetNextItemWidth(240f);
+        float fullDetail = geometry.FullDetailDistance;
+        if (ImGui.SliderFloat("Full detail distance", ref fullDetail, 0f, VirtualizedGeometrySettings.MaximumFullDetailDistance))
+        {
+            geometry = geometry with { FullDetailDistance = fullDetail };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Meshes closer than this always draw their finest clusters. Zero switches to the screen size metric only.");
+        ImGui.SetNextItemWidth(240f);
+        int trianglesPerCluster = geometry.TrianglesPerCluster;
+        if (ImGui.SliderInt("Triangles per cluster", ref trianglesPerCluster,
+            VirtualizedGeometrySettings.MinimumTrianglesPerCluster, VirtualizedGeometrySettings.MaximumTrianglesPerCluster))
+        {
+            geometry = geometry with { TrianglesPerCluster = trianglesPerCluster };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Upper bound on the triangles a single cluster holds. Changed values require rebuilding the cluster cache.");
+        ImGui.SetNextItemWidth(240f);
+        int clustersPerGroup = geometry.ClustersPerGroup;
+        if (ImGui.SliderInt("Clusters per group", ref clustersPerGroup,
+            VirtualizedGeometrySettings.MinimumClustersPerGroup, VirtualizedGeometrySettings.MaximumClustersPerGroup))
+        {
+            geometry = geometry with { ClustersPerGroup = clustersPerGroup };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("How many clusters the parent level merges into one, which sets the depth of the cluster tree.");
+        ImGui.SetNextItemWidth(240f);
+        float proxyPercent = geometry.ProxyTrianglePercent;
+        if (ImGui.SliderFloat("Proxy triangles (%)", ref proxyPercent, 0f, 100f))
+        {
+            geometry = geometry with { ProxyTrianglePercent = proxyPercent };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Share of the source triangles kept for the fallback mesh used by ray tracing and unsupported devices.");
+        bool preserveArea = geometry.PreserveArea;
+        if (ImGui.Checkbox("Preserve area", ref preserveArea))
+        {
+            geometry = geometry with { PreserveArea = preserveArea };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Area weighted simplification, which keeps flat and thin features from collapsing early.");
+
+        ImGui.Separator();
+        ImGui.TextDisabled("Streaming");
+        ImGui.SetNextItemWidth(240f);
+        int poolSize = geometry.StreamingPoolSizeMiB;
+        if (ImGui.SliderInt("Streaming pool (MiB)", ref poolSize,
+            VirtualizedGeometrySettings.MinimumStreamingPoolMiB, VirtualizedGeometrySettings.MaximumStreamingPoolMiB))
+        {
+            geometry = geometry with { StreamingPoolSizeMiB = poolSize };
+            changed = true;
+        }
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Device memory reserved for resident cluster data. Clusters beyond it fall back to coarser levels.");
+        ImGui.SetNextItemWidth(240f);
+        float uploadBudget = geometry.UploadBudgetMs;
+        if (ImGui.SliderFloat("Upload budget (ms)", ref uploadBudget, 0f, VirtualizedGeometrySettings.MaximumBudgetMilliseconds))
+        {
+            geometry = geometry with { UploadBudgetMs = uploadBudget };
+            changed = true;
         }
         ImGui.SetNextItemWidth(240f);
-        if (ImGui.SliderFloat("Error budget (px)", ref _active.LodPixelBudget, 1f, 512f))
-            ApplyActiveLod();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Smaller keeps detail longer. 8 switches to a coarser level very early, 128 keeps the high level far away.");
-        ImGui.SetNextItemWidth(240f);
-        if (ImGui.SliderFloat("Bias", ref _active.LodBias, 0.25f, 4f))
-            ApplyActiveLod();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Global multiplier on the error budget. Above 1 switches to lower detail earlier.");
-        ImGui.SetNextItemWidth(240f);
-        if (ImGui.SliderFloat("Max distance", ref _active.LodMaxDistance, 0f, 4000f, _active.LodMaxDistance <= 0f ? "unlimited" : "%.0f"))
-            ApplyActiveLod();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Beyond this distance the coarsest level is used. Zero disables the cutoff.");
-        ImGui.SetNextItemWidth(240f);
-        if (ImGui.SliderFloat("Cross fade", ref _active.LodCrossFadeDuration, 0f, 1.5f, _active.LodCrossFadeDuration <= 0f ? "off" : "%.2f s"))
-            ApplyActiveLod();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Dithered fade between two levels so a switch does not pop.");
+        float buildBudget = geometry.BuildBudgetMs;
+        if (ImGui.SliderFloat("Build budget (ms)", ref buildBudget, 0f, VirtualizedGeometrySettings.MaximumBudgetMilliseconds))
+        {
+            geometry = geometry with { BuildBudgetMs = buildBudget };
+            changed = true;
+        }
+
         ImGui.Separator();
-        ImGui.TextDisabled("Chain generation");
-        bool generation = false;
-        ImGui.SetNextItemWidth(150f);
-        generation |= ImGui.SliderInt("Max levels", ref _active.LodMaxLevels, 1, 8);
-        ImGui.SetNextItemWidth(150f);
-        generation |= ImGui.SliderFloat("Ratio", ref _active.LodChainRatio, 0.05f, 0.95f);
-        ImGui.SetNextItemWidth(150f);
-        generation |= ImGui.SliderInt("Min triangles", ref _active.LodChainMinTriangles, 16, 4096);
-        ImGui.SetNextItemWidth(150f);
-        generation |= ImGui.SliderInt("Chain memory (MiB)", ref _active.LodChainMemoryBudgetMiB, 128, 8192);
-        if (generation)
-            ApplyActiveLod();
-        ImGui.SetNextItemWidth(150f);
-        if (ImGui.SliderFloat("Upload budget (ms)", ref _active.LodUploadBudgetMs, 0f, 16f))
-            ApplyActiveLod();
-        ImGui.SetNextItemWidth(150f);
-        if (ImGui.SliderFloat("BLAS build budget (ms)", ref _active.LodGeometryBudgetMs, 0f, 16f))
-            ApplyActiveLod();
+        ImGui.TextDisabled("Tessellation and displacement");
+        bool tessellation = geometry.Tessellation;
+        if (ImGui.Checkbox("Tessellation", ref tessellation))
+        {
+            geometry = geometry with { Tessellation = tessellation };
+            changed = true;
+        }
+        if (geometry.Tessellation)
+        {
+            ImGui.SetNextItemWidth(240f);
+            float dicingRate = geometry.DicingRate;
+            if (ImGui.SliderFloat("Dicing rate", ref dicingRate,
+                VirtualizedGeometrySettings.MinimumDicingRate, VirtualizedGeometrySettings.MaximumDicingRate, "%.2f"))
+            {
+                geometry = geometry with { DicingRate = dicingRate };
+                changed = true;
+            }
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Size of the tessellated patches relative to the cluster. Higher values cut more, smaller triangles.");
+            ImGui.SetNextItemWidth(240f);
+            float displacementScale = geometry.DisplacementScale;
+            if (ImGui.SliderFloat("Displacement scale", ref displacementScale, 0f, VirtualizedGeometrySettings.MaximumDisplacementLimit))
+            {
+                geometry = geometry with { DisplacementScale = displacementScale };
+                changed = true;
+            }
+            ImGui.SetNextItemWidth(240f);
+            float maxDisplacement = geometry.MaxDisplacement;
+            if (ImGui.SliderFloat("Max displacement", ref maxDisplacement, 0f, VirtualizedGeometrySettings.MaximumDisplacementLimit))
+            {
+                geometry = geometry with { MaxDisplacement = maxDisplacement };
+                changed = true;
+            }
+        }
+
+        ImGui.EndDisabled();
         ImGui.Separator();
         ImGui.TextDisabled("Debug");
-        int forced = _renderer.LodForcedLevelOverride;
-        ImGui.SetNextItemWidth(150f);
-        if (ImGui.SliderInt("Force level", ref forced, -1, 7, forced < 0 ? "off" : "%d"))
-            _renderer.LodForcedLevelOverride = forced;
+        int maximumCut = Math.Min(_renderer.VirtualGeometryMaximumCut, VirtualizedGeometrySettings.MaximumForcedClusterLevel);
+        int forcedCut = Math.Min(geometry.ForcedClusterLevel, maximumCut);
+        ImGui.BeginDisabled(!geometry.Enabled || (maximumCut == 0 && geometry.ForcedClusterLevel < 0));
+        ImGui.SetNextItemWidth(240f);
+        if (ImGui.SliderInt("Force cluster cut", ref forcedCut, -1, maximumCut, forcedCut < 0 ? "auto" : "%d"))
+        {
+            geometry = geometry with { ForcedClusterLevel = forcedCut };
+            changed = true;
+        }
+        ImGui.EndDisabled();
+        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.SetTooltip(maximumCut == 0 ? "No visible mesh has multiple cluster levels."
+                : "Auto uses projected error. Level 0 is the coarsest cut.");
+
+        if (changed)
+            ApplyVirtualizedGeometry(geometry);
     }
 
-    private void ApplyActiveLod()
+    private void ApplyVirtualizedGeometry(VirtualizedGeometrySettings settings)
     {
-        _active.ApplyTo(_renderer, Assets);
+        _active.VirtualizedGeometry = settings.Normalized();
+        _renderer.VirtualizedGeometry = _active.VirtualizedGeometry;
+        if (Assets is { } assets)
+        {
+            assets.ClusterOptions = Engine.Assets.MeshClusterOptions.FromSettings(_active.VirtualizedGeometry);
+            assets.ClusterUploadBudgetMs = _active.VirtualizedGeometry.UploadBudgetMs;
+            assets.SetStreamingPool((long)_active.VirtualizedGeometry.StreamingPoolSizeMiB * 1024 * 1024);
+        }
         _dirty = true;
     }
 
