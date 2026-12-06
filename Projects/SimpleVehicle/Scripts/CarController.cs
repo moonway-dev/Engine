@@ -220,6 +220,15 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnUpdate()
     {
+        if (Input.CursorCaptureSuppressed)
+        {
+            _burnoutInput = false;
+            _throttle = 0f;
+            _steeringInput = 0f;
+            _handbrake = false;
+            return;
+        }
+
         _burnoutInput = Input.IsKeyDown(BurnoutForwardKey) &&
                         Input.IsKeyDown(BurnoutReverseKey);
         _throttle = _burnoutInput ? 1f : MathUtil.Clamp(Input.GetAxis("Vertical"), -1f, 1f);

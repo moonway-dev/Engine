@@ -49,6 +49,10 @@ public abstract class ScriptBehaviour : IAudioFilterRead
 
     public T? GetComponent<T>() where T : class => Owner.GetComponent<T>();
 
+    public bool TryGetComponent<T>(out T component) where T : class => Owner.TryGetComponent(out component);
+
+    public IEnumerable<T> GetComponentsInChildren<T>() where T : class => Owner.GetComponentsInChildren<T>();
+
     public Component? GetComponent(Type componentType) => Owner.GetComponent(componentType);
 
     public T AddComponent<T>() where T : Component, new() => Owner.AddComponent<T>();

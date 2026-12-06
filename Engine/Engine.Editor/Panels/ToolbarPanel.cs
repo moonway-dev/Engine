@@ -127,12 +127,7 @@ public sealed class ToolbarPanel
         bool playing = state != EditorPlayState.Stopped;
         if (DrawIconButton(playing ? "stop" : "play", "##PlayStop",
                 playing ? EditorTheme.Error : EditorTheme.Success))
-        {
-            if (playing)
-                _playMode.ExitPlay();
-            else
-                _playMode.EnterPlay();
-        }
+            _playMode.TogglePlay();
         DrawIconButtonTooltip(playing ? "Stop (Ctrl+P)" : "Play (Ctrl+P)");
         ImGui.SameLine();
 

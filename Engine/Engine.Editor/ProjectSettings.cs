@@ -218,9 +218,7 @@ public sealed class ProjectSettings
         renderer.VirtualizedGeometry = VirtualizedGeometry;
         if (assets is not null)
         {
-            assets.ClusterOptions = Engine.Assets.MeshClusterOptions.FromSettings(VirtualizedGeometry);
-            assets.ClusterUploadBudgetMs = VirtualizedGeometry.UploadBudgetMs;
-            assets.SetStreamingPool((long)VirtualizedGeometry.StreamingPoolSizeMiB * 1024 * 1024);
+            assets.ApplyVirtualizedGeometrySettings(VirtualizedGeometry);
         }
         renderer.ShadowSettings = Shadows;
         renderer.ShadowIntensity = ShadowIntensity;

@@ -100,13 +100,9 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
         _wired = true;
         VirtualizedGeometrySettings geometry = _renderer.VirtualizedGeometry;
-        _assets = new AssetDatabase(rhi.Device, _projectRoot)
-        {
-            HotReloadEnabled = false,
-            ClusterOptions = MeshClusterOptions.FromSettings(geometry),
-            ClusterUploadBudgetMs = geometry.UploadBudgetMs,
-        };
-        _assets.SetStreamingPool((long)geometry.StreamingPoolSizeMiB * 1024 * 1024);
+        _assets = new AssetDatabase(rhi.Device, _projectRoot) { HotReloadEnabled = false };
+        _assets.ApplyVirtualizedGeometrySettings(geometry);
+        _scripting.GeometrySettingsChanged = settings => _assets?.ApplyVirtualizedGeometrySettings(settings);
         _renderer.MeshResolver = _assets.LoadMesh;
         _renderer.MeshRequestResolver = _assets.RequestMesh;
         _renderer.ClusterProxyResolver = _assets.GetClusterProxyMesh;

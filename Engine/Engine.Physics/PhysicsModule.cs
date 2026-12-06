@@ -263,6 +263,11 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
                 Vector3 anchor = WheelCollider.SuspensionTopWorld(position, rotation, wheel.LocalAnchor, wheel.SuspensionDistance, wheel.Frequency, gravityMagnitude);
                 float alpha = registration.RigidBody?.Interpolation == RigidbodyInterpolation.None ? 1f : RenderInterpolationAlpha;
                 float travel = MathUtil.Lerp(wheel.PreviousTravel, wheel.LastTravel, alpha);
+                if (wheel.VisualCompressionLimit > 0f)
+                {
+                    float neutralTravel = WheelCollider.ComputeNeutralTravel(wheel.SuspensionDistance, wheel.Frequency, gravityMagnitude);
+                    travel = MathF.Max(travel, neutralTravel - wheel.VisualCompressionLimit);
+                }
                 float roll = MathUtil.Lerp(wheel.PreviousRoll, wheel.LastRoll, alpha);
                 float steer = MathUtil.Lerp(wheel.PreviousSteer, wheel.LastSteer, alpha) * MathF.PI / 180f;
                 wheel.UpdateVisualOnly(wheel.Owner.Transform, rotation, anchor, -up, travel, up, forward, steer, roll, renderOnly: true);

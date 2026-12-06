@@ -273,6 +273,8 @@ public sealed class EditorModule : IUpdatableModule
         PlayMode = null;
         PlayMode = new PlayModeController(editorContext, ScriptRuntime, Physics, Behaviours,
             () => projectSettings.LayerCollisionMasks, Audio);
+        if (ScriptRuntime is not null)
+            ScriptRuntime.ScriptQuitRequested = _ => PlayMode?.ExitPlay();
         _overlay = new EditorOverlay(
             _renderer,
             editorContext,
@@ -495,6 +497,7 @@ public sealed class EditorModule : IUpdatableModule
     public void Update(in FrameTime frameTime)
     {
         _mcpBridge?.Pump();
+        PlayMode?.AdvanceStartup();
         if (!_initialized || _backend is null)
             return;
         if (Ui is not null)

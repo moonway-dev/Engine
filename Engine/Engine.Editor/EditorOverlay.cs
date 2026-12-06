@@ -138,6 +138,7 @@ public sealed class EditorOverlay : IDisposable
         ImGui.DockSpaceOverViewport(0, ImGui.GetMainViewport(), ImGuiDockNodeFlags.None);
         _toolbar.Draw(DrawWindowMenu);
         HandlePlayStateTransition();
+        DrawPlayStartup();
         foreach (IEditorPanel panel in _panels)
             panel.Draw();
         _renderer.SceneViewVisible = _sceneView.IsRenderVisible;
@@ -160,6 +161,35 @@ public sealed class EditorOverlay : IDisposable
 
     public void SetGameTexture(ITexture texture, IntPtr textureId) =>
         _gameView.SetTexture(texture, textureId);
+
+    private void DrawPlayStartup()
+    {
+        const string popup = "Entering Play Mode";
+        var progress = _playMode?.StartupProgress;
+        bool open = ImGui.IsPopupOpen(popup);
+        if (!open && !progress.HasValue)
+            return;
+        if (!open)
+            ImGui.OpenPopup(popup);
+        if (!ImGui.BeginPopupModal(popup, ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        if (progress is { } stage)
+        {
+            ImGui.TextUnformatted(stage.Label);
+            ImGui.ProgressBar(stage.Fraction, new System.Numerics.Vector2(300f, 0f), "");
+            if (ImGui.Button("Cancel"))
+            {
+                _playMode!.ExitPlay();
+                ImGui.CloseCurrentPopup();
+            }
+            ImGui.SameLine();
+            ImGui.TextDisabled(_playMode!.StartupElapsed.ToString(@"mm\:ss"));
+        }
+        else
+            ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+    }
 
     private void HandlePlayStateTransition()
     {

@@ -7,7 +7,7 @@ using RenderSmaaQuality = Engine.Rendering.SmaaQuality;
 
 namespace Engine.Scripting;
 
-internal sealed class RendererQualityBackend(RendererModule renderer) : IQualityBackend
+internal sealed class RendererQualityBackend(RendererModule renderer, Action<VirtualizedGeometrySettings>? geometryChanged = null) : IQualityBackend, IAdvancedQualityBackend
 {
     public bool IsRayTracingAvailable => renderer.RayTracingAvailable;
 
@@ -128,13 +128,13 @@ internal sealed class RendererQualityBackend(RendererModule renderer) : IQuality
     public bool VirtualizedGeometryEnabled
     {
         get => renderer.VirtualizedGeometry.Enabled;
-        set => renderer.VirtualizedGeometry = Sanitize(renderer.VirtualizedGeometry with { Enabled = value });
+        set => SetGeometry(renderer.VirtualizedGeometry with { Enabled = value });
     }
 
     public float MaxPixelsPerEdge
     {
         get => renderer.VirtualizedGeometry.MaxPixelsPerEdge;
-        set => renderer.VirtualizedGeometry = Sanitize(renderer.VirtualizedGeometry with
+        set => SetGeometry(renderer.VirtualizedGeometry with
         {
             Preset = VirtualizedGeometryPreset.Custom,
             MaxPixelsPerEdge = value,
@@ -144,11 +144,70 @@ internal sealed class RendererQualityBackend(RendererModule renderer) : IQuality
     public int StreamingPoolSizeMiB
     {
         get => renderer.VirtualizedGeometry.StreamingPoolSizeMiB;
-        set => renderer.VirtualizedGeometry = Sanitize(renderer.VirtualizedGeometry with
+        set => SetGeometry(renderer.VirtualizedGeometry with
         {
             Preset = VirtualizedGeometryPreset.Custom,
             StreamingPoolSizeMiB = value,
         });
+    }
+
+    public VirtualizedGeometryOptions Geometry
+    {
+        get
+        {
+            VirtualizedGeometrySettings settings = renderer.VirtualizedGeometry;
+            return new VirtualizedGeometryOptions
+            {
+                Enabled = settings.Enabled,
+                MaxPixelsPerEdge = settings.MaxPixelsPerEdge,
+                FullDetailDistance = settings.FullDetailDistance,
+                TrianglesPerCluster = settings.TrianglesPerCluster,
+                ClustersPerGroup = settings.ClustersPerGroup,
+                ProxyTrianglePercent = settings.ProxyTrianglePercent,
+                StreamingPoolSizeMiB = settings.StreamingPoolSizeMiB,
+                Tessellation = settings.Tessellation,
+                DicingRate = settings.DicingRate,
+                DisplacementScale = settings.DisplacementScale,
+                MaxDisplacement = settings.MaxDisplacement,
+                UploadBudgetMs = settings.UploadBudgetMs,
+                BuildBudgetMs = settings.BuildBudgetMs,
+                ForcedClusterLevel = settings.ForcedClusterLevel,
+            };
+        }
+        set => SetGeometry(renderer.VirtualizedGeometry with
+        {
+            Preset = VirtualizedGeometryPreset.Custom,
+            Enabled = value.Enabled,
+            MaxPixelsPerEdge = value.MaxPixelsPerEdge,
+            FullDetailDistance = value.FullDetailDistance,
+            TrianglesPerCluster = value.TrianglesPerCluster,
+            ClustersPerGroup = value.ClustersPerGroup,
+            ProxyTrianglePercent = value.ProxyTrianglePercent,
+            StreamingPoolSizeMiB = value.StreamingPoolSizeMiB,
+            Tessellation = value.Tessellation,
+            DicingRate = value.DicingRate,
+            DisplacementScale = value.DisplacementScale,
+            MaxDisplacement = value.MaxDisplacement,
+            UploadBudgetMs = value.UploadBudgetMs,
+            BuildBudgetMs = value.BuildBudgetMs,
+            ForcedClusterLevel = value.ForcedClusterLevel,
+        });
+    }
+
+    public void ApplyGeometryPreset(QualityPreset preset) =>
+        SetGeometry(VirtualizedGeometrySettings.ForPreset((VirtualizedGeometryPreset)preset)
+            with { Enabled = renderer.VirtualizedGeometry.Enabled });
+
+    public QualityAntialiasing EffectiveAntialiasing => (QualityAntialiasing)renderer.EffectiveAntialiasing;
+    public bool SupportsAntialiasing(QualityAntialiasing mode) => renderer.SupportsAntialiasing((AntialiasingMode)mode);
+
+    private void SetGeometry(VirtualizedGeometrySettings settings)
+    {
+        settings = Sanitize(settings);
+        if (settings == renderer.VirtualizedGeometry)
+            return;
+        renderer.VirtualizedGeometry = settings;
+        geometryChanged?.Invoke(settings);
     }
 
     private static VirtualizedGeometrySettings Sanitize(VirtualizedGeometrySettings settings)

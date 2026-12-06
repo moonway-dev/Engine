@@ -56,7 +56,11 @@ public sealed class AudioPlayModeTests : IDisposable
         _module.AttachScene(playScene);
         _module.Update(_frame);
         AudioSource source = playScene.FindByName("Speaker")!.GetComponent<AudioSource>()!;
-        Assert.True(source.IsPlaying);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            _module.Update(_frame);
+            return source.IsPlaying;
+        }, TimeSpan.FromSeconds(3)));
         Assert.Equal(AudioPlaybackState.Playing, Assert.Single(_backend.Voices).Value.State);
 
         controller.Pause();

@@ -57,12 +57,16 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
         public required Task<DecodeResult> Task;
     }
 
+    internal delegate AudioClip? ClipDecoder(string path, out string? error);
+
     private readonly string _projectRoot;
+    private readonly ClipDecoder _decode;
     private readonly IAudioBackend? _injectedBackend;
     private readonly Dictionary<AudioSource, Voice> _voices = [];
     private readonly Dictionary<string, ClipEntry> _clips = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<PendingDecode> _decoding = [];
     private readonly SemaphoreSlim _decodeGate = new(1, 1);
+    private int _decodeGeneration;
     private IAudioBackend? _backend;
     private ILogger? _log;
     private Scene.Scene? _scene;
@@ -81,10 +85,11 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
     {
     }
 
-    internal AudioModule(string projectRoot, IAudioBackend? backend)
+    internal AudioModule(string projectRoot, IAudioBackend? backend, ClipDecoder? decoder = null)
     {
         _projectRoot = Path.GetFullPath(projectRoot.Length == 0 ? Directory.GetCurrentDirectory() : projectRoot);
         _injectedBackend = backend;
+        _decode = decoder ?? AudioClipLoader.Load;
     }
 
     public string Name => "Audio";
@@ -204,6 +209,7 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
     {
         foreach (AudioSource source in _voices.Keys.ToArray())
             ReleaseVoice(source, resetWake: true);
+        Interlocked.Increment(ref _decodeGeneration);
         _decoding.Clear();
         foreach (ClipEntry entry in _clips.Values)
             DeleteClipBuffer(entry);
@@ -343,6 +349,11 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
                     source.PlayRequested = false;
                     StartVoice(voice, source);
                 }
+                else if (voice.AwaitingClip && !IsDecoding(clipPath))
+                {
+                    voice.AwaitingClip = false;
+                    StartVoice(voice, source);
+                }
                 else if (source.PlayOnAwake && !voice.Woken && !voice.Started)
                 {
                     StartVoice(voice, source);
@@ -378,7 +389,9 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
             return;
         }
 
+        voice.ClipPath = clipPath;
         ClipEntry entry = GetClipEntry(clipPath);
+        source.IsLoading = entry.Decoding;
         if (entry.Clip is null)
         {
             voice.Woken = true;
@@ -553,6 +566,7 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
         voice.Procedural = false;
         voice.Buffer = 0;
         voice.Started = false;
+        voice.AwaitingClip = false;
         voice.SimulationPaused = false;
         voice.UserPaused = false;
         if (resetWake)
@@ -759,8 +773,8 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
     private ClipEntry GetClipEntry(string path)
     {
         PendingDecode? pending = FindPending(path);
-        if (pending is not null)
-            CompleteDecode(pending);
+        if (pending is { Task.IsCompleted: true })
+            HarvestOne(pending);
         (long Length, long Ticks)? stamp = VirtualFileSystem.TryGetStamp(path);
         if (_clips.TryGetValue(path, out ClipEntry? entry))
         {
@@ -805,23 +819,24 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
         entry.Failed = false;
         entry.Error = null;
         _clips[path] = entry;
+        int generation = Volatile.Read(ref _decodeGeneration);
         _decoding.Add(new PendingDecode
         {
             Entry = entry,
             Path = path,
-            Task = Task.Run(() => DecodeClip(path)),
+            Task = Task.Run(() => DecodeClip(path, generation)),
         });
     }
 
-    private DecodeResult DecodeClip(string path)
+    private async Task<DecodeResult> DecodeClip(string path, int generation)
     {
-        _decodeGate.Wait();
+        await _decodeGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (_disposed)
-                return new DecodeResult { Error = "audio module was disposed" };
+            if (generation != Volatile.Read(ref _decodeGeneration))
+                return new DecodeResult();
             (long Length, long Ticks)? stamp = VirtualFileSystem.TryGetStamp(path);
-            AudioClip? clip = AudioClipLoader.Load(path, out string? error);
+            AudioClip? clip = _decode(path, out string? error);
             return new DecodeResult { Clip = clip, Error = error, Stamp = stamp };
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
@@ -858,21 +873,6 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
         return null;
     }
 
-    private void CompleteDecode(PendingDecode pending)
-    {
-        if (!pending.Task.IsCompleted)
-        {
-            try
-            {
-                pending.Task.Wait();
-            }
-            catch (AggregateException)
-            {
-            }
-        }
-        HarvestOne(pending);
-    }
-
     private void HarvestOne(PendingDecode pending)
     {
         if (!_decoding.Remove(pending))
@@ -906,25 +906,6 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
         }
         if (entry.Failed)
             _log?.Warning($"Audio clip '{pending.Path}': {entry.Error}");
-        TryStartAwaiting(pending.Path);
-    }
-
-    private void TryStartAwaiting(string path)
-    {
-        if (!_simulationActive || _backend is not { IsAvailable: true })
-            return;
-        foreach (Voice voice in _voices.Values)
-        {
-            if (!voice.AwaitingClip)
-                continue;
-            if (!voice.ClipPath.Equals(path, StringComparison.OrdinalIgnoreCase))
-                continue;
-            AudioSource source = voice.Source;
-            if (!source.Enabled || source.Owner is not { IsActiveInHierarchy: true })
-                continue;
-            voice.AwaitingClip = false;
-            StartVoice(voice, source);
-        }
     }
 
     private void TrimDecodedCache()

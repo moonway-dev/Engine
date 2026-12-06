@@ -27,6 +27,9 @@ public sealed class WheelCollider : Component
     [InspectorRange(0.05f, 2f)]
     [InspectorTooltip("Maximum suspension travel in meters.")]
     public float SuspensionDistance { get; set; } = 0.3f;
+    [InspectorRange(0f, 2f)]
+    [InspectorTooltip("Maximum upward movement of the wheel mesh from its rest position, in meters. Zero uses the full suspension travel.")]
+    public float VisualCompressionLimit { get; set; }
     [InspectorRange(0.5f, 20f)]
     [InspectorTooltip("Suspension spring frequency in hertz.")]
     public float Frequency { get; set; } = 1.8f;

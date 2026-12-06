@@ -1,3 +1,4 @@
+using Application = Engine.Core.Application;
 ﻿using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using Engine.Animation;
@@ -437,6 +438,7 @@ internal sealed class EditorAppModule(
         if (ulong.TryParse(Environment.GetEnvironmentVariable("ENGINE_SCREENSHOT_FRAME"), out ulong screenshotFrame) && screenshotFrame > 0)
             _screenshotFrame = screenshotFrame;
         scripting.AlwaysPlay = !options.Editor;
+        scripting.GeometrySettingsChanged = settings => _assets?.ApplyVirtualizedGeometrySettings(settings);
         physics.SimulationActive = !options.Editor;
         behaviours.SimulationActive = !options.Editor;
         audio.SimulationActive = !options.Editor;

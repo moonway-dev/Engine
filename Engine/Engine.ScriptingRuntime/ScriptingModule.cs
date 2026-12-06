@@ -60,6 +60,10 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     public bool AlwaysPlay { get; set; }
 
+    public Action<int>? ScriptQuitRequested { get; set; }
+
+    public Action<Engine.Rendering.VirtualizedGeometrySettings>? GeometrySettingsChanged { get; set; }
+
     public string? AssetsRoot { get; set; }
 
     public bool PrecompiledScripts { get; set; }
@@ -90,6 +94,20 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     public void Initialize(IEngineContext context)
     {
         _log = context.Logging.CreateLogger(LogCategory);
+        Time.Clock = context.Clock;
+        Screen.RenderSizeProvider = () => _renderer is { } renderer
+            ? AlwaysPlay ? renderer.RenderExtent : renderer.GameRenderExtent
+            : default;
+        Application.Playing = () => _playingScenes.Count > 0;
+        Application.Editor = () => !AlwaysPlay;
+        Application.ProjectPath = () => AssetsRoot;
+        Application.QuitRequested = code => context.Dispatcher.Post(() =>
+        {
+            if (ScriptQuitRequested is { } quit)
+                quit(code);
+            else
+                context.RequestExit(code);
+        });
         Log.Sink = (severity, message) =>
         {
             switch (severity)
@@ -412,15 +430,15 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             _qualityBackend = null;
             return;
         }
-        _qualityBackend = new RendererQualityBackend(_renderer);
+        _qualityBackend = new RendererQualityBackend(_renderer, settings => GeometrySettingsChanged?.Invoke(settings));
         Quality.Backend = _qualityBackend;
     }
 
     private void ConfigureScriptScene()
     {
-        Scene.Finder = name => _scenes
-            .Select(scene => scene.FindByName(name))
-            .FirstOrDefault(match => match is not null);
+        Scene.ActiveSceneProvider = () => _playingScenes.LastOrDefault() ?? _scenes.LastOrDefault();
+        Scene.Finder = name => Scene.ActiveScene?.FindByName(name)
+            ?? _scenes.Select(scene => scene.FindByName(name)).FirstOrDefault(match => match is not null);
         Scene.Destroyer = gameObject =>
         {
             if (gameObject is not null && !_pendingDestroy.Contains(gameObject))
@@ -760,7 +778,14 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         Engine.Scripting.Physics.JointDestroyer = null;
         Scene.PrefabSpawner = null;
         Scene.Finder = null;
+        Scene.ActiveSceneProvider = null;
         Scene.Destroyer = null;
+        Time.Clock = null;
+        Screen.RenderSizeProvider = null;
+        Application.Playing = null;
+        Application.Editor = null;
+        Application.ProjectPath = null;
+        Application.QuitRequested = null;
         if (_qualityBackend is not null && ReferenceEquals(Quality.Backend, _qualityBackend))
             Quality.Backend = null;
         _qualityBackend = null;

@@ -7739,6 +7739,7 @@
             "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
+            "VisualCompressionLimit": 0.035,
             "Width": 0.253752
           }
         }
@@ -7996,6 +7997,7 @@
             "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
+            "VisualCompressionLimit": 0.035,
             "Width": 0.253752
           }
         }
@@ -8253,6 +8255,7 @@
             "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
+            "VisualCompressionLimit": 0.035,
             "Width": 0.253752
           }
         }
@@ -8536,6 +8539,7 @@
             "SpinInPlace": false,
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
+            "VisualCompressionLimit": 0.035,
             "Width": 0.253752
           }
         }

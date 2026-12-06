@@ -702,9 +702,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
         _renderer.VirtualizedGeometry = _active.VirtualizedGeometry;
         if (Assets is { } assets)
         {
-            assets.ClusterOptions = Engine.Assets.MeshClusterOptions.FromSettings(_active.VirtualizedGeometry);
-            assets.ClusterUploadBudgetMs = _active.VirtualizedGeometry.UploadBudgetMs;
-            assets.SetStreamingPool((long)_active.VirtualizedGeometry.StreamingPoolSizeMiB * 1024 * 1024);
+            assets.ApplyVirtualizedGeometrySettings(_active.VirtualizedGeometry);
         }
         _dirty = true;
     }

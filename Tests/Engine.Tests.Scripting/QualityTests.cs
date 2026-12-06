@@ -5,7 +5,7 @@ namespace Engine.Tests.Scripting;
 
 public sealed class QualityTests : IDisposable
 {
-    private sealed class FakeBackend : IQualityBackend
+    internal sealed class FakeBackend : IQualityBackend
     {
         public bool IsRayTracingAvailable { get; set; } = true;
         public bool RayTracingEnabled { get; set; }

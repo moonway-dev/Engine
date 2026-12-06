@@ -5,6 +5,15 @@ namespace Engine.Scripting;
 
 public static class Scene
 {
+    internal static Func<Engine.Scene.Scene?>? ActiveSceneProvider { get; set; }
+
+    public static Engine.Scene.Scene? ActiveScene => ActiveSceneProvider?.Invoke();
+
+    public static GameObject? CreateObject(string name) => ActiveScene?.CreateObject(name);
+
+    public static IEnumerable<T> FindComponents<T>() where T : class =>
+        ActiveScene?.AllComponents.OfType<T>() ?? Enumerable.Empty<T>();
+
     public static Func<GameObject, AssetReference, Vector3?, Quaternion?, GameObject?>? PrefabSpawner { get; set; }
 
     public static Func<string, GameObject?>? Finder { get; set; }

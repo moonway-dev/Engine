@@ -22,6 +22,14 @@ public sealed class SettingsMenuTests
         ((PlayerControllerTests.InputWindowProxy)window).Keyboard = keyboard;
         Input.Window = window;
         Input.SetCursorLocked(true);
+        IQualityBackend? previousQuality = Quality.Backend;
+        Quality.Backend = new QualityTests.FakeBackend
+        {
+            RayTracingEnabled = true,
+            RayTracingReflectionsEnabled = true,
+            ShadowMode = QualityShadowMode.RayTraced,
+            GiMode = QualityGiMode.RayTraced,
+        };
         float previousDelta = Time.UnscaledDeltaTime;
         try
         {
@@ -46,8 +54,9 @@ public sealed class SettingsMenuTests
             Assert.False(backend.Visible["GameplayHud"]);
             Assert.Equal(1f, backend.Opacity["SettingsLayer"]);
 
-            backend.PointerX = 300f + (556f - 320f) * 0.8875f;
-            backend.PointerY = 230f + (80f - 230f) * 0.8875f;
+            const float scale = (600f - 32f) / 960f;
+            backend.PointerX = 300f + (550f - 480f) * scale;
+            backend.PointerY = 230f + (95f - 275f) * scale;
             typeof(MouseState).GetMethod("SetDown", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(window.Mouse, [MouseButton.Left]);
             backend.PointerDown = true;
@@ -55,12 +64,53 @@ public sealed class SettingsMenuTests
             Assert.Equal("Exposure", backend.Text["Label0"]);
             Assert.True(backend.Visible["Range0"]);
             Assert.False(backend.Visible["Choice0"]);
-            Assert.False(backend.Visible["Row2"]);
+            Assert.True(backend.Visible["Row5"]);
+            Assert.False(backend.Visible["Row6"]);
+            Assert.Equal("Exposure", backend.Text["DetailTitle"]);
+            Assert.Contains("brightness", backend.Text["DetailText"]);
             Assert.False(Input.IsCursorLocked);
             Assert.True(Input.CursorCaptureSuppressed);
             typeof(MouseState).GetMethod("SetUp", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(window.Mouse, [MouseButton.Left]);
             backend.PointerDown = false;
+
+            typeof(KeyboardState).GetMethod("SetDown", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(keyboard, [KeyCode.Down]);
+            Tick(0f);
+            Assert.Equal("Virtualized geometry", backend.Text["DetailTitle"]);
+            Assert.Equal("2 / 6", backend.Text["RowCounter"]);
+
+            Click(80f, 95f);
+            Assert.True(backend.Visible["Row2"]);
+            Click(580f, 190f);
+            Assert.False(Quality.RayTracingEnabled);
+            Assert.False(backend.Visible["Row2"]);
+            Click(180f, 95f);
+            Assert.Equal("Cascaded", backend.Text["ChoiceValue0"]);
+            Click(295f, 95f);
+            Assert.Equal("SSGI", backend.Text["ChoiceValue0"]);
+            Click(80f, 95f);
+            Click(580f, 190f);
+            Assert.True(Quality.RayTracingEnabled);
+            Assert.True(Quality.RayTracingReflectionsEnabled);
+            Click(180f, 95f);
+            Assert.Equal("Ray traced", backend.Text["ChoiceValue0"]);
+            Click(295f, 95f);
+            Assert.Equal("Ray traced", backend.Text["ChoiceValue0"]);
+
+            void Click(float x, float y)
+            {
+                backend.PointerX = 300f + (x - 480f) * scale;
+                backend.PointerY = 230f + (y - 275f) * scale;
+                typeof(MouseState).GetMethod("SetDown", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(window.Mouse, [MouseButton.Left]);
+                backend.PointerDown = true;
+                Tick(0f);
+                typeof(MouseState).GetMethod("SetUp", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(window.Mouse, [MouseButton.Left]);
+                backend.PointerDown = false;
+                Tick(0f);
+            }
 
             Tick(0.06f, escape: true);
             Assert.True(backend.Visible["GameplayHud"]);
@@ -77,6 +127,7 @@ public sealed class SettingsMenuTests
         finally
         {
             menu.OnDisable();
+            Quality.Backend = previousQuality;
             Time.UnscaledDeltaTime = previousDelta;
             Input.Window = null;
         }

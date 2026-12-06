@@ -25,6 +25,8 @@ public sealed class AudioModuleTests : IDisposable
         _module = new AudioModule(_root, _backend);
         _module.Initialize(ApplicationBuilder.Create().Build().Context);
         _module.AttachScene(_scene);
+        _module.Preload("Audio/tone.wav");
+        Assert.True(WaitForClipReady("Audio/tone.wav"));
     }
 
     public void Dispose()
@@ -165,6 +167,8 @@ public sealed class AudioModuleTests : IDisposable
         uint firstBuffer = SingleVoice().Buffer;
 
         source.Clip = "Audio/other.wav";
+        _module.Update(_frame);
+        Assert.True(WaitForClipReady(source.Clip));
         _module.Update(_frame);
 
         FakeVoice voice = SingleVoice();
@@ -334,6 +338,50 @@ public sealed class AudioModuleTests : IDisposable
         Assert.Equal(AudioPlaybackState.Playing, SingleVoice().State);
         Assert.True(source.IsPlaying);
         Assert.False(source.IsLoading);
+    }
+
+    [Fact]
+    public void PlayOnAwakeDoesNotWaitForAnAlreadyPendingPreload()
+    {
+        using ManualResetEventSlim release = new();
+        FakeAudioBackend backend = new();
+        using AudioModule module = new(_root, backend, Decode);
+        module.Initialize(ApplicationBuilder.Create().Build().Context);
+        Scene.Scene scene = new("Deferred audio");
+        AudioSource source = scene.CreateObject("Emitter").AddComponent<AudioSource>();
+        source.Clip = "Audio/other.wav";
+        module.AttachScene(scene);
+        module.Preload(source.Clip);
+        module.SimulationActive = true;
+        try
+        {
+            module.Update(_frame);
+            Assert.True(source.IsLoading);
+            Assert.False(source.IsPlaying);
+            Assert.Empty(backend.Voices);
+            source.Stop();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            module.Update(_frame);
+            return module.IsClipReady(source.Clip);
+        }, TimeSpan.FromSeconds(3)));
+        Assert.False(source.IsPlaying);
+        source.Play();
+        Assert.True(source.IsPlaying);
+
+        AudioClip? Decode(string path, out string? error)
+        {
+            if (release.Wait(TimeSpan.FromSeconds(3)))
+                return AudioClipLoader.Load(path, out error);
+            error = "Decode gate timed out";
+            return null;
+        }
     }
 
     private bool WaitForClipReady(string clip)

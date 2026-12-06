@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Engine.Mathematics;
 
 [assembly: InternalsVisibleTo("Engine.Tests.Rendering")]
+[assembly: InternalsVisibleTo("Engine.Tests.Scripting")]
 
 namespace Engine.Editor;
 

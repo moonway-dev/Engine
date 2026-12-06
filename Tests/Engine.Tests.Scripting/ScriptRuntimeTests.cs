@@ -61,6 +61,65 @@ public sealed class ScriptRuntimeTests : IDisposable
         """;
 
     [Fact]
+    public void PublicScriptFacadesWorkFromCompiledGameplayCode()
+    {
+        File.WriteAllText(Path.Combine(_root, "Facades.cs"), """
+            using Engine.Scripting;
+
+            public sealed class Facades : ScriptBehaviour
+            {
+                public override void OnEnable()
+                {
+                    if (Application.IsPlaying && Application.IsEditor && Scene.Name == "Play")
+                    {
+                        Time.TimeScale = Mathf.Lerp(0f, 1f, 0.5f);
+                        Engine.Scripting.Scene.CreateObject("Created by script");
+                        Quality.ApplyVirtualizedGeometryPreset(QualityPreset.Ultra);
+                        Quality.VirtualizedGeometry = Quality.VirtualizedGeometry with { ForcedClusterLevel = 2 };
+                        _ = Screen.Width;
+                        _ = Cursor.Position;
+                        _ = GameRandom.InsideUnitCircle();
+                        Application.Quit(7);
+                    }
+                }
+            }
+            """);
+        var context = ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context;
+        File.WriteAllText(Path.Combine(_root, "PBR.slang"), "");
+        var renderer = new Engine.Rendering.RendererModule(new Engine.RHI.RhiModule(new UnusedRhiFactory()), _root);
+        using ScriptingModule module = new(_root) { Renderer = renderer, AssetsRoot = _root };
+        int exitCode = -1;
+        int geometryChanges = 0;
+        module.ScriptQuitRequested = value => exitCode = value;
+        module.GeometrySettingsChanged = _ => geometryChanges++;
+        module.Initialize(context);
+        Assert.True(module.LastCompileSuccessful, string.Join(" | ", module.LastErrors));
+
+        SceneModel scene = new("Play");
+        module.AttachScene(scene);
+        scene.CreateObject("Actor").AddComponent("Facades");
+        module.BeginPlay(scene);
+
+        Assert.Equal(0.5f, context.Clock.TimeScale);
+        Assert.NotNull(scene.FindByName("Created by script"));
+        Assert.Equal(2, renderer.VirtualizedGeometry.ForcedClusterLevel);
+        Assert.Equal(4f, renderer.VirtualizedGeometry.DicingRate);
+        Assert.Equal(2, geometryChanges);
+        Assert.Equal(-1, exitCode);
+        context.Dispatcher.Process();
+        Assert.Equal(7, exitCode);
+        Assert.False(context.IsExitRequested);
+    }
+
+    private sealed class UnusedRhiFactory : Engine.RHI.IRhiFactory
+    {
+        public string Name => "Unused";
+        public Engine.RHI.GraphicsBackend Backend => Engine.RHI.GraphicsBackend.Null;
+        public bool IsSupported() => true;
+        public Engine.RHI.IRHI Create(ILogger logger) => throw new NotSupportedException();
+    }
+
+    [Fact]
     public void FixedTickStartsBehaviourBeforeSimulationAndUsesFixedDelta()
     {
         File.WriteAllText(Path.Combine(_root, "LifecycleScript.cs"), LifecycleSource);

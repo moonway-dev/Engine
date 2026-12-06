@@ -43,6 +43,32 @@ public enum QualityPreset
     Ultra,
 }
 
+public sealed record VirtualizedGeometryOptions
+{
+    public bool Enabled { get; init; } = true;
+    public float MaxPixelsPerEdge { get; init; } = 0.75f;
+    public float FullDetailDistance { get; init; } = 16f;
+    public int TrianglesPerCluster { get; init; } = 128;
+    public int ClustersPerGroup { get; init; } = 4;
+    public float ProxyTrianglePercent { get; init; } = 100f;
+    public int StreamingPoolSizeMiB { get; init; } = 1024;
+    public bool Tessellation { get; init; } = true;
+    public float DicingRate { get; init; } = 1f;
+    public float DisplacementScale { get; init; } = 0.02f;
+    public float MaxDisplacement { get; init; } = 0.02f;
+    public float UploadBudgetMs { get; init; } = 2f;
+    public float BuildBudgetMs { get; init; } = 2f;
+    public int ForcedClusterLevel { get; init; } = -1;
+}
+
+internal interface IAdvancedQualityBackend
+{
+    VirtualizedGeometryOptions Geometry { get; set; }
+    void ApplyGeometryPreset(QualityPreset preset);
+    QualityAntialiasing EffectiveAntialiasing { get; }
+    bool SupportsAntialiasing(QualityAntialiasing mode);
+}
+
 internal interface IQualityBackend
 {
     bool IsRayTracingAvailable { get; }
@@ -91,6 +117,38 @@ public static class Quality
     private const int DefaultStreamingPoolSizeMiB = 1024;
 
     internal static IQualityBackend? Backend { get; set; }
+
+    public static VirtualizedGeometryOptions VirtualizedGeometry
+    {
+        get => (Backend as IAdvancedQualityBackend)?.Geometry ?? new VirtualizedGeometryOptions();
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (Backend is IAdvancedQualityBackend advanced)
+                advanced.Geometry = value;
+        }
+    }
+
+    public static QualityAntialiasing EffectiveAntialiasing =>
+        (Backend as IAdvancedQualityBackend)?.EffectiveAntialiasing ?? Antialiasing;
+
+    public static bool SupportsAntialiasing(QualityAntialiasing mode) =>
+        Enum.IsDefined(mode) && ((Backend as IAdvancedQualityBackend)?.SupportsAntialiasing(mode) ?? false);
+
+    public static bool TrySetAntialiasing(QualityAntialiasing mode)
+    {
+        if (!SupportsAntialiasing(mode))
+            return false;
+        Antialiasing = mode;
+        return true;
+    }
+
+    public static void ApplyVirtualizedGeometryPreset(QualityPreset preset)
+    {
+        if (!Enum.IsDefined(preset))
+            throw new ArgumentOutOfRangeException(nameof(preset));
+        (Backend as IAdvancedQualityBackend)?.ApplyGeometryPreset(preset);
+    }
 
     public static bool IsAvailable => Backend is not null;
 
@@ -355,6 +413,11 @@ public static class Quality
             QualityPreset.High => 2,
             _ => 4,
         };
+        if (Backend is IAdvancedQualityBackend advanced)
+        {
+            advanced.ApplyGeometryPreset(preset);
+            return;
+        }
         MaxPixelsPerEdge = preset switch
         {
             QualityPreset.Low => 4f,

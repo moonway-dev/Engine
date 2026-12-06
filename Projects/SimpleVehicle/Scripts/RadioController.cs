@@ -47,7 +47,8 @@ public sealed class RadioController : ScriptBehaviour
     private const float PanelWidth = 760f;
     private const float RowCenter = PanelWidth * 0.5f;
     private const float RowHeight = 80f;
-    private const float RowSpacing = 68f;
+    private const float ActiveSpacing = 68f;
+    private const float InactiveSpacing = 54f;
     private const float ActiveSize = 62f;
     private const float IdleSize = 46f;
     private const float ArrowTop = 96f;
@@ -159,7 +160,6 @@ public sealed class RadioController : ScriptBehaviour
     {
         if (_document is not { } document)
             return;
-        CapturesInput = _open;
         if (!_built && Stations.Count > 0)
         {
             BuildSources();
@@ -167,13 +167,14 @@ public sealed class RadioController : ScriptBehaviour
             EnsureBlur();
             ApplyStation(_active, 1f, false);
         }
-        if (Input.IsKeyPressed(PowerKey) && _sources.Count > 0)
+        if (!Input.CursorCaptureSuppressed && Input.IsKeyPressed(PowerKey) && _sources.Count > 0)
         {
             _powered = !_powered;
             document.RequestSmoothFrames(0.5f);
             ApplyStation(_active, 1f, true);
         }
-        bool open = Stations.Count > 0 && Input.IsKeyDown(HoldKey);
+        bool open = !Input.CursorCaptureSuppressed && Stations.Count > 0 && Input.IsKeyDown(HoldKey);
+        CapturesInput = open;
         if (open != _open)
         {
             _open = open;
@@ -521,7 +522,8 @@ public sealed class RadioController : ScriptBehaviour
             float distance = MathF.Abs(delta);
             float closeness = MathUtil.Clamp(1f - distance, 0f, 1f);
             float size = MathUtil.Lerp(IdleSize, ActiveSize, closeness * closeness);
-            float x = RowCenter + delta * RowSpacing - size * 0.5f;
+            float offset = MathF.Min(distance, 1f) * ActiveSpacing + MathF.Max(0f, distance - 1f) * InactiveSpacing;
+            float x = RowCenter + MathF.CopySign(offset, delta) - size * 0.5f;
             float y = (RowHeight - size) * 0.5f + (1f - closeness) * 2f;
             float opacity = MathUtil.Clamp(1f - (distance - 2.6f) / 1.4f, 0f, 1f) * pulse;
             document.SetSize($"RadioTile{index}", size, size);

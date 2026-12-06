@@ -88,6 +88,32 @@ public sealed class PlayModeControllerTests : IDisposable
     }
 
     [Fact]
+    public void RequestedPlayShowsStagesAndCanCancelAfterAttaching()
+    {
+        using PlayModeController controller = CreateController();
+        controller.RequestEnterPlay();
+        Assert.NotNull(controller.StartupProgress);
+        Assert.Equal(EditorPlayState.Stopped, controller.State);
+
+        controller.AdvanceStartup();
+        controller.AdvanceStartup();
+        controller.AdvanceStartup();
+        Assert.NotSame(_scene, _host.ActiveScene);
+        Assert.NotNull(controller.StartupProgress);
+
+        controller.ExitPlay();
+        Assert.Same(_scene, _host.ActiveScene);
+        Assert.Null(controller.StartupProgress);
+        Assert.Equal(EditorPlayState.Stopped, controller.State);
+
+        controller.RequestEnterPlay();
+        while (controller.StartupProgress.HasValue)
+            controller.AdvanceStartup();
+        Assert.Equal(EditorPlayState.Playing, controller.State);
+        controller.ExitPlay();
+    }
+
+    [Fact]
     public void PauseAndStep_Transitions()
     {
         PlayModeController controller = CreateController();

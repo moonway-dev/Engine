@@ -63,6 +63,13 @@ public sealed class AssetDatabase : IDisposable
     private long _clusterResidencyClock;
     private const long HotFrames = 120;
 
+    public void ApplyVirtualizedGeometrySettings(VirtualizedGeometrySettings settings)
+    {
+        ClusterOptions = MeshClusterOptions.FromSettings(settings);
+        ClusterUploadBudgetMs = settings.UploadBudgetMs;
+        SetStreamingPool((long)settings.StreamingPoolSizeMiB * 1024 * 1024);
+    }
+
     public void SetStreamingPool(long bytes)
     {
         StreamingPoolBytes = Math.Max(0L, bytes);

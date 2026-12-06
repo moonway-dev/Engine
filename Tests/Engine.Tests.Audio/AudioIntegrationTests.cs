@@ -63,9 +63,11 @@ public sealed class AudioIntegrationTests : IDisposable
         source.Volume = 0.05f;
         module.AttachScene(scene);
         module.SimulationActive = true;
-        module.Update(new FrameTime(1f / 60f, 1f / 60f, 0f, 1f / 60f, 1));
-
-        Assert.True(source.IsPlaying);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            module.Update(new FrameTime(1f / 60f, 1f / 60f, 0f, 1f / 60f, 1));
+            return source.IsPlaying;
+        }, TimeSpan.FromSeconds(3)));
         Assert.Equal(1, module.ActiveVoiceCount);
         module.SimulationActive = false;
         Assert.True(source.IsPaused);

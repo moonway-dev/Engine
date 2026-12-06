@@ -22,8 +22,14 @@ public sealed class PlayModeController : IDisposable
     private readonly Engine.Audio.AudioModule? _audio;
     private SceneModel? _editScene;
     private SceneModel? _playScene;
-    private bool _wasDirtyBeforePlay;
+    private IEnumerator<(string Label, float Fraction)>? _startup;
+    private long _startupTimestamp;
+    private float _editTimeScale = 1f;
     private bool _suppressSceneWatch;
+
+    public (string Label, float Fraction)? StartupProgress { get; private set; }
+    public TimeSpan StartupElapsed => StartupProgress.HasValue
+        ? System.Diagnostics.Stopwatch.GetElapsedTime(_startupTimestamp) : TimeSpan.Zero;
 
     public EditorPlayState State { get; private set; } = EditorPlayState.Stopped;
 
@@ -44,38 +50,93 @@ public sealed class PlayModeController : IDisposable
 
     public void EnterPlay()
     {
+        RequestEnterPlay();
+        while (_startup is not null)
+            AdvanceStartup();
+    }
+
+    public void RequestEnterPlay()
+    {
+        if (State != EditorPlayState.Stopped || _startup is not null)
+            return;
+        _startupTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        _startup = EnterPlayStages().GetEnumerator();
+        AdvanceStartup();
+    }
+
+    internal void AdvanceStartup()
+    {
+        if (_startup is null)
+            return;
+        try
+        {
+            if (_startup.MoveNext())
+            {
+                StartupProgress = _startup.Current;
+                return;
+            }
+            ClearStartup();
+        }
+        catch (Exception exception)
+        {
+            ClearStartup();
+            ExitAttachedScene();
+            _context.Error = $"Play Mode startup failed: {exception.Message}";
+        }
+    }
+
+    private void ClearStartup()
+    {
+        StartupProgress = null;
+        _startup?.Dispose();
+        _startup = null;
+    }
+
+    private IEnumerable<(string Label, float Fraction)> EnterPlayStages()
+    {
+        yield return ("Applying project settings", 0.1f);
         if (_physics is not null && _layerMasksProvider is not null)
         {
             IReadOnlyList<long>? masks = _layerMasksProvider();
             if (masks is not null)
                 _physics.SetLayerMasks(masks);
         }
-        if (State != EditorPlayState.Stopped)
-            return;
+        yield return ("Cloning the scene", 0.3f);
         SceneDocument document = _context.Document;
         _editScene = document.Scene;
-        _wasDirtyBeforePlay = document.IsDirty;
+        _editTimeScale = Engine.Scripting.Time.TimeScale;
         SceneModel playScene = _editScene.Clone(CloneIdPolicy.PreserveIds);
         _playScene = playScene;
+        yield return ("Attaching the play scene", 0.55f);
         document.EnterPlayMode(playScene);
+        yield return ("Starting scripts and simulation", 0.8f);
         _scripts?.BeginPlay(playScene);
         if (_physics is not null)
             _physics.SimulationActive = true;
         if (_behaviours is not null)
             _behaviours.SimulationActive = true;
         if (_audio is not null)
-        {
-            _audio.StopAll();
             _audio.SimulationActive = true;
-        }
         State = EditorPlayState.Playing;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void ExitPlay()
     {
-        if (State == EditorPlayState.Stopped)
+        if (State == EditorPlayState.Stopped && _startup is null)
             return;
+        ClearStartup();
+        ExitAttachedScene();
+    }
+
+    private void ExitAttachedScene()
+    {
+        if (_playScene is null || _editScene is null || !ReferenceEquals(_context.Document.Scene, _playScene))
+        {
+            _playScene = null;
+            _editScene = null;
+            return;
+        }
         _suppressSceneWatch = true;
         try
         {
@@ -97,16 +158,23 @@ public sealed class PlayModeController : IDisposable
         }
         _playScene = null;
         _editScene = null;
+        if (_scripts is not null)
+            Engine.Scripting.Time.TimeScale = _editTimeScale;
         State = EditorPlayState.Stopped;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnDocumentSceneChanged(object? sender, SceneChangedEventArgs args)
     {
-        if (_suppressSceneWatch || State == EditorPlayState.Stopped)
+        if (_suppressSceneWatch || (State == EditorPlayState.Stopped && _startup is null)
+            || (_playScene is not null && ReferenceEquals(args.Current, _playScene)))
             return;
-        if (_playScene is not null && ReferenceEquals(args.Current, _playScene))
+        if (State == EditorPlayState.Stopped && _playScene is null)
+        {
+            ClearStartup();
             return;
+        }
+        ClearStartup();
         _scripts?.EndPlay(_playScene!);
         if (_physics is not null)
             _physics.SimulationActive = false;
@@ -119,14 +187,16 @@ public sealed class PlayModeController : IDisposable
         }
         _playScene = null;
         _editScene = null;
+        if (_scripts is not null)
+            Engine.Scripting.Time.TimeScale = _editTimeScale;
         State = EditorPlayState.Stopped;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void TogglePlay()
     {
-        if (State == EditorPlayState.Stopped)
-            EnterPlay();
+        if (State == EditorPlayState.Stopped && _startup is null)
+            RequestEnterPlay();
         else
             ExitPlay();
     }
@@ -178,5 +248,10 @@ public sealed class PlayModeController : IDisposable
         _scripts?.Step();
     }
 
-    public void Dispose() => _context.Document.SceneChanged -= OnDocumentSceneChanged;
+    public void Dispose()
+    {
+        if (_startup is not null)
+            ExitPlay();
+        _context.Document.SceneChanged -= OnDocumentSceneChanged;
+    }
 }
