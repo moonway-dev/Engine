@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using Engine.Mathematics;
 using Engine.RHI;
 using Silk.NET.Vulkan;
@@ -1299,10 +1299,12 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
     public unsafe void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset, int x, int y, uint width, uint height)
     {
         IVulkanTexture texture = ResolveTexture(destination);
+        uint rowTexels = TextureUploadValidation.AlignRowPitch(width, (uint)VulkanHelpers.FormatBytesPerPixel(texture.Format))
+            / (uint)VulkanHelpers.FormatBytesPerPixel(texture.Format);
         BufferImageCopy copy = new()
         {
             BufferOffset = sourceOffset,
-            BufferRowLength = 0,
+            BufferRowLength = x == 0 && width == texture.Width ? rowTexels : 0,
             BufferImageHeight = 0,
             ImageSubresource = new ImageSubresourceLayers
             {

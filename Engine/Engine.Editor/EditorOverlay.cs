@@ -1,4 +1,4 @@
-using Engine.Animation;
+﻿using Engine.Animation;
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using Engine.Core;
@@ -99,7 +99,7 @@ public sealed class EditorOverlay : IDisposable
         _playMode = playMode;
         _gizmo = new TransformGizmo(context, renderer);
         _toolbar = new ToolbarPanel(context, playMode, iconResolver, openProjectHandler);
-        _toolbar.ConfigureBuild(projectSettings, projectSettingsPath, engineRoot);
+        _toolbar.ConfigureBuild(projectSettings, projectSettingsPath, engineRoot, rhi?.Backend ?? Engine.RHI.GraphicsBackend.Null);
         _projectBrowser = new ProjectBrowserPanel(context, iconResolver, previewResolver);
         _hierarchy = new HierarchyPanel(context, iconResolver);
         _inspector = new InspectorPanel(context, iconResolver);

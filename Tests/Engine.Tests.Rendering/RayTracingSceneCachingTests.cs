@@ -409,7 +409,7 @@ public sealed class RayTracingSceneCachingTests
     {
         Assert.Equal(256, Marshal.SizeOf<RayTracingSurfaceData>());
         Assert.Equal(144, Marshal.OffsetOf<RayTracingSurfaceData>(nameof(RayTracingSurfaceData.Material)).ToInt32());
-        Assert.Equal(248, Marshal.OffsetOf<RayTracingSurfaceData>(nameof(RayTracingSurfaceData.Padding3)).ToInt32());
+        Assert.Equal(240, Marshal.OffsetOf<RayTracingSurfaceData>(nameof(RayTracingSurfaceData.Padding1)).ToInt32());
     }
 
     [Fact]

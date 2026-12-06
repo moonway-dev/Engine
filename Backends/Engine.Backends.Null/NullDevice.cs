@@ -20,6 +20,9 @@ public sealed class NullDevice : IDevice
         SupportsCompute = false,
         SupportsRayTracing = false,
         SupportsMeshShaders = false,
+        SupportsVolumeTextures = false,
+        SupportsFloatBlending = false,
+        SupportsPresentation = false,
     };
 
     public IMemoryAllocator MemoryAllocator { get; } = new NullMemoryAllocator();

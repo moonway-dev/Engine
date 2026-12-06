@@ -32,8 +32,7 @@ struct RayTracingSurfaceData
     uint textureOffset;
     uint padding;
     MaterialData material;
-    float2 padding1;
-    float2 padding2;
+    float4 padding1;
 };
 
 #ifndef RT_MATERIAL_TEXTURE_COUNT

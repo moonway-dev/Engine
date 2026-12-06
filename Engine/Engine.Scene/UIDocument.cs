@@ -31,6 +31,8 @@ public interface IUIDocumentBackend
     void SetStroke(string id, float red, float green, float blue, float alpha, float thickness);
     void SetCornerRadius(string id, float radius);
     void SetRotation(string id, float degrees);
+    void SetScale(string id, float scaleX, float scaleY);
+    void SetPathData(string id, string data);
     void SetPoints(string id, ReadOnlySpan<float> points);
     void RequestSmoothFrames(float seconds);
     bool SmoothFramesRequested { get; }
@@ -123,6 +125,10 @@ public sealed class UIDocument : Component
     public void SetCornerRadius(string id, float radius) => _backend?.SetCornerRadius(id, radius);
 
     public void SetRotation(string id, float degrees) => _backend?.SetRotation(id, degrees);
+
+    public void SetScale(string id, float scaleX, float scaleY) => _backend?.SetScale(id, scaleX, scaleY);
+
+    public void SetPathData(string id, string data) => _backend?.SetPathData(id, data);
 
     public void SetPoints(string id, ReadOnlySpan<float> points) => _backend?.SetPoints(id, points);
 

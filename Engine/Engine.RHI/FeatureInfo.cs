@@ -17,6 +17,9 @@ public sealed record FeatureInfo
     public RayTracingLimits RayTracing { get; init; } = new();
     public string? RayTracingUnavailableReason { get; init; }
     public required bool SupportsMeshShaders { get; init; }
+    public bool SupportsVolumeTextures { get; init; }
+    public bool SupportsFloatBlending { get; init; }
+    public bool SupportsPresentation { get; init; }
     public bool SupportsGpuTimestamps { get; init; }
     public float TimestampPeriodNanoseconds { get; init; }
     public IReadOnlyList<string> Extensions { get; init; } = [];

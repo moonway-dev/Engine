@@ -58,12 +58,18 @@ public sealed class SlangShaderCompiler
     private readonly object _identityLock = new();
     private string? _compilerFileState;
     private string? _compilerIdentity;
+    private readonly ShaderTargetInfo _target;
 
-    public SlangShaderCompiler(ILogger? log = null, string? cacheDirectory = null, string? slangcPath = null)
+    public ShaderTargetInfo Target => _target;
+
+    public static IReadOnlyList<ShaderTargetInfo> SupportedTargets => [ShaderTargetInfo.SpirV, ShaderTargetInfo.Dxil, ShaderTargetInfo.Dxbc];
+
+    public SlangShaderCompiler(ILogger? log = null, string? cacheDirectory = null, string? slangcPath = null, ShaderTargetInfo? target = null)
     {
         _log = log;
         _cacheDirectory = Path.GetFullPath(cacheDirectory ?? DefaultCacheDirectory);
         _slangcPathOverride = slangcPath;
+        _target = target ?? ShaderTargetInfo.SpirV;
     }
 
     private string? ResolveSlangcPath()
@@ -130,13 +136,33 @@ public sealed class SlangShaderCompiler
     public ShaderCompilationResult Compile(ShaderCompilationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ShaderCompilationOptions defaults = new();
+        ShaderCompilationOptions options = request.Options;
+        bool defaultProfile = options.Profile == defaults.Profile;
+        string profile = defaultProfile ? _target.Profile : options.Profile;
+        if (defaultProfile && _target.BytecodeKind == ShaderBytecodeKind.Dxil && IsRayTracing(request.Stage))
+            profile = _target.RayTracingProfile;
+        return CompileCore(request with
+        {
+            Options = options with
+            {
+                Target = options.Target == defaults.Target ? _target.Target : options.Target,
+                Profile = profile,
+            },
+        });
+    }
+
+    private ShaderCompilationResult CompileCore(ShaderCompilationRequest request)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(request.EntryPoint);
         string sourceFullPath = Path.GetFullPath(request.SourcePath);
         if (!VirtualFileSystem.Exists(sourceFullPath))
             throw new FileNotFoundException($"Shader source '{request.SourcePath}' not found.", sourceFullPath);
         ValidateOptions(request);
 
-        string cachePath = Path.Combine(_cacheDirectory, ComputeCacheKey(request, sourceFullPath) + ".spv");
+        ShaderBytecodeKind kind = KindForTarget(request.Options.Target);
+        string cachePath = Path.Combine(_cacheDirectory, ComputeCacheKey(request, sourceFullPath) + ExtensionFor(kind));
+        string sidecarPath = Path.ChangeExtension(cachePath, ".reflect.json");
         using (Stream? cachedStream = VirtualFileSystem.TryOpenRead(cachePath))
         {
             if (cachedStream is not null)
@@ -145,7 +171,15 @@ public sealed class SlangShaderCompiler
                 {
                     using MemoryStream contents = new();
                     cachedStream.CopyTo(contents);
-                    return CreateResult(contents.ToArray(), request, fromCache: true);
+                    SlangReflectionData? sidecar = null;
+                    if (kind is ShaderBytecodeKind.Dxil or ShaderBytecodeKind.Dxbc)
+                    {
+                        string? json = VirtualFileSystem.TryReadAllText(sidecarPath);
+                        if (json is null)
+                            throw new ArgumentException("Missing Direct3D reflection sidecar.");
+                        sidecar = SlangReflectionData.Deserialize(json);
+                    }
+                    return CreateResult(contents.ToArray(), request, fromCache: true, sidecar, null);
                 }
                 catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
                 {
@@ -162,14 +196,16 @@ public sealed class SlangShaderCompiler
                 $"Packaged shader cache is missing or invalid for '{Path.GetFileName(sourceFullPath)}' [{request.Stage} {request.EntryPoint}{(defines.Length > 0 ? $"; {defines}" : string.Empty)}]. Rebuild the player to regenerate the shader pack.", string.Empty);
         }
 
-        byte[] spirV = InvokeSlangc(request, sourceFullPath);
+        (byte[] bytecode, string reflectionJson) = InvokeSlangc(request, sourceFullPath);
+        SlangReflectionData? data = kind is ShaderBytecodeKind.Dxil or ShaderBytecodeKind.Dxbc
+            ? SlangReflectionData.Parse(reflectionJson, request.Stage) : null;
         // Validate and reflect before publishing. A failed compilation cannot poison the cache.
-        ShaderCompilationResult result = CreateResult(spirV, request, fromCache: false);
+        ShaderCompilationResult result = CreateResult(bytecode, request, fromCache: false, data, reflectionJson);
         Directory.CreateDirectory(_cacheDirectory);
         string temporaryCache = Path.Combine(_cacheDirectory, $".{Path.GetFileName(cachePath)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            File.WriteAllBytes(temporaryCache, spirV);
+            File.WriteAllBytes(temporaryCache, bytecode);
             PublishCache(temporaryCache, cachePath);
         }
         finally
@@ -177,6 +213,8 @@ public sealed class SlangShaderCompiler
             if (File.Exists(temporaryCache))
                 File.Delete(temporaryCache);
         }
+        if (data is not null)
+            File.WriteAllText(sidecarPath, data.Serialize());
         return result;
     }
 
@@ -198,18 +236,65 @@ public sealed class SlangShaderCompiler
         }
     }
 
-    private static ShaderCompilationResult CreateResult(byte[] spirV, ShaderCompilationRequest request, bool fromCache)
+    private ShaderCompilationResult CreateResult(byte[] bytecode, ShaderCompilationRequest request, bool fromCache, SlangReflectionData? data, string? reflectionJson)
     {
-        string emittedEntryPoint = SpirVReflectionParser.GetEntryPoint(spirV, request.Stage, request.EntryPoint);
-        if (IsRayTracing(request.Stage) && BitConverter.ToUInt32(spirV, 4) < 0x00010400)
+        ShaderBytecodeKind kind = KindForTarget(request.Options.Target);
+        if (kind == ShaderBytecodeKind.SpirV && IsRayTracing(request.Stage) && BitConverter.ToUInt32(bytecode, 4) < 0x00010400)
             throw new ArgumentException("Ray tracing requires emitted SPIR-V 1.4 or newer; select profile spirv_1_4 or higher.");
+        PipelineReflection reflection;
+        string emittedEntryPoint;
+        if (kind == ShaderBytecodeKind.SpirV)
+        {
+            emittedEntryPoint = SpirVReflectionParser.GetEntryPoint(bytecode, request.Stage, request.EntryPoint);
+            reflection = SpirVReflectionParser.Parse(bytecode, request.Stage, emittedEntryPoint);
+        }
+        else
+        {
+            emittedEntryPoint = request.EntryPoint;
+            SlangReflectionData resolved = data ?? SlangReflectionData.Parse(reflectionJson!, request.Stage);
+            reflection = resolved.Merge(ReflectWithSpirV(request));
+        }
         return new ShaderCompilationResult
         {
-            StageCode = new ShaderStageCode { Stage = request.Stage, SpirV = spirV, EntryPoint = emittedEntryPoint },
-            Reflection = SpirVReflectionParser.Parse(spirV, request.Stage, emittedEntryPoint),
+            StageCode = new ShaderStageCode
+            {
+                Stage = request.Stage,
+                Bytecode = bytecode,
+                EntryPoint = emittedEntryPoint,
+                Kind = kind,
+            },
+            Reflection = reflection,
             FromCache = fromCache,
         };
     }
+
+    private PipelineReflection ReflectWithSpirV(ShaderCompilationRequest request)
+    {
+        ShaderCompilationRequest reflectionRequest = request with
+        {
+            Options = request.Options with
+            {
+                Target = ShaderTargetInfo.SpirV.Target,
+                Profile = ShaderTargetInfo.SpirV.Profile,
+            },
+        };
+        return CompileCore(reflectionRequest).Reflection;
+    }
+
+    private static ShaderBytecodeKind KindForTarget(string target) => target.ToLowerInvariant() switch
+    {
+        "spirv" => ShaderBytecodeKind.SpirV,
+        "dxil" => ShaderBytecodeKind.Dxil,
+        "hlsl" => ShaderBytecodeKind.Dxbc,
+        _ => throw new NotSupportedException($"Unsupported shader target '{target}'; use spirv, dxil or hlsl."),
+    };
+
+    private static string ExtensionFor(ShaderBytecodeKind kind) => kind switch
+    {
+        ShaderBytecodeKind.Dxil => ".dxil",
+        ShaderBytecodeKind.Dxbc => ".dxbc",
+        _ => ".spv",
+    };
 
     public ShaderProgramDescription CompileProgram(
         string sourcePath,
@@ -235,11 +320,12 @@ public sealed class SlangShaderCompiler
             stages.Add(result.StageCode);
             reflections.Add(result.Reflection);
         }
+        PipelineReflection merged = MergeReflections(reflections);
         return new ShaderProgramDescription
         {
             Name = programName ?? Path.GetFileNameWithoutExtension(sourcePath),
             Stages = stages,
-            Reflection = MergeReflections(reflections),
+            Reflection = merged,
         };
     }
 
@@ -248,9 +334,12 @@ public sealed class SlangShaderCompiler
         Dictionary<uint, Dictionary<uint, DescriptorBinding>> sets = [];
         List<PushConstantRange> pushRanges = [];
         HashSet<uint> vertexInputs = [];
+        Dictionary<uint, ShaderVertexInput> inputs = [];
         foreach (PipelineReflection reflection in reflections)
         {
             vertexInputs.UnionWith(reflection.VertexInputs);
+            foreach (ShaderVertexInput input in reflection.Inputs)
+                inputs.TryAdd(input.Location, input);
             foreach (DescriptorSetLayout set in reflection.DescriptorSets)
             {
                 if (!sets.TryGetValue(set.SetIndex, out Dictionary<uint, DescriptorBinding>? bindings))
@@ -292,15 +381,19 @@ public sealed class SlangShaderCompiler
                 Bindings = kvp.Value.OrderBy(b => b.Key).Select(b => b.Value).ToList(),
             }).ToList(),
             VertexInputs = vertexInputs.Order().ToList(),
+            Inputs = inputs.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToList(),
         };
     }
 
-    private byte[] InvokeSlangc(ShaderCompilationRequest request, string sourceFullPath)
+    private (byte[] Bytecode, string ReflectionJson) InvokeSlangc(ShaderCompilationRequest request, string sourceFullPath)
     {
         string slangcPath = ResolveSlangcPath()
             ?? throw new ShaderCompilationException(
-                "slangc not found and no cached SPIR-V matched. Set ENGINE_SLANGC or place the compiler under Tools/Slang/.", string.Empty);
-        string temporaryOutput = Path.Combine(Path.GetTempPath(), $"engine-shader-{Guid.NewGuid():N}.spv");
+                "slangc not found and no cached shader bytecode matched. Set ENGINE_SLANGC or place the compiler under Tools/Slang/.", string.Empty);
+        ShaderBytecodeKind kind = KindForTarget(request.Options.Target);
+        string extension = ExtensionFor(kind);
+        string temporaryOutput = Path.Combine(Path.GetTempPath(), $"engine-shader-{Guid.NewGuid():N}{extension}");
+        string temporaryReflection = Path.ChangeExtension(temporaryOutput, ".reflect.json");
         try
         {
             ProcessStartInfo startInfo = new()
@@ -313,6 +406,8 @@ public sealed class SlangShaderCompiler
             };
             foreach (string argument in BuildArguments(request, sourceFullPath))
                 startInfo.ArgumentList.Add(argument);
+            startInfo.ArgumentList.Add("-reflection-json");
+            startInfo.ArgumentList.Add(temporaryReflection);
             startInfo.ArgumentList.Add("-o");
             startInfo.ArgumentList.Add(temporaryOutput);
             using Process process = Process.Start(startInfo) ?? throw new ShaderCompilationException("Failed to start slangc.", string.Empty);
@@ -334,26 +429,39 @@ public sealed class SlangShaderCompiler
             if (!File.Exists(temporaryOutput))
                 throw new ShaderCompilationException(
                     $"Shader compiler produced no output: '{Path.GetFileName(sourceFullPath)}' [{request.Stage} {request.EntryPoint}]", diagnostics);
+            if (!File.Exists(temporaryReflection))
+                throw new ShaderCompilationException(
+                    $"Shader compiler produced no reflection: '{Path.GetFileName(sourceFullPath)}' [{request.Stage} {request.EntryPoint}]", diagnostics);
             _log?.Debug($"Shader compiled: {Path.GetFileName(sourceFullPath)} [{request.Stage} {request.EntryPoint}]");
-            return File.ReadAllBytes(temporaryOutput);
+            byte[] bytecode = kind == ShaderBytecodeKind.Dxbc
+                ? CompileHlsl(HlslClipFlip.Apply(File.ReadAllText(temporaryOutput), request.EntryPoint, request.Stage, _log, sourceFullPath),
+                    sourceFullPath, request)
+                : File.ReadAllBytes(temporaryOutput);
+            return (bytecode, File.ReadAllText(temporaryReflection));
         }
         finally
         {
             if (File.Exists(temporaryOutput))
                 File.Delete(temporaryOutput);
+            if (File.Exists(temporaryReflection))
+                File.Delete(temporaryReflection);
         }
     }
+
+    private static byte[] CompileHlsl(string source, string sourceFullPath, ShaderCompilationRequest request) =>
+        HlslCompiler.Compile(source, sourceFullPath, request.Stage, request.EntryPoint, request.Options.Profile,
+            request.Options.OptimizationLevel);
 
     private static void ValidateOptions(ShaderCompilationRequest request)
     {
         ShaderCompilationOptions options = request.Options;
-        if (!string.Equals(options.Target, "spirv", StringComparison.Ordinal))
-            throw new NotSupportedException("The shader compiler/reflection pipeline currently requires the spirv target.");
+        ShaderBytecodeKind kind = KindForTarget(options.Target);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.Profile);
         if (options.OptimizationLevel is < 0 or > 3)
             throw new ArgumentOutOfRangeException(nameof(request), "Optimization level must be between 0 and 3.");
         _ = StageName(request.Stage);
-        if (IsRayTracing(request.Stage) && Regex.Match(options.Profile, @"^(?:glsl_)?spirv_1_(\d+)$") is { Success: true } match
+        if (kind == ShaderBytecodeKind.SpirV && IsRayTracing(request.Stage)
+            && Regex.Match(options.Profile, @"^(?:glsl_)?spirv_1_(\d+)$") is { Success: true } match
             && int.Parse(match.Groups[1].Value) < 4)
             throw new ArgumentException("Ray tracing requires SPIR-V 1.4 or newer.", nameof(request));
         foreach (string capability in options.Capabilities)
@@ -363,6 +471,7 @@ public sealed class SlangShaderCompiler
     private static IEnumerable<string> BuildArguments(ShaderCompilationRequest request, string sourceFullPath)
     {
         ShaderCompilationOptions options = request.Options;
+        ShaderBytecodeKind kind = KindForTarget(options.Target);
         List<string> arguments =
         [
             sourceFullPath, "-target", options.Target, "-profile", options.Profile,
@@ -370,10 +479,10 @@ public sealed class SlangShaderCompiler
             options.RowMajorMatrices ? "-matrix-layout-row-major" : "-matrix-layout-column-major",
             $"-O{options.OptimizationLevel}",
         ];
-        if (options.PreserveEntryPointName)
+        if (options.PreserveEntryPointName && kind == ShaderBytecodeKind.SpirV)
             arguments.Add("-fvk-use-entrypoint-name");
         IEnumerable<string> capabilities = options.Capabilities;
-        if (IsRayTracing(request.Stage))
+        if (kind == ShaderBytecodeKind.SpirV && IsRayTracing(request.Stage))
             capabilities = capabilities.Append("GL_EXT_ray_tracing");
         foreach (string capability in capabilities.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
@@ -393,7 +502,7 @@ public sealed class SlangShaderCompiler
     private string ComputeCacheKey(ShaderCompilationRequest request, string sourceFullPath)
     {
         StringBuilder key = new();
-        AppendKey(key, "engine-slang-cache-v5");
+        AppendKey(key, "engine-slang-cache-v7");
         AppendKey(key, GetCompilerIdentity());
         string[] arguments = BuildArguments(request, Path.GetFileName(sourceFullPath)).ToArray();
         for (int index = 0; index < arguments.Length; index++)

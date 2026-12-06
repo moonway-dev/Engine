@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using Avalonia;
 using Engine.Core;
 using Engine.Mathematics;
@@ -16,6 +16,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
     private readonly string _projectRoot;
     private readonly List<Engine.Scene.Scene> _scenes = [];
     private readonly List<DocumentEntry> _documents = [];
+    private readonly List<UiOverlayDocument> _overlays = [];
     private readonly ConcurrentQueue<string> _reloadQueue = [];
     private AvaloniaUiSystem? _system;
     private UiCompositeLayer? _layer;
@@ -110,6 +111,51 @@ public sealed class UiModule : IUpdatableModule, IDisposable
 
     public void DetachScene(Engine.Scene.Scene scene) => _scenes.Remove(scene);
 
+    public UiOverlayDocument? ShowOverlay(string resourceName, string baseUri, int sortOrder = 0)
+    {
+        if (!_initialized || !Enabled || _disposed)
+            return null;
+        EnsureSystem();
+        if (_system is null || _layer is null)
+            return null;
+        AvaloniaUiView view;
+        AvaloniaDocumentBackend backend;
+        try
+        {
+            view = _system.CreateViewFromResource(resourceName, baseUri);
+            backend = new AvaloniaDocumentBackend(view.Root, _projectRoot);
+        }
+        catch (Exception exception)
+        {
+            _log?.Warning($"UI overlay '{resourceName}' failed to load: {exception.Message}");
+            return null;
+        }
+        UiOverlayDocument overlay = new(backend, view, resourceName, sortOrder, ReleaseOverlay) { Visible = true };
+        _overlays.Add(overlay);
+        _system.InsertOverlayView(view);
+        EnsureLayerSize();
+        _needsCapture = true;
+        return overlay;
+    }
+
+    private void ReleaseOverlay(UiOverlayDocument overlay)
+    {
+        _overlays.Remove(overlay);
+        _needsCapture = true;
+    }
+
+    private void EnsureLayerSize()
+    {
+        if (_layer is null || _window is null)
+            return;
+        (uint width, uint height) = _layer.CurrentSize;
+        if (width != 0 && height != 0)
+            return;
+        Size2D client = _window.ClientSize;
+        if (client.Width > 0 && client.Height > 0)
+            _layer.Resize((uint)client.Width, (uint)client.Height);
+    }
+
     public void Update(in FrameTime frameTime)
     {
         if (!_initialized || !Enabled || _disposed)
@@ -140,6 +186,8 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             entry.View.Visible = active;
             anyVisible |= active;
         }
+        foreach (UiOverlayDocument overlay in _overlays)
+            anyVisible |= overlay.Visible;
 
         bool animating = _playMode && !_suspended;
         if (_input is not null)
@@ -155,11 +203,15 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         bool dirty = _needsCapture || _layer.NeedsFrame;
         foreach (DocumentEntry entry in _documents)
             dirty |= entry.Backend.Dirty;
+        foreach (UiOverlayDocument overlay in _overlays)
+            dirty |= overlay.Backend.Dirty;
         if (!dirty)
             return;
         bool smooth = false;
         foreach (DocumentEntry entry in _documents)
             smooth |= entry.Backend.SmoothFramesRequested;
+        foreach (UiOverlayDocument overlay in _overlays)
+            smooth |= overlay.Backend.SmoothFramesRequested;
         if (_captureCooldown > 0f && !_needsCapture && !smooth)
             return;
         if (_system.FramePending)
@@ -167,6 +219,8 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         _system.RequestFrame();
         foreach (DocumentEntry entry in _documents)
             entry.Backend.Dirty = false;
+        foreach (UiOverlayDocument overlay in _overlays)
+            overlay.Backend.Dirty = false;
         _needsCapture = false;
         _captureCooldown = CaptureInterval;
     }
@@ -407,6 +461,9 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             entry.View.Dispose();
         }
         _documents.Clear();
+        foreach (UiOverlayDocument overlay in _overlays.ToArray())
+            overlay.Dispose();
+        _overlays.Clear();
         _scenes.Clear();
         _input?.Dispose();
         _input = null;
@@ -433,6 +490,59 @@ internal sealed class DocumentEntry(UIDocument document, string source)
     public AvaloniaDocumentBackend Backend { get; set; } = null!;
 }
 
+public sealed class UiOverlayDocument : IDisposable
+{
+    private readonly Action<UiOverlayDocument> _release;
+    private bool _visible;
+    private bool _disposed;
+
+    internal UiOverlayDocument(
+        AvaloniaDocumentBackend backend,
+        AvaloniaUiView view,
+        string resourceName,
+        int sortOrder,
+        Action<UiOverlayDocument> release)
+    {
+        Backend = backend;
+        View = view;
+        ResourceName = resourceName;
+        SortOrder = sortOrder;
+        _release = release;
+        Document = new UIDocument { XamlSource = resourceName };
+        Document.Backend = backend;
+    }
+
+    public UIDocument Document { get; }
+
+    public string ResourceName { get; }
+
+    public int SortOrder { get; }
+
+    public bool Visible
+    {
+        get => _visible;
+        set
+        {
+            _visible = value;
+            View.Visible = value;
+        }
+    }
+
+    internal AvaloniaDocumentBackend Backend { get; }
+
+    internal AvaloniaUiView View { get; }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _release(this);
+        Document.Backend = null;
+        View.Dispose();
+    }
+}
+
 internal sealed class UiCompositeLayer : IGameUiLayer, IDisposable
 {
     private readonly IDevice _device;
@@ -440,6 +550,7 @@ internal sealed class UiCompositeLayer : IGameUiLayer, IDisposable
     private ITexture? _color;
     private IBuffer[] _staging = [];
     private IBuffer? _pending;
+    private uint _rowPitch;
     private int _stagingIndex;
     private uint _width;
     private uint _height;
@@ -484,11 +595,12 @@ internal sealed class UiCompositeLayer : IGameUiLayer, IDisposable
             Usage = TextureUsage.Sampled | TextureUsage.TransferDestination,
         });
         _staging = new IBuffer[_framesInFlight];
+        _rowPitch = TextureUploadValidation.AlignRowPitch(width, 4);
         for (int index = 0; index < _staging.Length; index++)
         {
             _staging[index] = _device.CreateBuffer(new BufferDescription
             {
-                Size = (ulong)width * height * 4,
+                Size = (ulong)_rowPitch * height,
                 Usage = BufferUsage.TransferSource,
                 Memory = MemoryUsage.CpuToGpu,
             });
@@ -512,7 +624,17 @@ internal sealed class UiCompositeLayer : IGameUiLayer, IDisposable
             byte* destination = (byte*)buffer.Map();
             if (destination == null)
                 return;
-            pixels.CopyTo(new Span<byte>(destination, expected));
+            int rowBytes = (int)_width * 4;
+            if (_rowPitch == (uint)rowBytes)
+            {
+                pixels.CopyTo(new Span<byte>(destination, expected));
+            }
+            else
+            {
+                // Rows are stored at the 256-byte aligned pitch the backends use for buffer to image copies.
+                for (int row = 0; row < (int)_height; row++)
+                    pixels.Slice(row * rowBytes, rowBytes).CopyTo(new Span<byte>(destination + (nint)row * _rowPitch, rowBytes));
+            }
             buffer.Unmap();
         }
         _pending = buffer;

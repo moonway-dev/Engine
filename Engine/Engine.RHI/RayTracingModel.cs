@@ -177,6 +177,8 @@ public sealed record RayTracingPipelineDescription
     public required IShaderProgram ShaderProgram { get; init; }
     public required IReadOnlyList<RayTracingShaderGroup> Groups { get; init; }
     public uint MaxRecursionDepth { get; init; } = 1;
+    public uint MaxPayloadSizeInBytes { get; init; } = 64;
+    public uint MaxAttributeSizeInBytes { get; init; } = 8;
 }
 
 public readonly record struct ShaderBindingRegion(ulong DeviceAddress, ulong Stride, ulong Size);

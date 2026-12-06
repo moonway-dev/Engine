@@ -57,8 +57,6 @@ internal unsafe sealed class GlfwPlatform : IPlatform
 
     public void PollEvents() => _glfw!.PollEvents();
 
-    public bool IsVulkanSupported() => _glfw!.VulkanSupported();
-
     internal GlfwMonitor* GetNativeMonitor(int index)
     {
         GlfwMonitor** monitors = _glfw!.GetMonitors(out int count);

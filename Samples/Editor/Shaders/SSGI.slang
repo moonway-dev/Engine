@@ -1,4 +1,4 @@
-[[vk::binding(0, 0)]] ConstantBuffer<SsgiData> ssgi;
+﻿[[vk::binding(0, 0)]] ConstantBuffer<SsgiData> ssgi;
 [[vk::binding(1, 0)]] Texture2D<float4> sceneColor;
 [[vk::binding(2, 0)]] Texture2D<float> sceneDepth;
 [[vk::binding(3, 0)]] RWTexture2D<float4> giOutput;

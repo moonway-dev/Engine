@@ -5,7 +5,6 @@ namespace Engine.RHI;
 
 public sealed class RHIConfiguration
 {
-    public GraphicsBackend Backend { get; set; } = GraphicsBackend.Vulkan;
     public string ApplicationName { get; set; } = "Engine Application";
     public string EngineVersion { get; set; } = EngineInfo.EngineVersion;
     public bool EnableValidation { get; set; }

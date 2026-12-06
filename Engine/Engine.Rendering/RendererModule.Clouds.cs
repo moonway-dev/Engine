@@ -28,8 +28,12 @@ public sealed partial class RendererModule
 
     private void CreateCloudResources()
     {
-        if (_rhi!.Backend != GraphicsBackend.Vulkan)
+        FeatureInfo features = _device!.Features;
+        if (!features.SupportsVolumeTextures || !features.SupportsFloatBlending)
+        {
+            _log?.Information("Volumetric clouds are unavailable: the device lacks volume textures or float blending.");
             return;
+        }
 
         _cloudMarchProgram = CompileCloudProgram("psMain");
         _cloudCompositeProgram = CompileCloudProgram("compositeMain");

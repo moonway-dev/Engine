@@ -61,8 +61,24 @@ public static class SceneSerializer
 
     public static Scene FromJson(string json, ComponentRegistry? componentRegistry = null)
     {
-        int sourceVersion = ReadSourceVersion(json);
-        SceneSnapshot snapshot = SceneSnapshot.Parse(json, out IReadOnlyList<SceneDiagnostic> diagnostics);
+        SceneSnapshot snapshot = ParseSnapshot(json, out int sourceVersion, out IReadOnlyList<SceneDiagnostic> diagnostics);
+        return RestoreSnapshot(snapshot, sourceVersion, diagnostics, componentRegistry);
+    }
+
+    internal static SceneSnapshot ParseSnapshot(string json, out int sourceVersion, out IReadOnlyList<SceneDiagnostic> diagnostics)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        sourceVersion = ReadSourceVersion(json);
+        return SceneSnapshot.Parse(json, out diagnostics);
+    }
+
+    internal static Scene RestoreSnapshot(
+        SceneSnapshot snapshot,
+        int sourceVersion,
+        IReadOnlyList<SceneDiagnostic> diagnostics,
+        ComponentRegistry? componentRegistry)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
         Scene scene = snapshot.Restore(CloneIdPolicy.PreserveIds, componentRegistry).Scene;
         scene.SourceVersion = sourceVersion;
         foreach (SceneDiagnostic diagnostic in diagnostics)

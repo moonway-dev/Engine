@@ -10,7 +10,7 @@ public class NullRHITests
 {
     private static NullRHI CreateInitialized(out RHIConfiguration configuration)
     {
-        configuration = new RHIConfiguration { Backend = GraphicsBackend.Null, HeadlessExtent = new Size2D(800, 600) };
+        configuration = new RHIConfiguration { HeadlessExtent = new Size2D(800, 600) };
         NullRHI rhi = new(new LoggerFactory(new MemoryLogSink()).CreateLogger("NullRHI"));
         rhi.Initialize(configuration, null);
         return rhi;
@@ -232,7 +232,7 @@ public class NullRHITests
         ShaderProgramDescription programDescription = new()
         {
             Name = "Compute",
-            Stages = [new ShaderStageCode { Stage = ShaderStage.Compute, SpirV = [], EntryPoint = "main" }],
+            Stages = [new ShaderStageCode { Stage = ShaderStage.Compute, Bytecode = [], EntryPoint = "main" }],
         };
         using IShaderProgram program = device.CreateShaderProgram(programDescription);
         using IComputePipeline pipeline = device.CreateComputePipeline(new ComputePipelineDescription { Name = "Compute", ShaderProgram = program });

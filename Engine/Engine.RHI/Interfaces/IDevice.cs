@@ -6,6 +6,8 @@ public interface IDevice : IDisposable
 
     FeatureInfo Features { get; }
 
+    ShaderTargetInfo ShaderTarget => ShaderTargetInfo.SpirV;
+
     IMemoryAllocator MemoryAllocator { get; }
 
     IBuffer CreateBuffer(in BufferDescription description);

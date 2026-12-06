@@ -7,6 +7,8 @@ public readonly record struct BufferDescription
     public required ulong Size { get; init; }
     public required BufferUsage Usage { get; init; }
     public MemoryUsage Memory { get; init; }
+
+    public uint ElementStride { get; init; }
 }
 
 public readonly record struct TextureDescription

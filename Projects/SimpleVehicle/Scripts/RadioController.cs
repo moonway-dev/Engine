@@ -360,7 +360,7 @@ public sealed class RadioController : ScriptBehaviour
             _scroll += scroll;
             if (MathF.Abs(_scroll) >= 0.5f)
             {
-                int direction = _scroll > 0f ? 1 : -1;
+                int direction = _scroll > 0f ? -1 : 1;
                 _scroll = 0f;
                 SelectStation(_active + direction, direction);
             }

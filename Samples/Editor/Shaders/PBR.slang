@@ -90,7 +90,7 @@ float sampleShadowCascade(uint cascade, float3 worldPosition, float3 geometryNor
     float normalOffset = shadow.biasParameters.y * metrics.x * sqrt(saturate(1.0 - nDotL * nDotL));
     float4 lightPosition = mul(shadow.lightViewProjections[cascade], float4(worldPosition + geometryNormal * normalOffset, 1.0));
     float3 projected = lightPosition.xyz / lightPosition.w;
-    float2 localUv = projected.xy * 0.5 + 0.5;
+    float2 localUv = float2(projected.x * 0.5 + 0.5, projected.y * 0.5 + 0.5);
     if (any(localUv < 0.0) || any(localUv > 1.0) || projected.z < 0.0 || projected.z > 1.0)
         return 1.0;
     float receiverDepth = projected.z - shadow.biasParameters.x * metrics.x / metrics.y;

@@ -482,7 +482,7 @@ public class ShaderUniformLayoutTests
     [Fact]
     public void MaterialData_MatchesSlangLayout()
     {
-        Assert.Equal(88, Marshal.SizeOf<MaterialData>());
+        Assert.Equal(96, Marshal.SizeOf<MaterialData>());
         Assert.Equal(0, Marshal.OffsetOf<MaterialData>(nameof(MaterialData.AlbedoColor)).ToInt32());
         Assert.Equal(12, Marshal.OffsetOf<MaterialData>(nameof(MaterialData.Metallic)).ToInt32());
         Assert.Equal(16, Marshal.OffsetOf<MaterialData>(nameof(MaterialData.Roughness)).ToInt32());

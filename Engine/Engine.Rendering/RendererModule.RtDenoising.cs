@@ -1,4 +1,4 @@
-using Engine.Mathematics;
+﻿using Engine.Mathematics;
 using Engine.RHI;
 
 namespace Engine.Rendering;
@@ -90,9 +90,11 @@ public sealed partial class RendererModule
         void AddFilter(string name, RenderGraphResource input, RenderGraphResource output, uint stepWidth, RenderGraphResource? moments = null)
         {
             RenderGraphPass filter = _graph.AddComputePassBefore(before, $"{prefix}{name}", (commandBuffer, graph) =>
+            {
                 ExecuteRtFilterPass(commandBuffer, graph, input, output, depth, normal, motion, validity,
                     mode, stepWidth, validityEnabled: ReferenceEquals(input, source), logicalSourceExtent: SourceExtent(input),
-                    moments: moments, padding2: effect == 0 ? FrameIndex(gameView) : 0u));
+                    moments: moments, padding2: effect == 0 ? FrameIndex(gameView) : 0u);
+            });
             foreach (RenderGraphResource resource in new[] { input, depth, normal, motion, validity })
                 _graph.ReadsSampled(filter, resource);
             if (moments is not null)

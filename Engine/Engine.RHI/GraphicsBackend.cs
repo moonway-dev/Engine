@@ -7,4 +7,5 @@ public enum GraphicsBackend
     DirectX12 = 2,
     Metal = 3,
     OpenGL = 4,
+    DirectX11 = 5,
 }

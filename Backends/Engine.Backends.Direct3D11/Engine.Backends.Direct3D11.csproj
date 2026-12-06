@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <InternalsVisibleTo Include="Engine.Tests.RHI" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Silk.NET.Direct3D11" />
+    <PackageReference Include="Silk.NET.DXGI" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\Engine\Engine.Core\Engine.Core.csproj" />
+    <ProjectReference Include="..\..\Engine\Engine.RHI\Engine.RHI.csproj" />
+    <ProjectReference Include="..\..\Engine\Engine.Platform\Engine.Platform.csproj" />
+  </ItemGroup>
+</Project>

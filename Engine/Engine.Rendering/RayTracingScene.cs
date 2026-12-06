@@ -1,4 +1,4 @@
-using System.Runtime.CompilerServices;
+﻿using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Engine.Mathematics;
 using Engine.RHI;
@@ -24,9 +24,7 @@ public struct RayTracingSurfaceData
     public uint TextureOffset;
     public uint Padding;
     public MaterialData Material;
-    public Vector2 Padding1;
-    public Vector2 Padding2;
-    public Vector2 Padding3;
+    public Vector4 Padding1;
 }
 
 public readonly record struct RayTracingDrawItem(RenderItem Item, Mesh Mesh);
@@ -586,7 +584,7 @@ public sealed class RayTracingScene : IDisposable
         if (frame.Textures.Count != textures.Count || frame.Textures.Where((texture, index) => !ReferenceEquals(texture, textures[index])).Any())
             frame.Textures = textures.ToArray();
         ReadOnlySpan<byte> surfaceBytes = MemoryMarshal.AsBytes(surfaces.AsSpan());
-        bool surfacesReallocated = EnsureBuffer(frame.Surfaces, Math.Max(16UL, (ulong)surfaceBytes.Length),
+        bool surfacesReallocated = EnsureBuffer(frame.Surfaces, Math.Max((ulong)Unsafe.SizeOf<RayTracingSurfaceData>(), (ulong)surfaceBytes.Length),
             BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer surfaceBuffer, MemoryUsage.CpuToGpu);
         frame.Surfaces = surfaceBuffer;
         if (surfacesReallocated || !surfaceBytes.SequenceEqual(MemoryMarshal.AsBytes(frame.SurfaceData.AsSpan())))
@@ -644,10 +642,10 @@ public sealed class RayTracingScene : IDisposable
         ulong vertexSize = (ulong)Unsafe.SizeOf<RayTracingVertexData>();
         ulong vertexBytes = (ulong)_shadingVertices.Count * vertexSize;
         ulong indexBytes = (ulong)_shadingIndices.Count * sizeof(uint);
-        bool vertexGrown = EnsureBuffer(frame.Vertices, Math.Max(16UL, vertexBytes),
+        bool vertexGrown = EnsureBuffer(frame.Vertices, Math.Max(vertexSize, vertexBytes),
             BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer vertexBuffer);
         frame.Vertices = vertexBuffer;
-        bool indexGrown = EnsureBuffer(frame.Indices, Math.Max(16UL, indexBytes),
+        bool indexGrown = EnsureBuffer(frame.Indices, Math.Max(sizeof(uint), indexBytes),
             BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer indexBuffer);
         frame.Indices = indexBuffer;
         if (vertexGrown || indexGrown)

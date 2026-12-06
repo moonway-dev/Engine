@@ -30,7 +30,7 @@ public sealed class AssetPreviewRenderer : IDisposable
     {
         _device = device;
         _ibl = ibl;
-        SlangShaderCompiler compiler = new(log, cacheDirectory: cacheDirectory);
+        SlangShaderCompiler compiler = new(log, cacheDirectory: cacheDirectory, target: device.ShaderTarget);
         _pbrProgram = device.CreateShaderProgram(compiler.CompileProgram(Path.Combine(shaderDirectory, "PBR.slang"), [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]));
         _tonemapProgram = device.CreateShaderProgram(compiler.CompileProgram(Path.Combine(shaderDirectory, "Tonemap.slang"), [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]));
         _pbrPipeline = device.CreateGraphicsPipeline(new GraphicsPipelineDescription

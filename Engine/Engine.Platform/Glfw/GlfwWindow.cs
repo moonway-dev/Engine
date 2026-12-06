@@ -394,10 +394,15 @@ internal unsafe sealed class GlfwWindow : IWindow
         return handle;
     }
 
-    public SurfaceSource GetSurfaceSource() => new()
+    public NativeWindowDescription GetNativeWindow() => new()
     {
-        RequiredInstanceExtensions = GetRequiredInstanceExtensions(),
-        CreateSurface = CreateVulkanSurface,
+        Handle = GetNativeHandle(),
+        ClientSize = FramebufferSize,
+        VulkanSurface = new VulkanSurfaceSource
+        {
+            RequiredInstanceExtensions = GetRequiredInstanceExtensions(),
+            CreateSurface = CreateVulkanSurface,
+        },
     };
 
     private string[] GetRequiredInstanceExtensions()

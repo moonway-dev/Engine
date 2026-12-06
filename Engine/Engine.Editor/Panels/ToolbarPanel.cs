@@ -1,8 +1,9 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Engine.Editor.Build;
 using Engine.Editor.Documents;
 using Engine.Editor.DragDrop;
 using Engine.Editor.Models;
+using Engine.RHI;
 using Engine.Scene;
 using ImGuiNET;
 using NumericsVector2 = System.Numerics.Vector2;
@@ -307,11 +308,15 @@ public sealed class ToolbarPanel
     private string? _buildError;
     private static readonly string[] Platforms = ["win-x64", "linux-x64", "osx-arm64"];
 
-    public void ConfigureBuild(ProjectSettings? projectSettings, string? projectSettingsPath, string? engineRoot)
+    private GraphicsBackend _editorBackend = GraphicsBackend.Null;
+    private int _targetRhiIndex;
+
+    public void ConfigureBuild(ProjectSettings? projectSettings, string? projectSettingsPath, string? engineRoot, GraphicsBackend editorBackend = GraphicsBackend.Null)
     {
         _projectSettings = projectSettings;
         _projectSettingsPath = projectSettingsPath;
         _engineRoot = engineRoot;
+        _editorBackend = editorBackend;
         if (projectSettings is null || _productNameLoaded)
             return;
         _productNameLoaded = true;
@@ -321,6 +326,37 @@ public sealed class ToolbarPanel
         _platformIndex = Math.Clamp(Array.IndexOf(Platforms, profile.Platform), 0, Platforms.Length - 1);
         _modeIndex = profile.Mode.Equals("Managed", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         _configurationIndex = profile.Configuration.Equals("Release", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        _targetRhiIndex = ResolveTargetRhiIndex(profile.TargetRhi);
+    }
+
+    private List<string> TargetRhiOptions()
+    {
+        List<string> options = ["auto (editor device)"];
+        foreach (IRhiFactory factory in RhiBackendRegistry.Factories)
+        {
+            if (factory.Backend == GraphicsBackend.Null)
+                continue;
+            string name = RhiBackendRegistry.NameOf(factory.Backend);
+            if (!options.Contains(name, StringComparer.OrdinalIgnoreCase))
+                options.Add(name);
+        }
+        return options;
+    }
+
+    private int ResolveTargetRhiIndex(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+            return 0;
+        int index = TargetRhiOptions().FindIndex(option => option.Equals(target.Trim(), StringComparison.OrdinalIgnoreCase));
+        return index < 0 ? 0 : index;
+    }
+
+    private string SelectedTargetRhi()
+    {
+        List<string> options = TargetRhiOptions();
+        int index = Math.Clamp(_targetRhiIndex, 0, options.Count - 1);
+        string selected = options[index];
+        return selected.StartsWith("auto", StringComparison.OrdinalIgnoreCase) ? string.Empty : selected;
     }
 
     private bool _productNameLoaded;
@@ -335,6 +371,9 @@ public sealed class ToolbarPanel
         StartupScene = _projectSettings?.Build.StartupScene ?? string.Empty,
         Configuration = _configurationIndex == 1 ? "Release" : "Debug",
         OutputDirectory = _projectSettings?.Build.OutputDirectory ?? "Builds",
+        TargetRhi = SelectedTargetRhi(),
+        ShaderTargets = _projectSettings?.Build.ShaderTargets ?? [],
+        PackKey = _projectSettings?.Build.PackKey ?? string.Empty,
     };
 
     private void RunBuild()
@@ -351,6 +390,7 @@ public sealed class ToolbarPanel
         _projectSettings.Build.Platform = Platforms[_platformIndex];
         _projectSettings.Build.Mode = _modeIndex == 1 ? "Managed" : "Aot";
         _projectSettings.Build.Configuration = _configurationIndex == 1 ? "Release" : "Debug";
+        _projectSettings.Build.TargetRhi = SelectedTargetRhi();
         try
         {
             _projectSettings.Save(_projectSettingsPath!);
@@ -365,6 +405,7 @@ public sealed class ToolbarPanel
             ProjectRoot = _context.AssetsRoot,
             EngineRoot = string.IsNullOrWhiteSpace(_engineRoot) ? FindEngineRoot(_context.AssetsRoot) ?? _context.AssetsRoot : _engineRoot!,
             Profile = buildProfile,
+            EditorBackend = _editorBackend,
             Log = line => _buildLog.Add(line),
         };
         _runner = new BuildRunner(request);
@@ -430,6 +471,14 @@ public sealed class ToolbarPanel
             ImGui.Combo("Platform", ref _platformIndex, Platforms, Platforms.Length);
             ImGui.Combo("Mode", ref _modeIndex, BuildModes, BuildModes.Length);
             ImGui.Combo("Configuration", ref _configurationIndex, BuildConfigurations, BuildConfigurations.Length);
+            List<string> targets = TargetRhiOptions();
+            string[] targetArray = [.. targets];
+            if (ImGui.Combo("Target RHI", ref _targetRhiIndex, targetArray, targetArray.Length))
+                _projectSettings!.Build.TargetRhi = SelectedTargetRhi();
+            string editorName = _editorBackend is GraphicsBackend.Null ? "unknown" : RhiBackendRegistry.NameOf(_editorBackend);
+            ImGui.TextDisabled(_targetRhiIndex == 0
+                ? $"Packaged player defaults to the editor backend ({editorName}); all shader targets are packed so --backend can override it."
+                : $"Packaged player defaults to '{targets[_targetRhiIndex]}'; all shader targets are packed so --backend can override it.");
             if (_configurationIndex == 0)
                 ImGui.TextDisabled("Debug: same layout plus the build report for launcher tooling.");
             else

@@ -36,7 +36,7 @@ public sealed class NullRHI : IRHI
         _log = log;
     }
 
-    public void Initialize(RHIConfiguration configuration, SurfaceSource? surfaceSource)
+    public void Initialize(RHIConfiguration configuration, NativeWindowDescription? window)
     {
         _swapchain = new NullSwapchain(configuration.HeadlessExtent, configuration.VSync);
         FramesInFlight = Math.Max(1u, configuration.FramesInFlight);

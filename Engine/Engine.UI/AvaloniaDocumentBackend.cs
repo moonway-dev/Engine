@@ -534,6 +534,42 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
         });
     }
 
+    public void SetScale(string id, float scaleX, float scaleY)
+    {
+        if (!float.IsFinite(scaleX) || !float.IsFinite(scaleY))
+            return;
+        UiDispatcher.Post(() =>
+        {
+            if (Find(id) is not { } element)
+                return;
+            if (element.RenderTransform is ScaleTransform current
+                && current.ScaleX.Equals(scaleX) && current.ScaleY.Equals(scaleY))
+                return;
+            element.RenderTransformOrigin = RelativePoint.Center;
+            element.RenderTransform = new ScaleTransform(scaleX, scaleY);
+            _dirty = true;
+        });
+    }
+
+    public void SetPathData(string id, string data)
+    {
+        if (string.IsNullOrWhiteSpace(data))
+            return;
+        UiDispatcher.Post(() =>
+        {
+            if (Find(id) is not Avalonia.Controls.Shapes.Path path)
+                return;
+            try
+            {
+                path.Data = Geometry.Parse(data);
+                _dirty = true;
+            }
+            catch (FormatException)
+            {
+            }
+        });
+    }
+
     private Control? Find(string id)
     {
         if (string.IsNullOrEmpty(id))

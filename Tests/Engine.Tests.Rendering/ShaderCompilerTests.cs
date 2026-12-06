@@ -113,8 +113,8 @@ public class ShaderCompilerTests : IDisposable
         Assert.Equal(2, program.Stages.Count);
         Assert.All(program.Stages, stage =>
         {
-            Assert.True(stage.SpirV.Length > 100);
-            Assert.Equal(0x07230203u, BitConverter.ToUInt32(stage.SpirV, 0));
+            Assert.True(stage.Bytecode.Length > 100);
+            Assert.Equal(0x07230203u, BitConverter.ToUInt32(stage.Bytecode, 0));
             Assert.Equal("main", stage.EntryPoint);
         });
         Assert.NotEmpty(program.Reflection.DescriptorSets);
@@ -139,7 +139,7 @@ public class ShaderCompilerTests : IDisposable
         ShaderCompilationResult second = compiler.Compile(request);
         Assert.False(first.FromCache);
         Assert.True(second.FromCache);
-        Assert.Equal(first.StageCode.SpirV, second.StageCode.SpirV);
+        Assert.Equal(first.StageCode.Bytecode, second.StageCode.Bytecode);
     }
 
     [Fact]
@@ -172,7 +172,7 @@ public class ShaderCompilerTests : IDisposable
         Assert.False(first.FromCache);
         Assert.True(cached.FromCache);
         Assert.False(changed.FromCache);
-        Assert.NotEqual(first.StageCode.SpirV, changed.StageCode.SpirV);
+        Assert.NotEqual(first.StageCode.Bytecode, changed.StageCode.Bytecode);
     }
 
     [Fact]
@@ -568,7 +568,7 @@ public class ShaderCompilerTests : IDisposable
         {
             Assert.Equal(entries[i].Stage, program.Stages[i].Stage);
             Assert.Equal(entries[i].EntryPoint, program.Stages[i].EntryPoint);
-            Assert.True(BitConverter.ToUInt32(program.Stages[i].SpirV, 4) >= 0x00010400);
+            Assert.True(BitConverter.ToUInt32(program.Stages[i].Bytecode, 4) >= 0x00010400);
             ValidateSpirV(program.Stages[i]);
         }
         Assert.Equal(new uint[] { 0, 2, 4 }, program.Reflection.DescriptorSets.Select(s => s.SetIndex));
@@ -629,7 +629,7 @@ public class ShaderCompilerTests : IDisposable
         Assert.False(compiler.Compile(capabilities).FromCache);
         Assert.True(compiler.Compile(capabilities).FromCache);
         Assert.Throws<ArgumentException>(() => compiler.Compile(request with { Options = new() { Profile = "spirv_1_3" } }));
-        Assert.Throws<NotSupportedException>(() => compiler.Compile(request with { Options = new() { Target = "dxil" } }));
+        Assert.Throws<NotSupportedException>(() => compiler.Compile(request with { Options = new() { Target = "glsl" } }));
     }
 
     [Fact]
@@ -652,7 +652,7 @@ public class ShaderCompilerTests : IDisposable
         File.WriteAllText(include, "float4 getColor() { return float4(0, 1, 0, 1); }");
         ShaderCompilationResult changed = compiler.Compile(request);
         Assert.False(changed.FromCache);
-        Assert.NotEqual(first.StageCode.SpirV, changed.StageCode.SpirV);
+        Assert.NotEqual(first.StageCode.Bytecode, changed.StageCode.Bytecode);
     }
 
     [Fact]
@@ -682,7 +682,7 @@ public class ShaderCompilerTests : IDisposable
         File.WriteAllBytes(backend, [1, 2, 3, 4, 5]);
         ShaderCompilationResult changed = compiler.Compile(request);
         Assert.False(changed.FromCache);
-        Assert.Equal(first.StageCode.SpirV, changed.StageCode.SpirV);
+        Assert.Equal(first.StageCode.Bytecode, changed.StageCode.Bytecode);
     }
 
     [Fact]
@@ -695,14 +695,14 @@ public class ShaderCompilerTests : IDisposable
         };
         ShaderCompilationResult[] results = new ShaderCompilationResult[6];
         Parallel.For(0, results.Length, i => results[i] = compiler.Compile(request));
-        Assert.All(results, r => Assert.Equal(results[0].StageCode.SpirV, r.StageCode.SpirV));
+        Assert.All(results, r => Assert.Equal(results[0].StageCode.Bytecode, r.StageCode.Bytecode));
         Assert.True(compiler.Compile(request).FromCache);
         string cache = Assert.Single(Directory.GetFiles(Path.Combine(_shaderDirectory, "Cache"), "*.spv"));
         Assert.Empty(Directory.GetFiles(Path.Combine(_shaderDirectory, "Cache"), "*.tmp"));
         File.WriteAllBytes(cache, [0, 1, 2, 3]);
         ShaderCompilationResult repaired = compiler.Compile(request);
         Assert.False(repaired.FromCache);
-        Assert.Equal(results[0].StageCode.SpirV, repaired.StageCode.SpirV);
+        Assert.Equal(results[0].StageCode.Bytecode, repaired.StageCode.Bytecode);
         Assert.True(compiler.Compile(request).FromCache);
     }
 
@@ -746,7 +746,7 @@ public class ShaderCompilerTests : IDisposable
         }
         Assert.True(validator is not null && File.Exists(validator), "spirv-val is required for RT integration tests. Set ENGINE_SPIRV_VAL or install Vulkan SDK.");
         string output = Path.Combine(_shaderDirectory, Guid.NewGuid().ToString("N") + ".spv");
-        File.WriteAllBytes(output, code.SpirV);
+        File.WriteAllBytes(output, code.Bytecode);
         ProcessStartInfo info = new()
         {
             FileName = validator!, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,

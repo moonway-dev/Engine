@@ -86,14 +86,14 @@ internal unsafe sealed class VulkanShaderProgram : IShaderProgram
         {
             foreach (ShaderStageCode stage in description.Stages)
             {
-                if (stage.SpirV.Length == 0 || stage.SpirV.Length % sizeof(uint) != 0)
+                if (stage.Bytecode.Length == 0 || stage.Bytecode.Length % sizeof(uint) != 0)
                     throw new ArgumentException($"Shader stage {stage.Stage} has invalid SPIR-V bytecode.", nameof(description));
-                fixed (byte* codePointer = stage.SpirV)
+                fixed (byte* codePointer = stage.Bytecode)
                 {
                     ShaderModuleCreateInfo createInfo = new()
                     {
                         SType = StructureType.ShaderModuleCreateInfo,
-                        CodeSize = (nuint)stage.SpirV.Length,
+                        CodeSize = (nuint)stage.Bytecode.Length,
                         PCode = (uint*)codePointer,
                     };
                     VulkanHelpers.Throw(

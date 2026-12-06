@@ -12,11 +12,47 @@ public enum DescriptorType
     AccelerationStructure,
 }
 
+public enum ShaderBytecodeKind
+{
+    SpirV,
+    Dxil,
+    Dxbc,
+}
+
+public enum ShaderRegisterClass
+{
+    ConstantBuffer,
+    ShaderResource,
+    UnorderedAccess,
+    Sampler,
+}
+
+public readonly record struct ShaderRegister(ShaderRegisterClass Class, uint Index, uint Space);
+
+public readonly record struct ShaderTargetInfo(string Target, string Profile, ShaderBytecodeKind BytecodeKind)
+{
+    public static ShaderTargetInfo SpirV => new("spirv", "spirv_1_4", ShaderBytecodeKind.SpirV);
+
+    public static ShaderTargetInfo Dxil => new("dxil", "sm_6_6", ShaderBytecodeKind.Dxil);
+
+    public static ShaderTargetInfo Dxbc => new("hlsl", "sm_5_0", ShaderBytecodeKind.Dxbc);
+
+    public string RayTracingProfile => BytecodeKind == ShaderBytecodeKind.Dxil ? "lib_6_6" : Profile;
+}
+
+public sealed record ShaderVertexInput
+{
+    public required uint Location { get; init; }
+    public required string Semantic { get; init; }
+    public uint SemanticIndex { get; init; }
+}
+
 public sealed record PipelineReflection
 {
     public IReadOnlyList<PushConstantRange> PushConstants { get; init; } = [];
     public IReadOnlyList<DescriptorSetLayout> DescriptorSets { get; init; } = [];
     public IReadOnlyList<uint> VertexInputs { get; init; } = [];
+    public IReadOnlyList<ShaderVertexInput> Inputs { get; init; } = [];
 
     public static readonly PipelineReflection Empty = new();
 }
@@ -26,6 +62,9 @@ public sealed record PushConstantRange
     public required uint Offset { get; init; }
     public required uint Size { get; init; }
     public required ShaderStages Stages { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public ShaderRegister? Register { get; init; }
+    public ShaderRegister? SamplerRegister { get; init; }
 }
 
 public sealed record DescriptorSetLayout
@@ -40,6 +79,10 @@ public sealed record DescriptorBinding
     public required DescriptorType Type { get; init; }
     public required ShaderStages Stages { get; init; }
     public uint ArrayCount { get; init; } = 1;
+    public uint ElementStride { get; init; }
+    public string Name { get; init; } = string.Empty;
+    public ShaderRegister? Register { get; init; }
+    public ShaderRegister? SamplerRegister { get; init; }
 }
 
 [Flags]
@@ -63,8 +106,9 @@ public enum ShaderStages
 public sealed record ShaderStageCode
 {
     public required ShaderStage Stage { get; init; }
-    public required byte[] SpirV { get; init; }
+    public required byte[] Bytecode { get; init; }
     public required string EntryPoint { get; init; }
+    public ShaderBytecodeKind Kind { get; init; }
 }
 
 public sealed record ShaderProgramDescription

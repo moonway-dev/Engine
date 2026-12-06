@@ -66,6 +66,7 @@ public struct MaterialData
     public float Opacity;
     public uint Transparent;
     public float Padding0;
+    public Vector2 Padding1;
 }
 
 [StructLayout(LayoutKind.Sequential)]

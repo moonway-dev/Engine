@@ -29,7 +29,7 @@ public interface IRHI : IDisposable
 
     GpuFrameTiming? LatestGpuFrameTiming { get; }
 
-    void Initialize(RHIConfiguration configuration, SurfaceSource? surfaceSource);
+    void Initialize(RHIConfiguration configuration, NativeWindowDescription? window);
 
     FrameStatus BeginFrame();
 

@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Fonts\**\*.ttf" />
+    <EmbeddedResource Include="Splash\**\*.xaml" />
   </ItemGroup>
   <ItemGroup Condition="'$(EnginePlayerPublish)' != 'true'">
     <Content Include="Shaders\**\*.slang" CopyToOutputDirectory="PreserveNewest" />

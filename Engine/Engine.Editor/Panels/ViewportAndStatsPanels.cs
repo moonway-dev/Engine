@@ -719,7 +719,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
             ImGui.TextDisabled("Ray tracing is unavailable on this device.");
             return;
         }
-        ImGui.TextDisabled("Vulkan RT supported by the driver.");
+        ImGui.TextDisabled("Ray tracing is supported by the driver.");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Driver support does not imply dedicated RT cores. RTX branding is not required.");
         if (ImGui.Checkbox("Ray Tracing", ref _active.RayTracingEnabled))

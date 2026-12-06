@@ -1,7 +1,31 @@
-namespace Engine.RHI;
+﻿namespace Engine.RHI;
 
 public static class TextureUploadValidation
 {
+    // Row pitch required by buffer to image transfers in every graphics API that has a constant buffer
+    // row alignment (Direct3D 12 requires 256 bytes, Vulkan allows less but never more).
+    public const uint RowPitchAlignment = 256;
+
+    public static uint AlignRowPitch(uint width, uint bytesPerPixel)
+    {
+        uint row = checked(width * bytesPerPixel);
+        return (row + RowPitchAlignment - 1) / RowPitchAlignment * RowPitchAlignment;
+    }
+
+    public static uint AlignRowPitch(ITexture texture, uint mipLevel = 0)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        uint width = Math.Max(1u, texture.Width >> checked((int)mipLevel));
+        return AlignRowPitch(width, (uint)BytesPerPixel(texture.Format));
+    }
+
+    public static ulong PaddedBufferSize(ITexture texture, uint mipLevel = 0)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        uint height = Math.Max(1u, texture.Height >> checked((int)mipLevel));
+        return (ulong)AlignRowPitch(texture, mipLevel) * height;
+    }
+
     public static void ValidateSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources)
     {
         ArgumentNullException.ThrowIfNull(texture);

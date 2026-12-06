@@ -51,13 +51,13 @@ public sealed class RayTracingLightingTests
             ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(ShaderDirectory(), filename),
                 [(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")],
                 new Dictionary<string, string?> { ["RT_MATERIAL_TEXTURE_COUNT"] = "12" });
-            List<uint[]> instructions = Instructions(program.Stages.Single(stage => stage.Stage == ShaderStage.RayGeneration).SpirV).ToList();
+            List<uint[]> instructions = Instructions(program.Stages.Single(stage => stage.Stage == ShaderStage.RayGeneration).Bytecode).ToList();
             Dictionary<uint, uint> constants = instructions.Where(word => (word[0] & 0xffff) == 43 && word.Length == 4)
                 .ToDictionary(word => word[2], word => word[3]);
             List<uint[]> traces = instructions.Where(word => (word[0] & 0xffff) == 4445).ToList();
             Assert.Contains(traces, word => constants[word[3]] == MeshRenderingRules.SurfaceRayMask);
             Assert.Contains(traces, word => constants[word[3]] == MeshRenderingRules.ShadowRayMask && constants[word[2]] == 13u);
-            Assert.DoesNotContain(Instructions(program.Stages.Single(stage => stage.Stage == ShaderStage.ClosestHit).SpirV),
+            Assert.DoesNotContain(Instructions(program.Stages.Single(stage => stage.Stage == ShaderStage.ClosestHit).Bytecode),
                 word => (word[0] & 0xffff) == 4445);
             DescriptorSetLayout set = program.Reflection.DescriptorSets.Single(layout => layout.SetIndex == 0);
             uint lightBinding = filename == "RtGi.slang" ? 8u : 5u;
@@ -66,6 +66,47 @@ public sealed class RayTracingLightingTests
                 Assert.DoesNotContain(set.Bindings, binding => binding.Binding == 10u);
             else
                 Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 10u).Type);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+                Directory.Delete(cache, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("RtReflections.slang")]
+    [InlineData("RtGi.slang")]
+    public void HitShadersUseTheCpuSurfaceStrideOnBothTargets(string filename)
+    {
+        string cache = Path.Combine(Path.GetTempPath(), "EngineRtLightingTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            ShaderCompilationRequest request = new()
+            {
+                SourcePath = Path.Combine(ShaderDirectory(), filename),
+                EntryPoint = "closestHitMain",
+                Stage = ShaderStage.ClosestHit,
+            };
+            uint expectedStride = (uint)Marshal.SizeOf<RayTracingSurfaceData>();
+            SlangShaderCompiler dxil = new(cacheDirectory: cache, target: ShaderTargetInfo.Dxil);
+            DescriptorSetLayout hitSet = Assert.Single(dxil.Compile(request).Reflection.DescriptorSets, set => set.SetIndex == 1);
+            Assert.Equal(expectedStride, Assert.Single(hitSet.Bindings, binding => binding.Binding == 0).ElementStride);
+
+            SlangShaderCompiler spirv = new(cacheDirectory: cache);
+            List<uint[]> instructions = Instructions(spirv.Compile(request).StageCode.Bytecode).ToList();
+            const uint opDecorate = 71, opVariable = 59, opTypePointer = 32, opTypeStruct = 30, opTypeRuntimeArray = 29;
+            const uint bindingDecoration = 33, descriptorSetDecoration = 34, arrayStrideDecoration = 6;
+            uint[] decorations = instructions.Where(word => (word[0] & 0xffff) == opDecorate && word.Length == 4
+                && word[2] == bindingDecoration && word[3] == 0).Select(word => word[1]).ToArray();
+            uint buffer = Assert.Single(instructions, word => (word[0] & 0xffff) == opDecorate && word.Length == 4
+                && word[2] == descriptorSetDecoration && word[3] == 1 && decorations.Contains(word[1]))[1];
+            uint pointer = Assert.Single(instructions, word => (word[0] & 0xffff) == opVariable && word[2] == buffer)[1];
+            uint block = Assert.Single(instructions, word => (word[0] & 0xffff) == opTypePointer && word[1] == pointer)[3];
+            uint array = Assert.Single(instructions, word => (word[0] & 0xffff) == opTypeStruct && word[1] == block)[2];
+            Assert.Contains(instructions, word => (word[0] & 0xffff) == opTypeRuntimeArray && word[1] == array);
+            Assert.Equal(expectedStride, Assert.Single(instructions, word => (word[0] & 0xffff) == opDecorate && word.Length == 4
+                && word[1] == array && word[2] == arrayStrideDecoration)[3]);
         }
         finally
         {
@@ -92,7 +133,7 @@ public sealed class RayTracingLightingTests
                 defines["TRANSPARENT_PASS"] = "1";
             ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(ShaderDirectory(), "PBR.slang"),
                 [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], defines);
-            List<uint[]> instructions = Instructions(program.Stages.Single(stage => stage.Stage == ShaderStage.Fragment).SpirV).ToList();
+            List<uint[]> instructions = Instructions(program.Stages.Single(stage => stage.Stage == ShaderStage.Fragment).Bytecode).ToList();
             HashSet<uint> outputs = instructions.Where(word => (word[0] & 0xffff) == 59 && word[3] == 3).Select(word => word[2]).ToHashSet();
             uint[] locations = instructions.Where(word => (word[0] & 0xffff) == 71 && word.Length == 4 && word[2] == 30 && outputs.Contains(word[1]))
                 .Select(word => word[3]).Order().ToArray();

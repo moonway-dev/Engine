@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <ApplicationIcon>..\..\Engine\Engine.Editor\Icons\logo.ico</ApplicationIcon>
@@ -6,6 +6,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Backends\Engine.Backends.Null\Engine.Backends.Null.csproj" />
     <ProjectReference Include="..\..\Backends\Engine.Backends.Vulkan\Engine.Backends.Vulkan.csproj" />
+    <ProjectReference Include="..\..\Backends\Engine.Backends.Direct3D12\Engine.Backends.Direct3D12.csproj" />
+    <ProjectReference Include="..\..\Backends\Engine.Backends.Direct3D11\Engine.Backends.Direct3D11.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Platform\Engine.Platform.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.RHI\Engine.RHI.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Rendering\Engine.Rendering.csproj" />

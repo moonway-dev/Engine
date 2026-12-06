@@ -85,7 +85,13 @@ public static class SpirVReflectionParser
                     ? pointee.MemberDecorations.Values.Where(d => d.Offset is not null).Select(d => d.Offset!.Value).DefaultIfEmpty(0u).Min() : 0;
                 uint end = checked((uint)ComputeTypeSize(pointee, module));
                 if (end > offset)
-                    pushConstants.Add(new PushConstantRange { Offset = offset, Size = end - offset, Stages = flags });
+                    pushConstants.Add(new PushConstantRange
+                    {
+                        Offset = offset,
+                        Size = end - offset,
+                        Stages = flags,
+                        Name = module.Names.GetValueOrDefault(variable.Id, string.Empty),
+                    });
                 continue;
             }
             if (variable.StorageClass == StorageInput && stage == ShaderStage.Vertex && variable.Location is uint location)
@@ -125,7 +131,14 @@ public static class SpirVReflectionParser
                 bindings[binding] = existing with { Stages = existing.Stages | flags };
             }
             else
-                bindings[binding] = new DescriptorBinding { Binding = binding, Type = descriptorType, ArrayCount = count, Stages = flags };
+                bindings[binding] = new DescriptorBinding
+                {
+                    Binding = binding,
+                    Type = descriptorType,
+                    ArrayCount = count,
+                    Stages = flags,
+                    Name = module.Names.GetValueOrDefault(variable.Id, string.Empty),
+                };
         }
         return new PipelineReflection
         {
@@ -198,7 +211,8 @@ public static class SpirVReflectionParser
                     module.EntryPoints.Add(new EntryPointRecord(words[0], name, words.Skip(interfaceStart).ToHashSet()));
                     break;
                 case OpName:
-                    break; // Resource names are not part of the RHI descriptor layout.
+                    module.Names[words[0]] = ReadLiteralString(words, 1, out _);
+                    break;
                 case OpConstant:
                 case OpSpecConstant:
                     module.Constants[words[1]] = new ConstantRecord(words[0], words.Skip(2).ToArray(), opcode == OpSpecConstant);
@@ -449,6 +463,7 @@ public static class SpirVReflectionParser
         public Dictionary<uint, TypeRecord> Types { get; } = [];
         public Dictionary<uint, VariableRecord> Variables { get; } = [];
         public Dictionary<uint, ConstantRecord> Constants { get; } = [];
+        public Dictionary<uint, string> Names { get; } = [];
         public List<EntryPointRecord> EntryPoints { get; } = [];
     }
 

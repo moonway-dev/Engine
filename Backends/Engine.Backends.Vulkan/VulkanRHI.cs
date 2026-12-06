@@ -63,15 +63,14 @@ internal unsafe sealed class VulkanRHI : IRHI
         _log = log;
     }
 
-    public void Initialize(RHIConfiguration configuration, SurfaceSource? surfaceSource)
+    public void Initialize(RHIConfiguration configuration, NativeWindowDescription? window)
     {
-        if (surfaceSource is null)
-            throw new VulkanException(Result.ErrorInitializationFailed, "Vulkan backend requires a window surface; use the Null backend for headless mode");
+        if (window?.VulkanSurface is not { } surfaceSource)
+            throw new VulkanException(Result.ErrorInitializationFailed, "Vulkan backend requires a window that provides a Vulkan surface; use the Null backend for headless mode");
 
-        SurfaceSource source = surfaceSource.Value;
-        _instance = VulkanInstance.Create(_vk, configuration, source.RequiredInstanceExtensions, _log);
+        _instance = VulkanInstance.Create(_vk, configuration, surfaceSource.RequiredInstanceExtensions, _log);
 
-        ulong surfaceHandle = source.CreateSurface(_instance.Handle.Handle);
+        ulong surfaceHandle = surfaceSource.CreateSurface(_instance.Handle.Handle);
         _surface = new SurfaceKHR(surfaceHandle);
 
         if (!_vk.TryGetInstanceExtension(_instance.Handle, out _khrSurface))
@@ -180,10 +179,32 @@ internal unsafe sealed class VulkanRHI : IRHI
             RayTracing = supportsRayTracing ? physical.RayTracing.Limits : new RayTracingLimits(),
             RayTracingUnavailableReason = device.RayTracingUnavailableReason,
             SupportsMeshShaders = physical.GetDeviceExtensions().Contains(VulkanHelpers.ExtensionMeshShader),
+            SupportsVolumeTextures = SupportsVolumeTextures(physical, VulkanHelpers.ToVulkanFormat(TextureFormat.R8Unorm), 128),
+            SupportsFloatBlending = SupportsFloatBlending(physical, VulkanHelpers.ToVulkanFormat(TextureFormat.R16G16B16A16Float)),
+            SupportsPresentation = true,
             SupportsGpuTimestamps = physical.GraphicsTimestampValidBits > 0,
             TimestampPeriodNanoseconds = physical.Properties.Limits.TimestampPeriod,
             Extensions = extensions,
         };
+    }
+
+    private bool SupportsVolumeTextures(VulkanPhysicalDevice physical, Format format, uint minimumDepth)
+    {
+        Result result = _vk.GetPhysicalDeviceImageFormatProperties(
+            physical.Handle,
+            format,
+            ImageType.Type3D,
+            ImageTiling.Optimal,
+            ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit,
+            0,
+            out ImageFormatProperties properties);
+        return result == Result.Success && properties.MaxExtent.Depth >= minimumDepth;
+    }
+
+    private bool SupportsFloatBlending(VulkanPhysicalDevice physical, Format format)
+    {
+        _vk.GetPhysicalDeviceFormatProperties(physical.Handle, format, out FormatProperties properties);
+        return properties.OptimalTilingFeatures.HasFlag(FormatFeatureFlags.ColorAttachmentBlendBit);
     }
 
     public FrameStatus BeginFrame()

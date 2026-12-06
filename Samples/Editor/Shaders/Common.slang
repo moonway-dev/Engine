@@ -43,6 +43,7 @@ struct MaterialData
     float opacity;
     uint transparent;
     float padding0;
+    float2 padding1;
 };
 
 struct LightInput
@@ -52,7 +53,7 @@ struct LightInput
     float3 color;
     float intensity;
     float range;
-    float3 padding;
+    float4 padding;
 };
 
 struct LightsInput

@@ -57,7 +57,7 @@ public interface IWindow : IDisposable
 
     NativeHandle GetNativeHandle();
 
-    SurfaceSource GetSurfaceSource();
+    NativeWindowDescription GetNativeWindow();
 
     void Focus();
 

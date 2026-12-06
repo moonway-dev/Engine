@@ -1,131 +1,166 @@
-using System.Diagnostics;
-using Engine.Assets;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Platform;
 using Engine.RHI;
-using Engine.Shaders;
+using Engine.Scene;
 
 namespace Engine.Player;
 
-internal sealed class SplashScreenModule(string projectRoot) : IEngineModule
+internal sealed class SplashScreenModule(
+    Engine.UI.UiModule? ui,
+    PlayerRuntimeModule player,
+    PlayerOptions options) : IUpdatableModule
 {
-    private static readonly TimeSpan Duration = TimeSpan.FromSeconds(3);
+    private const string SplashResource = "Engine.UI.Splash.Splash.xaml";
+    private const string SplashBaseUri = "avares://Engine.UI/Splash/Splash.xaml";
+
+    private const float ArcDuration = 0.9f;
+    private const float CoreDuration = 0.35f;
+    private const float FadeDuration = 0.25f;
+    private const float ArcSweep = 270f;
+
+    private const int CenterX = 20;
+    private const int CenterY = 24;
+    private const int RingRadius = 15;
+    private const int LogoWidth = 40;
+    private const int LogoHeight = 48;
+    private const float LogoFraction = 0.28f;
+
+    private Engine.UI.UiOverlayDocument? _overlay;
+    private IWindow? _window;
+    private ILogger? _log;
+    private float _elapsed;
+    private float _fade;
+    private float _layoutSize = -1f;
+    private bool _finished;
 
     public string Name => "Splash";
 
     public void Initialize(IEngineContext context)
     {
-        IRHI rhi = context.Services.Resolve<IRHI>();
-        if (rhi.Backend == GraphicsBackend.Null)
-            return;
-        string logoPath = Path.Combine(projectRoot, "Branding", "logo.png");
-        if (!VirtualFileSystem.Exists(logoPath))
+        _log = context.Logging.CreateLogger(Name);
+
+        if (!options.SplashEnabled || ui is null)
             return;
 
-        ILogger log = context.Logging.CreateLogger(Name);
-        IPlatform platform = context.Services.Resolve<IPlatform>();
-        ImageData image = ImageLoader.Load(logoPath);
-        IDevice device = rhi.Device;
-        using ITexture logo = device.CreateTexture(new TextureDescription
-        {
-            Extent = new Size2D(image.Width, image.Height),
-            Format = TextureFormat.R8G8B8A8Srgb,
-            Usage = TextureUsage.Sampled | TextureUsage.TransferDestination,
-        });
-        device.UploadTextureData(logo, image.Pixels);
-        using ISampler sampler = device.CreateSampler(new SamplerDescription
-        {
-            AddressMode = AddressMode.Clamp,
-            MinFilter = FilterMode.Linear,
-            MagFilter = FilterMode.Linear,
-        });
-        SlangShaderCompiler compiler = new(log, cacheDirectory: Path.Combine(projectRoot, "Cache", "Shaders"));
-        using IShaderProgram program = device.CreateShaderProgram(compiler.CompileProgram(
-            Path.Combine(projectRoot, "Shaders", "Splash.slang"),
-            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]));
-        using IGraphicsPipeline pipeline = device.CreateGraphicsPipeline(new GraphicsPipelineDescription
-        {
-            Name = Name,
-            ShaderProgram = program,
-            VertexLayouts = [],
-            ColorAttachmentFormats = [rhi.Swapchain.Format],
-            CullMode = CullMode.None,
-            DepthTest = false,
-            DepthWrite = false,
-            BlendMode = BlendMode.Alpha,
-        });
-        using IDescriptorSet set = program.CreateDescriptorSet(0);
-        set.WriteTexture(0, logo, sampler);
+        if (!context.Services.Resolve<IRHI>().Device.Features.SupportsPresentation)
+            return;
 
-        Stopwatch visible = new();
-        try
+        _window = context.Services.Resolve<IWindow>();
+        _overlay = ui.ShowOverlay(SplashResource, SplashBaseUri);
+
+        if (_overlay is null)
+            return;
+
+        _log.Information("Splash presented");
+    }
+
+    public void Update(in FrameTime frameTime)
+    {
+        if (_finished || _overlay is null)
+            return;
+
+        float delta = MathF.Max(frameTime.UnscaledDeltaTime, 0f);
+        _elapsed += delta;
+
+        LayoutLogo();
+
+        bool animationDone = _elapsed >= ArcDuration + CoreDuration;
+        if (animationDone && player.SceneReady)
         {
-            while (!context.IsExitRequested && visible.Elapsed < Duration)
+            _fade += delta / FadeDuration;
+            if (_fade >= 1f)
             {
-                platform.PollEvents();
-                if (context.IsExitRequested)
-                    break;
-                if (rhi.BeginFrame() == FrameStatus.Ready)
-                {
-                    Draw(rhi, pipeline, set, image.Width, image.Height);
-                    if (!visible.IsRunning)
-                    {
-                        visible.Start();
-                        log.Information("Splash presented");
-                    }
-                }
-                Thread.Sleep(16);
+                Finish();
+                return;
             }
         }
-        finally
-        {
-            rhi.WaitIdle();
-        }
-        if (!context.IsExitRequested)
-            log.Information("Splash finished");
+
+        ApplyAnimation();
     }
 
-    private static void Draw(IRHI rhi, IGraphicsPipeline pipeline, IDescriptorSet set, int logoWidth, int logoHeight)
+    public void Shutdown() => Finish();
+
+    private void ApplyAnimation()
     {
-        ITexture target = rhi.Swapchain.GetRenderTarget(rhi.CurrentImageIndex);
-        int width = (int)target.Width;
-        int height = (int)target.Height;
-        float scale = 0.28f * Math.Min(width, height) / Math.Max(logoWidth, logoHeight);
-        int w = Math.Max(1, (int)MathF.Round(logoWidth * scale));
-        int h = Math.Max(1, (int)MathF.Round(logoHeight * scale));
-        Rect centered = new((width - w) / 2, (height - h) / 2, w, h);
-        ICommandBuffer commands = rhi.GetFrameCommandBuffer();
-        commands.Begin();
-        commands.ImageBarrier(target, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal,
-            PipelineStages.Top, ResourceAccess.None, PipelineStages.ColorOutput, ResourceAccess.ColorWrite);
-        commands.BeginRendering(new RenderPassInfo
-        {
-            RenderArea = new Rect(0, 0, width, height),
-            ColorAttachments =
-            [
-                new ColorAttachmentInfo
-                {
-                    Texture = target,
-                    LoadOp = AttachmentLoadOp.Clear,
-                    StoreOp = AttachmentStoreOp.Store,
-                    ClearColor = new Vector4(0f, 0f, 0f, 1f),
-                },
-            ],
-        });
-        commands.SetViewport(new Viewport(centered.X, centered.Y, w, h, 0f, 1f));
-        commands.SetScissor(centered);
-        commands.BindGraphicsPipeline(pipeline);
-        commands.BindDescriptorSet(set, 0);
-        commands.Draw(3);
-        commands.EndRendering();
-        commands.ImageBarrier(target, ImageLayout.ColorAttachmentOptimal, ImageLayout.PresentSrcKhr,
-            PipelineStages.ColorOutput, ResourceAccess.ColorWrite, PipelineStages.Bottom, ResourceAccess.None);
-        commands.End();
-        rhi.EndFrame(commands);
+        if (_overlay is null)
+            return;
+
+        UIDocument document = _overlay.Document;
+
+        float arcProgress = Math.Clamp(_elapsed / ArcDuration, 0f, 1f);
+        float easedArcProgress = EaseInOutCubic(arcProgress);
+        document.SetPathData("LogoRing", RingPath(easedArcProgress * ArcSweep));
+
+        float coreProgress = Math.Clamp((_elapsed - ArcDuration) / CoreDuration, 0f, 1f);
+        float coreScale = coreProgress <= 0f ? 0f : EaseOutBack(coreProgress);
+        document.SetScale("LogoCore", coreScale, coreScale);
+
+        if (_fade > 0f)
+            document.SetOpacity("SplashRoot", Math.Clamp(1f - _fade, 0f, 1f));
+
+        document.RequestSmoothFrames(0.5f);
     }
 
-    public void Shutdown()
+    private void LayoutLogo()
     {
+        if (_overlay is null || _window is not { } window)
+            return;
+
+        Size2D extents = window.ClientSize;
+        if (extents.Width <= 0 || extents.Height <= 0)
+            return;
+
+        float size = LogoFraction * MathF.Min(extents.Width, extents.Height);
+        if (MathF.Abs(size - _layoutSize) < 0.5f)
+            return;
+
+        _layoutSize = size;
+        _overlay.Document.SetSize(
+            "LogoScale",
+            size * LogoWidth / LogoHeight,
+            size);
+    }
+
+    private void Finish()
+    {
+        if (_finished)
+            return;
+
+        _finished = true;
+        if (_overlay is null)
+            return;
+
+        _overlay.Dispose();
+        _overlay = null;
+        _log?.Information("Splash finished");
+    }
+
+    private static string RingPath(float sweepDegrees)
+    {
+        float sweep = Math.Clamp(sweepDegrees, 0f, ArcSweep);
+        if (sweep <= 0f)
+            return $"M {CenterX},{CenterY - RingRadius}";
+
+        float angle = (-90f - sweep) * (MathF.PI / 180f);
+        float endX = CenterX + RingRadius * MathF.Cos(angle);
+        float endY = CenterY + RingRadius * MathF.Sin(angle);
+        int largeArc = sweep > 180f ? 1 : 0;
+
+        return FormattableString.Invariant(
+            $"M {CenterX},{CenterY - RingRadius} A {RingRadius},{RingRadius} 0 {largeArc} 0 {endX:0.###},{endY:0.###}");
+    }
+
+    private static float EaseInOutCubic(float value) =>
+        value < 0.5f
+            ? 4f * value * value * value
+            : 1f - MathF.Pow(-2f * value + 2f, 3f) / 2f;
+
+    private static float EaseOutBack(float value)
+    {
+        const float c1 = 1.70158f;
+        const float c3 = c1 + 1f;
+        float shifted = value - 1f;
+        return 1f + c3 * shifted * shifted * shifted + c1 * shifted * shifted;
     }
 }

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
@@ -23,6 +24,7 @@ public sealed class AvaloniaUiSystem : IDisposable
     private readonly string _projectRoot;
     private readonly ILogger? _log;
     private readonly Panel _host = new();
+    private readonly Panel _overlayHost = new();
     private readonly ManualResetEventSlim _ready = new(false);
     private readonly ManualResetEventSlim _wake = new(false);
     private readonly object _frameLock = new();
@@ -159,6 +161,9 @@ public sealed class AvaloniaUiSystem : IDisposable
 
     private void CreateWindow()
     {
+        Grid root = new();
+        root.Children.Add(_host);
+        root.Children.Add(_overlayHost);
         _window = new Window
         {
             Background = null,
@@ -166,7 +171,7 @@ public sealed class AvaloniaUiSystem : IDisposable
             ShowActivated = false,
             Width = 1,
             Height = 1,
-            Content = _host,
+            Content = root,
         };
         _window.Show();
         PumpCore();
@@ -207,6 +212,28 @@ public sealed class AvaloniaUiSystem : IDisposable
             if (view.Root.Parent is Panel parent)
                 parent.Children.Remove(view.Root);
             _host.Children.Insert(Math.Clamp(index, 0, _host.Children.Count), view.Root);
+        });
+    }
+
+    public AvaloniaUiView CreateViewFromResource(string resourceName, string baseUri)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseUri);
+        return UiDispatcher.Invoke(() =>
+        {
+            Control root = LoadDocumentResource(resourceName, baseUri);
+            RenderOptions.SetTextRenderingMode(root, TextRenderingMode.Antialias);
+            return new AvaloniaUiView(root, resourceName);
+        });
+    }
+
+    internal void InsertOverlayView(AvaloniaUiView view)
+    {
+        UiDispatcher.Post(() =>
+        {
+            if (view.Root.Parent is Panel parent)
+                parent.Children.Remove(view.Root);
+            _overlayHost.Children.Add(view.Root);
         });
     }
 
@@ -331,9 +358,26 @@ public sealed class AvaloniaUiSystem : IDisposable
             ?? throw new InvalidOperationException($"UI document '{source}' did not load as a control.");
     }
 
+    private static Control LoadDocumentResource(string resourceName, string baseUri)
+    {
+        Assembly assembly = typeof(AvaloniaUiSystem).Assembly;
+        using Stream stream = assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException(
+                $"UI resource '{resourceName}' was not found in '{assembly.GetName().Name}'.");
+        using StreamReader reader = new(stream, Encoding.UTF8);
+        string xaml = reader.ReadToEnd();
+        object? loaded = AvaloniaRuntimeXamlLoader.Load(
+            xaml,
+            localAssembly: assembly,
+            uri: new Uri(baseUri));
+        return loaded as Control
+            ?? throw new InvalidOperationException($"UI resource '{resourceName}' did not load as a control.");
+    }
+
     private void Teardown()
     {
         _host.Children.Clear();
+        _overlayHost.Children.Clear();
         if (_window is not { } window)
             return;
         window.Content = null;

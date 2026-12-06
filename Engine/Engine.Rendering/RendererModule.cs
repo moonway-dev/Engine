@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Platform;
@@ -847,7 +847,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _log.Warning(
                 $"Ray tracing is unavailable; retaining raster shadows. {_device.Features.RayTracingUnavailableReason ?? "The device lacks acceleration structures or ray-tracing pipelines."}");
         }
-        _compiler = new SlangShaderCompiler(_log, cacheDirectory: ShaderCacheDirectory);
+        _compiler = new SlangShaderCompiler(_log, cacheDirectory: ShaderCacheDirectory, target: _device.ShaderTarget);
         _graph = new RenderGraph(_device, _log);
         int framesInFlight = (int)_rhi.FramesInFlight;
         _uniformRing = new FrameUniformRing(_device, framesInFlight, 256 * 1024);
@@ -896,6 +896,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Path.Combine(_shaderDirectory, "IBLBake.slang"));
         _initialized = true;
         RebuildTargets();
+
         _log.Information($"Renderer initialized ({_items.Count} render item(s), {_lights.Count} light(s))");
     }
 
@@ -1775,6 +1776,7 @@ public sealed partial class RendererModule : IUpdatableModule
             DrawParticleShadows(commandBuffer, shadow, cascade);
         }
     }
+
 
     private void ExecuteForwardPass(ICommandBuffer commandBuffer, Size2D extent) =>
         ExecuteForwardPass(commandBuffer, extent, _cameraAllocation);
@@ -3315,12 +3317,14 @@ public sealed partial class RendererModule : IUpdatableModule
             {
                 Reflection = bloomProgram.Reflection with
                 {
-                    PushConstants = [new Engine.RHI.PushConstantRange
-                    {
-                        Offset = 0,
-                        Size = (uint)Marshal.SizeOf<BloomConstants>(),
-                        Stages = ShaderStages.Compute,
-                    }],
+                    PushConstants = bloomProgram.Reflection.PushConstants.Count > 0
+                        ? [bloomProgram.Reflection.PushConstants[0] with
+                        {
+                            Offset = 0,
+                            Size = (uint)Marshal.SizeOf<BloomConstants>(),
+                            Stages = ShaderStages.Compute,
+                        }]
+                        : [],
                 },
             });
             _temporalProgram = _device.CreateShaderProgram(temporalProgram);
@@ -3974,6 +3978,11 @@ public sealed partial class RendererModule : IUpdatableModule
         DepthAttachmentFormat = TextureFormat.D32Float,
     });
 
+    private const uint RtMaxRecursionDepth = 2;
+    private const uint RtHitPayloadBytes = 80;
+    private const uint RtShadowPayloadBytes = 8;
+    private const uint RtAttributeBytes = 8;
+
     private void CreateRayTracingPipelines()
     {
         Dictionary<string, string?> rtDefines = PbrDefines();
@@ -4022,9 +4031,12 @@ public sealed partial class RendererModule : IUpdatableModule
                 new RayTracingShaderGroup { Type = RayTracingShaderGroupType.General, GeneralShader = 1 },
                 new RayTracingShaderGroup { Type = RayTracingShaderGroupType.TrianglesHit, ClosestHitShader = 2 },
             ],
-            MaxRecursionDepth = 1,
+            MaxRecursionDepth = RtMaxRecursionDepth,
+            MaxPayloadSizeInBytes = RtShadowPayloadBytes,
+            MaxAttributeSizeInBytes = RtAttributeBytes,
         });
         _rtShadowSbt = new ShaderBindingTable(_device, _rtShadowPipeline, 0, [1], [2]);
+
         _rtReflectionPipeline = _device.CreateRayTracingPipeline(new RayTracingPipelineDescription
         {
             Name = "RtReflections",
@@ -4035,7 +4047,9 @@ public sealed partial class RendererModule : IUpdatableModule
                 new RayTracingShaderGroup { Type = RayTracingShaderGroupType.General, GeneralShader = 1 },
                 new RayTracingShaderGroup { Type = RayTracingShaderGroupType.TrianglesHit, ClosestHitShader = 2 },
             ],
-            MaxRecursionDepth = 1,
+            MaxRecursionDepth = RtMaxRecursionDepth,
+            MaxPayloadSizeInBytes = RtHitPayloadBytes,
+            MaxAttributeSizeInBytes = RtAttributeBytes,
         });
         _rtReflectionSbt = new ShaderBindingTable(_device, _rtReflectionPipeline, 0, [1], [2]);
         ShaderProgramDescription rtGiProgram = _compiler.CompileProgram(
@@ -4053,7 +4067,9 @@ public sealed partial class RendererModule : IUpdatableModule
                 new RayTracingShaderGroup { Type = RayTracingShaderGroupType.General, GeneralShader = 1 },
                 new RayTracingShaderGroup { Type = RayTracingShaderGroupType.TrianglesHit, ClosestHitShader = 2 },
             ],
-            MaxRecursionDepth = 1,
+            MaxRecursionDepth = RtMaxRecursionDepth,
+            MaxPayloadSizeInBytes = RtHitPayloadBytes,
+            MaxAttributeSizeInBytes = RtAttributeBytes,
         });
         _rtGiSbt = new ShaderBindingTable(_device, _rtGiPipeline, 0, [1], [2]);
         _pbrRtPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription

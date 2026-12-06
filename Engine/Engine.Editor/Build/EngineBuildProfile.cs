@@ -1,3 +1,5 @@
+﻿using Engine.RHI;
+
 namespace Engine.Editor.Build;
 
 public sealed class EngineBuildProfile
@@ -11,6 +13,10 @@ public sealed class EngineBuildProfile
     public string Configuration = "Debug";
     public string OutputDirectory = "Builds";
     public string PackKey = string.Empty;
+    // Backend the built player runs on when no --backend argument is given. Empty = the device used by the editor.
+    public string TargetRhi = string.Empty;
+    // Shader targets packed into the build; the runner fills this so the player can switch backends at runtime.
+    public List<string> ShaderTargets = [];
 }
 
 public sealed class BuildRequest
@@ -18,6 +24,8 @@ public sealed class BuildRequest
     public required string ProjectRoot { get; init; }
     public required string EngineRoot { get; init; }
     public required EngineBuildProfile Profile { get; init; }
+    // Backend the editor is currently rendering with; used when the profile requests "auto".
+    public GraphicsBackend EditorBackend { get; init; } = GraphicsBackend.Null;
     public Action<string>? Log { get; init; }
 }
 

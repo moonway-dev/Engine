@@ -24,6 +24,7 @@ internal sealed class SkinPalette : IDisposable
         {
             Size = (ulong)jointCount * (ulong)Marshal.SizeOf<Matrix4x4>(),
             Usage = BufferUsage.Storage | BufferUsage.TransferDestination,
+            ElementStride = (uint)Marshal.SizeOf<Matrix4x4>(),
             Memory = MemoryUsage.CpuToGpu,
         });
         Dirty = true;

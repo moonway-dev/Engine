@@ -1,5 +1,3 @@
-using Engine.RHI;
-
 namespace Engine.Player;
 
 public sealed class PlayerOptions
@@ -7,13 +5,16 @@ public sealed class PlayerOptions
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int Frames { get; private set; }
-    public GraphicsBackend RequestedBackend { get; private set; } = GraphicsBackend.Vulkan;
+    public string? RequestedBackendName { get; private set; }
     public bool Validation { get; private set; }
     public bool VSync { get; private set; } = true;
     public string? ProjectPath { get; private set; }
     public string? ScenePath { get; private set; }
+    public bool? Splash { get; private set; }
 
     internal void WithScenePath(string path) => ScenePath = path;
+
+    public bool SplashEnabled => Splash ?? Frames <= 0;
 
     public static PlayerOptions Parse(string[] args)
     {
@@ -40,8 +41,8 @@ public sealed class PlayerOptions
                         options.ProjectPath = args[++i];
                     break;
                 case "--backend":
-                    if (i + 1 < args.Length && args[++i].Equals("null", StringComparison.OrdinalIgnoreCase))
-                        options.RequestedBackend = GraphicsBackend.Null;
+                    if (i + 1 < args.Length)
+                        options.RequestedBackendName = args[++i];
                     break;
                 case "--validation":
                     options.Validation = true;
@@ -49,8 +50,19 @@ public sealed class PlayerOptions
                 case "--no-vsync":
                     options.VSync = false;
                     break;
+                case "--no-splash":
+                    options.Splash = false;
+                    break;
+                case "--splash":
+                    options.Splash = true;
+                    break;
             }
         }
+        string? requested = Environment.GetEnvironmentVariable("ENGINE_SPLASH");
+        if (!string.IsNullOrWhiteSpace(requested))
+            options.Splash = !requested.Equals("0", StringComparison.OrdinalIgnoreCase)
+                && !requested.Equals("off", StringComparison.OrdinalIgnoreCase)
+                && !requested.Equals("false", StringComparison.OrdinalIgnoreCase);
         return options;
     }
 

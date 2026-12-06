@@ -133,7 +133,7 @@ internal sealed class ParticleGpuBuffers : IDisposable
         if (state.Instances is not null && state.InstanceCapacity >= required)
             return state.Instances;
         state.Instances?.Dispose();
-        state.Instances = CreateBuffer(required, BufferUsage.Storage);
+        state.Instances = CreateBuffer(required, BufferUsage.Storage, (uint)ParticleInstance.SizeInBytes);
         state.InstanceCapacity = required;
         state.InstancePointer = TryMap(state.Instances);
         state.InstanceCpu = state.InstancePointer == IntPtr.Zero ? new byte[required] : null;
@@ -185,10 +185,11 @@ internal sealed class ParticleGpuBuffers : IDisposable
         _device.UploadBufferData(state.Trails, data, (ulong)byteOffset);
     }
 
-    private IBuffer CreateBuffer(ulong size, BufferUsage usage) => _device.CreateBuffer(new BufferDescription
+    private IBuffer CreateBuffer(ulong size, BufferUsage usage, uint elementStride = 0) => _device.CreateBuffer(new BufferDescription
     {
         Size = size,
         Usage = usage | BufferUsage.TransferDestination,
+        ElementStride = elementStride,
         Memory = MemoryUsage.CpuToGpu,
     });
 

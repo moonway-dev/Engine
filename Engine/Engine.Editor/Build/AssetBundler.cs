@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using Engine.Assets;
 using Engine.Audio;
@@ -62,7 +62,9 @@ public static class AssetBundler
             request.Profile.Version,
             request.Profile.Platform,
             request.Profile.Mode,
-            startup), BuildInfoJsonOptions);
+            startup,
+            request.Profile.TargetRhi,
+            request.Profile.ShaderTargets), BuildInfoJsonOptions);
 
         while (toScan.TryDequeue(out string? relative))
         {
@@ -172,7 +174,9 @@ public static class AssetBundler
         string Version,
         string Platform,
         string Mode,
-        string StartupScene);
+        string StartupScene,
+        string DefaultRhi,
+        IReadOnlyList<string> ShaderTargets);
 
     private static void AddShaderSources(Dictionary<string, byte[]> entries, string shaderDirectory, Action<string>? log)
     {

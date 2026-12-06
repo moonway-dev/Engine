@@ -1,5 +1,6 @@
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
+using System.Diagnostics;
 using System.Text.Json;
 using Engine.Assets;
 using Engine.Core;
@@ -18,6 +19,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 {
     public const string LogCategory = "Player";
 
+    private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(15);
+
     private readonly PlayerOptions _options;
     private readonly RhiModule _rhiModule;
     private readonly RendererModule _renderer;
@@ -28,14 +31,29 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private readonly Engine.UI.UiModule? _ui;
     private readonly string _projectRoot;
     private AssetDatabase? _assets;
+    private SceneAssetSource? _assetSource;
+    private Task<SceneModel>? _load;
     private SceneModel? _scene;
+    private string? _scenePath;
     private IEngineContext? _context;
     private IWindow? _window;
     private ILogger? _log;
+    private string _lastStage = string.Empty;
+    private long _settleStart;
+    private int _settledFrames;
+    private int _readyFrameIndex = -1;
+    private bool _wired;
+    private bool _sceneReady;
 
     public string Name => "Player";
 
     public SceneModel? Scene => _scene;
+
+    public bool SceneReady => _sceneReady;
+
+    public SceneLoadProgress LoadProgress { get; private set; }
+
+    public int ReadyFrameIndex => _readyFrameIndex;
 
     public PlayerRuntimeModule(
         PlayerOptions options,
@@ -74,14 +92,13 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     {
     }
 
-    private void EnsureScene()
+    private void StartSceneLoad()
     {
-        if (_scene is not null)
-            return;
         IRHI? rhi = _rhiModule.Instance;
         if (rhi is null)
             return;
 
+        _wired = true;
         _assets = new AssetDatabase(rhi.Device, _projectRoot) { HotReloadEnabled = false };
         _renderer.MeshResolver = _assets.LoadMesh;
         _renderer.MeshRequestResolver = _assets.RequestMesh;
@@ -112,30 +129,104 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         Engine.Animation.AnimationModelResolver.ClipResolver = _assets.GetClip;
         Engine.Animation.AnimationModelResolver.LibraryResolver = _assets.GetAnimationLibrary;
 
-        string? scenePath = _options.ScenePath;
-        if (scenePath is null || !VirtualFileSystem.Exists(scenePath))
-            scenePath = ReadLastScene(_projectRoot) ?? FindFirstScene(_projectRoot);
-        if (scenePath is not null)
+        _assetSource = new SceneAssetSource(_assets, _audio, _log);
+        _renderer.AttachScene(new SceneModel("Loading")
         {
-            _scene = SceneManager.Load(scenePath);
-            WriteLastScene(_projectRoot, scenePath);
-            _log?.Information($"Scene loaded: {Path.GetFileName(scenePath)}");
-        }
-        else
+            SkyColor = _options.SplashEnabled ? Vector4.Zero : new Vector4(0.35f, 0.55f, 0.85f, 1f),
+        });
+
+        string? scenePath = ResolveScenePath();
+        if (scenePath is null)
         {
             _scene = new SceneModel("Untitled");
             _log?.Warning("No scene found in the packaged project; starting empty.");
+            AttachLoadedScene();
+            return;
         }
 
-        EnsureHudDocument(_scene);
-        _renderer.AttachScene(_scene);
-        _physics.AttachScene(_scene);
-        _behaviours.AttachScene(_scene);
-        _scripting.AttachScene(_scene);
-        _audio.AttachScene(_scene);
-        _ui?.AttachScene(_scene);
+        WriteLastScene(_projectRoot, scenePath);
+        _scenePath = scenePath;
+        _log?.Information($"Scene loading: {Path.GetFileName(scenePath)}");
+        _load = SceneManager.LoadAsync(
+            scenePath,
+            _assetSource,
+            _context!.Dispatcher,
+            _log,
+            new ProgressRelay(OnLoadProgress));
+    }
+
+    private string? ResolveScenePath()
+    {
+        string? scenePath = _options.ScenePath;
+        if (scenePath is not null && VirtualFileSystem.Exists(scenePath))
+            return scenePath;
+        return ReadLastScene(_projectRoot) ?? FindFirstScene(_projectRoot);
+    }
+
+    private void OnLoadProgress(SceneLoadProgress progress)
+    {
+        LoadProgress = progress;
+        if (string.Equals(progress.Stage, _lastStage, StringComparison.Ordinal))
+            return;
+        _lastStage = progress.Stage;
+        _log?.Information(progress.Total > 0
+            ? $"Scene load: {progress.Stage} ({progress.Resolved}/{progress.Total} assets)"
+            : $"Scene load: {progress.Stage}");
+    }
+
+    private void PollSceneLoad(in FrameTime frameTime)
+    {
+        if (_load is null || _scene is not null || !_load.IsCompleted)
+            return;
+        if (_load.IsFaulted || _load.IsCanceled)
+        {
+            Exception? error = _load.Exception?.GetBaseException();
+            if (error is not null)
+                _log?.Error($"Scene could not be loaded: {error.Message}");
+            else
+                _log?.Warning("Scene loading was cancelled; starting with an empty scene.");
+            _scene = new SceneModel("Untitled");
+            AttachLoadedScene();
+            return;
+        }
+        _scene = _load.Result;
+        string name = _scenePath is null ? _scene.Name : Path.GetFileName(_scenePath);
+        _log?.Information($"Scene loaded: {name} ({frameTime.FrameIndex} frame(s))");
+        AttachLoadedScene();
+    }
+
+    private void AttachLoadedScene()
+    {
+        SceneModel scene = _scene!;
+        EnsureHudDocument(scene);
+        _renderer.AttachScene(scene);
+        _physics.AttachScene(scene);
+        _behaviours.AttachScene(scene);
+        _scripting.AttachScene(scene);
+        _audio.AttachScene(scene);
+        _ui?.AttachScene(scene);
         if (_ui is not null)
             _ui.PlayMode = true;
+        _settleStart = Stopwatch.GetTimestamp();
+        _settledFrames = 0;
+    }
+
+    private void UpdateSceneReady(in FrameTime frameTime)
+    {
+        if (_sceneReady || _scene is null || _load is { IsCompleted: false })
+            return;
+        bool settled = _renderer.LoadingMeshCount == 0
+            && _assets is { PendingMeshImports: 0, GeneratingLodChains: 0, PendingLodUploads: 0 };
+        _settledFrames = settled ? _settledFrames + 1 : 0;
+        bool timedOut = Stopwatch.GetElapsedTime(_settleStart) > SettleTimeout;
+        if (_settledFrames < 2 && !timedOut)
+            return;
+        if (!settled)
+            _log?.Warning($"The scene still reports {_renderer.LoadingMeshCount} loading mesh(es) after " +
+                          $"{SettleTimeout.TotalSeconds:F0}s; the game starts with what is loaded.");
+        _sceneReady = true;
+        _readyFrameIndex = (int)frameTime.FrameIndex;
+        _log?.Information($"Scene ready after {frameTime.FrameIndex} frame(s)");
     }
 
     private void EnsureHudDocument(SceneModel scene)
@@ -159,10 +250,14 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     public void Update(in FrameTime frameTime)
     {
         _assets?.PumpLodUploads();
-        EnsureScene();
+        if (!_wired)
+            StartSceneLoad();
+        PollSceneLoad(frameTime);
+        UpdateSceneReady(frameTime);
         if (_scene is null)
             return;
-        if (_options.Frames > 0 && frameTime.FrameIndex >= (ulong)_options.Frames)
+        if (_sceneReady && _options.Frames > 0 && _readyFrameIndex >= 0
+            && frameTime.FrameIndex - (ulong)_readyFrameIndex >= (ulong)_options.Frames)
             _context!.RequestExit();
         if (_window is not null)
         {
@@ -250,7 +345,6 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         }
     }
 
-
     private static ParticleTriggerShape? ResolveParticleTriggerShape(GameObject gameObject)
     {
         Vector3 scale = gameObject.Transform.Scale;
@@ -287,5 +381,10 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             _log?.Warning($"Texture '{reference}' could not be loaded: {exception.Message}");
             return null;
         }
+    }
+
+    private sealed class ProgressRelay(Action<SceneLoadProgress> handler) : IProgress<SceneLoadProgress>
+    {
+        public void Report(SceneLoadProgress value) => handler(value);
     }
 }

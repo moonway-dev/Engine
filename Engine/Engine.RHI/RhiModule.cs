@@ -21,6 +21,8 @@ public sealed class RhiModule : IEngineModule
 
     public IRHI? Instance => _rhi;
 
+    public GraphicsBackend Backend => _factory.Backend;
+
     public RayTracingMode RayTracingMode => _configuration.RayTracing;
 
     public RhiModule(IRhiFactory factory, RHIConfiguration? configuration = null, Action<RhiModule, IDevice>? deviceConfigured = null)
@@ -33,17 +35,17 @@ public sealed class RhiModule : IEngineModule
     public void Initialize(IEngineContext context)
     {
         _log = context.Logging.CreateLogger("RHI");
-        SurfaceSource? surfaceSource = null;
+        NativeWindowDescription? windowDescription = null;
         if (context.Services.TryResolve<IWindow>(out IWindow? window))
         {
             _window = window;
-            surfaceSource = window.GetSurfaceSource();
+            windowDescription = window.GetNativeWindow();
         }
         else
             _log.Warning("No primary window registered, initializing RHI headless");
 
         _rhi = _factory.Create(_log);
-        _rhi.Initialize(_configuration, surfaceSource);
+        _rhi.Initialize(_configuration, windowDescription);
         if (_window is not null)
             _window.Resized += OnWindowResized;
         context.Services.RegisterSingleton<IRHI>(_rhi);
@@ -51,7 +53,7 @@ public sealed class RhiModule : IEngineModule
 
         FeatureInfo features = _rhi.Device.Features;
         _log.Information(
-            $"RHI '{_rhi.Name}' initialized: {features.DeviceName} ({features.ApiVersion}), " +
+            $"RHI '{_rhi.Name}' ({_rhi.Backend}) initialized: {features.DeviceName} ({features.ApiVersion}), " +
             $"dedicated memory {features.DedicatedVideoMemory / (1024.0 * 1024.0):F0} MB, " +
             $"ray tracing {(features.SupportsRayTracing ? "available" : "unavailable")}");
         _deviceConfigured?.Invoke(this, _rhi.Device);

@@ -3,11 +3,14 @@ using Light = Engine.Rendering.Light;
 using Engine.Animation;
 using Engine.Assets;
 using Engine.Audio;
+using Engine.Backends.Direct3D11;
+using Engine.Backends.Direct3D12;
 using Engine.Backends.Null;
 using Engine.Physics;
 using Engine.Backends.Vulkan;
 using Engine.Core;
 using Engine.Editor;
+using Engine.Editor.Build;
 using Engine.Mathematics;
 using Engine.Platform;
 using Engine.RHI;
@@ -22,7 +25,18 @@ internal static class Program
     internal static int Main(string[] args)
     {
         SampleOptions options = SampleOptions.Parse(args);
-        RhiModule rhiModule = CreateRhiModule(options);
+        if (options.Build)
+            return BuildGame(options);
+        RhiModule rhiModule;
+        try
+        {
+            rhiModule = CreateRhiModule(options);
+        }
+        catch (InvalidOperationException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
         RendererModule renderer = new(rhiModule, Path.Combine(AppContext.BaseDirectory, "Shaders"));
         PhysicsModule physics = new();
         string projectRoot = options.ProjectPath is not null ? ResolveExplicitProjectRoot(options.ProjectPath) : ResolveProjectRoot();
@@ -87,6 +101,61 @@ internal static class Program
         return application.Context.ExitCode;
     }
 
+    private static int BuildGame(SampleOptions options)
+    {
+        string projectRoot;
+        string engineRoot;
+        try
+        {
+            projectRoot = options.ProjectPath is not null ? ResolveExplicitProjectRoot(options.ProjectPath) : ResolveProjectRoot();
+            engineRoot = ResolveEngineRoot();
+        }
+        catch (DirectoryNotFoundException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
+        string settingsPath = Path.Combine(projectRoot, "Project.project");
+        ProjectSettings settings = File.Exists(settingsPath) ? ProjectSettings.Load(settingsPath) : new ProjectSettings();
+        if (options.BuildMode is not null)
+            settings.Build.Mode = options.BuildMode;
+        if (options.BuildConfiguration is not null)
+            settings.Build.Configuration = options.BuildConfiguration;
+        if (options.BuildPlatform is not null)
+            settings.Build.Platform = options.BuildPlatform;
+        RhiBackendRegistry.RegisterAll(new VulkanRHIFactory(), new D3D12RHIFactory(), new D3D11RHIFactory(), new NullRHIFactory());
+        GraphicsBackend editorBackend = GraphicsBackend.Null;
+        if (options.RequestedBackendName is { } requestedName)
+        {
+            if (!RhiBackendRegistry.TryParse(requestedName, out editorBackend) || editorBackend == GraphicsBackend.Null)
+            {
+                Console.Error.WriteLine($"Unknown RHI '{requestedName}'. Available: {RhiBackendRegistry.AvailableNames}");
+                return 1;
+            }
+            settings.Build.TargetRhi = RhiBackendRegistry.NameOf(editorBackend);
+        }
+        Console.WriteLine($"[build] project '{projectRoot}' → target RHI '{settings.Build.TargetRhi}' ({(settings.Build.TargetRhi.Length > 0 ? "explicit" : "auto")}), mode {settings.Build.Mode}, configuration {settings.Build.Configuration}, platform {settings.Build.Platform}");
+        BuildRunner runner = new(new BuildRequest
+        {
+            ProjectRoot = projectRoot,
+            EngineRoot = engineRoot,
+            Profile = settings.Build,
+            EditorBackend = editorBackend,
+            Log = line => Console.WriteLine($"[build] {line}"),
+        });
+        BuildReport report = runner.Run();
+        foreach (string warning in report.Warnings)
+            Console.Error.WriteLine($"[build] warning: {warning}");
+        if (!report.Success)
+        {
+            foreach (string error in report.Errors)
+                Console.Error.WriteLine($"[build] error: {error}");
+            return 1;
+        }
+        Console.WriteLine($"[build] ok → {report.OutputDirectory} ({report.FileCount} files, {report.TotalBytes / (1024.0 * 1024.0):F1} MB)");
+        return 0;
+    }
+
     internal static string ResolveEngineRoot()
     {
         string? current = Directory.GetCurrentDirectory();
@@ -144,18 +213,13 @@ internal static class Program
 
     private static RhiModule CreateRhiModule(SampleOptions options)
     {
-        RHIConfiguration configuration = new()
+        RhiBackendRegistry.RegisterAll(new VulkanRHIFactory(), new D3D12RHIFactory(), new D3D11RHIFactory(), new NullRHIFactory());
+        return RhiBootstrap.Create(new RhiRequest
         {
             ApplicationName = "Editor",
-            EnableValidation = options.Validation,
+            Validation = options.Validation,
             VSync = options.VSync,
-        };
-        if (options.RequestedBackend == GraphicsBackend.Null)
-            return new RhiModule(new NullRHIFactory(), configuration);
-        VulkanRHIFactory vulkanFactory = new();
-        if (!vulkanFactory.IsSupported())
-            return new RhiModule(new NullRHIFactory(), configuration);
-        return new RhiModule(vulkanFactory, configuration);
+        }, options.RequestedBackendName);
     }
 }
 
@@ -164,10 +228,14 @@ internal sealed class SampleOptions
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int Frames { get; private set; }
-    public GraphicsBackend RequestedBackend { get; private set; } = GraphicsBackend.Vulkan;
+    public string? RequestedBackendName { get; private set; }
     public bool Validation { get; private set; }
 
     public bool Editor { get; private set; }
+    public bool Build { get; private set; }
+    public string? BuildMode { get; private set; }
+    public string? BuildConfiguration { get; private set; }
+    public string? BuildPlatform { get; private set; }
     public bool VSync { get; private set; } = true;
     public string? ScenePath { get; private set; }
     public string? ScreenshotPath { get; private set; }
@@ -202,14 +270,29 @@ internal sealed class SampleOptions
                         options.ProjectPath = args[++i];
                     break;
                 case "--backend":
-                    if (i + 1 < args.Length && args[++i].Equals("null", StringComparison.OrdinalIgnoreCase))
-                        options.RequestedBackend = GraphicsBackend.Null;
+                    if (i + 1 < args.Length)
+                        options.RequestedBackendName = args[++i];
                     break;
                 case "--validation":
                     options.Validation = true;
                     break;
                 case "--editor":
                     options.Editor = true;
+                    break;
+                case "--build":
+                    options.Build = true;
+                    break;
+                case "--build-mode":
+                    if (i + 1 < args.Length)
+                        options.BuildMode = args[++i];
+                    break;
+                case "--build-config":
+                    if (i + 1 < args.Length)
+                        options.BuildConfiguration = args[++i];
+                    break;
+                case "--build-platform":
+                    if (i + 1 < args.Length)
+                        options.BuildPlatform = args[++i];
                     break;
                 case "--no-vsync":
                     options.VSync = false;
@@ -430,6 +513,8 @@ internal sealed class EditorAppModule(
             renderer.RayTracingAdaptiveQualityEnabled = false;
         if (int.TryParse(Environment.GetEnvironmentVariable("ENGINE_RTSAMPLES"), out int rtSamples))
             renderer.RayTracingSamples = rtSamples;
+        if (Enum.TryParse(Environment.GetEnvironmentVariable("ENGINE_AA"), true, out AntialiasingMode antialiasingMode))
+            renderer.Antialiasing = antialiasingMode;
         renderer.MeshRequestResolver = _assets.RequestMesh;
         renderer.SkinnedMeshRequestResolver = _assets.RequestSkinnedMesh;
         renderer.SkinnedModelPartRequestResolver = (key, part) => _assets.RequestSkinnedMesh(key, part);
@@ -614,7 +699,8 @@ internal sealed class EditorAppModule(
                 _log!.Information($"Particles: live {renderer.ParticleCount}, draws {renderer.ParticleDrawCount}");
                 _log!.Information($"Mesh benchmark: source {renderer.SceneSourceVertexCount} vertices/{renderer.SceneSourceTriangleCount} triangles; submitted Scene/Game/Shadow {renderer.SceneDrawnTriangleCount}/{renderer.GameDrawnTriangleCount}/{renderer.ShadowDrawnTriangleCount} triangles; max LOD Scene/Game {renderer.SceneLodLevel}/{renderer.GameLodLevel}; views {renderer.SceneViewVisible}/{renderer.GameViewVisible}, drawn {renderer.DrawnObjects}, culled {renderer.CulledObjects}; {milliseconds:F2} ms/frame, {1000 / milliseconds:F2} FPS; sync {renderer.SceneSyncMilliseconds:F2} ms, wait {renderer.FrameWaitMilliseconds:F2} ms, record {renderer.RenderCpuMilliseconds:F2} ms; import/cache {_assets!.LastMeshImportMilliseconds:F2} ms, cache hit {_assets.LastMeshCacheHit}; upload {_assets.LastMeshUploadMilliseconds:F2} ms; LOD chains {_assets.LodChainCount}, levels uploaded {_assets.UploadedLodLevels}, generating {_assets.GeneratingLodChains}, pending {_assets.PendingLodUploads}, LOD meshes {renderer.LodMeshCount}");
                 _benchmarkReported = true;
-                _context!.RequestExit();
+                if (options.Frames <= 0)
+                    _context!.RequestExit();
             }
         }
 

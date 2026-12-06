@@ -101,27 +101,18 @@ public sealed class ImGuiBackend : IDisposable
     {
         if (!_textureIds.Remove(texture, out IntPtr id))
             return;
-        if (_descriptorSets.TryGetValue(id, out IDescriptorSet? set))
-            Retire(new RetiredDescriptor(this, id, set));
-    }
-
-    private sealed class RetiredDescriptor(ImGuiBackend backend, IntPtr id, IDescriptorSet set) : IDisposable
-    {
-        public void Dispose()
-        {
-            if (backend._descriptorSets.Remove(id))
-                set.Dispose();
-        }
+        if (_descriptorSets.Remove(id, out IDescriptorSet? set))
+            Retire(set);
     }
 
     private void CreateDeviceObjects(string shaderDirectory, TextureFormat overlayFormat, string? shaderCacheDirectory)
     {
-        Dictionary<string, string?>? defines = overlayFormat is TextureFormat.B8G8R8A8Srgb or TextureFormat.R8G8B8A8Srgb
-            ? new() { ["IMGUI_SRGB_TARGET"] = "1" }
-            : null;
-        ShaderProgramDescription program = new SlangShaderCompiler(_log, cacheDirectory: shaderCacheDirectory).CompileProgram(
+        Dictionary<string, string?> defines = [];
+        if (overlayFormat is TextureFormat.B8G8R8A8Srgb or TextureFormat.R8G8B8A8Srgb)
+            defines["IMGUI_SRGB_TARGET"] = "1";
+        ShaderProgramDescription program = new SlangShaderCompiler(_log, cacheDirectory: shaderCacheDirectory, target: _device.ShaderTarget).CompileProgram(
             Path.Combine(shaderDirectory, "ImGui.slang"),
-            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], defines);
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], defines.Count == 0 ? null : defines);
         _program = _device.CreateShaderProgram(program);
         _pipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {

@@ -1,7 +1,9 @@
-using Camera = Engine.Rendering.Camera;
+﻿using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using System.Reflection;
 using System.Text.Json;
+using Engine.Backends.Direct3D11;
+using Engine.Backends.Direct3D12;
 using Engine.Backends.Null;
 using Engine.Backends.Vulkan;
 using Engine.Core;
@@ -32,7 +34,16 @@ public static class PlayerApplication
                 options.WithScenePath(startup);
         }
 
-        RhiModule rhiModule = CreateRhiModule(options, PlayerSettingsApplier.ReadVSync(projectRoot));
+        RhiModule rhiModule;
+        try
+        {
+            rhiModule = CreateRhiModule(options, PlayerSettingsApplier.ReadVSync(projectRoot), buildInfo.DefaultRhi);
+        }
+        catch (InvalidOperationException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
         RendererModule renderer = new(rhiModule, Path.Combine(projectRoot, "Shaders"));
         renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
         renderer.ProjectRoot = projectRoot;
@@ -69,12 +80,12 @@ public static class PlayerApplication
                 MonitorIndex = -1,
             }))
             .AddModule(rhiModule)
-            .AddModule(new SplashScreenModule(projectRoot))
             .AddModule(scripting)
             .AddModule(physics)
             .AddModule(behaviours)
             .AddModule(animation)
             .AddModule(ui)
+            .AddModule(new SplashScreenModule(ui, player, options))
             .AddModule(player)
             .AddModule(audio)
             .AddModule(renderer);
@@ -198,20 +209,19 @@ public static class PlayerApplication
             "No packaged build at '<exe>/Data' and no local Projects/Showcase found. Pass --project <path>.");
     }
 
-    private static RhiModule CreateRhiModule(PlayerOptions options, bool vsync)
+    private static RhiModule CreateRhiModule(PlayerOptions options, bool vsync, string defaultBackend)
     {
-        RHIConfiguration configuration = new()
+        RhiBackendRegistry.RegisterAll(new VulkanRHIFactory(), new D3D12RHIFactory(), new D3D11RHIFactory(), new NullRHIFactory());
+        bool fromArgument = !string.IsNullOrWhiteSpace(options.RequestedBackendName);
+        string requested = fromArgument ? options.RequestedBackendName! : defaultBackend;
+        if (requested.Length > 0)
+            Console.Error.WriteLine($"[rhi] requesting backend '{requested}' ({(fromArgument ? "--backend" : "build default")})");
+        return RhiBootstrap.Create(new RhiRequest
         {
             ApplicationName = "EnginePlayer",
-            EnableValidation = options.Validation,
+            Validation = options.Validation,
             VSync = options.VSync && vsync,
-        };
-        if (options.RequestedBackend == GraphicsBackend.Null)
-            return new RhiModule(new NullRHIFactory(), configuration);
-        VulkanRHIFactory vulkanFactory = new();
-        if (!vulkanFactory.IsSupported())
-            return new RhiModule(new NullRHIFactory(), configuration);
-        return new RhiModule(vulkanFactory, configuration);
+        }, requested.Length > 0 ? requested : null);
     }
 }
 
@@ -221,6 +231,9 @@ public sealed class PlayerBuildInfo
     public string Version { get; init; } = string.Empty;
     public string Mode { get; init; } = string.Empty;
     public string StartupScene { get; init; } = string.Empty;
+    // Backend the build was made for; an explicit --backend argument still overrides it.
+    public string DefaultRhi { get; init; } = string.Empty;
+    public IReadOnlyList<string> ShaderTargets { get; init; } = [];
 
     public bool PrecompiledScripts => Mode.Equals("Aot", StringComparison.OrdinalIgnoreCase);
 
@@ -240,6 +253,8 @@ public sealed class PlayerBuildInfo
                     Version = ReadString(root, "version", string.Empty),
                     Mode = ReadString(root, "mode", string.Empty),
                     StartupScene = ReadString(root, "startupScene", string.Empty),
+                    DefaultRhi = ReadString(root, "defaultRhi", string.Empty),
+                    ShaderTargets = ReadStringArray(root, "shaderTargets"),
                 };
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -275,5 +290,18 @@ public sealed class PlayerBuildInfo
         if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.String)
             return fallback;
         return value.GetString() ?? fallback;
+    }
+
+    private static IReadOnlyList<string> ReadStringArray(JsonElement element, string name)
+    {
+        if (element.ValueKind != JsonValueKind.Object || !element.TryGetProperty(name, out JsonElement value) || value.ValueKind != JsonValueKind.Array)
+            return [];
+        List<string> values = [];
+        foreach (JsonElement entry in value.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { Length: > 0 } text)
+                values.Add(text);
+        }
+        return values;
     }
 }

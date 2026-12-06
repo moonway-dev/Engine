@@ -106,8 +106,12 @@ public static class ShaderWarmup
         }
         Compile("DebugLines.slang", vsPs);
         Compile("Sky.slang", vsPs);
+        Compile("ParticleBillboard.slang", vsPs, required: true);
+        Compile("ParticleTrail.slang", vsPs, required: true);
+        Compile("ParticleMesh.slang", vsPs, required: true);
+        Compile("ParticleMotion.slang", vsPs, required: true);
+        Compile("ParticleShadow.slang", vsPs, required: true);
         Compile("Skinning.slang", [(ShaderStage.Compute, "csMain")], required: true);
-        Compile("RtShadingVertices.slang", [(ShaderStage.Compute, "csMain")], required: true);
         Compile("Clouds.slang", vsPs, required: true);
         Compile("Clouds.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "compositeMain")], required: true);
         Compile("Bloom.slang", cs);
@@ -117,7 +121,6 @@ public static class ShaderWarmup
         Compile("SSGI.slang", cs);
         Compile("GIComposite.slang", cs);
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_REFLECTION_DENOISE"] = "1" });
-        Compile("Splash.slang", vsPs, required: true);
         Compile("UiComposite.slang", vsPs, directory: uiShaderDirectory, required: true);
         foreach (bool temporal in new[] { false, true })
         {
@@ -130,31 +133,35 @@ public static class ShaderWarmup
             }
         }
 
-        Compile("RtPrepass.slang", vsPs);
-        Compile("RtPrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);
-        Compile("RtShadows.slang", raySet);
-        Compile("RtFilter.slang", cs);
-        Compile("RtTemporal.slang", cs);
-        Compile("RtComposite.slang", cs);
-        foreach (bool temporal in new[] { false, true })
+        if (compiler.Target.BytecodeKind != ShaderBytecodeKind.Dxbc)
         {
-            foreach (bool rt in new[] { false, true })
+            Compile("RtShadingVertices.slang", [(ShaderStage.Compute, "csMain")], required: true);
+            Compile("RtPrepass.slang", vsPs);
+            Compile("RtPrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);
+            Compile("RtShadows.slang", raySet);
+            Compile("RtFilter.slang", cs);
+            Compile("RtTemporal.slang", cs);
+            Compile("RtComposite.slang", cs);
+            foreach (bool temporal in new[] { false, true })
             {
-                Dictionary<string, string?> defines = DefineCombo(temporal, rt);
-                defines["RT_SHADOWS"] = "1";
-                Compile("PBR.slang", vsPs, defines);
-                defines["TRANSPARENT_PASS"] = "1";
-                Compile("PBR.slang", vsPs, defines);
+                foreach (bool rt in new[] { false, true })
+                {
+                    Dictionary<string, string?> defines = DefineCombo(temporal, rt);
+                    defines["RT_SHADOWS"] = "1";
+                    Compile("PBR.slang", vsPs, defines);
+                    defines["TRANSPARENT_PASS"] = "1";
+                    Compile("PBR.slang", vsPs, defines);
+                }
             }
-        }
-        foreach (int capacity in ReflectionCapacities)
-        {
-            Dictionary<string, string?> materialDefines = new()
+            foreach (int capacity in ReflectionCapacities)
             {
-                ["RT_MATERIAL_TEXTURE_COUNT"] = capacity.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            };
-            Compile("RtReflections.slang", raySet, materialDefines);
-            Compile("RtGi.slang", raySet, materialDefines);
+                Dictionary<string, string?> materialDefines = new()
+                {
+                    ["RT_MATERIAL_TEXTURE_COUNT"] = capacity.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                };
+                Compile("RtReflections.slang", raySet, materialDefines);
+                Compile("RtGi.slang", raySet, materialDefines);
+            }
         }
 
         if (failed > 0)

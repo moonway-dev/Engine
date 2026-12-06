@@ -1,6 +1,7 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
 using Engine.Core;
+using Engine.RHI;
 using Engine.Shaders;
 
 namespace Engine.Editor.Build;
@@ -154,23 +155,92 @@ public sealed class BuildRunner
         Stopwatch step = Stopwatch.StartNew();
         string shaderDirectory = Path.Combine(Path.GetFullPath(_request.EngineRoot), ShaderSourceRelative);
         string? pinnedCompiler = Path.Combine(Path.GetFullPath(_request.EngineRoot), "Tools", "Slang", OperatingSystem.IsWindows() ? "slangc.exe" : "slangc");
-        SlangShaderCompiler compiler = File.Exists(pinnedCompiler)
-            ? new SlangShaderCompiler(cacheDirectory: Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Cache", "Shaders"), slangcPath: pinnedCompiler)
-            : new SlangShaderCompiler(cacheDirectory: Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Cache", "Shaders"));
+        string cacheDirectory = Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Cache", "Shaders");
         if (!File.Exists(pinnedCompiler))
             _warnings.Add($"Repository slang compiler not found at '{pinnedCompiler}'; the shader cache may not match the player's compiler.");
-        ShaderWarmup.WarmupResult result = ShaderWarmup.CompileAll(compiler, shaderDirectory, uiShaderDirectory, Log);
-        if (result.Compiled == 0)
-            throw new InvalidOperationException("Shader warmup compiled no variants; check slangc availability.");
-        ShaderWarmup.WarmupResult projectShaders = ShaderWarmup.CompileProjectShaders(compiler, Path.GetFullPath(_request.ProjectRoot), shaderDirectory, Log);
-        result = new ShaderWarmup.WarmupResult(result.Compiled + projectShaders.Compiled, result.Failed + projectShaders.Failed, [.. result.Failures, .. projectShaders.Failures]);
-        string? identity = compiler.TryGetCompilerIdentity();
+        List<string> targets = ResolveShaderTargets();
+        int compiled = 0;
+        int failed = 0;
+        List<string> failures = [];
+        SlangShaderCompiler? identityCompiler = null;
+        foreach (string target in targets)
+        {
+            ShaderTargetInfo? match = null;
+            foreach (ShaderTargetInfo candidate in SlangShaderCompiler.SupportedTargets)
+            {
+                if (candidate.BytecodeKind.ToString().Equals(target, StringComparison.OrdinalIgnoreCase) ||
+                    candidate.Target.Equals(target, StringComparison.OrdinalIgnoreCase))
+                {
+                    match = candidate;
+                    break;
+                }
+            }
+            if (match is not { } resolved)
+            {
+                _warnings.Add($"Unknown shader target '{target}'; skipping it.");
+                continue;
+            }
+            SlangShaderCompiler compiler = File.Exists(pinnedCompiler)
+                ? new SlangShaderCompiler(cacheDirectory: cacheDirectory, slangcPath: pinnedCompiler, target: resolved)
+                : new SlangShaderCompiler(cacheDirectory: cacheDirectory, target: resolved);
+            identityCompiler ??= compiler;
+            Log($"shaders: warming '{resolved.Target}' ({resolved.Profile})");
+            ShaderWarmup.WarmupResult result = ShaderWarmup.CompileAll(compiler, shaderDirectory, uiShaderDirectory, Log);
+            if (result.Compiled == 0)
+                throw new InvalidOperationException($"Shader warmup compiled no variants for '{resolved.Target}'; check slangc availability.");
+            ShaderWarmup.WarmupResult projectShaders = ShaderWarmup.CompileProjectShaders(compiler, Path.GetFullPath(_request.ProjectRoot), shaderDirectory, Log);
+            compiled += result.Compiled + projectShaders.Compiled;
+            failed += result.Failed + projectShaders.Failed;
+            failures.AddRange(result.Failures);
+            failures.AddRange(projectShaders.Failures);
+        }
+        _request.Profile.ShaderTargets = targets;
+        _request.Profile.TargetRhi = ResolveDefaultRhi();
+        string? identity = identityCompiler?.TryGetCompilerIdentity();
         if (identity is not null)
-            File.WriteAllText(Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Cache", "Shaders", ".compiler-id"), identity);
+            File.WriteAllText(Path.Combine(cacheDirectory, ".compiler-id"), identity);
         else
             _warnings.Add("Could not capture a compiler fingerprint; players without slangc will fail to match the shader cache.");
-        AddStep("Warm shaders", step, $"{result.Compiled} program variants compiled, {result.Failed} failed");
+        AddStep("Warm shaders", step, $"{compiled} program variants compiled for {string.Join("+", targets)}, {failed} failed, default RHI '{DescribeDefaultRhi()}'");
         return shaderDirectory;
+    }
+
+    private List<string> ResolveShaderTargets()
+    {
+        List<string> targets = [];
+        foreach (string target in _request.Profile.ShaderTargets)
+        {
+            if (string.IsNullOrWhiteSpace(target))
+                continue;
+            if (!targets.Contains(target, StringComparer.OrdinalIgnoreCase))
+                targets.Add(target.ToLowerInvariant());
+        }
+        if (targets.Count == 0)
+            targets.AddRange(SlangShaderCompiler.SupportedTargets
+                .Where(target => target.BytecodeKind != ShaderBytecodeKind.Dxbc || OperatingSystem.IsWindows())
+                .Select(target => target.BytecodeKind.ToString().ToLowerInvariant()));
+        return targets;
+    }
+
+    private string ResolveDefaultRhi()
+    {
+        string requested = _request.Profile.TargetRhi.Trim();
+        if (requested.Length > 0)
+        {
+            if (RhiBackendRegistry.TryParse(requested, out GraphicsBackend backend))
+                return RhiBackendRegistry.NameOf(backend);
+            _warnings.Add($"Unknown target RHI '{requested}'; the player will pick the backend automatically.");
+            return string.Empty;
+        }
+        if (_request.EditorBackend is GraphicsBackend.Null)
+            return string.Empty;
+        return RhiBackendRegistry.NameOf(_request.EditorBackend);
+    }
+
+    private string DescribeDefaultRhi()
+    {
+        string resolved = ResolveDefaultRhi();
+        return resolved.Length > 0 ? resolved : "auto";
     }
 
     private Dictionary<string, byte[]> BundleStep(string shaderDirectory, string uiShaderDirectory)

@@ -20,6 +20,4 @@ public interface IPlatform : IDisposable
     IWindow CreateWindow(WindowDescription description);
 
     void PollEvents();
-
-    bool IsVulkanSupported();
 }

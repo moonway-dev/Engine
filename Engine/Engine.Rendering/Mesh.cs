@@ -135,6 +135,8 @@ public static class MeshTangents
 
 public sealed class Mesh : IDisposable
 {
+    internal const uint DeformedVertexStride = 16;
+
     internal static Vector3[] BuildHullPoints(Vertex[] vertices)
     {
         if (vertices.Length == 0)
@@ -382,6 +384,7 @@ public sealed class Mesh : IDisposable
             Usage = BufferUsage.Vertex | BufferUsage.TransferDestination
                 | (skinningSource is not null ? BufferUsage.Storage : BufferUsage.None)
                 | (device.Features.SupportsAccelerationStructures ? BufferUsage.DeviceAddress | BufferUsage.AccelerationStructureBuildInput | BufferUsage.Storage : BufferUsage.None),
+            ElementStride = skinningSource is not null ? DeformedVertexStride : 0u,
             Memory = MemoryUsage.GpuOnly,
         });
         try
@@ -401,6 +404,7 @@ public sealed class Mesh : IDisposable
                     {
                         Size = checked((ulong)skinningSource.Length * SkinnedVertexSource.SizeInBytes),
                         Usage = BufferUsage.Storage | BufferUsage.TransferDestination,
+                        ElementStride = (uint)SkinnedVertexSource.SizeInBytes,
                         Memory = MemoryUsage.GpuOnly,
                     });
                 }
