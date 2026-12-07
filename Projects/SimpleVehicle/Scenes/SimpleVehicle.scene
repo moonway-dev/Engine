@@ -7724,7 +7724,7 @@
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
-              "Frequency": 2.4,
+            "Frequency": 2.4,
             "FrictionCoefficient": 1.05,
             "LateralGrip": 1,
             "LocalAnchor": [
@@ -7733,7 +7733,7 @@
               -1.4805701
             ],
             "MaxLateralAcceleration": 20,
-              "MaxSuspensionForce": 22000,
+            "MaxSuspensionForce": 22000,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -7982,7 +7982,7 @@
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
-              "Frequency": 2.4,
+            "Frequency": 2.4,
             "FrictionCoefficient": 1.05,
             "LateralGrip": 1,
             "LocalAnchor": [
@@ -7991,7 +7991,7 @@
               -1.4805706
             ],
             "MaxLateralAcceleration": 20,
-              "MaxSuspensionForce": 22000,
+            "MaxSuspensionForce": 22000,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -8240,7 +8240,7 @@
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
-              "Frequency": 2.4,
+            "Frequency": 2.4,
             "FrictionCoefficient": 1.05,
             "LateralGrip": 1,
             "LocalAnchor": [
@@ -8249,7 +8249,7 @@
               1.3843665
             ],
             "MaxLateralAcceleration": 20,
-              "MaxSuspensionForce": 22000,
+            "MaxSuspensionForce": 22000,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,
@@ -8524,7 +8524,7 @@
             "BrakeTorque": 0,
             "DampingRatio": 0.85,
             "ForwardGrip": 1,
-              "Frequency": 2.4,
+            "Frequency": 2.4,
             "FrictionCoefficient": 1.05,
             "LateralGrip": 1,
             "LocalAnchor": [
@@ -8533,7 +8533,7 @@
               1.3843665
             ],
             "MaxLateralAcceleration": 20,
-              "MaxSuspensionForce": 22000,
+            "MaxSuspensionForce": 22000,
             "MotorTorque": 0,
             "PhysicsLayer": 2,
             "Radius": 0.329321,

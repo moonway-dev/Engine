@@ -13,6 +13,12 @@ public sealed class MemoryLogSink(LogLevel minimumLevel = LogLevel.Trace) : ILog
             return [.. _entries];
     }
 
+    public LogEntry? GetLastEntry()
+    {
+        lock (_lock)
+            return _entries.Count == 0 ? null : _entries[^1];
+    }
+
     public void Clear()
     {
         lock (_lock)

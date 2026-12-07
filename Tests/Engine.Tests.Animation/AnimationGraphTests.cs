@@ -211,6 +211,61 @@ public sealed class AnimationGraphTests
         Assert.False(machine.Playback.IsPlaying);
     }
 
+    [Fact]
+    public void BlendSpace2DDefaultsSurviveDescribeAndBuild()
+    {
+        AnimationNodeBlendSpace2D space = new() { Name = "Space", BlendPosition = new Vector2(0.25f, -0.75f) };
+        AnimationGraph graph = AnimationGraphBuilder.Describe(space);
+        AnimationGraphNode asset = Assert.Single(graph.Nodes);
+        Assert.Equal(0.25f, asset.Value);
+        Assert.Equal(-0.75f, asset.ValueY);
+        AnimationNodeBlendSpace2D rebuilt = Assert.IsType<AnimationNodeBlendSpace2D>(AnimationGraphBuilder.Build(graph));
+        Assert.Equal(0.25f, rebuilt.BlendPosition.X);
+        Assert.Equal(-0.75f, rebuilt.BlendPosition.Y);
+        asset.ValueY = null;
+        rebuilt = Assert.IsType<AnimationNodeBlendSpace2D>(AnimationGraphBuilder.Build(graph));
+        Assert.Equal(0.25f, rebuilt.BlendPosition.Y);
+    }
+
+    [Fact]
+    public void DescribeAssignsUniqueNamesToDistinctNodesWithTheSameName()
+    {
+        AnimationNodeBlend2 root = new()
+        {
+            Name = "Same",
+            In = new AnimationNodeAnimation { Name = "Same", Animation = "A" },
+            Blend = new AnimationNodeAnimation { Name = "Same", Animation = "B" },
+        };
+        AnimationGraph graph = AnimationGraphBuilder.Describe(root);
+        Assert.Equal(string.Empty, graph.Validate());
+        Assert.Equal(3, graph.Nodes.Select(node => node.Name).Distinct().Count());
+        AnimationNodeBlend2 rebuilt = Assert.IsType<AnimationNodeBlend2>(AnimationGraphBuilder.Build(graph));
+        Assert.Equal("A", Assert.IsType<AnimationNodeAnimation>(rebuilt.In).Animation);
+        Assert.Equal("B", Assert.IsType<AnimationNodeAnimation>(rebuilt.Blend).Animation);
+    }
+
+    [Fact]
+    public void BlendSpace2DReadsYParameterWithoutXParameter()
+    {
+        AnimationMixer mixer = new();
+        AnimationLibrary library = new();
+        library.AddAnimation("Low", Data("Low"));
+        library.AddAnimation("High", Data("High"));
+        mixer.AddLibrary(string.Empty, library);
+        AnimationNodeBlendSpace2D space = new()
+        {
+            BlendPositionParameter = "move",
+            BlendMode = AnimationBlendSpace2DBlendMode.Discrete,
+            BlendPosition = new Vector2(0f, -1f),
+        };
+        space.AddBlendPoint(new AnimationNodeAnimation { Animation = "Low" }, new Vector2(0f, -1f));
+        space.AddBlendPoint(new AnimationNodeAnimation { Animation = "High" }, new Vector2(0f, 1f));
+        AnimationNodeContext context = new(mixer, 0f, new Dictionary<string, float> { ["move_y"] = 1f });
+        List<AnimationStateEntry> states = [];
+        space.Process(context, 0f, 1f, states);
+        Assert.Equal("High", Assert.Single(states).Animation.Name);
+    }
+
     private static AnimationData Data(string name) => new()
     {
         Name = name,

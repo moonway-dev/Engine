@@ -103,9 +103,7 @@
                                HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold"/>
                 </Border>
                 <StackPanel Canvas.Left="28" Canvas.Top="112" Height="33" Orientation="Horizontal">
-                    <TextBlock x:Name="PreviousSection" Classes="arrow" Text="&#8249;" VerticalAlignment="Center"/>
                     <TextBlock x:Name="SectionTitle" VerticalAlignment="Center" FontSize="15" FontWeight="Bold" Classes="muted"/>
-                    <TextBlock x:Name="NextSection" Classes="arrow" Text="&#8250;" VerticalAlignment="Center"/>
                 </StackPanel>
                 <Border x:Name="FocusRow" Canvas.Left="28" Canvas.Top="145" Width="582" Height="33">
                     <Border.Background>

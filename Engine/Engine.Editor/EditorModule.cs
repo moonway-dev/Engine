@@ -166,6 +166,7 @@ public sealed class EditorModule : IUpdatableModule
         _window = context.Services.Resolve<IWindow>();
         _window.KeyPressed += OnKeyPressed;
         _window.FocusChanged += OnFocusChanged;
+        _window.FilesDropped += OnFilesDropped;
         Inspection.ScriptComponentInspector.Register();
         Inspection.PostProcessStackInspector.Register();
         Inspection.MeshRendererInspector.Register();
@@ -179,6 +180,11 @@ public sealed class EditorModule : IUpdatableModule
         CreateMcp();
         CreateOverlay();
         _initialized = true;
+    }
+
+    private void OnFilesDropped(IReadOnlyList<string> paths, Engine.Mathematics.Vector2 position)
+    {
+        _overlay?.QueueExternalDrop(paths, new System.Numerics.Vector2(position.X, position.Y));
     }
 
     public bool ViewportHovered => _overlay?.ViewportHovered ?? false;
@@ -288,7 +294,8 @@ public sealed class EditorModule : IUpdatableModule
             entry => _previews?.Request(entry) ?? default,
             path => RequestProjectOpen(path),
             EngineRoot,
-            _mcp);
+            _mcp,
+            Path.ChangeExtension(ResolveLayoutPath(), ".panels.json"));
         _renderer.ColliderGizmoSource = CollectColliderGizmos;
         _overlay.VSyncChanged += OnVSyncChanged;
     }
@@ -589,6 +596,7 @@ public sealed class EditorModule : IUpdatableModule
         {
             _window.KeyPressed -= OnKeyPressed;
             _window.FocusChanged -= OnFocusChanged;
+            _window.FilesDropped -= OnFilesDropped;
         }
         _pendingHotkeys.Clear();
         _window = null;

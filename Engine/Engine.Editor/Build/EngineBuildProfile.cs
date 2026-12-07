@@ -1,4 +1,4 @@
-﻿using Engine.RHI;
+using Engine.RHI;
 
 namespace Engine.Editor.Build;
 
@@ -12,6 +12,7 @@ public sealed class EngineBuildProfile
     public string Mode = "Aot";
     public string Configuration = "Debug";
     public string OutputDirectory = "Builds";
+    public string ApplicationIcon = string.Empty;
     public string PackKey = string.Empty;
     // Backend the built player runs on when no --backend argument is given. Empty = the device used by the editor.
     public string TargetRhi = string.Empty;

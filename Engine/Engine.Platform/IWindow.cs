@@ -53,6 +53,8 @@ public interface IWindow : IDisposable
 
     event Action<Vector2>? MouseScrolled;
 
+    event Action<IReadOnlyList<string>, Vector2>? FilesDropped;
+
     void UpdateInputStates();
 
     NativeHandle GetNativeHandle();

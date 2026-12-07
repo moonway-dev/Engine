@@ -63,6 +63,56 @@ public sealed class BuildPipelineTests : IDisposable
     }
 
     [Fact]
+    public void ApplicationIconContainsResizedImagesWithCorrectPixelsAndAlpha()
+    {
+        ImageData image = new(
+            [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 64, 255, 255, 255, 0], 2, 2, 4);
+        string path = Path.Combine(_root, "application.ico");
+        BuildRunner.WriteApplicationIcon(image, path);
+
+        using BinaryReader reader = new(File.OpenRead(path));
+        Assert.Equal(0, reader.ReadUInt16());
+        Assert.Equal(1, reader.ReadUInt16());
+        Assert.Equal(4, reader.ReadUInt16());
+        int[] sizes = [256, 48, 32, 16];
+        List<(int Size, int Length, int Offset)> entries = [];
+        foreach (int size in sizes)
+        {
+            Assert.Equal(size == 256 ? 0 : size, reader.ReadByte());
+            Assert.Equal(size == 256 ? 0 : size, reader.ReadByte());
+            Assert.Equal(0, reader.ReadByte());
+            Assert.Equal(0, reader.ReadByte());
+            Assert.Equal(1, reader.ReadUInt16());
+            Assert.Equal(32, reader.ReadUInt16());
+            int length = reader.ReadInt32();
+            int offset = reader.ReadInt32();
+            Assert.Equal(40 + size * size * 4 + ((size + 31) / 32) * 4 * size, length);
+            entries.Add((size, length, offset));
+        }
+        int expectedOffset = 6 + sizes.Length * 16;
+        foreach ((int size, int length, int offset) in entries)
+        {
+            Assert.Equal(expectedOffset, offset);
+            expectedOffset += length;
+            reader.BaseStream.Position = offset;
+            Assert.Equal(40, reader.ReadInt32());
+            Assert.Equal(size, reader.ReadInt32());
+            Assert.Equal(size * 2, reader.ReadInt32());
+            Assert.Equal(1, reader.ReadUInt16());
+            Assert.Equal(32, reader.ReadUInt16());
+            reader.BaseStream.Position = offset + 40;
+            Assert.Equal(new byte[] { 255, 0, 0, 64 }, reader.ReadBytes(4));
+            reader.BaseStream.Position = offset + 40 + (size - 1) * 4;
+            Assert.Equal(new byte[] { 255, 255, 255, 0 }, reader.ReadBytes(4));
+            reader.BaseStream.Position = offset + 40 + (size - 1) * size * 4;
+            Assert.Equal(new byte[] { 0, 0, 255, 255 }, reader.ReadBytes(4));
+            reader.BaseStream.Position = offset + 40 + (size * size - 1) * 4;
+            Assert.Equal(new byte[] { 0, 255, 0, 128 }, reader.ReadBytes(4));
+        }
+        Assert.Equal(expectedOffset, reader.BaseStream.Length);
+    }
+
+    [Fact]
     public void Collect_BundlesScenesAndReferencedAssets()
     {
         AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"), includeScriptAssembly: false);

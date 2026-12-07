@@ -22,6 +22,8 @@ public sealed class ConsolePanel : EditorPanel
         _icons = new EditorIcons(icons);
     }
 
+    public LogEntry? LastEntry => _sink.GetLastEntry();
+
     public override void Draw()
     {
         if (!IsOpen)

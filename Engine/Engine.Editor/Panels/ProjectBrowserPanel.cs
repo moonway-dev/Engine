@@ -17,6 +17,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
     private readonly ProjectBrowserModel _model;
     private readonly Func<string, IntPtr>? _icons;
     private readonly Func<AssetEntry, AssetPreview>? _previews;
+    private readonly Queue<(string[] Paths, NumericsVector2 Position)> _externalDrops = new();
     private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase) { string.Empty };
     private string? _error;
     private string? _selectedPath;
@@ -41,16 +42,26 @@ public sealed class ProjectBrowserPanel : EditorPanel
         Refresh();
     }
 
+    public void QueueExternalDrop(IReadOnlyList<string> paths, NumericsVector2 position)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        _externalDrops.Enqueue(([.. paths], position));
+    }
+
     public override void Draw()
     {
         if (!IsOpen)
+        {
+            _externalDrops.Clear();
             return;
+        }
         bool open = IsOpen;
         ImGui.SetNextWindowSize(new NumericsVector2(640f, 320f), ImGuiCond.FirstUseEver);
         bool visible = ImGui.Begin(Title, ref open);
         IsOpen = open;
-        if (visible)
+        if (visible && open)
         {
+            ProcessExternalDrops();
             DrawToolbarRow();
             float footerHeight = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.Y;
             NumericsVector2 size = ImGui.GetContentRegionAvail();
@@ -84,6 +95,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
                 _draggingTile = false;
             }
         }
+        else
+            _externalDrops.Clear();
         ImGui.End();
     }
 
@@ -98,6 +111,36 @@ public sealed class ProjectBrowserPanel : EditorPanel
         {
             _error = exception.Message;
         }
+    }
+
+    private void ProcessExternalDrops()
+    {
+        NumericsVector2 minimum = ImGui.GetWindowPos() - ImGui.GetMainViewport().Pos;
+        NumericsVector2 maximum = minimum + ImGui.GetWindowSize();
+        List<string> errors = [];
+        bool changed = false;
+        while (_externalDrops.TryDequeue(out var drop))
+        {
+            if (drop.Position.X < minimum.X || drop.Position.Y < minimum.Y ||
+                drop.Position.X >= maximum.X || drop.Position.Y >= maximum.Y)
+                continue;
+            foreach (string source in drop.Paths)
+            {
+                try
+                {
+                    ProjectAssetImporter.Import(source, Path.Combine(_model.AssetsRoot, _model.CurrentDirectory));
+                    changed = true;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    errors.Add($"{Path.GetFileName(source)}: {exception.Message}");
+                }
+            }
+        }
+        if (changed)
+            Refresh();
+        if (errors.Count > 0)
+            _error = string.Join("\n", errors);
     }
 
     private void DrawToolbarRow()

@@ -77,7 +77,7 @@ internal sealed class AnimationGraphPanel : EditorPanel
         ImGui.SameLine();
 
         float inspectorWidth = MathF.Min(SideWidth, MathF.Max(180f, ImGui.GetContentRegionAvail().X * 0.34f));
-        if (ImGui.BeginChild("##graph-canvas", new NumericsVector2(0f, 0f), ImGuiChildFlags.Borders))
+        if (ImGui.BeginChild("##graph-canvas", new NumericsVector2(-inspectorWidth - ImGui.GetStyle().ItemSpacing.X, 0f), ImGuiChildFlags.Borders))
             DrawCanvas(document);
         ImGui.EndChild();
         _inspectorWidth = inspectorWidth;
@@ -151,7 +151,6 @@ internal sealed class AnimationGraphPanel : EditorPanel
             AnimationGraphEditing.AddLayer(document, "Layer", AnimationLayerBlendMode.Override);
             document.SelectedLayer = document.LayerCount - 1;
         }
-        ImGui.SameLine();
         if (ImGui.Button("Add Additive"))
         {
             AnimationGraphEditing.AddLayer(document, "Layer", AnimationLayerBlendMode.Additive);
@@ -159,7 +158,6 @@ internal sealed class AnimationGraphPanel : EditorPanel
         }
         if (document.SelectedLayer > 0)
         {
-            ImGui.SameLine();
             if (ImGui.Button("Remove"))
             {
                 AnimationGraphEditing.RemoveLayer(document, document.SelectedLayer);
@@ -670,7 +668,7 @@ internal sealed class AnimationGraphPanel : EditorPanel
             AnimationGraphEditing.RenameNode(document, layer, nodeName, name);
 
         ImGui.SetNextItemWidth(TypeColumnWidth);
-        int typeValue = (int)node.Type;
+        int typeValue = Math.Max(0, Array.FindIndex(NodeKinds, kind => kind.Type == node.Type));
         if (ImGui.Combo("Type", ref typeValue, [.. NodeKinds.Select(kind => kind.Label)], NodeKinds.Length))
             EditNode("Node Type", target => target.Type = NodeKinds[typeValue].Type);
 
@@ -804,6 +802,13 @@ internal sealed class AnimationGraphPanel : EditorPanel
             edit("Parameter", target => target.Parameter = parameter);
         if (node.Type == AnimationGraphNodeType.BlendSpace2D)
         {
+            ImGui.TextWrapped("Parameters: X uses the name above; Y uses the same name with _y appended.");
+            float x = node.Value;
+            if (ImGui.DragFloat("Default X", ref x, 0.05f))
+                edit("Default X", target => target.Value = x);
+            float y = node.ValueY ?? node.Value;
+            if (ImGui.DragFloat("Default Y", ref y, 0.05f))
+                edit("Default Y", target => target.ValueY = y);
             int mode = (int)node.BlendMode;
             if (ImGui.Combo("Mode", ref mode, ["Interpolated", "Discrete", "Carry"], 3))
                 edit("Blend Mode", target => target.BlendMode = (AnimationBlendSpace2DBlendMode)mode);

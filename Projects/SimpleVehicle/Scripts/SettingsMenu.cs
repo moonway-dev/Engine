@@ -30,7 +30,6 @@ public sealed class SettingsMenu : ScriptBehaviour
     private const float ViewportInset = 16f;
     private const float CategoryLeft = 28f;
     private const float CategoryWidth = 116f;
-    private const float SectionArrowWidth = 30f;
     private const float FirstRowY = 145f;
     private const float RowHeight = 33f;
     private const int RowSlots = 10;
@@ -45,7 +44,6 @@ public sealed class SettingsMenu : ScriptBehaviour
     private static readonly int[] ShadowResolutions = [512, 1024, 2048, 4096];
 
     private static readonly string[] TabNames = ["Graphics", "Audio", "Input"];
-    private static readonly string[] GraphicsSections = ["Rendering and ray tracing", "Shadows", "Lighting", "Display", "Geometry"];
 
     private static readonly Dictionary<string, string> Descriptions = new()
     {
@@ -68,6 +66,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         ["SSGI radius"] = "Set how far screen-space global illumination searches for nearby surfaces.",
         ["Antialiasing"] = "Smooth jagged edges on the car, road markings and distant objects.",
         ["SMAA quality"] = "Adjust edge detection and smoothing when using an SMAA mode.",
+        ["Clouds"] = "Enable or disable volumetric clouds.",
         ["Exposure"] = "Adjust the overall brightness of the game view.",
         ["Geometry detail (px/edge)"] = "Lower values keep fine geometry visible at greater distances.",
         ["Virtualized geometry"] = "Select visible clusters based on their projected size instead of drawing the full source mesh.",
@@ -90,13 +89,11 @@ public sealed class SettingsMenu : ScriptBehaviour
     private bool _pointerDown;
     private int _dragSlot = -1;
     private int _category;
-    private int _page;
+    private int _scrollOffset;
     private int _selectedRow;
     private int _preset = -1;
 
     private static bool RayTracingActive => Quality.IsRayTracingAvailable && Quality.RayTracingEnabled;
-
-    private int PageCount => _category switch { 0 => _graphics.Length, 1 => _audio.Length, _ => _input.Length };
 
     private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
 
@@ -202,9 +199,9 @@ public sealed class SettingsMenu : ScriptBehaviour
         }
 
         if (actions.IsPressed("Menu.PreviousPage"))
-            MovePage(document, -1);
+            SelectRow(document, Math.Max(0, _selectedRow - RowSlots));
         else if (actions.IsPressed("Menu.NextPage"))
-            MovePage(document, 1);
+            SelectRow(document, Math.Min(_rows.Length - 1, _selectedRow + RowSlots));
         if (_rows.Length == 0)
             return;
         int rowDirection = actions.IsPressed("Menu.Up") ? -1 : actions.IsPressed("Menu.Down") ? 1 : 0;
@@ -236,27 +233,19 @@ public sealed class SettingsMenu : ScriptBehaviour
         if (_category == category)
             return;
         _category = category;
-        _page = 0;
+        _scrollOffset = 0;
         _selectedRow = 0;
         _dragSlot = -1;
         PopulateCategory(document);
     }
 
-    private void MovePage(UIDocument document, int direction)
+    private void SelectRow(UIDocument document, int index)
     {
-        int count = PageCount;
-        if (count < 2)
+        if (_rows.Length == 0)
             return;
-        _page = (_page + direction + count) % count;
-        _selectedRow = 0;
-        _dragSlot = -1;
+        _selectedRow = Math.Clamp(index, 0, _rows.Length - 1);
+        _scrollOffset = Math.Clamp(_scrollOffset, Math.Max(0, _selectedRow - RowSlots + 1), _selectedRow);
         PopulateCategory(document);
-    }
-
-    private void SelectRow(UIDocument document, int slot)
-    {
-        _selectedRow = slot;
-        RefreshDetail(document);
     }
 
     private void RefreshDetail(UIDocument document)
@@ -270,7 +259,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             return;
         }
         Setting row = _rows[_selectedRow];
-        document.SetPosition("FocusRow", CategoryLeft, FirstRowY + _selectedRow * RowHeight);
+        document.SetPosition("FocusRow", CategoryLeft, FirstRowY + (_selectedRow - _scrollOffset) * RowHeight);
         document.SetText("DetailTitle", row.Label);
         string detail = row.Kind == ControlKind.Binding
             ? _inputError ?? (_capture is not null ? "Press a key or mouse button. Press the menu key to cancel." : "Click the binding or press Enter to change it.")
@@ -281,6 +270,9 @@ public sealed class SettingsMenu : ScriptBehaviour
 
     private void UpdatePointer(UIDocument document)
     {
+        float scroll = Input.ScrollDelta.Y;
+        if (scroll != 0f && _rows.Length > 0)
+            SelectRow(document, Math.Clamp(_selectedRow - Math.Sign(scroll), 0, _rows.Length - 1));
         if (!Actions.IsDown("Menu.Pointer"))
         {
             _pointerDown = false;
@@ -309,7 +301,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             SetOpen(false);
             return;
         }
-        if (_category == 2 && PageCount > 0 && y is >= 502f and < 542f && x is >= 100f and < 250f)
+        if (_category == 2 && _rows.Length > 0 && y is >= 502f and < 542f && x is >= 100f and < 250f)
         {
             string previous = Actions.SerializeOverrides();
             Actions.ResetBindings();
@@ -323,24 +315,12 @@ public sealed class SettingsMenu : ScriptBehaviour
             SelectCategory(document, category);
             return;
         }
-        if (PageCount > 1 && y is >= 112f and < FirstRowY)
-        {
-            float titleLeft = CategoryLeft + SectionArrowWidth;
-            if (x >= CategoryLeft && x < titleLeft)
-                MovePage(document, -1);
-            else if (x >= titleLeft && document.GetActualWidth("SectionTitle") is float titleWidth)
-            {
-                float nextLeft = titleLeft + titleWidth;
-                if (x >= nextLeft && x < nextLeft + SectionArrowWidth)
-                    MovePage(document, 1);
-            }
-            return;
-        }
         if (y < FirstRowY || x is < 28f or >= 610f)
             return;
         int slot = (int)((y - FirstRowY) / RowHeight);
-        if (slot >= _rows.Length)
+        if (slot >= RowSlots || slot + _scrollOffset >= _rows.Length)
             return;
+        slot += _scrollOffset;
         SelectRow(document, slot);
         Setting row = _rows[slot];
         switch (row.Kind)
@@ -407,50 +387,42 @@ public sealed class SettingsMenu : ScriptBehaviour
                 PopulateCategory(_document!, row);
                 return;
             }
-            if (_page == 0)
+            if (_scrollOffset == 0)
                 ShowValue(_document!, 0, _rows[0]);
         }
-        ShowValue(_document!, slot, row);
+        ShowValue(_document!, slot - _scrollOffset, row);
         RefreshDetail(_document!);
     }
 
     private void PopulateCategory(UIDocument document, Setting? selected = null)
     {
-        int count = PageCount;
-        _page = Math.Clamp(_page, 0, Math.Max(0, count - 1));
         _rows = _category switch
         {
-            0 => _graphics[_page].Where(IsVisible).ToArray(),
-            1 => _audio[_page],
-            _ => count > 0 ? _input[_page].Rows : [],
+            0 => _graphics.SelectMany(rows => rows).Where(IsVisible).ToArray(),
+            1 => _audio.SelectMany(rows => rows).ToArray(),
+            _ => _input.SelectMany(page => page.Rows).ToArray(),
         };
+        int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);
+        _selectedRow = Math.Clamp(index < 0 ? _selectedRow : index, 0, Math.Max(0, _rows.Length - 1));
+        _scrollOffset = Math.Clamp(_scrollOffset, Math.Max(0, _selectedRow - RowSlots + 1), _selectedRow);
         document.SetPosition("ActiveCategory", CategoryLeft + _category * CategoryWidth, 78f);
         document.SetText("ActiveCategoryLabel", TabNames[_category]);
-        document.SetText("SectionTitle", _category switch
-        {
-            0 => GraphicsSections[_page],
-            1 => count > 1 ? $"Volume · {_page + 1} / {count}" : "Volume",
-            _ => count > 0 ? _input[_page].Title : "No bindings",
-        });
-        document.SetVisible("PreviousSection", count > 1);
-        document.SetVisible("NextSection", count > 1);
-        document.SetVisible("ResetBindings", _category == 2 && count > 0);
+        document.SetText("SectionTitle", _category == 2 && _rows.Length == 0 ? "No bindings" : TabNames[_category]);
+        document.SetVisible("ResetBindings", _category == 2 && _rows.Length > 0);
         RefreshBindingRows(document);
         for (int slot = 0; slot < RowSlots; slot++)
         {
-            bool visible = _category != 2 && slot < _rows.Length;
+            bool visible = _category != 2 && slot + _scrollOffset < _rows.Length;
             document.SetVisible($"Row{slot}", visible);
             if (!visible)
                 continue;
-            Setting row = _rows[slot];
+            Setting row = _rows[slot + _scrollOffset];
             document.SetText($"Label{slot}", row.Label);
             document.SetVisible($"Choice{slot}", row.Kind == ControlKind.Choice);
             document.SetVisible($"Toggle{slot}", row.Kind == ControlKind.Toggle);
             document.SetVisible($"Range{slot}", row.Kind == ControlKind.Range);
             ShowValue(document, slot, row);
         }
-        int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);
-        _selectedRow = Math.Clamp(index, 0, Math.Max(0, _rows.Length - 1));
         RefreshDetail(document);
     }
 
@@ -495,7 +467,7 @@ public sealed class SettingsMenu : ScriptBehaviour
     };
 
     private void RefreshBindingRows(UIDocument document) => document.SetItemsSource(InputBindings, _category == 2
-        ? _rows.Select(row => new BindingRow(row.Label, ReferenceEquals(row, _capture) ? "Press a control…" : row.Format(0f))).ToArray()
+        ? _rows.Skip(_scrollOffset).Take(RowSlots).Select(row => new BindingRow(row.Label, ReferenceEquals(row, _capture) ? "Press a control…" : row.Format(0f))).ToArray()
         : null);
 
     private void BeginCapture(UIDocument document, Setting row)
@@ -615,6 +587,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             Choice("SMAA quality", PresetNames, () => (int)Quality.SmaaQuality, value => Quality.SmaaQuality = (QualitySmaaQuality)value),
         ],
         [
+            Toggle("Clouds", () => Scene.CloudsEnabled, value => Scene.CloudsEnabled = value),
             Range("Exposure", 0.25f, 3f, 0.05f, () => Quality.Exposure, value => Quality.Exposure = value),
             Toggle("Virtualized geometry", () => Quality.VirtualizedGeometryEnabled, value => Quality.VirtualizedGeometryEnabled = value),
             Range("Geometry detail (px/edge)", 0.25f, 8f, 0.05f, () => Quality.MaxPixelsPerEdge, value => Quality.MaxPixelsPerEdge = value, "0.00"),

@@ -1,4 +1,4 @@
-using GlfwMonitor = Silk.NET.GLFW.Monitor;
+﻿using GlfwMonitor = Silk.NET.GLFW.Monitor;
 using System.Runtime.InteropServices;
 using Engine.Mathematics;
 using Silk.NET.Core.Native;
@@ -33,6 +33,7 @@ internal unsafe sealed class GlfwWindow : IWindow
     private GlfwCallbacks.CursorPosCallback? _cursorPosCallback;
     private GlfwCallbacks.ScrollCallback? _scrollCallback;
     private GlfwCallbacks.CursorEnterCallback? _cursorEnterCallback;
+    private GlfwCallbacks.DropCallback? _dropCallback;
 
     public string Title
     {
@@ -183,6 +184,7 @@ internal unsafe sealed class GlfwWindow : IWindow
     public event Action<MouseButton, KeyModifiers>? MouseButtonPressed;
     public event Action<MouseButton, KeyModifiers>? MouseButtonReleased;
     public event Action<Vector2>? MouseScrolled;
+    public event Action<IReadOnlyList<string>, Vector2>? FilesDropped;
 
     private readonly nint _titleBarIcon;
 
@@ -350,6 +352,14 @@ internal unsafe sealed class GlfwWindow : IWindow
             MouseScrolled?.Invoke(delta);
         };
         _cursorEnterCallback = (window, entered) => _mouse.SetInsideWindow(entered);
+        _dropCallback = (window, count, paths) =>
+        {
+            string[] files = new string[count];
+            for (int i = 0; i < count; i++)
+                files[i] = Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(paths, i * IntPtr.Size)) ?? string.Empty;
+            _glfw.GetCursorPos(_handle, out double x, out double y);
+            FilesDropped?.Invoke(files, new Vector2((float)x, (float)y));
+        };
 
         _glfw.SetWindowCloseCallback(_handle, _closeCallback);
         _glfw.SetWindowSizeCallback(_handle, _sizeCallback);
@@ -361,6 +371,7 @@ internal unsafe sealed class GlfwWindow : IWindow
         _glfw.SetCursorPosCallback(_handle, _cursorPosCallback);
         _glfw.SetScrollCallback(_handle, _scrollCallback);
         _glfw.SetCursorEnterCallback(_handle, _cursorEnterCallback);
+        _glfw.SetDropCallback(_handle, _dropCallback);
     }
 
     public void UpdateInputStates()
@@ -462,3 +473,4 @@ internal unsafe sealed class GlfwWindow : IWindow
             GlfwNativeInterop.DestroyIcon(_titleBarIcon);
     }
 }
+

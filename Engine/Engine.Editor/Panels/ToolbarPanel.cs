@@ -35,6 +35,12 @@ public sealed class ToolbarPanel
         _openProject = openProject;
     }
 
+    public bool BuildSettingsOpen
+    {
+        get => _showBuildSettings;
+        set => _showBuildSettings = value;
+    }
+
     public void Draw(Action? drawAdditionalMenus = null)
     {
         SceneDocument document = _context.Document;
@@ -299,7 +305,7 @@ public sealed class ToolbarPanel
     private int _platformIndex;
     private int _modeIndex;
     private int _configurationIndex;
-    private readonly List<string> _buildLog = [];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _buildLog = new();
     private BuildReport? _lastReport;
     private string? _buildError;
     private static readonly string[] Platforms = ["win-x64", "linux-x64", "osx-arm64"];
@@ -367,6 +373,7 @@ public sealed class ToolbarPanel
         StartupScene = _projectSettings?.Build.StartupScene ?? string.Empty,
         Configuration = _configurationIndex == 1 ? "Release" : "Debug",
         OutputDirectory = _projectSettings?.Build.OutputDirectory ?? "Builds",
+        ApplicationIcon = _projectSettings?.Build.ApplicationIcon ?? string.Empty,
         TargetRhi = SelectedTargetRhi(),
         ShaderTargets = _projectSettings?.Build.ShaderTargets ?? [],
         PackKey = _projectSettings?.Build.PackKey ?? string.Empty,
@@ -393,7 +400,7 @@ public sealed class ToolbarPanel
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _buildLog.Add($"warning: could not save build settings: {exception.Message}");
+            _buildLog.Enqueue($"warning: could not save build settings: {exception.Message}");
         }
         EngineBuildProfile buildProfile = Profile;
         BuildRequest request = new()
@@ -402,7 +409,7 @@ public sealed class ToolbarPanel
             EngineRoot = string.IsNullOrWhiteSpace(_engineRoot) ? FindEngineRoot(_context.AssetsRoot) ?? _context.AssetsRoot : _engineRoot!,
             Profile = buildProfile,
             EditorBackend = _editorBackend,
-            Log = line => _buildLog.Add(line),
+            Log = line => _buildLog.Enqueue(line),
         };
         _runner = new BuildRunner(request);
         Task.Run(() =>
@@ -417,7 +424,7 @@ public sealed class ToolbarPanel
             catch (Exception exception)
             {
                 _buildError = exception.Message;
-                _buildLog.Add($"error: {exception.Message}");
+                _buildLog.Enqueue($"error: {exception.Message}");
             }
             finally
             {
@@ -440,7 +447,7 @@ public sealed class ToolbarPanel
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _buildLog.Add($"warning: could not persist the project pack key: {exception.Message}");
+            _buildLog.Enqueue($"warning: could not persist the project pack key: {exception.Message}");
         }
     }
 
@@ -460,107 +467,176 @@ public sealed class ToolbarPanel
     {
         if (!_showBuildSettings)
             return;
+        ImGui.SetNextWindowSize(new NumericsVector2(720f, 700f), ImGuiCond.FirstUseEver);
         if (ImGui.Begin("Build Settings", ref _showBuildSettings))
         {
-            ImGui.InputText("Product Name", ref _productName, 128);
-            ImGui.InputText("Version", ref _version, 32);
-            ImGui.Combo("Platform", ref _platformIndex, Platforms, Platforms.Length);
-            ImGui.Combo("Mode", ref _modeIndex, BuildModes, BuildModes.Length);
-            ImGui.Combo("Configuration", ref _configurationIndex, BuildConfigurations, BuildConfigurations.Length);
-            List<string> targets = TargetRhiOptions();
-            string[] targetArray = [.. targets];
-            if (ImGui.Combo("Target RHI", ref _targetRhiIndex, targetArray, targetArray.Length))
-                _projectSettings!.Build.TargetRhi = SelectedTargetRhi();
-            string editorName = _editorBackend is GraphicsBackend.Null ? "unknown" : RhiBackendRegistry.NameOf(_editorBackend);
-            ImGui.TextDisabled(_targetRhiIndex == 0
-                ? $"Packaged player defaults to the editor backend ({editorName}); all shader targets are packed so --backend can override it."
-                : $"Packaged player defaults to '{targets[_targetRhiIndex]}'; all shader targets are packed so --backend can override it.");
-            if (_configurationIndex == 0)
-                ImGui.TextDisabled("Debug: same layout plus the build report for launcher tooling.");
-            else
-                ImGui.TextDisabled("Release: distributable only — no report or auxiliary files.");
-            if (_modeIndex == 0)
-                ImGui.TextDisabled("NativeAOT: scripts compiled into the native executable, no IL.");
-            else
-                ImGui.TextDisabled("Managed single-file: .NET runtime bundled, scripts shipped as a compiled assembly.");
-
-            EngineBuildProfile current = _projectSettings?.Build ?? new EngineBuildProfile();
-            ImGui.SeparatorText("Scenes In Build");
-            ImGui.TextDisabled("Drag scenes from the Project window. The top scene is the startup scene.");
-            List<string> scenes = current.Scenes;
-            float listHeight = MathF.Max(ImGui.GetFrameHeightWithSpacing() * (scenes.Count + 1), ImGui.GetFrameHeightWithSpacing() * 3f);
-            ImGui.BeginChild("scenes_in_build", new NumericsVector2(0f, listHeight), ImGuiChildFlags.Borders);
-            if (scenes.Count == 0)
-                ImGui.TextDisabled("Drop .scene files here");
-            for (int i = 0; i < scenes.Count; i++)
+            float footerHeight = ImGui.GetFrameHeightWithSpacing() * 2f + ImGui.GetStyle().ItemSpacing.Y;
+            if (ImGui.BeginTabBar("build_settings_tabs"))
             {
-                string scene = scenes[i];
-                ImGui.PushID(i);
-                if (i == 0)
+                if (ImGui.BeginTabItem("Settings"))
                 {
-                    ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Text);
-                    ImGui.TextUnformatted("Startup");
+                    ImGui.BeginChild("build_settings_content", new NumericsVector2(0f, -footerHeight), ImGuiChildFlags.None);
+                    float labelWidth = Math.Min(115f, Math.Max(70f, ImGui.GetContentRegionAvail().X * 0.35f));
+                    ImGui.SeparatorText("Product");
+                    if (ImGui.BeginTable("product_fields", 2, ImGuiTableFlags.SizingStretchProp))
+                    {
+                        ImGui.TableSetupColumn("Label", ImGuiTableColumnFlags.WidthFixed, labelWidth);
+                        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
+                        ImGui.TableNextRow();
+                        ImGui.TableSetColumnIndex(0);
+                        ImGui.AlignTextToFramePadding();
+                        ImGui.TextUnformatted("Product Name");
+                        ImGui.TableSetColumnIndex(1);
+                        ImGui.SetNextItemWidth(-1f);
+                        ImGui.InputText("##ProductName", ref _productName, 128);
+                        ImGui.TableNextRow();
+                        ImGui.TableSetColumnIndex(0);
+                        ImGui.AlignTextToFramePadding();
+                        ImGui.TextUnformatted("Version");
+                        ImGui.TableSetColumnIndex(1);
+                        ImGui.SetNextItemWidth(-1f);
+                        ImGui.InputText("##Version", ref _version, 32);
+                        ImGui.EndTable();
+                    }
+                    ImGui.Spacing();
+                    ImGui.SeparatorText("Target");
+                    List<string> targets = TargetRhiOptions();
+                    string[] targetArray = [.. targets];
+                    if (ImGui.BeginTable("target_fields", 2, ImGuiTableFlags.SizingStretchProp))
+                    {
+                        ImGui.TableSetupColumn("Label", ImGuiTableColumnFlags.WidthFixed, labelWidth);
+                        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch);
+                        DrawBuildCombo("Platform", ref _platformIndex, Platforms);
+                        DrawBuildCombo("Mode", ref _modeIndex, BuildModes);
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip(_modeIndex == 0
+                                ? "Native AOT compiles scripts into the executable."
+                                : "Managed bundles the .NET runtime and compiled script assembly.");
+                        DrawBuildCombo("Configuration", ref _configurationIndex, BuildConfigurations);
+                        if (ImGui.IsItemHovered())
+                            ImGui.SetTooltip(_configurationIndex == 0
+                                ? "Debug includes a build report for launcher tooling."
+                                : "Release contains the distributable without auxiliary files.");
+                        if (DrawBuildCombo("Target RHI", ref _targetRhiIndex, targetArray) && _projectSettings is not null)
+                            _projectSettings.Build.TargetRhi = SelectedTargetRhi();
+                        if (ImGui.IsItemHovered())
+                        {
+                            string editorName = _editorBackend is GraphicsBackend.Null ? "unknown" : RhiBackendRegistry.NameOf(_editorBackend);
+                            ImGui.SetTooltip(_targetRhiIndex == 0
+                                ? $"Player backend: editor device ({editorName}). All shader targets are included."
+                                : $"Player backend: {targets[Math.Clamp(_targetRhiIndex, 0, targets.Count - 1)]}. All shader targets are included.");
+                        }
+                        ImGui.EndTable();
+                    }
+
+                    EngineBuildProfile current = _projectSettings?.Build ?? new EngineBuildProfile();
+                    ImGui.SeparatorText("Application Icon");
+                    ImGui.TextDisabled("Drop a texture from Project (Windows builds).");
+                    AssetDragPayload? iconDrop = AssetDropField.Draw("ApplicationIcon", current.ApplicationIcon, AssetKind.Texture);
+                    if (iconDrop is { } iconPayload)
+                        SaveApplicationIcon(iconPayload.RelativePath);
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip(string.IsNullOrWhiteSpace(current.ApplicationIcon)
+                            ? "Drop a texture from the Project window."
+                            : current.ApplicationIcon);
+                    ImGui.BeginDisabled(string.IsNullOrWhiteSpace(current.ApplicationIcon));
+                    if (ImGui.SmallButton("Clear Icon"))
+                        SaveApplicationIcon(string.Empty);
+                    ImGui.EndDisabled();
+                    ImGui.SeparatorText("Scenes In Build");
+                    ImGui.TextDisabled("Drag scenes from the Project window. The top scene is the startup scene.");
+                    List<string> scenes = current.Scenes;
+                    float listHeight = Math.Clamp(ImGui.GetFrameHeightWithSpacing() * (scenes.Count + 1), ImGui.GetFrameHeightWithSpacing() * 3f, ImGui.GetFrameHeightWithSpacing() * 8f);
+                    ImGui.PushStyleColor(ImGuiCol.ChildBg, new NumericsVector4(0f, 0f, 0f, 0f));
+                    ImGui.BeginChild("scenes_in_build", new NumericsVector2(0f, listHeight), ImGuiChildFlags.None);
                     ImGui.PopStyleColor();
-                    ImGui.SameLine();
-                }
-                bool rowSelected = false;
-                if (ImGui.Selectable(scene, ref rowSelected, ImGuiSelectableFlags.AllowOverlap))
-                {
-                }
-                if (ImGui.BeginDragDropSource())
-                {
-                    ImGuiDragPayloads.SetSceneOrder(i);
-                    ImGui.TextUnformatted(scene);
-                    ImGui.EndDragDropSource();
-                }
-                if (ImGui.BeginDragDropTarget())
-                {
-                    int? reorderFrom = ImGuiDragPayloads.AcceptSceneOrder();
-                    if (reorderFrom.HasValue && reorderFrom.Value != i)
+                    for (int i = 0; i < scenes.Count; i++)
                     {
-                        string moved = scenes[reorderFrom.Value];
-                        scenes.RemoveAt(reorderFrom.Value);
-                        scenes.Insert(i, moved);
+                        string scene = scenes[i];
+                        ImGui.PushID(i);
+                        if (i == 0)
+                        {
+                            ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Text);
+                            ImGui.TextUnformatted("Startup");
+                            ImGui.PopStyleColor();
+                            ImGui.SameLine();
+                        }
+                        bool rowSelected = false;
+                        float removeWidth = ImGui.CalcTextSize("X").X + ImGui.GetStyle().FramePadding.X * 2f;
+                        float sceneWidth = Math.Max(1f, ImGui.GetContentRegionAvail().X - removeWidth - ImGui.GetStyle().ItemSpacing.X);
+                        if (ImGui.Selectable(scene, ref rowSelected, ImGuiSelectableFlags.AllowOverlap, new NumericsVector2(sceneWidth, 0f)))
+                        {
+                        }
+                        if (ImGui.BeginDragDropSource())
+                        {
+                            ImGuiDragPayloads.SetSceneOrder(i);
+                            ImGui.TextUnformatted(scene);
+                            ImGui.EndDragDropSource();
+                        }
+                        if (ImGui.BeginDragDropTarget())
+                        {
+                            int? reorderFrom = ImGuiDragPayloads.AcceptSceneOrder();
+                            if (reorderFrom.HasValue && reorderFrom.Value != i)
+                            {
+                                string moved = scenes[reorderFrom.Value];
+                                scenes.RemoveAt(reorderFrom.Value);
+                                scenes.Insert(i, moved);
+                            }
+                            AssetDragPayload? dropped = ImGuiDragPayloads.AcceptAsset();
+                            if (dropped is { Kind: AssetKind.Scene, RelativePath: var rowPath })
+                            {
+                                scenes.RemoveAll(value => value.Equals(rowPath, StringComparison.OrdinalIgnoreCase));
+                                int insertAt = Math.Clamp(i, 0, scenes.Count);
+                                scenes.Insert(insertAt, rowPath);
+                            }
+                            ImGui.EndDragDropTarget();
+                        }
+                        ImGui.SameLine();
+                        if (ImGui.SmallButton("X##remove"))
+                        {
+                            scenes.RemoveAt(i);
+                            ImGui.PopID();
+                            ImGui.EndChild();
+                            SyncStartupScene(current);
+                            goto buildSection;
+                        }
+                        ImGui.PopID();
                     }
-                    AssetDragPayload? dropped = ImGuiDragPayloads.AcceptAsset();
-                    if (dropped is { Kind: AssetKind.Scene, RelativePath: var rowPath })
+                    NumericsVector2 dropPosition = ImGui.GetCursorScreenPos();
+                    NumericsVector2 dropSize = ImGui.GetContentRegionAvail();
+                    dropSize.X = Math.Max(1f, dropSize.X);
+                    dropSize.Y = Math.Max(ImGui.GetFrameHeight(), dropSize.Y);
+                    ImGui.InvisibleButton("##SceneDropArea", dropSize);
+                    if (scenes.Count == 0)
+                        ImGui.GetWindowDrawList().AddText(dropPosition, ImGui.GetColorU32(ImGuiCol.TextDisabled), "Drop .scene files here");
+                    if (ImGui.BeginDragDropTarget())
                     {
-                        scenes.RemoveAll(value => value.Equals(rowPath, StringComparison.OrdinalIgnoreCase));
-                        int insertAt = Math.Clamp(i, 0, scenes.Count);
-                        scenes.Insert(insertAt, rowPath);
+                        AssetDragPayload? dropped = ImGuiDragPayloads.AcceptAsset();
+                        if (dropped is { Kind: AssetKind.Scene, RelativePath: var droppedPath })
+                        {
+                            if (!scenes.Any(value => value.Equals(droppedPath, StringComparison.OrdinalIgnoreCase)))
+                                scenes.Add(droppedPath);
+                        }
+                        ImGui.EndDragDropTarget();
                     }
-                    ImGui.EndDragDropTarget();
-                }
-                ImGui.SameLine();
-                float removeX = ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeight();
-                if (removeX > 0f)
-                    ImGui.SetCursorPosX(ImGui.GetCursorPosX() + removeX);
-                if (ImGui.SmallButton("X##remove"))
-                {
-                    scenes.RemoveAt(i);
-                    ImGui.PopID();
                     ImGui.EndChild();
                     SyncStartupScene(current);
-                    goto buildSection;
-                }
-                ImGui.PopID();
-            }
-            if (ImGui.BeginDragDropTarget())
-            {
-                AssetDragPayload? dropped = ImGuiDragPayloads.AcceptAsset();
-                if (dropped is { Kind: AssetKind.Scene, RelativePath: var droppedPath })
-                {
-                    if (!scenes.Any(value => value.Equals(droppedPath, StringComparison.OrdinalIgnoreCase)))
-                        scenes.Add(droppedPath);
-                }
-                ImGui.EndDragDropTarget();
-            }
-            ImGui.EndChild();
-            SyncStartupScene(current);
             buildSection:
-            ImGui.SeparatorText("Build");
+                    ImGui.EndChild();
+                    ImGui.EndTabItem();
+                }
+                if (ImGui.BeginTabItem("Build Output"))
+                {
+                    ImGui.BeginChild("build_output_content", new NumericsVector2(0f, -footerHeight), ImGuiChildFlags.None);
+                    DrawBuildOutput();
+                    ImGui.EndChild();
+                    ImGui.EndTabItem();
+                }
+                ImGui.EndTabBar();
+            }
+            ImGui.Separator();
             ImGui.BeginDisabled(_buildRunning || _projectSettings is null);
-            if (ImGui.Button(_buildRunning ? "Building..." : "Build"))
+            if (ImGui.Button(_buildRunning ? "Building..." : "Build", new NumericsVector2(120f, 0f)))
                 RunBuild();
             ImGui.EndDisabled();
             ImGui.SameLine();
@@ -569,34 +645,81 @@ public sealed class ToolbarPanel
             if (ImGui.Button("Open Folder") && output is not null)
                 Process.Start(new ProcessStartInfo("explorer.exe", $"\"{output}\"") { UseShellExecute = true });
             ImGui.EndDisabled();
+            if (_buildRunning)
+            {
+                ImGui.SameLine();
+                ImGui.TextDisabled("Building...");
+            }
             if (_buildError is not null)
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Error);
                 ImGui.TextWrapped($"Build failed: {_buildError}");
                 ImGui.PopStyleColor();
             }
-            if (_lastReport is { } report)
-            {
-                ImGui.Text($"Last build: {report.Success} in {report.Duration.TotalSeconds:F1}s, {report.FileCount} files, {report.TotalBytes / (1024.0 * 1024.0):F1} MB");
-                if (report.Warnings.Count > 0)
-                {
-                    ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Warning);
-                    ImGui.TextWrapped(string.Join("\n", report.Warnings.Take(8)));
-                    ImGui.PopStyleColor();
-                }
-            }
-            if (_buildLog.Count > 0)
-            {
-                ImGui.SeparatorText("Build Log");
-                ImGui.BeginChild("build_log", new NumericsVector2(0f, 180f), ImGuiChildFlags.Borders, ImGuiWindowFlags.HorizontalScrollbar);
-                foreach (string line in _buildLog.TakeLast(200))
-                    ImGui.TextUnformatted(line);
-                if (ImGui.GetScrollY() >= ImGui.GetScrollMaxY() - 4f)
-                    ImGui.SetScrollHereY(1f);
-                ImGui.EndChild();
-            }
         }
         ImGui.End();
+    }
+
+    private void SaveApplicationIcon(string path)
+    {
+        if (_projectSettings is null || string.IsNullOrWhiteSpace(_projectSettingsPath))
+        {
+            _context.Error = "Could not save the application icon: project settings are unavailable.";
+            return;
+        }
+        string previous = _projectSettings.Build.ApplicationIcon;
+        if (previous == path)
+            return;
+        _projectSettings.Build.ApplicationIcon = path;
+        try
+        {
+            _projectSettings.Save(_projectSettingsPath);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            _projectSettings.Build.ApplicationIcon = previous;
+            _context.Error = $"Could not save the application icon: {exception.Message}";
+        }
+    }
+
+    private static bool DrawBuildCombo(string label, ref int index, string[] options)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(0);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(label);
+        ImGui.TableSetColumnIndex(1);
+        ImGui.SetNextItemWidth(-1f);
+        return ImGui.Combo($"##{label}", ref index, options, options.Length);
+    }
+
+    private void DrawBuildOutput()
+    {
+        if (_lastReport is { } report)
+        {
+            ImGui.Text($"Last build: {report.Success} in {report.Duration.TotalSeconds:F1}s, {report.FileCount} files, {report.TotalBytes / (1024.0 * 1024.0):F1} MB");
+            if (report.Warnings.Count > 0)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Warning);
+                ImGui.TextWrapped(string.Join("\n", report.Warnings.Take(8)));
+                ImGui.PopStyleColor();
+            }
+        }
+        string[] buildLog = _buildLog.ToArray();
+        if (buildLog.Length == 0)
+            ImGui.TextDisabled("Build output will appear here.");
+        else
+        {
+            ImGui.SeparatorText("Build Log");
+            ImGui.PushStyleColor(ImGuiCol.ChildBg, new NumericsVector4(0f, 0f, 0f, 0f));
+            ImGui.BeginChild("build_log", new NumericsVector2(0f, 0f), ImGuiChildFlags.None, ImGuiWindowFlags.HorizontalScrollbar);
+            ImGui.PopStyleColor();
+            foreach (string line in buildLog.TakeLast(200))
+                ImGui.TextUnformatted(line);
+            if (ImGui.GetScrollY() >= ImGui.GetScrollMaxY() - 4f)
+                ImGui.SetScrollHereY(1f);
+            ImGui.EndChild();
+        }
     }
 
     private static void SyncStartupScene(EngineBuildProfile profile)

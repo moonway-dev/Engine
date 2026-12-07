@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Engine.Core;
 using Engine.RHI;
@@ -119,6 +119,13 @@ public sealed class BuildRunner
             throw new InvalidOperationException($"Unsupported build configuration '{_request.Profile.Configuration}'. Use 'Debug' or 'Release'.");
         if (!Directory.Exists(Path.Combine(engineRoot, ShaderSourceRelative)))
             throw new InvalidOperationException($"Shader sources not found: {Path.Combine(engineRoot, ShaderSourceRelative)}");
+        if (!string.IsNullOrWhiteSpace(_request.Profile.ApplicationIcon))
+        {
+            string icon = Path.GetFullPath(_request.Profile.ApplicationIcon, Path.GetFullPath(_request.ProjectRoot));
+            if (!File.Exists(icon))
+                throw new InvalidOperationException($"Application icon texture not found: {icon}");
+            _ = LoadIconTexture(icon);
+        }
         AddStep("Validate", step, $"engine={engineRoot}");
         return playerCsproj;
     }
@@ -284,49 +291,131 @@ public sealed class BuildRunner
             "-p:EnginePlayerPublish=true",
             "-o", publishDirectory,
         ];
-        if (aot)
+        string? iconFile = null;
+        if (!string.IsNullOrWhiteSpace(_request.Profile.ApplicationIcon) && _request.Profile.Platform.StartsWith("win-", StringComparison.OrdinalIgnoreCase))
         {
-            arguments.Add("-p:PublishAot=true");
-            arguments.Add("-p:IlcGenerateCompleteTypeMetadata=true");
-            arguments.Add("-p:InvariantGlobalization=true");
-            string scriptsRoot = Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Scripts");
-            List<string> classNames = AssetBundler.ListScriptClassNames(scriptsRoot);
-            string? generatedRoot = null;
-            if (classNames.Count > 0)
+            string texturePath = Path.GetFullPath(_request.Profile.ApplicationIcon, Path.GetFullPath(_request.ProjectRoot));
+            iconFile = Path.Combine(publishDirectory, "application-icon.ico");
+            WriteApplicationIcon(LoadIconTexture(texturePath), iconFile);
+            arguments.Add($"-p:ApplicationIcon={iconFile}");
+        }
+        try
+        {
+            if (aot)
             {
-                generatedRoot = Path.Combine(Path.GetTempPath(), $"engine-build-{Guid.NewGuid():N}");
-                Directory.CreateDirectory(generatedRoot);
-                File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(classNames));
-                arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
-                arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
-                Log($"aot: {classNames.Count} script class(es) compiled into the native executable");
+                arguments.Add("-p:PublishAot=true");
+                arguments.Add("-p:IlcGenerateCompleteTypeMetadata=true");
+                arguments.Add("-p:InvariantGlobalization=true");
+                string scriptsRoot = Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Scripts");
+                List<string> classNames = AssetBundler.ListScriptClassNames(scriptsRoot);
+                string? generatedRoot = null;
+                if (classNames.Count > 0)
+                {
+                    generatedRoot = Path.Combine(Path.GetTempPath(), $"engine-build-{Guid.NewGuid():N}");
+                    Directory.CreateDirectory(generatedRoot);
+                    File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(classNames));
+                    arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
+                    arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
+                    Log($"aot: {classNames.Count} script class(es) compiled into the native executable");
+                }
+                else
+                {
+                    Log("aot: no ScriptBehaviour classes found; player will run without user scripts");
+                }
+                try
+                {
+                    RunDotNet(arguments, "publish (Native AOT)");
+                }
+                finally
+                {
+                    if (generatedRoot is not null)
+                        DeleteDirectory(generatedRoot);
+                }
             }
             else
             {
-                Log("aot: no ScriptBehaviour classes found; player will run without user scripts");
-            }
-            try
-            {
-                RunDotNet(arguments, "publish (Native AOT)");
-            }
-            finally
-            {
-                if (generatedRoot is not null)
-                    DeleteDirectory(generatedRoot);
+                arguments.Add("--self-contained");
+                arguments.Add("true");
+                arguments.Add("-p:PublishSingleFile=true");
+                arguments.Add("-p:IncludeNativeLibrariesForSelfExtract=false");
+                arguments.Add("-p:EnableCompressionInSingleFile=true");
+                RunDotNet(arguments, "publish (managed single-file)");
             }
         }
-        else
+        finally
         {
-            arguments.Add("--self-contained");
-            arguments.Add("true");
-            arguments.Add("-p:PublishSingleFile=true");
-            arguments.Add("-p:IncludeNativeLibrariesForSelfExtract=false");
-            arguments.Add("-p:EnableCompressionInSingleFile=true");
-            RunDotNet(arguments, "publish (managed single-file)");
+            if (iconFile is not null && File.Exists(iconFile))
+                File.Delete(iconFile);
         }
         string executable = Organize(publishDirectory, outputRoot, assemblyName);
         AddStep("Publish runtime", step, $"{_request.Profile.Mode} → {Path.GetFileName(executable)}");
         return executable;
+    }
+
+    private static Engine.Assets.ImageData LoadIconTexture(string path)
+    {
+        try
+        {
+            return Engine.Assets.ImageLoader.Load(File.ReadAllBytes(path));
+        }
+        catch (Exception exception) when (exception is not IOException and not UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"Could not decode application icon texture '{path}': {exception.Message}", exception);
+        }
+    }
+
+    internal static void WriteApplicationIcon(Engine.Assets.ImageData image, string path)
+    {
+        int[] sizes = [256, 48, 32, 16];
+        using FileStream stream = File.Create(path);
+        using BinaryWriter writer = new(stream);
+        writer.Write((ushort)0);
+        writer.Write((ushort)1);
+        writer.Write((ushort)sizes.Length);
+        int offset = 6 + sizes.Length * 16;
+        foreach (int size in sizes)
+        {
+            int maskStride = ((size + 31) / 32) * 4;
+            int bytes = 40 + size * size * 4 + maskStride * size;
+            writer.Write((byte)(size == 256 ? 0 : size));
+            writer.Write((byte)(size == 256 ? 0 : size));
+            writer.Write((byte)0);
+            writer.Write((byte)0);
+            writer.Write((ushort)1);
+            writer.Write((ushort)32);
+            writer.Write(bytes);
+            writer.Write(offset);
+            offset += bytes;
+        }
+        foreach (int size in sizes)
+        {
+            int maskStride = ((size + 31) / 32) * 4;
+            writer.Write(40);
+            writer.Write(size);
+            writer.Write(size * 2);
+            writer.Write((ushort)1);
+            writer.Write((ushort)32);
+            writer.Write(0);
+            writer.Write(size * size * 4 + maskStride * size);
+            writer.Write(0);
+            writer.Write(0);
+            writer.Write(0);
+            writer.Write(0);
+            for (int y = size - 1; y >= 0; y--)
+            {
+                int sourceY = (int)((long)y * image.Height / size);
+                for (int x = 0; x < size; x++)
+                {
+                    int sourceX = (int)((long)x * image.Width / size);
+                    int source = (sourceY * image.Width + sourceX) * 4;
+                    writer.Write(image.Pixels[source + 2]);
+                    writer.Write(image.Pixels[source + 1]);
+                    writer.Write(image.Pixels[source]);
+                    writer.Write(image.Pixels[source + 3]);
+                }
+            }
+            writer.Write(new byte[maskStride * size]);
+        }
     }
 
     internal static string Organize(string publishDirectory, string outputRoot, string assemblyName)

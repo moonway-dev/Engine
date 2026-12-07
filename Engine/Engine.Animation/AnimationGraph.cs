@@ -63,6 +63,8 @@ public sealed class AnimationGraphNode
 
     public float Value { get; set; }
 
+    public float? ValueY { get; set; }
+
     public string In { get; set; } = string.Empty;
 
     public string Blend { get; set; } = string.Empty;
@@ -111,6 +113,7 @@ public sealed class AnimationGraphNode
         Loop = Loop,
         Parameter = Parameter,
         Value = Value,
+        ValueY = ValueY,
         In = In,
         Blend = Blend,
         InC = InC,
@@ -331,7 +334,7 @@ public static class AnimationGraphBuilder
             MinSpace = asset.MinSpace2D,
             MaxSpace = asset.MaxSpace2D,
             BlendPositionParameter = asset.Parameter,
-            BlendPosition = new Vector2(asset.Value, asset.Value),
+            BlendPosition = new Vector2(asset.Value, asset.ValueY ?? asset.Value),
             BlendMode = asset.BlendMode,
             Loop = asset.Loop,
         };
@@ -380,8 +383,15 @@ public static class AnimationGraphBuilder
             return graph;
         Dictionary<AnimationNode, string> names = [];
         int counter = 0;
+        HashSet<string> usedNames = new(StringComparer.Ordinal);
         foreach (AnimationNode node in Walk(root))
-            names[node] = string.IsNullOrEmpty(node.Name) ? $"node{counter++}" : node.Name;
+        {
+            string baseName = string.IsNullOrEmpty(node.Name) ? "node" : node.Name;
+            string name = baseName;
+            while (!usedNames.Add(name))
+                name = $"{baseName}{counter++}";
+            names[node] = name;
+        }
         graph.Root = names[root];
         foreach (AnimationNode node in Walk(root))
         {
@@ -509,6 +519,7 @@ public static class AnimationGraphBuilder
             Type = AnimationGraphNodeType.BlendSpace2D,
             Parameter = space.BlendPositionParameter,
             Value = space.BlendPosition.X,
+            ValueY = space.BlendPosition.Y,
             MinSpace2D = space.MinSpace,
             MaxSpace2D = space.MaxSpace,
             BlendMode = space.BlendMode,

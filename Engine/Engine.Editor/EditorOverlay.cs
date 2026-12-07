@@ -1,4 +1,4 @@
-﻿using Engine.Animation;
+using Engine.Animation;
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
 using Engine.Core;
@@ -40,6 +40,9 @@ public sealed class EditorOverlay : IDisposable
     private readonly List<(Engine.Scene.Scene Scene, string Path, Vector3 Position)> _pendingModels = [];
     private readonly PlayModeController? _playMode;
     private EditorPlayState? _lastPlayState;
+    private readonly string? _panelStatePath;
+    private Dictionary<string, bool> _panelStates = [];
+    private uint _dockSpaceId;
     private bool _showDemo;
     private bool _disposed;
 
@@ -92,7 +95,8 @@ public sealed class EditorOverlay : IDisposable
         Func<Engine.Editor.Models.AssetEntry, AssetPreview>? previewResolver = null,
         Action<string>? openProjectHandler = null,
         string? engineRoot = null,
-        McpHub? mcp = null)
+        McpHub? mcp = null,
+        string? panelStatePath = null)
     {
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _context = context ?? throw new ArgumentNullException(nameof(context));
@@ -117,6 +121,8 @@ public sealed class EditorOverlay : IDisposable
             _panels.Add(new AudioMixersPanel(audio, playMode, projectSettings, projectSettingsPath) { IsOpen = false });
         if (_assistant is not null)
             _panels.Add(_assistant);
+        _panelStatePath = panelStatePath;
+        LoadPanelStates();
         _projectSettings.VSyncChanged += OnVSyncChanged;
         RegisterDefaultHotkeys();
     }
@@ -137,12 +143,13 @@ public sealed class EditorOverlay : IDisposable
         }
         ProcessPendingModels();
         _context.ModelAssets?.PumpClusterUploads();
-        ImGui.DockSpaceOverViewport(0, ImGui.GetMainViewport(), ImGuiDockNodeFlags.None);
         _toolbar.Draw(DrawWindowMenu);
+        DrawDockSpaceAndStatus();
         HandlePlayStateTransition();
         DrawPlayStartup();
         foreach (IEditorPanel panel in _panels)
             panel.Draw();
+        SavePanelStates();
         _renderer.SceneViewVisible = _sceneView.IsRenderVisible;
         _renderer.GameViewVisible = _gameView.IsRenderVisible;
         HandleSceneViewInteraction();
@@ -158,11 +165,57 @@ public sealed class EditorOverlay : IDisposable
             ImGui.ShowDemoWindow(ref _showDemo);
     }
 
+    public void QueueExternalDrop(IReadOnlyList<string> paths, System.Numerics.Vector2 position) =>
+        _projectBrowser.QueueExternalDrop(paths, position);
+
     public void SetViewTexture(ITexture texture, IntPtr textureId) =>
         _sceneView.SetTexture(texture, textureId);
 
     public void SetGameTexture(ITexture texture, IntPtr textureId) =>
         _gameView.SetTexture(texture, textureId);
+
+    private void DrawDockSpaceAndStatus()
+    {
+        ImGuiViewportPtr viewport = ImGui.GetMainViewport();
+        System.Numerics.Vector2 position = viewport.WorkPos;
+        System.Numerics.Vector2 size = viewport.WorkSize;
+        float statusHeight = ImGui.GetTextLineHeight() + ImGui.GetStyle().WindowPadding.Y * 2f;
+        statusHeight = Math.Min(statusHeight, size.Y);
+        ImGuiWindowFlags flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoResize |
+            ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoBringToFrontOnFocus | ImGuiWindowFlags.NoNavFocus |
+            ImGuiWindowFlags.NoDocking | ImGuiWindowFlags.NoSavedSettings;
+        if (_dockSpaceId == 0)
+            _dockSpaceId = ImGui.DockSpaceOverViewport(0, viewport, ImGuiDockNodeFlags.None);
+        else
+        {
+            ImGui.SetNextWindowPos(position);
+            ImGui.SetNextWindowSize(new System.Numerics.Vector2(size.X, Math.Max(0f, size.Y - statusHeight)));
+            ImGui.SetNextWindowViewport(viewport.ID);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, System.Numerics.Vector2.Zero);
+            ImGui.Begin($"WindowOverViewport_{viewport.ID:X8}", flags);
+            ImGui.DockSpace(_dockSpaceId, System.Numerics.Vector2.Zero, ImGuiDockNodeFlags.None);
+            ImGui.End();
+            ImGui.PopStyleVar(3);
+        }
+
+        ImGui.SetNextWindowPos(new System.Numerics.Vector2(position.X, position.Y + size.Y - statusHeight));
+        ImGui.SetNextWindowSize(new System.Numerics.Vector2(size.X, statusHeight));
+        ImGui.SetNextWindowViewport(viewport.ID);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0f);
+        ImGui.Begin("##EditorStatus", flags | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse);
+        if (_console.LastEntry is { } entry)
+        {
+            ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.LogColor(entry.Level));
+            string message = entry.Message.Replace('\r', ' ').Replace('\n', ' ');
+            ImGui.TextUnformatted($"[{entry.Timestamp:HH:mm:ss}] {entry.Category}: {message}");
+            ImGui.PopStyleColor();
+        }
+        ImGui.End();
+        ImGui.PopStyleVar(2);
+    }
 
     private void DrawPlayStartup()
     {
@@ -578,6 +631,61 @@ public sealed class EditorOverlay : IDisposable
 
     private void ExecuteTransform<T>(string name, object key, Func<T> read, Action<T> write, T value) =>
         _context.Document.Execute(new PropertyCommand<T>(name, key, read, write, value));
+
+    private void LoadPanelStates()
+    {
+        if (_panelStatePath is null || !File.Exists(_panelStatePath))
+            return;
+        try
+        {
+            _panelStates = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, bool>>(File.ReadAllText(_panelStatePath)) ?? [];
+            foreach (IEditorPanel panel in _panels)
+                if (_panelStates.TryGetValue(panel.Title, out bool open))
+                    panel.IsOpen = open;
+            if (_panelStates.TryGetValue("ImGui Demo", out bool showDemo))
+                _showDemo = showDemo;
+            if (_panelStates.TryGetValue("Build Settings", out bool buildSettingsOpen))
+                _toolbar.BuildSettingsOpen = buildSettingsOpen;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _context.Error = $"Could not load panel state: {exception.Message}";
+        }
+    }
+
+    private void SavePanelStates()
+    {
+        if (_panelStatePath is null)
+            return;
+        Dictionary<string, bool> states = new(_panelStates);
+        bool changed = false;
+        foreach (IEditorPanel panel in _panels)
+        {
+            if (!states.TryGetValue(panel.Title, out bool previous) || previous != panel.IsOpen)
+                changed = true;
+            states[panel.Title] = panel.IsOpen;
+        }
+        foreach ((string name, bool open) in new[] { ("ImGui Demo", _showDemo), ("Build Settings", _toolbar.BuildSettingsOpen) })
+        {
+            if (!states.TryGetValue(name, out bool previous) || previous != open)
+                changed = true;
+            states[name] = open;
+        }
+        if (!changed)
+            return;
+        try
+        {
+            string? directory = Path.GetDirectoryName(_panelStatePath);
+            if (!string.IsNullOrEmpty(directory))
+                Directory.CreateDirectory(directory);
+            File.WriteAllText(_panelStatePath, System.Text.Json.JsonSerializer.Serialize(states));
+            _panelStates = states;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _context.Error = $"Could not save panel state: {exception.Message}";
+        }
+    }
 
     private void DrawWindowMenu()
     {

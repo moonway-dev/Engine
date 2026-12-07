@@ -116,9 +116,9 @@ public sealed class AnimationNodeBlendSpace2D : AnimationNodeSync
         if (length <= 1e-5f)
             return;
         float fraction = time / length;
-        Vector2 position = context.Parameters.TryGetValue(BlendPositionParameter, out float x)
-            ? new Vector2(x, context.GetParameter(BlendPositionParameter + "_y", BlendPosition.Y))
-            : BlendPosition;
+        Vector2 position = new(
+            context.GetParameter(BlendPositionParameter, BlendPosition.X),
+            context.GetParameter(BlendPositionParameter + "_y", BlendPosition.Y));
 
         if (Points.Count == 1 || BlendMode == AnimationBlendSpace2DBlendMode.Discrete)
         {
