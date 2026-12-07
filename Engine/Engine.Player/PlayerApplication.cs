@@ -59,7 +59,7 @@ public static class PlayerApplication
             AssetsRoot = projectRoot,
             PrecompiledScripts = buildInfo.PrecompiledScripts,
         };
-        LoadScriptAssembly(packs, buildInfo, scripting);
+        LoadScriptAssembly(packs, buildInfo, scripting, projectRoot);
         SceneBehavioursModule behaviours = new();
         Engine.Animation.AnimationModule animation = new();
         Engine.Audio.AudioModule audio = new(projectRoot);
@@ -168,7 +168,7 @@ public static class PlayerApplication
         return null;
     }
 
-    private static void LoadScriptAssembly(AssetPackSet? packs, PlayerBuildInfo buildInfo, ScriptingModule scripting)
+    private static void LoadScriptAssembly(AssetPackSet? packs, PlayerBuildInfo buildInfo, ScriptingModule scripting, string projectRoot)
     {
         if (packs is null)
             return;
@@ -179,7 +179,12 @@ public static class PlayerApplication
         using Stream stream = packs.OpenRead(key);
         using MemoryStream memory = new();
         stream.CopyTo(memory);
-        Assembly.Load(memory.ToArray());
+        string pluginDirectory = Path.Combine(projectRoot, "Plugins");
+        string[] plugins = Directory.Exists(pluginDirectory) ? Directory.GetFiles(pluginDirectory, "*.dll") : [];
+        if (buildInfo.PrecompiledScripts)
+            return;
+        memory.Position = 0;
+        new ScriptLoadContext(plugins).LoadFromStream(memory);
     }
 
     internal static string ResolveProjectRoot(string? explicitPath)

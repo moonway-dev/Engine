@@ -1,3 +1,5 @@
+using Engine.Scene;
+
 namespace Engine.Player;
 
 public sealed class PlayerOptions
@@ -11,6 +13,11 @@ public sealed class PlayerOptions
     public string? ProjectPath { get; private set; }
     public string? ScenePath { get; private set; }
     public bool? Splash { get; private set; }
+
+    public NetworkMode? NetworkMode { get; private set; }
+    public string? NetworkAddress { get; private set; }
+    public int? NetworkPort { get; private set; }
+    public string? NetworkTransport { get; private set; }
 
     internal void WithScenePath(string path) => ScenePath = path;
 
@@ -43,6 +50,27 @@ public sealed class PlayerOptions
                 case "--backend":
                     if (i + 1 < args.Length)
                         options.RequestedBackendName = args[++i];
+                    break;
+                case "--network":
+                    if (i + 1 >= args.Length || !Enum.TryParse(args[++i], ignoreCase: true, out NetworkMode mode) || !Enum.IsDefined(mode))
+                        throw new ArgumentException("--network expects offline, server, client or host.");
+                    options.NetworkMode = mode;
+                    break;
+                case "--network-address":
+                    if (i + 1 >= args.Length)
+                        throw new ArgumentException("--network-address expects a transport address.");
+                    options.NetworkAddress = args[++i];
+                    break;
+                case "--network-port":
+                    int port = ParseInt(args, ref i, -1);
+                    if (port is < 1 or > 65535)
+                        throw new ArgumentException("--network-port expects a port between 1 and 65535.");
+                    options.NetworkPort = port;
+                    break;
+                case "--network-transport":
+                    if (i + 1 >= args.Length)
+                        throw new ArgumentException("--network-transport expects a registered transport name.");
+                    options.NetworkTransport = args[++i];
                     break;
                 case "--validation":
                     options.Validation = true;

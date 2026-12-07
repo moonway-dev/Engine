@@ -31,7 +31,7 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
         ArgumentNullException.ThrowIfNull(scene);
         _requests.Clear();
         _satisfied = 0;
-        foreach (GameObject gameObject in scene.EnumerateHierarchy())
+        foreach (GameObject gameObject in EnumeratePreloadObjects(scene))
         {
             foreach (Component component in gameObject.Components)
             {
@@ -59,6 +59,33 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
             }
         }
         TotalAssets = _requests.Count + 1;
+    }
+
+    private IEnumerable<GameObject> EnumeratePreloadObjects(SceneModel scene)
+    {
+        foreach (var gameObject in scene.EnumerateHierarchy())
+            yield return gameObject;
+
+        var references = scene.EnumerateHierarchy()
+            .SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>())
+            .Select(manager => manager.PlayerPrefab).Where(reference => !reference.IsEmpty).Distinct();
+        foreach (var reference in references)
+        {
+            SceneModel? template = null;
+            try
+            {
+                var prefab = PrefabAsset.Load(assets.Catalog.ResolvePath(reference), reference.Key);
+                template = new SceneModel(prefab.AssetKey);
+                prefab.Instantiate(template);
+            }
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+            {
+                log?.Warning($"Player prefab preload failed: {exception.Message}");
+            }
+            if (template is not null)
+                foreach (var gameObject in template.EnumerateHierarchy())
+                    yield return gameObject;
+        }
     }
 
     public void PumpSceneAssets()

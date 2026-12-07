@@ -1,6 +1,8 @@
-﻿namespace Engine.Tests.Scripting;
+namespace Engine.Tests.Scripting;
 
 using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Scene;
@@ -29,6 +31,33 @@ public sealed class ScriptCompilerTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Compile_ReferencesProjectManagedDll()
+    {
+        string scripts = Path.Combine(_root, "Scripts");
+        string plugins = Path.Combine(_root, "Plugins");
+        Directory.CreateDirectory(scripts);
+        Directory.CreateDirectory(plugins);
+        string dll = Path.Combine(plugins, "ExternalProbe.dll");
+        var compilation = CSharpCompilation.Create("ExternalProbe", [CSharpSyntaxTree.ParseText("public static class ExternalProbe { public static int Value => 42; }")],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var emit = compilation.Emit(dll);
+        Assert.True(emit.Success, string.Join(" | ", emit.Diagnostics));
+        File.WriteAllText(Path.Combine(scripts, "PluginScript.cs"), "public sealed class PluginScript : ScriptBehaviour { public int Value => ExternalProbe.Value; }");
+        var result = new ScriptCompiler().Compile(scripts);
+        Assert.True(result.Success, string.Join(" | ", result.Errors));
+        try
+        {
+            var registration = Assert.Single(result.Scripts);
+            object instance = Activator.CreateInstance(registration.BehaviourType)!;
+            Assert.Equal(42, registration.BehaviourType.GetProperty("Value")!.GetValue(instance));
+        }
+        finally
+        {
+            result.LoadContext?.Unload();
+        }
+    }
     private ScriptingModule CreateModule()
     {
         ScriptingModule module = new(_root);

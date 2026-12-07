@@ -36,6 +36,9 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private SceneModel? _scene;
     private string? _scenePath;
     private IEngineContext? _context;
+    private long _lastPresentation;
+    private bool _presentationWasFocused;
+    private bool _multiplayerPresentation;
     private IWindow? _window;
     private ILogger? _log;
     private string _lastStage = string.Empty;
@@ -82,6 +85,11 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _context = context;
         _log = context.Logging.CreateLogger(LogCategory);
         _window = context.Services.Resolve<IWindow>();
+        if (_rhiModule.Instance is { Backend: GraphicsBackend.Vulkan } vulkan && _options.Frames <= 0)
+        {
+            vulkan.NonBlockingFrames = true;
+            _renderer.ShouldPresentFrame = ShouldPresent;
+        }
         _scripting.AlwaysPlay = true;
         _physics.SimulationActive = true;
         _behaviours.SimulationActive = true;
@@ -90,6 +98,30 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Shutdown()
     {
+    }
+
+    private bool ShouldPresent()
+    {
+        if (_window is null || !_window.IsVisible || _window.IsMinimized)
+        {
+            _lastPresentation = 0;
+            Thread.Sleep(1);
+            return false;
+        }
+
+        bool focused = _window.IsFocused;
+        long now = Stopwatch.GetTimestamp();
+        int maxFramesPerSecond = focused ? (_multiplayerPresentation ? 60 : 0) : 30;
+        if (focused == _presentationWasFocused && maxFramesPerSecond > 0
+            && Stopwatch.GetElapsedTime(_lastPresentation, now).TotalSeconds < 1.0 / maxFramesPerSecond)
+        {
+            Thread.Sleep(1);
+            return false;
+        }
+
+        _presentationWasFocused = focused;
+        _lastPresentation = now;
+        return true;
     }
 
     private void StartSceneLoad()
@@ -110,6 +142,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
         _assets.Diagnostic += message => _log!.Warning(message);
         _physics.MeshDataResolver = _assets.RequestPhysicsMesh;
+        _physics.PlayerPrefabResolver = reference => PrefabAsset.Load(_assets.Catalog.ResolvePath(reference), reference.Key);
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         _renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
@@ -205,6 +238,15 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         SceneModel scene = _scene!;
         EnsureHudDocument(scene);
         _renderer.AttachScene(scene);
+        foreach (var manager in scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<Engine.Scene.NetworkManager>()))
+        {
+            manager.Mode = _options.NetworkMode ?? manager.Mode;
+            manager.Address = _options.NetworkAddress ?? manager.Address;
+            manager.Port = _options.NetworkPort ?? manager.Port;
+            manager.Transport = _options.NetworkTransport ?? manager.Transport;
+        }
+        _multiplayerPresentation = scene.EnumerateHierarchy().Any(gameObject =>
+            gameObject.GetComponent<NetworkManager>() is { Enabled: true, Mode: not NetworkMode.Offline });
         _physics.AttachScene(scene);
         _behaviours.AttachScene(scene);
         _scripting.AttachScene(scene);
@@ -269,7 +311,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             Size2D extent = _renderer.ViewTexture is not null
                 ? new Size2D((int)_renderer.ViewTexture.Width, (int)_renderer.ViewTexture.Height)
                 : _window.ClientSize;
-            _renderer.Camera.AspectRatio = (float)extent.Width / Math.Max(1, extent.Height);
+            if (extent.Width > 0 && extent.Height > 0)
+                _renderer.Camera.AspectRatio = (float)extent.Width / extent.Height;
         }
     }
 

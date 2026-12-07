@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Linq;
 using Engine.Audio;
 using Engine.Mathematics;
@@ -91,6 +92,11 @@ public sealed class CarController : ScriptBehaviour
     public float ParkingDamping = 400f;
 
 
+    private NetworkManager? _network;
+    private NetworkIdentity? _identity;
+    private float _remoteAge;
+    private float _sendInputAfter;
+    private byte _lastSentInput;
     private WheelCollider[] _wheels = [];
     private Rigidbody? _rigidbody;
     private float _restLinearDamping;
@@ -179,6 +185,9 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnStart()
     {
+        _network = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+        _identity = Owner.GetComponent<NetworkIdentity>();
+        if (_network is not null) { _network.InputReceived -= ReceiveNetworkInput; _network.InputReceived += ReceiveNetworkInput; }
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
         _rigidbody = GetComponent<Rigidbody>();
         if (_rigidbody is not null)
@@ -219,8 +228,104 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _smokeApplied = -1f;
     }
 
+    private void ReceiveNetworkInput(NetworkIdentity identity, ReadOnlyMemory<byte> data)
+    {
+        if (_network is null || _network.Mode is not (NetworkMode.Server or NetworkMode.Host) || identity != _identity || data.Length != 1)
+            return;
+        byte flags = data.Span[0];
+        bool forward = (flags & 1) != 0, reverse = (flags & 2) != 0;
+        _burnoutInput = forward && reverse;
+        _throttle = _burnoutInput ? 1f : (forward ? 1f : 0f) - (reverse ? 1f : 0f);
+        _steeringInput = ((flags & 8) != 0 ? 1f : 0f) - ((flags & 4) != 0 ? 1f : 0f);
+        _handbrake = (flags & 16) != 0;
+        _remoteAge = 0f;
+    }
+
+    private void PublishPresentation()
+    {
+        if (_identity is null || _wheels.Length > 84) return;
+        byte[] data = new byte[8 + _wheels.Length * 12];
+        BinaryPrimitives.WriteInt32LittleEndian(data, _wheels.Length);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(4), _smokeIntensity);
+        for (int i = 0; i < _wheels.Length; i++)
+        {
+            if (!_wheels[i].TryGetNetworkVisualState(out WheelVisualState state)) return;
+            if (!float.IsFinite(state.Travel) || !float.IsFinite(state.Roll) || !float.IsFinite(state.SteeringDegrees)) return;
+            int offset = 8 + i * 12;
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset), state.Travel);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset + 4), state.Roll);
+            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset + 8), state.SteeringDegrees);
+        }
+        if (float.IsFinite(_smokeIntensity)) _identity.SetPresentationState(data);
+    }
+
+    private void ApplyPresentation()
+    {
+        if (_identity is null) return;
+        ReadOnlySpan<byte> data = _identity.PresentationState.Span;
+        if (data.Length < 8 || data.Length > 1024) return;
+        int count = BinaryPrimitives.ReadInt32LittleEndian(data);
+        if (count != _wheels.Length || count > 84 || data.Length != 8 + count * 12) return;
+        float smoke = BinaryPrimitives.ReadSingleLittleEndian(data[4..]);
+        if (!float.IsFinite(smoke) || smoke < 0f || smoke > 1f) return;
+        var states = new WheelVisualState[count];
+        for (int i = 0; i < count; i++)
+        {
+            int offset = 8 + i * 12;
+            float travel = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
+            float roll = BinaryPrimitives.ReadSingleLittleEndian(data[(offset + 4)..]);
+            float steering = BinaryPrimitives.ReadSingleLittleEndian(data[(offset + 8)..]);
+            if (!float.IsFinite(travel) || !float.IsFinite(roll) || !float.IsFinite(steering)) return;
+            states[i] = new WheelVisualState(travel, roll, steering);
+        }
+        for (int i = 0; i < count; i++) _wheels[i].ApplyNetworkVisualState(states[i]);
+        _smokeIntensity = smoke;
+        UpdateTireSmoke();
+    }
+
     public override void OnUpdate()
     {
+        bool ownerPhysics = Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true;
+        bool localOwner = _network is not null && _identity is not null && _network.Mode is NetworkMode.Host or NetworkMode.Client
+            && _network.LocalPlayerId > 0 && _identity.OwnerId == _network.LocalPlayerId;
+        if (ownerPhysics && _network?.Mode != NetworkMode.Offline)
+        {
+            if (localOwner) PublishPresentation();
+            else ApplyPresentation();
+        }
+        else if (_network?.Mode is NetworkMode.Server or NetworkMode.Host) PublishPresentation();
+        else if (_network?.Mode == NetworkMode.Client) ApplyPresentation();
+        if (_network is not null && _network.Mode != NetworkMode.Offline && _identity is not null)
+        {
+            bool local = localOwner;
+            if (ownerPhysics && !local) return;
+            if (!local)
+            {
+                _remoteAge += Time.DeltaTime;
+                if (_remoteAge > 0.5f) { _throttle = 0; _steeringInput = 0; _handbrake = false; _burnoutInput = false; }
+                return;
+            }
+            if (_network.Mode == NetworkMode.Client && !ownerPhysics)
+            {
+                var networkActions = Actions;
+                byte flags = 0;
+                if (!Input.CursorCaptureSuppressed)
+                {
+                    if (networkActions.IsDown("Drive.Forward")) flags |= 1;
+                    if (networkActions.IsDown("Drive.Reverse")) flags |= 2;
+                    if (networkActions.IsDown("Drive.Left")) flags |= 4;
+                    if (networkActions.IsDown("Drive.Right")) flags |= 8;
+                    if (networkActions.IsDown("Drive.Handbrake")) flags |= 16;
+                }
+                if ((flags != _lastSentInput || Time.TotalTime >= _sendInputAfter)
+                    && _network.SendInput(_identity, new byte[] { flags }))
+                {
+                    _lastSentInput = flags;
+                    _sendInputAfter = Time.TotalTime + 1f / 60f;
+                }
+                return;
+            }
+        }
         if (Input.CursorCaptureSuppressed)
         {
             _burnoutInput = false;
@@ -272,8 +377,14 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         }
     }
 
+    public override void OnEnable()
+    {
+        if (_network is not null) { _network.InputReceived -= ReceiveNetworkInput; _network.InputReceived += ReceiveNetworkInput; }
+    }
+
     public override void OnDisable()
     {
+        if (_network is not null) _network.InputReceived -= ReceiveNetworkInput;
         if (_rigidbody is not null)
         {
             _rigidbody.LinearDamping = _restLinearDamping;
@@ -315,6 +426,14 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnFixedUpdate()
     {
+        if (_network is not null && _network.Mode != NetworkMode.Offline && _identity is not null)
+        {
+            if (Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true)
+            {
+                if (_network.Mode is not (NetworkMode.Host or NetworkMode.Client) || _network.LocalPlayerId <= 0 || _identity.OwnerId != _network.LocalPlayerId) return;
+            }
+            else if (_network.Mode == NetworkMode.Client) return;
+        }
         if (_wheels.Length == 0 || !Physics.HasBody(Owner))
             return;
 

@@ -172,6 +172,11 @@ public sealed class Scene
 
     public GameObject? FindById(Guid id) => _objectsById.GetValueOrDefault(id);
 
+    public GameObject? FindWithTag(string tag) => FindAllWithTag(tag).FirstOrDefault();
+
+    public IEnumerable<GameObject> FindAllWithTag(string tag) =>
+        EnumerateHierarchy().Where(o => o.IsActiveInHierarchy && string.Equals(o.Tag, tag, StringComparison.Ordinal));
+
     public Component? FindComponentById(Guid id) => _componentsById.GetValueOrDefault(id);
 
     public GameObject? FindByName(string name) =>
@@ -338,6 +343,15 @@ public sealed class ComponentRegistry
     {
         RegisterIfMissing(typeof(Engine.Scene.Camera), () => new Engine.Scene.Camera());
         RegisterIfMissing(typeof(Engine.Scene.Light), () => new Engine.Scene.Light());
+        RegisterIfMissing(typeof(NetworkIdentity), () => new NetworkIdentity());
+        RegisterIfMissing(typeof(NetworkTransform), () => new NetworkTransform());
+        RegisterIfMissing(typeof(NetworkRigidbody), () => new NetworkRigidbody());
+        RegisterIfMissing(typeof(NetworkManager), () => new NetworkManager());
+        RegisterIfMissing(typeof(NetworkAnimator), () => new NetworkAnimator());
+        RegisterIfMissing(typeof(NetworkVisibility), () => new NetworkVisibility());
+        RegisterIfMissing(typeof(NetworkStatistics), () => new NetworkStatistics());
+        RegisterIfMissing(typeof(NetworkObserver), () => new NetworkObserver());
+        RegisterIfMissing(typeof(NetworkPlayerStart), () => new NetworkPlayerStart());
         lock (GlobalLock)
         {
             foreach (ComponentRegistration registration in GlobalRegistrations.Values)

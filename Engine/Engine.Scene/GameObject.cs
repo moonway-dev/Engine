@@ -9,6 +9,8 @@ public sealed class GameObject
 
     public string Name { get; set; } = "GameObject";
 
+    public string Tag { get; set; } = "Untagged";
+
     public bool Active { get; set; } = true;
 
     public Transform Transform { get; }

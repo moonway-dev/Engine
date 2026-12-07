@@ -39,6 +39,7 @@ public sealed class BuildRunner
             string executable = PublishStep(enginePlayerCsproj, outputRoot, keyHex);
             if (_errors.Count > 0)
                 return Finish(total, outputRoot, string.Empty, success: false);
+            CopyPlugins(outputRoot);
             FinalizeReport(outputRoot, executable, entryCount, chunkCount, packedBytes, entries);
             return Finish(total, outputRoot, executable, success: true);
         }
@@ -70,6 +71,20 @@ public sealed class BuildRunner
         _request.Profile.PackKey = generated;
         Log("pack: generated a new project pack key (persist it in project settings for launcher increments)");
         return generated;
+    }
+
+    private void CopyPlugins(string outputRoot)
+    {
+        foreach (string source in Engine.Assets.DllPluginSettings.Find(_request.ProjectRoot, _request.Profile.Platform, _request.Profile.OutputDirectory))
+        {
+            bool native = Engine.Scripting.ScriptLoadContext.GetManagedName(source) is null;
+            if (!native && _request.Profile.Mode.Equals("Aot", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string directory = native ? outputRoot : Path.Combine(outputRoot, "Data", "Plugins");
+            Directory.CreateDirectory(directory);
+            File.Copy(source, Path.Combine(directory, Path.GetFileName(source)));
+            Log($"plugin: {Path.GetFileName(source)}");
+        }
     }
 
     private BuildReport Finish(Stopwatch total, string outputRoot, string executable, bool success)
@@ -308,28 +323,39 @@ public sealed class BuildRunner
                 arguments.Add("-p:InvariantGlobalization=true");
                 string scriptsRoot = Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Scripts");
                 List<string> classNames = AssetBundler.ListScriptClassNames(scriptsRoot);
-                string? generatedRoot = null;
-                if (classNames.Count > 0)
-                {
-                    generatedRoot = Path.Combine(Path.GetTempPath(), $"engine-build-{Guid.NewGuid():N}");
-                    Directory.CreateDirectory(generatedRoot);
-                    File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(classNames));
-                    arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
-                    arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
-                    Log($"aot: {classNames.Count} script class(es) compiled into the native executable");
-                }
-                else
-                {
-                    Log("aot: no ScriptBehaviour classes found; player will run without user scripts");
-                }
+                string[] plugins = Engine.Assets.DllPluginSettings.Find(_request.ProjectRoot, _request.Profile.Platform, _request.Profile.OutputDirectory)
+                    .Where(path => Engine.Scripting.ScriptLoadContext.GetManagedName(path) is not null).ToArray();
+                string generatedRoot = Path.Combine(Path.GetTempPath(), $"engine-build-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(generatedRoot);
                 try
                 {
+                    if (Directory.Exists(scriptsRoot))
+                        arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
+                    if (classNames.Count > 0)
+                    {
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(classNames));
+                        arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
+                        Log($"aot: {classNames.Count} script class(es) compiled into the native executable");
+                    }
+                    if (plugins.Length > 0)
+                    {
+                        var items = new System.Xml.Linq.XElement("ItemGroup");
+                        foreach (string plugin in plugins)
+                        {
+                            string name = Engine.Scripting.ScriptLoadContext.GetManagedName(plugin)!;
+                            items.Add(new System.Xml.Linq.XElement("Reference", new System.Xml.Linq.XAttribute("Include", name),
+                                new System.Xml.Linq.XElement("HintPath", plugin)));
+                            items.Add(new System.Xml.Linq.XElement("TrimmerRootAssembly", new System.Xml.Linq.XAttribute("Include", name)));
+                        }
+                        string project = Path.Combine(generatedRoot, "Plugins.props");
+                        new System.Xml.Linq.XElement("Project", items).Save(project);
+                        arguments.Add($"-p:GamePluginReferences={project}");
+                    }
                     RunDotNet(arguments, "publish (Native AOT)");
                 }
                 finally
                 {
-                    if (generatedRoot is not null)
-                        DeleteDirectory(generatedRoot);
+                    DeleteDirectory(generatedRoot);
                 }
             }
             else

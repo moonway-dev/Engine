@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using Engine.Mathematics;
 using Engine.Physics;
 using Engine.Scene;
@@ -35,7 +35,7 @@ public sealed class VehicleScriptTests : IDisposable
         GameObject owner = _scene.CreateObject("Camera");
         owner.AddComponent<Engine.Scene.Camera>();
         ChaseCamera camera = Attach<ChaseCamera>(owner);
-        camera.Target = new EntityReference(target.Id);
+        target.Tag = "Player";
         Vector3 position = Vector3.Zero;
         Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (position, Quaternion.Identity);
         Engine.Scripting.Physics.LinearVelocityGetter = _ => new Vector3(20f, 0f, 0f);
@@ -63,7 +63,7 @@ public sealed class VehicleScriptTests : IDisposable
         GameObject owner = _scene.CreateObject("Camera");
         owner.AddComponent<Engine.Scene.Camera>();
         ChaseCamera camera = Attach<ChaseCamera>(owner);
-        camera.Target = new EntityReference(target.Id);
+        target.Tag = "Player";
         camera.OrbitIdleDelay = 0.3f;
         Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
         camera.OnStart();
@@ -82,7 +82,7 @@ public sealed class VehicleScriptTests : IDisposable
         GameObject owner = _scene.CreateObject("Camera");
         owner.AddComponent<Engine.Scene.Camera>();
         ChaseCamera camera = Attach<ChaseCamera>(owner);
-        camera.Target = new EntityReference(target.Id);
+        target.Tag = "Player";
         camera.CollisionMargin = 0.1f;
         Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
         bool queried = false;

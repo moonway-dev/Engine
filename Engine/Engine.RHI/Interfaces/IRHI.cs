@@ -31,6 +31,8 @@ public interface IRHI : IDisposable
 
     void Initialize(RHIConfiguration configuration, NativeWindowDescription? window);
 
+    bool NonBlockingFrames { get => false; set { } }
+
     FrameStatus BeginFrame();
 
     void ClearFramebuffer(ICommandBuffer commandBuffer, in Vector4 color);

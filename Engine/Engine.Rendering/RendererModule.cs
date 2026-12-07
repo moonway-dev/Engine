@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Platform;
@@ -54,6 +54,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private Vector3 _sunDirection = new(0.35f, 0.45f, -0.55f);
     private Vector3 _sceneSkyCameraPosition;
     private Vector3 _gameSkyCameraPosition;
+    public Func<bool>? ShouldPresentFrame { get; set; }
     public Action? ColliderGizmoSource { get; set; }
     private IComputePipeline? _bloomPipeline;
     private IComputePipeline? _temporalPipeline;
@@ -963,10 +964,16 @@ public sealed partial class RendererModule : IUpdatableModule
         else if (!_rhi.SupportsGpuTimestamps)
             _rtQualityController.Update(null, false);
         start = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (ShouldPresentFrame?.Invoke() == false)
+            return;
         FrameStatus status = _rhi.BeginFrame();
         FrameWaitMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (status is FrameStatus.Skipped)
+        {
+            if (_rhi.NonBlockingFrames)
+                Thread.Sleep(1);
             return;
+        }
         start = System.Diagnostics.Stopwatch.GetTimestamp();
         if (!_editorMode || _rhi.Swapchain.Extent != _presentExtent)
         {

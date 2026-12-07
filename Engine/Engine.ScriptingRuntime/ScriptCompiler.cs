@@ -3,7 +3,6 @@ namespace Engine.Scripting;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
-using System.Runtime.Loader;
 using Engine.Mathematics;
 using Engine.Platform;
 using Engine.Scene;
@@ -33,14 +32,6 @@ public sealed class ScriptCompilationResult
     public IReadOnlyList<ScriptTypeRegistration> Scripts { get; init; } = [];
 }
 
-public sealed class ScriptLoadContext : AssemblyLoadContext
-{
-    public ScriptLoadContext()
-        : base($"EngineScripts-{Guid.NewGuid():N}", isCollectible: true)
-    {
-    }
-}
-
 public sealed class ScriptCompiler
 {
     private static readonly string[] ImplicitUsings =
@@ -59,7 +50,7 @@ public sealed class ScriptCompiler
 
     public ScriptCompilationResult Compile(string scriptsRoot) => Compile(scriptsRoot, assemblyOutput: null);
 
-    public ScriptCompilationResult Compile(string scriptsRoot, Stream? assemblyOutput)
+    public ScriptCompilationResult Compile(string scriptsRoot, Stream? assemblyOutput, IReadOnlyList<string>? libraries = null)
     {
         if (!Directory.Exists(scriptsRoot))
             return new ScriptCompilationResult
@@ -68,6 +59,8 @@ public sealed class ScriptCompiler
                 Errors = [],
                 Scripts = [],
             };
+        libraries ??= Engine.Assets.DllPluginSettings.Find(Path.GetDirectoryName(Path.GetFullPath(scriptsRoot))!, System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
+        var plugins = libraries.Where(path => ScriptLoadContext.GetManagedName(path) is not null).Select(path => MetadataReference.CreateFromFile(path));
         List<string> errors = [];
         List<SyntaxTree> trees = [];
         List<(string ClassName, string ComponentName)> discovered = [];
@@ -107,7 +100,7 @@ public sealed class ScriptCompiler
         CSharpCompilation compilation = CSharpCompilation.Create(
             "EngineScripts",
             trees,
-            BuildReferences(),
+            BuildReferences().Concat(plugins),
             new CSharpCompilationOptions(
                 OutputKind.DynamicallyLinkedLibrary,
                 optimizationLevel: OptimizationLevel.Release,
@@ -131,7 +124,7 @@ public sealed class ScriptCompiler
             assemblyOutput.Position = 0;
             peStream.Position = 0;
         }
-        ScriptLoadContext loadContext = new();
+        ScriptLoadContext loadContext = new(libraries);
         Assembly assembly;
         try
         {

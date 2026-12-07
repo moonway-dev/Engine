@@ -7,7 +7,6 @@ public sealed class ChaseCamera : ScriptBehaviour
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
 
-    public EntityReference Target;
     public Vector3 Offset = new(0f, 3.2f, 8.5f);
     public Vector3 LookOffset = new(0f, 1.4f, 0f);
 
@@ -85,7 +84,7 @@ public sealed class ChaseCamera : ScriptBehaviour
 
     public override void OnUpdate()
     {
-        if (Scene.FindById(Target.Id) is not { } target)
+        if (Scene.FindWithTag("Player") is not { } target)
             return;
 
         float deltaTime = MathF.Max(Time.DeltaTime, 0f);

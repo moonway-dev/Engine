@@ -1,4 +1,4 @@
-﻿namespace Engine.Scripting;
+namespace Engine.Scripting;
 
 using System.Reflection;
 using System.Text.Json;
@@ -17,6 +17,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private string _scriptsRoot;
     private readonly List<SceneModel> _scenes = [];
+    private readonly HashSet<Script> _newInstances = [];
     private readonly List<SceneModel> _playingScenes = [];
     private readonly List<(Script Component, ScriptBehaviour Behaviour)> _activeInstances = [];
     private readonly HashSet<ScriptBehaviour> _started = [];
@@ -132,6 +133,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             Input.Window = null;
         }
         ScriptHost.InstanceFactory = CreateInstance;
+        ScriptHost.InstanceAttached = QueueNewInstance;
         ScriptHost.InstanceReleaser = ReleaseInstance;
         ScriptHost.ScriptsProvider = ListScripts;
         ConfigureScriptPhysics();
@@ -595,8 +597,33 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         return behaviour;
     }
 
+    private void QueueNewInstance(Script component)
+    {
+        if (_playingScenes.Contains(component.Scene))
+            _newInstances.Add(component);
+    }
+
+    private void ActivateNewInstances()
+    {
+        if (_newInstances.Count == 0)
+            return;
+        var pending = _newInstances.ToArray();
+        _newInstances.Clear();
+        foreach (var component in pending)
+        {
+            if (component.Owner is null || !_playingScenes.Contains(component.Scene)
+                || component.Instance is not ScriptBehaviour behaviour
+                || _activeInstances.Any(entry => ReferenceEquals(entry.Component, component)))
+                continue;
+            component.ApplyPending();
+            _activeInstances.Add((component, behaviour));
+            SafeRun(component, behaviour, behaviour.OnEnable);
+        }
+    }
+
     private void ReleaseInstance(Script component, object instance)
     {
+        _newInstances.Remove(component);
         if (instance is not ScriptBehaviour behaviour)
             return;
         if (_playingScenes.Contains(component.Scene))
@@ -636,6 +663,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void RunUpdateTick(in FrameTime frameTime)
     {
+        ActivateNewInstances();
         Time.DeltaTime = frameTime.DeltaTime;
         Time.UnscaledDeltaTime = frameTime.UnscaledDeltaTime;
         Time.TotalTime = frameTime.TotalTime;
@@ -653,6 +681,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void RunFixedTick(in FrameTime frameTime)
     {
+        ActivateNewInstances();
         Time.DeltaTime = frameTime.FixedDeltaTime;
         Time.FixedDeltaTime = frameTime.FixedDeltaTime;
         Time.UnscaledDeltaTime = frameTime.FixedDeltaTime;
@@ -753,6 +782,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             _watcher = null;
         }
         ScriptHost.InstanceFactory = null;
+        ScriptHost.InstanceAttached = null;
+        _newInstances.Clear();
         ScriptHost.InstanceReleaser = null;
         ScriptHost.ScriptsProvider = null;
         Engine.Scripting.Physics.LinearVelocityGetter = null;

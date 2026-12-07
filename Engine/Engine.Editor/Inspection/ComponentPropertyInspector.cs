@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Engine.Audio;
+using Engine.Core.Networking;
 using Engine.Editor.DragDrop;
 using Engine.Editor.Models;
 using Engine.Mathematics;
@@ -92,6 +93,13 @@ public static class ComponentPropertyInspector
         }
         if (currentGroup is not null)
             ImGui.Unindent(8f);
+        if (component is NetworkManager manager)
+            ImGui.TextWrapped(manager.Status);
+        if (component is NetworkStatistics statistics)
+        {
+            ImGui.TextUnformatted($"Snapshots sent: {statistics.SnapshotsSent} ({statistics.PayloadBytesSent} bytes)");
+            ImGui.TextUnformatted($"Snapshots received: {statistics.SnapshotsReceived} ({statistics.PayloadBytesReceived} bytes)");
+        }
         DrawButtons(component);
         ImGui.PopID();
     }
@@ -217,6 +225,8 @@ public static class ComponentPropertyInspector
         InspectorEditing.PrepareField(label);
         if (IsAudioMixerProperty(member))
             DrawAudioMixer(context, component, member, id, read, write);
+        else if (member.DeclaringType == typeof(NetworkManager) && member.Name == nameof(NetworkManager.Transport))
+            DrawNetworkTransport(context, component, member, id, read, write);
         else if (type == typeof(bool))
             DrawBool(context, component, member, id, read, write);
         else if (type == typeof(int))
@@ -247,6 +257,26 @@ public static class ComponentPropertyInspector
             DrawRecordMember(context, component, member, id, type, read, write);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(tooltip ?? $"{label} ({type.Name})");
+    }
+
+    private static void DrawNetworkTransport(EditorContext context, Component component, MemberInfo member, string id,
+        Func<Component, object> read, Action<Component, object> write)
+    {
+        string current = (string)read(component);
+        if (!ImGui.BeginCombo(id, current))
+            return;
+
+        foreach (string name in NetworkTransports.Names)
+        {
+            bool selected = name.Equals(current, StringComparison.OrdinalIgnoreCase);
+            if (ImGui.Selectable(name, selected) && !selected)
+                Execute(context, component, member, read, write, name, false);
+        }
+
+        if (ImGui.InputTextWithHint("##TransportName", "Custom transport name", ref current, 128))
+            Execute(context, component, member, read, write, current);
+        InspectorEditing.EndMergeAfterEdit(context);
+        ImGui.EndCombo();
     }
 
     private static void DrawAudioMixer(EditorContext context, Component component, MemberInfo member, string id,

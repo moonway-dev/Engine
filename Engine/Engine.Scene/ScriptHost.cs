@@ -6,6 +6,8 @@ public static class ScriptHost
 {
     public static Func<Script, object?>? InstanceFactory { get; set; }
 
+    public static Action<Script>? InstanceAttached { get; set; }
+
     public static Action<Script, object>? InstanceReleaser { get; set; }
 
     public static Func<IReadOnlyList<ScriptDescription>>? ScriptsProvider { get; set; }
@@ -17,6 +19,8 @@ public static class ScriptHost
         if (InstanceFactory is null || string.IsNullOrWhiteSpace(component.Script))
             return;
         component.Instance = InstanceFactory(component);
+        if (component.Instance is not null)
+            InstanceAttached?.Invoke(component);
     }
 
     internal static void DetachInstance(Script component)

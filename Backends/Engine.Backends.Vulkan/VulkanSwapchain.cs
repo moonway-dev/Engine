@@ -275,12 +275,14 @@ internal unsafe sealed class VulkanSwapchain : ISwapchain, IDisposable
         return views;
     }
 
-    public AcquireResult AcquireImage(VkSemaphore signalSemaphore)
+    public AcquireResult AcquireImage(VkSemaphore signalSemaphore, ulong timeout)
     {
         EnsureValid();
         uint imageIndex = 0;
         Result result = _device.SwapchainExtension.AcquireNextImage(
-            _device.Handle, _handle, ulong.MaxValue, signalSemaphore, default, ref imageIndex);
+            _device.Handle, _handle, timeout, signalSemaphore, default, ref imageIndex);
+        if (result is Result.NotReady or Result.Timeout)
+            return AcquireResult.NotReadyValue;
         if (result == Result.ErrorOutOfDateKhr)
         {
             _dirty = true;
@@ -373,6 +375,10 @@ internal unsafe sealed class VulkanSwapchain : ISwapchain, IDisposable
     public readonly struct AcquireResult
     {
         public bool OutOfDate { get; private init; }
+
+        public bool NotReady { get; private init; }
+
+        public static AcquireResult NotReadyValue => new() { NotReady = true };
 
         public uint ImageIndex { get; private init; }
 

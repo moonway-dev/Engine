@@ -209,6 +209,8 @@ internal unsafe sealed class VulkanRHI : IRHI
         return properties.OptimalTilingFeatures.HasFlag(FormatFeatureFlags.ColorAttachmentBlendBit);
     }
 
+    public bool NonBlockingFrames { get; set; }
+
     public FrameStatus BeginFrame()
     {
         EnsureInitialized();
@@ -220,9 +222,12 @@ internal unsafe sealed class VulkanRHI : IRHI
         if (_swapchain!.IsSuspended || _swapchain.Extent.Width == 0 || _swapchain.Extent.Height == 0)
             return FrameStatus.Skipped;
         Frame frame = _frames[(int)_frameIndex];
+        ulong timeout = NonBlockingFrames ? 0ul : ulong.MaxValue;
         fixed (Fence* fencePointer = &frame.InFlight)
         {
-            Result waitResult = _vk.WaitForFences(_device!.Handle, 1, fencePointer, new Bool32(true), ulong.MaxValue);
+            Result waitResult = _vk.WaitForFences(_device!.Handle, 1, fencePointer, new Bool32(true), timeout);
+            if (waitResult == Result.Timeout && NonBlockingFrames)
+                return FrameStatus.Skipped;
             if (waitResult != Result.Success)
             {
                 _unusable = true;
@@ -233,15 +238,17 @@ internal unsafe sealed class VulkanRHI : IRHI
             .ReleaseResourcesAfterFence(frame.SubmissionAccepted);
         frame.SubmissionAccepted = false;
 
-        VulkanSwapchain.AcquireResult acquire = _swapchain!.AcquireImage(frame.ImageAvailable);
+        VulkanSwapchain.AcquireResult acquire = _swapchain!.AcquireImage(frame.ImageAvailable, timeout);
         if (acquire.OutOfDate)
         {
             _swapchain.EnsureValid();
             EnsureRenderFinishedSemaphores();
-            acquire = _swapchain.AcquireImage(frame.ImageAvailable);
+            acquire = _swapchain.AcquireImage(frame.ImageAvailable, timeout);
             if (acquire.OutOfDate)
                 return FrameStatus.Skipped;
         }
+        if (acquire.NotReady)
+            return FrameStatus.Skipped;
         EnsureRenderFinishedSemaphores();
         _currentImageIndex = acquire.ImageIndex;
         if (frame.SubmittedFrameNumber >= 0)

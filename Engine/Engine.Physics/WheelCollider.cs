@@ -11,6 +11,8 @@ internal enum SuspensionProbeState
     Blocked,
 }
 
+public readonly record struct WheelVisualState(float Travel, float Roll, float SteeringDegrees);
+
 [InspectorTooltip("Sphere-cast suspension wheel. Place on a child object of the vehicle, one per wheel; drives the wheel mesh rotation and travel.")]
 public sealed class WheelCollider : Component
 {
@@ -98,6 +100,22 @@ public sealed class WheelCollider : Component
     internal float RenderInterpolationAlpha { get; set; } = 1f;
     internal bool HasVisual { get; set; }
     internal float SpinAngularVelocity => _spinAngularVelocity;
+
+    public bool TryGetNetworkVisualState(out WheelVisualState state)
+    {
+        state = new WheelVisualState(LastTravel, LastRoll, LastSteer);
+        return HasVisual;
+    }
+
+    public void ApplyNetworkVisualState(WheelVisualState state)
+    {
+        var chassis = ResolveChassis().Transform;
+        chassis.RenderWorldMatrix.Decompose(out _, out Quaternion rotation, out Vector3 position);
+        Vector3 up = rotation.Rotate(Vector3.Up);
+        Vector3 anchor = SuspensionTopWorld(position, rotation, LocalAnchor, SuspensionDistance, Frequency, GizmoGravityMagnitude);
+        UpdateVisualOnly(Transform, rotation, anchor, -up, state.Travel, up, rotation.Rotate(Vector3.Forward),
+            state.SteeringDegrees * MathUtil.DegToRad, state.Roll, renderOnly: true);
+    }
 
     internal GameObject ResolveChassis()
     {

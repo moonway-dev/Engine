@@ -68,6 +68,25 @@ public sealed class WheelPresentationTests
     }
 
     [Fact]
+    public void NetworkWheelStateUsesInterpolatedChassisPose()
+    {
+        var scene = new Scene.Scene("Network wheel");
+        var chassis = scene.CreateObject("Car");
+        chassis.AddComponent<Rigidbody>();
+        var wheelObject = scene.CreateObject("Wheel");
+        wheelObject.SetParent(chassis);
+        var wheel = wheelObject.AddComponent<WheelCollider>();
+        chassis.Transform.SetRenderPose(new Vector3(5, 0, 0), Quaternion.Identity);
+        wheel.ApplyNetworkVisualState(new WheelVisualState(0.3f, 1f, 30f));
+        wheelObject.Transform.RenderWorldMatrix.Decompose(out _, out Quaternion rotated, out Vector3 position);
+        Assert.True(position.X > 4f);
+        wheel.ApplyNetworkVisualState(new WheelVisualState(0.3f, 0f, 0f));
+        wheelObject.Transform.RenderWorldMatrix.Decompose(out _, out Quaternion straight, out _);
+        Assert.NotEqual(straight, rotated);
+        Assert.Equal(Vector3.Zero, wheelObject.Transform.Position);
+    }
+
+    [Fact]
     public void WheelFindsChassisThroughIntermediateObjects()
     {
         Scene.Scene scene = new("Nested wheel");

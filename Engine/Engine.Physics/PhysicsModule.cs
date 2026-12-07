@@ -3,6 +3,7 @@ using System.Globalization;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Scene;
+using Engine.Physics.Networking;
 
 namespace Engine.Physics;
 
@@ -19,6 +20,11 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     private ILogger? _log;
     private Scene.Scene? _attachedScene;
     private bool _framePrepared;
+    private NetworkManager[] _networkManagers = [];
+    private SceneNetworkSession? _networkSession;
+    private NetworkMode _networkAttemptedMode;
+    private GameObject? _offlinePlayer;
+    private NetworkManager? _offlineManager;
 
     private readonly record struct Configuration(RigidBodyKind Kind, string ConfigKey);
 
@@ -44,6 +50,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     public Vector3 Gravity { get; set; } = new(0f, -9.81f, 0f);
     public bool SimulationActive { get; set; } = true;
     public Func<GameObject, PhysicsMeshData?>? MeshDataResolver { get; set; }
+    public Func<AssetReference, PrefabAsset>? PlayerPrefabResolver { get; set; }
     public float RenderInterpolationAlpha { get; private set; } = 1f;
     public bool IsWorldInitialized => _world is not null;
 
@@ -115,7 +122,10 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     {
         ArgumentNullException.ThrowIfNull(scene);
         ClearRegistrations();
+        StopNetworking();
+        RemoveOfflinePlayer();
         _attachedScene = scene;
+        _networkManagers = scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).ToArray();
         if (_world is not null)
         {
             _world.Dispose();
@@ -192,6 +202,106 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             }
         }
         ApplyWheelVisuals();
+        if (SimulationActive)
+            UpdateNetworking(frameTime.DeltaTime);
+    }
+
+    private void UpdateNetworking(float deltaSeconds)
+    {
+        if (_networkManagers.Length == 0)
+            return;
+        var active = _networkManagers.Where(manager => manager.Owner is not null && manager.IsActiveInHierarchy && manager.Mode != NetworkMode.Offline).ToArray();
+        if (active.Length == 0)
+        {
+            StopNetworking();
+            SpawnOfflinePlayer();
+            return;
+        }
+
+        RemoveOfflinePlayer();
+        if (active.Length > 1)
+        {
+            StopNetworking();
+            foreach (var manager in active)
+                manager.Status = "Only one active NetworkManager is supported per scene.";
+            return;
+        }
+
+        NetworkManager current = active[0];
+        if (_networkSession is { } running && (!ReferenceEquals(running.Manager, current) || running.Mode != current.Mode))
+            StopNetworking();
+        try
+        {
+            if (_networkSession is null && _networkAttemptedMode != current.Mode)
+            {
+                _networkAttemptedMode = current.Mode;
+                _networkSession = new SceneNetworkSession(current, this, ResolvePlayerPrefab(current));
+            }
+            _networkSession?.Advance(deltaSeconds);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or FormatException or OverflowException or InvalidDataException or IOException or System.Text.Json.JsonException or System.Net.Sockets.SocketException)
+        {
+            StopNetworking();
+            _networkAttemptedMode = current.Mode;
+            current.Status = exception.Message;
+            _log?.Warning($"Networking: {exception.Message}");
+        }
+    }
+
+    private PrefabAsset? ResolvePlayerPrefab(NetworkManager manager)
+    {
+        if (manager.PlayerPrefab.IsEmpty)
+            return null;
+        return PlayerPrefabResolver?.Invoke(manager.PlayerPrefab)
+            ?? throw new InvalidOperationException("The player prefab resolver is unavailable.");
+    }
+
+    private void SpawnOfflinePlayer()
+    {
+        var manager = _networkManagers.FirstOrDefault(manager => manager.Owner is not null
+            && manager.IsActiveInHierarchy && !manager.PlayerPrefab.IsEmpty);
+        if (ReferenceEquals(_offlineManager, manager))
+            return;
+
+        RemoveOfflinePlayer();
+        if (manager is null)
+            return;
+        _offlineManager = manager;
+        try
+        {
+            GameObject player = ResolvePlayerPrefab(manager)!.Instantiate(manager.Scene);
+            _offlinePlayer = player;
+            var start = manager.Scene.EnumerateHierarchy().Select(gameObject => gameObject.GetComponent<NetworkPlayerStart>())
+                .OfType<NetworkPlayerStart>().Where(start => start.IsActiveInHierarchy).MinBy(start => start.Order);
+            if (start is not null)
+            {
+                player.Transform.Position = start.Transform.Position;
+                player.Transform.Rotation = start.Transform.Rotation;
+            }
+            if (!string.IsNullOrWhiteSpace(manager.LocalPlayerTag))
+                player.Tag = manager.LocalPlayerTag;
+            player.Active = true;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or IOException or System.Text.Json.JsonException)
+        {
+            manager.Status = exception.Message;
+            _log?.Warning($"Player prefab: {exception.Message}");
+        }
+    }
+
+    private void RemoveOfflinePlayer()
+    {
+        if (_offlinePlayer is { } player)
+            player.Scene.Remove(player);
+        _offlinePlayer = null;
+        _offlineManager = null;
+    }
+
+    private void StopNetworking()
+    {
+        _networkSession?.Dispose();
+        _networkSession = null;
+        _networkAttemptedMode = NetworkMode.Offline;
     }
 
     public void FixedUpdate(in FrameTime frameTime)
@@ -472,10 +582,14 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     private void SyncBodies()
     {
         _world!.Gravity = Gravity;
+        var network = _networkSession?.Manager;
+        if (network is null && SimulationActive)
+            network = _networkManagers.FirstOrDefault(manager => manager.Owner is not null
+                && manager.IsActiveInHierarchy && manager.Mode != NetworkMode.Offline);
         List<GameObject> active = [];
         foreach (GameObject gameObject in _attachedScene!.EnumerateHierarchy())
         {
-            if (!gameObject.IsActiveInHierarchy)
+            if (!gameObject.IsActiveInHierarchy || network is not null && UsesRemotePhysics(gameObject, network))
                 continue;
             if (gameObject.GetComponent<CharacterController>() is { } characterController)
                 characterController.World = _world;
@@ -670,6 +784,25 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         }
     }
 
+    private static bool UsesRemotePhysics(GameObject gameObject, NetworkManager manager)
+    {
+        if (manager.Mode == NetworkMode.Offline)
+            return false;
+
+        for (GameObject? current = gameObject; current is not null; current = current.Parent)
+        {
+            if (current.GetComponent<NetworkIdentity>() is not { Enabled: true } identity)
+                continue;
+            var transform = current.GetComponent<NetworkTransform>();
+            if (transform is { Enabled: true, OwnerSimulatesPhysics: true })
+                return identity.OwnerId == 0 ? manager.Mode == NetworkMode.Client : identity.OwnerId != manager.LocalPlayerId;
+            if (manager.Mode == NetworkMode.Client && (transform is { Enabled: true, ServerSimulatesPhysics: true }
+                || current.GetComponent<NetworkRigidbody>() is { Enabled: true }))
+                return true;
+        }
+        return false;
+    }
+
     private static bool HasRigidBodyAncestor(GameObject gameObject)
     {
         for (GameObject? current = gameObject.Parent; current is not null; current = current.Parent)
@@ -848,6 +981,9 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
 
     public void Shutdown()
     {
+        StopNetworking();
+        RemoveOfflinePlayer();
+        _networkManagers = [];
         ClearRegistrations();
         _world?.Dispose();
         _world = null;

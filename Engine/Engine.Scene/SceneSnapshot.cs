@@ -182,6 +182,7 @@ public sealed class SceneSnapshot
                 GameObject gameObject = scene.CreateObject(objectData.Name);
                 createdObjects.Add(gameObject);
                 scene.ReRegisterWithId(gameObject, entityIds[objectData.Id]);
+                gameObject.Tag = objectData.Tag ?? "Untagged";
                 gameObject.Active = objectData.Active;
                 gameObject.Transform.SetLocalTRS(
                     ToVector3(objectData.Transform.Position),
@@ -360,6 +361,7 @@ public sealed class SceneSnapshot
             {
                 Id = gameObject.Id,
                 Name = gameObject.Name,
+                Tag = gameObject.Tag,
                 Active = gameObject.Active,
                 ParentId = gameObject.Parent is not null && objects.Contains(gameObject.Parent)
                     ? gameObject.Parent.Id
@@ -782,6 +784,7 @@ public sealed class SceneObjectSnapshot
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "GameObject";
+    public string Tag { get; set; } = "Untagged";
     public bool Active { get; set; } = true;
     public Guid? ParentId { get; set; }
     public TransformSnapshot Transform { get; set; } = new();
@@ -841,6 +844,7 @@ internal static class SceneSnapshotMigration
                 {
                     Id = objectId,
                     Name = ReadString(objectElement, "name") ?? "GameObject",
+                    Tag = ReadString(objectElement, "tag") ?? "Untagged",
                     Active = ReadBool(objectElement, "active", true),
                     ParentId = ReadGuid(objectElement, "parentId"),
                     Transform = ReadTransform(objectElement),

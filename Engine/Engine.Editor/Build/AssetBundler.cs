@@ -96,7 +96,7 @@ public static class AssetBundler
         {
             ScriptCompiler compiler = new();
             using MemoryStream assemblyOutput = new();
-            ScriptCompilationResult result = compiler.Compile(scriptsRoot, assemblyOutput);
+            ScriptCompilationResult result = compiler.Compile(scriptsRoot, assemblyOutput, DllPluginSettings.Find(projectRoot, request.Profile.Platform, request.Profile.OutputDirectory));
             if (!result.Success)
             {
                 foreach (string error in result.Errors.Take(16))
@@ -200,7 +200,7 @@ public static class AssetBundler
         {
             string extension = Path.GetExtension(file);
             if (extension.Equals(".meta", StringComparison.OrdinalIgnoreCase)
-                || SkippedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase))
+                || SkippedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase) || file.EndsWith(".dll.plugin.json", StringComparison.OrdinalIgnoreCase))
                 continue;
             string key = Path.GetRelativePath(projectRoot, file).Replace(Path.DirectorySeparatorChar, '/');
             if (entries.ContainsKey(key))

@@ -88,6 +88,11 @@ public sealed class InspectorPanel : EditorPanel
             InspectorEditing.SetObjectProperty(_context, objectId, nameof(GameObject.Name), current => current.Name, (current, value) => current.Name = value, name);
         InspectorEditing.EndMergeAfterEdit(_context);
 
+        string tag = gameObject.Tag;
+        if (ImGui.InputText("Tag", ref tag, 256))
+            InspectorEditing.SetObjectProperty(_context, objectId, nameof(GameObject.Tag), current => current.Tag, (current, value) => current.Tag = value, tag);
+        InspectorEditing.EndMergeAfterEdit(_context);
+
         ImGui.SeparatorText("Components");
         if (ImGui.BeginChild("ComponentList", new NumericsVector2(0f, ImGui.GetFrameHeightWithSpacing() * 4f), ImGuiChildFlags.Borders))
         {

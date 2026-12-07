@@ -18,7 +18,6 @@ public sealed class HudController : ScriptBehaviour
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
 
-    public EntityReference Car;
     public EntityReference Camera;
     public EntityReference Ui;
 
@@ -40,6 +39,9 @@ public sealed class HudController : ScriptBehaviour
     private UIDocument? _document;
     private GameObject? _car;
     private GameObject? _camera;
+    private Vector3 _previousCarPosition;
+    private GameObject? _previousCar;
+    private float _previousCarTime;
     private float _fps = 60f;
     private float _nextScan;
     private float _nextText;
@@ -80,7 +82,7 @@ public sealed class HudController : ScriptBehaviour
             ?? Owner.GetComponent<UIDocument>()
             ?? Find("HUD")?.GetComponent<UIDocument>();
 
-        _car = Car.Resolve(Scene) ?? Find("Car");
+        _car = Scene.FindWithTag("Player");
         _camera = Camera.Resolve(Scene) ?? Find("Main Camera");
         UpdateExpand();
         ScanScene();
@@ -90,6 +92,7 @@ public sealed class HudController : ScriptBehaviour
     {
         if (_document is null)
             return;
+        _car = Scene.FindWithTag("Player");
 
         if (Time.TotalTime >= _nextScan)
         {
@@ -111,6 +114,15 @@ public sealed class HudController : ScriptBehaviour
         UIDocument document = _document!;
         Vector3 velocity = _car is not null ? Physics.GetLinearVelocity(_car) : Vector3.Zero;
         float speedKmh = velocity.Length * 3.6f;
+        var manager = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+        if (manager?.Mode == NetworkMode.Client && _car is not null && _car.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics != true)
+        {
+            float elapsed = Time.TotalTime - _previousCarTime;
+            speedKmh = _previousCar == _car && elapsed > 0.0001f ? Vector3.Distance(_car.Transform.Position, _previousCarPosition) / elapsed * 3.6f : 0f;
+            _previousCar = _car;
+            _previousCarPosition = _car.Transform.Position;
+            _previousCarTime = Time.TotalTime;
+        }
         float displaySpeed = speedKmh < 0.5f ? 0f : speedKmh;
         document.SetText("SpeedValue", ((int)MathF.Round(displaySpeed)).ToString());
 

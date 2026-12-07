@@ -505,7 +505,9 @@ public sealed class ProjectBrowserPanel : EditorPanel
         _selectedPath = entry.FullPath;
         try
         {
-            if (entry.Kind == AssetKind.Material)
+            if (!entry.IsDirectory && string.Equals(Path.GetExtension(entry.FullPath), ".dll", StringComparison.OrdinalIgnoreCase))
+                _context.SelectEditorObject(new DllPluginDocument(entry.FullPath));
+            else if (entry.Kind == AssetKind.Material)
                 _context.SelectMaterial(entry.RelativePath);
             else if (entry.Kind == AssetKind.AnimationClip)
                 _context.SelectClip(entry.RelativePath);

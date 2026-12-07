@@ -530,6 +530,7 @@ internal sealed class EditorAppModule(
         renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
         _assets.Diagnostic += message => _log!.Warning(message);
         physics.MeshDataResolver = _assets.RequestPhysicsMesh;
+        physics.PlayerPrefabResolver = reference => Engine.Scene.PrefabAsset.Load(_assets.Catalog.ResolvePath(reference), reference.Key);
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);

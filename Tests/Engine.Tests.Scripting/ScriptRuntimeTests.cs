@@ -61,6 +61,25 @@ public sealed class ScriptRuntimeTests : IDisposable
         """;
 
     [Fact]
+    public void ScriptAttachedDuringPlayRunsAndCleansUp()
+    {
+        File.WriteAllText(Path.Combine(_root, "LifecycleScript.cs"), LifecycleSource);
+        using ScriptingModule module = CreateModule();
+        SceneModel scene = new("Dynamic lifecycle");
+        module.AttachScene(scene);
+        module.BeginPlay(scene);
+        Script script = (Script)scene.CreateObject("Spawned").AddComponent("LifecycleScript");
+        object behaviour = script.Instance!;
+        Type type = behaviour.GetType();
+        module.Update(new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0));
+        Assert.Equal(1, (int)type.GetProperty("StartCount")!.GetValue(behaviour)!);
+        Assert.Equal(1, (int)type.GetProperty("UpdateCount")!.GetValue(behaviour)!);
+        module.EndPlay(scene);
+        Assert.Equal(1, (int)type.GetProperty("DisableCount")!.GetValue(behaviour)!);
+        Assert.Equal(1, (int)type.GetProperty("DestroyCount")!.GetValue(behaviour)!);
+    }
+
+    [Fact]
     public void PublicScriptFacadesWorkFromCompiledGameplayCode()
     {
         File.WriteAllText(Path.Combine(_root, "Facades.cs"), """

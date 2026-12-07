@@ -27,6 +27,7 @@
       <_Parameter2>$(GamePackKey)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
+  <Import Project="$(GamePluginReferences)" Condition="'$(GamePluginReferences)' != ''" />
   <Target Name="ExcludePackedUiAssets" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
