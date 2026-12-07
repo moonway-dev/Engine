@@ -98,6 +98,36 @@ public class ShaderCompilerTests : IDisposable
 
     private SlangShaderCompiler CreateCompiler() => new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"));
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Compile_ClusteredLightingPrograms_ReflectBindings(int targetIndex)
+    {
+        ShaderTargetInfo target = targetIndex switch
+        {
+            0 => ShaderTargetInfo.SpirV,
+            1 => ShaderTargetInfo.Dxil,
+            _ => ShaderTargetInfo.Dxbc,
+        };
+        SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"), target: target);
+        string directory = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders");
+        foreach (string shader in new[] { "PBR.slang", "ParticleBillboard.slang", "ParticleMesh.slang", "ClusteredLightCull.slang" })
+        {
+            bool compute = shader == "ClusteredLightCull.slang";
+            ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(directory, shader), compute
+                ? [(ShaderStage.Compute, "csMain")]
+                : [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
+            DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets, layout => layout.SetIndex == 0);
+            uint lights = compute ? 1u : shader == "PBR.slang" ? 4u : 5u;
+            uint grid = compute ? 0u : shader == "PBR.slang" ? 11u : 6u;
+            uint lists = compute ? 2u : shader == "PBR.slang" ? 12u : 7u;
+            Assert.Equal(DescriptorType.StorageBuffer, Assert.Single(set.Bindings, binding => binding.Binding == lights).Type);
+            Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == grid).Type);
+            Assert.Equal(DescriptorType.StorageBuffer, Assert.Single(set.Bindings, binding => binding.Binding == lists).Type);
+        }
+    }
+
     [Fact]
     public void Compile_ProducesSpirVWithReflection()
     {

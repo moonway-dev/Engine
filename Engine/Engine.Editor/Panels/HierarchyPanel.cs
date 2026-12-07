@@ -280,6 +280,8 @@ public sealed class HierarchyPanel : EditorPanel
                 Create(parent, "Directional Light", gameObject => gameObject.AddComponent<Light>().Kind = LightKind.Directional);
             if (ImGui.MenuItem("Point Light"))
                 Create(parent, "Point Light", gameObject => gameObject.AddComponent<Light>().Kind = LightKind.Point);
+            if (ImGui.MenuItem("Spot Light"))
+                Create(parent, "Spot Light", gameObject => gameObject.AddComponent<Light>().Kind = LightKind.Spot);
             ImGui.EndMenu();
         }
     }

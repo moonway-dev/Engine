@@ -136,6 +136,12 @@ public sealed class WheelCollider : Component
         return MathUtil.Clamp(suspensionDistance - restCompression, 0f, suspensionDistance);
     }
 
+    internal static float ConstrainVisualTravel(float travel, Vector3 anchor, Vector3 up, float radius, Vector3 normal, Vector3 contact)
+    {
+        float supportedTravel = Vector3.Dot(anchor - (contact + normal * radius), up);
+        return MathF.Min(travel, supportedTravel);
+    }
+
     internal static float IntegrateWheelSpin(float angularVelocity, float motorTorque, float brakeTorque, bool airborne, float deltaTime)
     {
         float next = angularVelocity + (motorTorque / WheelSpinInertia) * deltaTime;
@@ -304,10 +310,8 @@ public sealed class WheelCollider : Component
         Vector3 steeredForward = steerRotation.Rotate(forward);
 
         Vector3 velocityAtAnchor = world.GetBodyVelocityAtPoint(chassisBody, anchor);
-        float compressionVelocity = Vector3.Dot(velocityAtAnchor, down);
         float springStrength = sprungMass * 4f * MathF.PI * MathF.PI * Frequency * Frequency;
         float damping = 2f * DampingRatio * MathF.Sqrt(springStrength * sprungMass);
-        float dampingForce = MathUtil.Clamp(compressionVelocity * damping, -MaxDampingForce, MaxDampingForce);
 
         SuspensionProbeState state = ProbeSupport(world, chassisBody, anchor, up, SuspensionDistance, Radius, out float travel, out Vector3 surfaceNormal, out Vector3 contact);
         if (state == SuspensionProbeState.Airborne)
@@ -333,17 +337,16 @@ public sealed class WheelCollider : Component
             float compression = SuspensionDistance - travel;
             Compression = compression;
             ContactPoint = contact;
-            Vector3 wheelCenter = anchor - up * travel;
-            Vector3 contactToCenter = wheelCenter - contact;
-            Vector3 rawNormal = contactToCenter.LengthSquared > MathUtil.Epsilon * MathUtil.Epsilon
-                ? contactToCenter.Normalized
-                : surfaceNormal;
+            Vector3 rawNormal = surfaceNormal;
             Vector3 normal = Vector3.Lerp(_smoothedNormal, rawNormal, MathUtil.Clamp(deltaTime * NormalSmoothingRate, 0f, 1f));
             normal = normal.LengthSquared > MathUtil.Epsilon * MathUtil.Epsilon ? normal.Normalized : rawNormal;
             _smoothedNormal = normal;
             _smoothedCompression = MathUtil.Lerp(_smoothedCompression, compression, MathUtil.Clamp(deltaTime * TireComplianceRate, 0f, 1f));
         }
 
+        Vector3 dampingNormal = state == SuspensionProbeState.Supported ? surfaceNormal : up;
+        float compressionVelocity = -Vector3.Dot(velocityAtAnchor, dampingNormal) / MathF.Max(Vector3.Dot(up, dampingNormal), MinSupportNormal);
+        float dampingForce = MathUtil.Clamp(compressionVelocity * damping, -MaxDampingForce, MaxDampingForce);
         float force = MathUtil.Clamp(_smoothedCompression * springStrength + dampingForce, 0f, MaxSuspensionForce);
         world.ApplyImpulseAtPoint(chassisBody, up * force * deltaTime, anchor);
 

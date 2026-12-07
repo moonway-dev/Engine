@@ -587,12 +587,10 @@ public sealed partial class RendererModule
     {
         if (_particleLights.Count == 0)
             return;
-        int available = Math.Max(0, LightsData.MaxLights - _lights.Count);
-        for (int index = 0; index < _particleLights.Count && available > 0; index++)
+        for (int index = 0; index < _particleLights.Count; index++)
         {
             (Vector3 position, Color color, float intensity, float range) = _particleLights[index];
             _lights.Add(Light.Point(position, new Vector3(color.R, color.G, color.B), intensity, MathF.Max(range, 0.01f)));
-            available--;
         }
     }
 
@@ -601,17 +599,10 @@ public sealed partial class RendererModule
         _particleLights.Clear();
         if (_particleSystems.Count == 0)
             return;
-        int budget = Math.Max(0, LightsData.MaxLights - _lights.Count);
-        if (budget == 0)
-            return;
         foreach (ParticleSystem system in _particleSystems)
         {
-            if (!system.Lights.Enabled)
-                continue;
-            ParticleSimulation.BuildParticleLights(system, _particleLights, budget);
-            budget = Math.Max(0, budget - _particleLights.Count);
-            if (budget == 0)
-                break;
+            if (system.Lights.Enabled)
+                ParticleSimulation.BuildParticleLights(system, _particleLights, system.Lights.MaximumLights);
         }
     }
 
@@ -644,7 +635,7 @@ public sealed partial class RendererModule
                 set.WriteSampler(2, _linearSampler!);
                 set.WriteTexture(3, depthTexture);
                 set.WriteStorageBuffer(4, _particleInstanceBuffer);
-                set.WriteUniformBuffer(5, _uniformRing.Buffer, _lightsAllocation.Offset, (ulong)Marshal.SizeOf<LightsData>());
+                BindClusteredLighting(set, gameView, 5, 6, 7);
                 _frameSets[_activeFrameSlot].Add(set);
                 commandBuffer.BindGraphicsPipeline(pipeline);
                 commandBuffer.BindDescriptorSet(set, 0);

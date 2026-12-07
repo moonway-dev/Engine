@@ -1,4 +1,4 @@
-﻿using Engine.Core;
+using Engine.Core;
 using Engine.Mathematics;
 using Engine.RHI;
 
@@ -10,6 +10,7 @@ public sealed class RenderGraph : IDisposable
     private readonly ILogger _log;
     private readonly List<RenderGraphPass> _passes = [];
     private readonly List<RenderGraphResource> _resources = [];
+    private readonly Dictionary<int, ITexture> _executionTextures = [];
     private readonly List<RenderGraphMemoryResource> _memoryResources = [];
     private readonly List<RenderGraphBufferResource> _buffers = [];
     private readonly List<RenderGraphAccelerationStructureResource> _accelerationStructures = [];
@@ -20,6 +21,7 @@ public sealed class RenderGraph : IDisposable
     private readonly ColorAttachmentInfo[][] _attachmentBuffers = new ColorAttachmentInfo[9][];
     private readonly HashSet<ITexture> _usedTextures = [];
     private RenderGraphCompilation? _compilation;
+    private bool _compiledTexturesRealized;
     private bool _disposed;
     private int _nextPhysicalAllocationId;
 
@@ -711,8 +713,10 @@ public sealed class RenderGraph : IDisposable
         }
         foreach (RenderGraphBarrier barrier in compilation.TailBarriers)
             ExecuteBarrier(barrier, commandBuffer);
-        foreach (RenderGraphMemoryResource resource in _memoryResources.Where(resource => resource.IsImported && resource.FirstUse >= 0 && resource.FinalState is not null))
+        foreach (RenderGraphMemoryResource resource in _memoryResources)
         {
+            if (!resource.IsImported || resource.FirstUse < 0 || resource.FinalState is null)
+                continue;
             RenderGraphMemoryState finalState = resource.FinalState!.Value;
             TransitionMemoryResource(resource, finalState, IsWriteAccess(finalState.Access), commandBuffer);
             resource.CurrentState = finalState;
@@ -1248,13 +1252,16 @@ public sealed class RenderGraph : IDisposable
 
     private void EnsureCompiledBuffers()
     {
-        foreach (RenderGraphBufferResource resource in _buffers.Where(resource => resource.Transient && (resource.FirstUse >= 0 || resource.IsPinned)))
+        foreach (RenderGraphBufferResource resource in _buffers)
         {
+            if (!resource.Transient || (resource.FirstUse < 0 && !resource.IsPinned))
+                continue;
             if (resource.Buffer is not null && resource.PhysicalDescription == resource.CompiledDescription)
                 continue;
             IBuffer buffer = _device.CreateBuffer(resource.CompiledDescription);
             _ownedBuffers.Add(buffer);
             resource.Buffer = buffer;
+            resource.CurrentState = resource.InitialState;
             resource.PhysicalDescription = resource.CompiledDescription;
             resource.PhysicalAllocationId = _nextPhysicalAllocationId++;
         }
@@ -1336,32 +1343,49 @@ public sealed class RenderGraph : IDisposable
 
     private void EnsureCompiledTextures()
     {
-        Dictionary<int, ITexture> executionTextures = [];
-        foreach (RenderGraphResource resource in _resources.Where(item => item.Transient && item.PhysicalAllocationId >= 0 && item.Texture is not null).OrderBy(item => item.DeclarationIndex))
-            executionTextures.TryAdd(resource.PhysicalAllocationId, resource.Texture!);
-        foreach (RenderGraphResource resource in _resources.Where(item => item.Transient && (item.FirstUse >= 0 || item.IsPinned)).OrderBy(item => item.DeclarationIndex))
+        if (_compiledTexturesRealized)
+            return;
+        Dictionary<int, ITexture> executionTextures = _executionTextures;
+        try
         {
-            if (resource.PhysicalAllocationId < 0)
+            for (int i = 0; i < _resources.Count; i++)
             {
-                TextureDescription description = resource.CompiledDescription;
-                TextureDescriptionKey key = TextureDescriptionKey.From(description);
-                resource.PhysicalAllocationId = _nextPhysicalAllocationId++;
-                resource.PhysicalDescription = description;
-                if (!executionTextures.TryGetValue(resource.PhysicalAllocationId, out ITexture? standaloneTexture))
+                RenderGraphResource resource = _resources[i];
+                if (resource.Transient && resource.PhysicalAllocationId >= 0 && resource.Texture is not null)
+                    executionTextures.TryAdd(resource.PhysicalAllocationId, resource.Texture);
+            }
+            for (int i = 0; i < _resources.Count; i++)
+            {
+                RenderGraphResource resource = _resources[i];
+                if (!resource.Transient || (resource.FirstUse < 0 && !resource.IsPinned))
+                    continue;
+                if (resource.PhysicalAllocationId < 0)
                 {
-                    standaloneTexture = AcquirePooledTexture(key, description);
-                    executionTextures.Add(resource.PhysicalAllocationId, standaloneTexture);
+                    TextureDescription description = resource.CompiledDescription;
+                    TextureDescriptionKey key = TextureDescriptionKey.From(description);
+                    resource.PhysicalAllocationId = _nextPhysicalAllocationId++;
+                    resource.PhysicalDescription = description;
+                    if (!executionTextures.TryGetValue(resource.PhysicalAllocationId, out ITexture? standaloneTexture))
+                    {
+                        standaloneTexture = AcquirePooledTexture(key, description);
+                        executionTextures.Add(resource.PhysicalAllocationId, standaloneTexture);
+                    }
+                    resource.Texture = standaloneTexture;
+                    continue;
                 }
-                resource.Texture = standaloneTexture;
-                continue;
-            }
 
-            if (!executionTextures.TryGetValue(resource.PhysicalAllocationId, out ITexture? texture))
-            {
-                texture = AcquirePooledTexture(TextureDescriptionKey.From(resource.PhysicalDescription), resource.PhysicalDescription);
-                executionTextures.Add(resource.PhysicalAllocationId, texture);
+                if (!executionTextures.TryGetValue(resource.PhysicalAllocationId, out ITexture? texture))
+                {
+                    texture = AcquirePooledTexture(TextureDescriptionKey.From(resource.PhysicalDescription), resource.PhysicalDescription);
+                    executionTextures.Add(resource.PhysicalAllocationId, texture);
+                }
+                resource.Texture = texture;
             }
-            resource.Texture = texture;
+            _compiledTexturesRealized = true;
+        }
+        finally
+        {
+            executionTextures.Clear();
         }
     }
 
@@ -1402,7 +1426,8 @@ public sealed class RenderGraph : IDisposable
         {
             resource.UsedThisFrame = false;
             resource.LastUsedPass = -1;
-            resource.CurrentState = resource.InitialState;
+            if (resource is not RenderGraphBufferResource { Transient: true })
+                resource.CurrentState = resource.InitialState;
         }
         foreach (List<PooledTexture> pool in _texturePool.Values)
         foreach (PooledTexture texture in pool)
@@ -1791,6 +1816,7 @@ public sealed class RenderGraph : IDisposable
     private void InvalidateCompilation()
     {
         _compilation = null;
+        _compiledTexturesRealized = false;
         foreach (RenderGraphPass pass in _passes)
             pass.ResetCompilation();
     }

@@ -11,6 +11,7 @@ public enum LightType
 {
     Directional,
     Point,
+    Spot,
 }
 
 public sealed class Light
@@ -20,6 +21,9 @@ public sealed class Light
     public Vector3 Color { get; set; } = new(1f, 1f, 1f);
     public float Intensity { get; set; } = 1f;
     public float Range { get; set; } = 20f;
+    public Vector3 Direction { get; set; } = new(0f, 0f, -1f);
+    public float InnerConeAngle { get; set; } = 20f;
+    public float OuterConeAngle { get; set; } = 30f;
 
     public static Light Directional(Vector3 direction, Vector3 color, float intensity = 1f) => new()
     {
@@ -36,6 +40,18 @@ public sealed class Light
         Color = color,
         Intensity = intensity,
         Range = range,
+    };
+
+    public static Light Spot(Vector3 position, Vector3 direction, Vector3 color, float intensity = 1f, float range = 20f, float innerConeAngle = 20f, float outerConeAngle = 30f) => new()
+    {
+        Type = LightType.Spot,
+        DirectionOrPosition = position,
+        Direction = direction.Normalized,
+        Color = color,
+        Intensity = intensity,
+        Range = range,
+        InnerConeAngle = innerConeAngle,
+        OuterConeAngle = outerConeAngle,
     };
 }
 

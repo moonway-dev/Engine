@@ -8,7 +8,8 @@ import RtData;
 [[vk::binding(4, 0)]] RWTexture2D<float4> giOutput;
 [[vk::binding(7, 0)]] RWTexture2D<float4> validityOutput;
 [[vk::binding(6, 0)]] SamplerState iblSampler;
-[[vk::binding(8, 0)]] ConstantBuffer<LightsInput> lights;
+[[vk::binding(8, 0)]] StructuredBuffer<GpuLight> lights;
+[[vk::binding(10, 0)]] ConstantBuffer<ClusteredLightConstants> grid;
 [[vk::binding(9, 0)]] TextureCube environmentMap;
 
 #include "RtLighting.slang"

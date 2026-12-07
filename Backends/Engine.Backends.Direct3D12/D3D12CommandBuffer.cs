@@ -640,8 +640,36 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
     }
 
     public void BufferBarrier(IBuffer buffer, ulong size, PipelineStages sourceStages, ResourceAccess sourceAccess,
-        PipelineStages destinationStages, ResourceAccess destinationAccess, ulong offset = 0) =>
-        BufferBarrier(buffer, size, offset);
+        PipelineStages destinationStages, ResourceAccess destinationAccess, ulong offset = 0)
+    {
+        D3D12Buffer d3d12 = (D3D12Buffer)buffer;
+        if (d3d12.Memory is MemoryUsage.CpuToGpu or MemoryUsage.CpuOnly or MemoryUsage.GpuToCpu)
+            return;
+
+        ResourceStates state = ResourceStates.Common;
+        if (destinationAccess.HasFlag(ResourceAccess.ShaderWrite) || destinationAccess.HasFlag(ResourceAccess.AccelerationStructureWrite))
+            state = ResourceStates.UnorderedAccess;
+        else if (destinationAccess.HasFlag(ResourceAccess.TransferWrite))
+            state = ResourceStates.CopyDest;
+        else
+        {
+            if ((destinationAccess & (ResourceAccess.ShaderRead | ResourceAccess.AccelerationStructureRead)) != 0)
+                state |= ResourceStates.NonPixelShaderResource | ResourceStates.PixelShaderResource;
+            if ((destinationAccess & (ResourceAccess.VertexRead | ResourceAccess.UniformRead)) != 0)
+                state |= ResourceStates.VertexAndConstantBuffer;
+            if (destinationAccess.HasFlag(ResourceAccess.IndexRead))
+                state |= ResourceStates.IndexBuffer;
+            if (destinationAccess.HasFlag(ResourceAccess.IndirectRead))
+                state |= ResourceStates.IndirectArgument;
+            if (destinationAccess.HasFlag(ResourceAccess.TransferRead))
+                state |= ResourceStates.CopySource;
+        }
+
+        if (d3d12.State != state)
+            Transition(d3d12, state);
+        else if (state == ResourceStates.UnorderedAccess && (sourceAccess & (ResourceAccess.ShaderWrite | ResourceAccess.AccelerationStructureWrite)) != 0)
+            BufferBarrier(buffer, size, offset);
+    }
 
     public void MemoryBarrier(PipelineStages sourceStages, ResourceAccess sourceAccess,
         PipelineStages destinationStages, ResourceAccess destinationAccess)

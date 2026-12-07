@@ -62,10 +62,42 @@ public sealed class RayTracingLightingTests
             DescriptorSetLayout set = program.Reflection.DescriptorSets.Single(layout => layout.SetIndex == 0);
             uint lightBinding = filename == "RtGi.slang" ? 8u : 5u;
             Assert.Equal(ShaderStages.RayGeneration, Assert.Single(set.Bindings, binding => binding.Binding == lightBinding).Stages);
-            if (filename == "RtGi.slang")
-                Assert.DoesNotContain(set.Bindings, binding => binding.Binding == 10u);
-            else
+            Assert.Equal(DescriptorType.StorageBuffer, Assert.Single(set.Bindings, binding => binding.Binding == lightBinding).Type);
+            uint gridBinding = filename == "RtGi.slang" ? 10u : 12u;
+            Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == gridBinding).Type);
+            if (filename != "RtGi.slang")
                 Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 10u).Type);
+        }
+        finally
+        {
+            if (Directory.Exists(cache))
+                Directory.Delete(cache, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("RtReflections.slang", false)]
+    [InlineData("RtReflections.slang", true)]
+    [InlineData("RtGi.slang", false)]
+    [InlineData("RtGi.slang", true)]
+    public void RayGenerationReflectsClusteredLightBindings(string filename, bool dxil)
+    {
+        string cache = Path.Combine(Path.GetTempPath(), "EngineRtLightingTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            SlangShaderCompiler compiler = new(cacheDirectory: cache, target: dxil ? ShaderTargetInfo.Dxil : ShaderTargetInfo.SpirV);
+            ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(ShaderDirectory(), filename),
+                [(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")],
+                new Dictionary<string, string?> { ["RT_MATERIAL_TEXTURE_COUNT"] = "12" });
+            DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets, layout => layout.SetIndex == 0);
+            uint lightBinding = filename == "RtGi.slang" ? 8u : 5u;
+            uint gridBinding = filename == "RtGi.slang" ? 10u : 12u;
+            DescriptorBinding lights = Assert.Single(set.Bindings, binding => binding.Binding == lightBinding);
+            Assert.Equal(DescriptorType.StorageBuffer, lights.Type);
+            Assert.Equal(ShaderStages.RayGeneration, lights.Stages);
+            Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == gridBinding).Type);
+            if (dxil)
+                Assert.Equal((uint)Marshal.SizeOf<GpuLight>(), lights.ElementStride);
         }
         finally
         {
@@ -192,6 +224,11 @@ public sealed class RayTracingLightingTests
         SetField(renderer, gameView ? "_gameForwardPass" : "_forwardPass", forward);
         SetField(renderer, gameView ? "_gameDepth" : "_mainDepth", depth);
         SetField(renderer, gameView ? "_gameShadowDepth" : "_shadowDepth", shadow);
+        using IBuffer lightBuffer = device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Storage, Memory = MemoryUsage.GpuOnly });
+        SetField(renderer, "_clusterLightInput", graph.ImportBuffer("Lights", lightBuffer));
+        object lists = typeof(RendererModule).GetMethod("AddClusterLightCullPass", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(renderer, [forward, extent, gameView])!;
+        SetField(renderer, gameView ? "_gameClusterLists" : "_sceneClusterLists", lists);
         typeof(RendererModule).GetMethod("AddTransparentPass", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(renderer, [gameView, color, bloom]);
         RenderGraphPass glass = graph.Passes.Single(pass => pass.Name.EndsWith("Transparent", StringComparison.Ordinal));
@@ -209,7 +246,7 @@ public sealed class RayTracingLightingTests
             .GetField(gameView ? "_gamePreparedDrawItems" : "_scenePreparedDrawItems", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
         draws.Add(new RayTracingDrawItem(new RenderItem { Mesh = null!, Material = new Material { Transparent = true } }, null!));
         Assert.True(glass.ShouldExecute!());
-        Assert.Equal(new[] { "Opaque", copy.Name, glass.Name, "Bloom" }, graph.Compile().OrderedPasses.Select(pass => pass.Name));
+        Assert.Equal(new[] { gameView ? "GameClusteredLighting" : "SceneClusteredLighting", "Opaque", copy.Name, glass.Name, "Bloom" }, graph.Compile().OrderedPasses.Select(pass => pass.Name));
     }
 
     [Fact]

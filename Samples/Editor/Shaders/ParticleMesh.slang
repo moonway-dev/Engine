@@ -56,7 +56,9 @@ struct ParticleMeshInstance
 [[vk::binding(2, 0)]] SamplerState materialSampler;
 [[vk::binding(3, 0)]] Texture2D<float> sceneDepth;
 [[vk::binding(4, 0)]] StructuredBuffer<ParticleMeshInstance> instances;
-[[vk::binding(5, 0)]] ConstantBuffer<LightsInput> lights;
+[[vk::binding(5, 0)]] StructuredBuffer<GpuLight> lights;
+[[vk::binding(6, 0)]] ConstantBuffer<ClusteredLightConstants> grid;
+[[vk::binding(7, 0)]] StructuredBuffer<uint> clusterLists;
 [[vk::push_constant]] ParticleMeshPush push;
 
 struct MeshVertexInput
@@ -99,26 +101,21 @@ MeshVertexOutput vsMain(MeshVertexInput input, uint instanceId : SV_InstanceID)
 float3 shadeLit(float3 albedo, float3 normal, float3 position)
 {
     float3 result = albedo * 0.12;
-    uint count = min(lights.count, 8u);
-    for (uint index = 0u; index < count; index++)
+    uint offset = clusterListOffset(grid, position);
+    uint count = grid.counts.w > 0.5 ? ClusterOverflow : clusterLists[offset];
+    uint directionalCount = uint(grid.counts.y);
+    uint totalCount = uint(grid.counts.x);
+    uint iterations = (count & ClusterOverflow) != 0u ? totalCount : directionalCount + count;
+    for (uint index = 0u; index < iterations; index++)
     {
-        LightInput light = lights.lights[index];
+        uint lightIndex = (count & ClusterOverflow) != 0u || index < directionalCount
+            ? index : clusterLists[offset + 1u + index - directionalCount];
+        GpuLight light = lights[lightIndex];
         float3 toLight;
-        float attenuation = 1.0;
-        if (light.type == 0.0)
-        {
-            toLight = -light.directionOrPosition;
-        }
-        else
-        {
-            float3 offset = light.directionOrPosition - position;
-            float distance = length(offset);
-            toLight = distance > 1e-5 ? offset / distance : float3(0.0, 1.0, 0.0);
-            attenuation = saturate(1.0 - distance / max(light.range, 0.0001));
-            attenuation *= attenuation;
-        }
+        float attenuation;
+        evaluateGpuLight(light, position, toLight, attenuation);
         float ndotl = saturate(dot(normal, toLight));
-        result += albedo * light.color * (light.intensity * ndotl * attenuation);
+        result += albedo * light.colorIntensity.rgb * (light.colorIntensity.w * ndotl * attenuation);
     }
     return result;
 }

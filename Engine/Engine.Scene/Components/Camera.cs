@@ -31,6 +31,7 @@ public enum LightKind
 {
     Directional,
     Point,
+    Spot,
 }
 
 [InspectorTooltip("Scene light. Directional lights light the whole scene, point lights light around their position.")]
@@ -51,4 +52,10 @@ public sealed class Light : Component
     [InspectorTooltip("Point light reach in world units. Has no effect on directional lights.")]
     [InspectorRange(0f, 500f)]
     public float Range { get; set; } = 20f;
+
+    [InspectorRange(0f, 89f)]
+    public float InnerConeAngle { get; set; } = 20f;
+
+    [InspectorRange(0f, 89f)]
+    public float OuterConeAngle { get; set; } = 30f;
 }

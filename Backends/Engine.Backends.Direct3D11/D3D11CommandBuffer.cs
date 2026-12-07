@@ -443,6 +443,8 @@ internal sealed unsafe class D3D11CommandBuffer : ICommandBuffer, ID3D11BindingS
     public void BufferBarrier(IBuffer buffer, ulong size, PipelineStages sourceStages, ResourceAccess sourceAccess,
         PipelineStages destinationStages, ResourceAccess destinationAccess, ulong offset = 0)
     {
+        if (sourceAccess.HasFlag(ResourceAccess.ShaderWrite) && !destinationAccess.HasFlag(ResourceAccess.ShaderWrite))
+            _commands.Add(UnbindResources);
     }
 
     public void CopyImage(ITexture source, ImageLayout sourceLayout, ITexture destination, ImageLayout destinationLayout)

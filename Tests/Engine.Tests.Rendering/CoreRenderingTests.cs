@@ -527,17 +527,17 @@ public class ShaderUniformLayoutTests
     }
 
     [Fact]
-    public void LightData_MatchesSlangArrayStride()
+    public void ClusteredLightData_MatchesShaderLayout()
     {
-        Assert.Equal(64, Marshal.SizeOf<LightData>());
-        Assert.Equal(0, Marshal.OffsetOf<LightData>(nameof(LightData.DirectionOrPosition)).ToInt32());
-        Assert.Equal(12, Marshal.OffsetOf<LightData>(nameof(LightData.Type)).ToInt32());
-        Assert.Equal(16, Marshal.OffsetOf<LightData>(nameof(LightData.Color)).ToInt32());
-        Assert.Equal(28, Marshal.OffsetOf<LightData>(nameof(LightData.Intensity)).ToInt32());
-        Assert.Equal(32, Marshal.OffsetOf<LightData>(nameof(LightData.Range)).ToInt32());
-        Assert.Equal(528, Marshal.SizeOf<LightsData>());
-        Assert.Equal(512, Marshal.OffsetOf<LightsData>(nameof(LightsData.Count)).ToInt32());
+        Assert.Equal(64, Marshal.SizeOf<GpuLight>());
+        Assert.Equal(0, Marshal.OffsetOf<GpuLight>(nameof(GpuLight.PositionRange)).ToInt32());
+        Assert.Equal(16, Marshal.OffsetOf<GpuLight>(nameof(GpuLight.DirectionOuterCos)).ToInt32());
+        Assert.Equal(32, Marshal.OffsetOf<GpuLight>(nameof(GpuLight.ColorIntensity)).ToInt32());
+        Assert.Equal(48, Marshal.OffsetOf<GpuLight>(nameof(GpuLight.Parameters)).ToInt32());
+        Assert.Equal(128, Marshal.SizeOf<ClusteredLightConstants>());
+        Assert.Equal(64, Marshal.OffsetOf<ClusteredLightConstants>(nameof(ClusteredLightConstants.ViewProjection)).ToInt32());
     }
+
 }
 
 public class ImageBasedLightingResourcesTests

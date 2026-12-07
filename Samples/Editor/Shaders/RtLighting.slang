@@ -40,22 +40,19 @@ float3 rtDirectLighting(RtHitPayload hit, float3 viewDirection, inout uint state
 {
     float3 result = float3(0.0);
     float3 fresnelBase = lerp(float3(0.04), hit.albedo, hit.metallic);
-    for (uint index = 0; index < min(lights.count, 8u); index++)
+    for (uint index = 0; index < uint(grid.counts.x); index++)
     {
-        LightInput light = lights.lights[index];
-        if (light.intensity <= 0.0)
+        GpuLight light = lights[index];
+        if (light.colorIntensity.w <= 0.0)
             continue;
         float3 direction;
-        float attenuation = 1.0;
-        float distance = view.cameraPositionAndMaxDistance.w;
-        if (light.type < 0.5)
-            direction = rtConeDirection(rtSafeNormal(-light.directionOrPosition, hit.normal), view.lightDirectionAndAngularRadius.w,
+        float attenuation;
+        evaluateGpuLight(light, hit.position, direction, attenuation);
+        float distance = light.parameters.y < 0.5 ? view.cameraPositionAndMaxDistance.w
+            : length(light.positionRange.xyz - hit.position);
+        if (light.parameters.y < 0.5)
+            direction = rtConeDirection(rtSafeNormal(direction, hit.normal), view.lightDirectionAndAngularRadius.w,
                 float2(rtRandom(state), rtRandom(state)));
-        else
-        {
-            distance = length(light.directionOrPosition - hit.position);
-            computePointLightRadiance(light, hit.position, direction, attenuation);
-        }
         float nDotL = saturate(dot(hit.normal, direction));
         if (nDotL <= 0.0 || attenuation <= 0.0)
             continue;
@@ -69,7 +66,7 @@ float3 rtDirectLighting(RtHitPayload hit, float3 viewDirection, inout uint state
         float3 specular = diffuseOnly ? float3(0.0)
             : distributionGGX(hit.normal, halfVector, hit.roughness) * geometrySmith(nDotV, nDotL, hit.roughness)
                 * fresnel / max(4.0 * nDotV * nDotL, 1e-4);
-        result += (diffuse + specular) * light.color * light.intensity * attenuation * nDotL * visibility;
+        result += (diffuse + specular) * light.colorIntensity.rgb * light.colorIntensity.w * attenuation * nDotL * visibility;
     }
     return result;
 }

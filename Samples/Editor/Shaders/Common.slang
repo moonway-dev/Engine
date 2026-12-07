@@ -1,3 +1,5 @@
+#include "ClusteredLighting.slang"
+
 struct CameraData
 {
     float4x4 viewProjection;
@@ -58,25 +60,6 @@ struct MaterialData
     float2 padding1;
 };
 
-struct LightInput
-{
-    float3 directionOrPosition;
-    float type;
-    float3 color;
-    float intensity;
-    float range;
-    float4 padding;
-};
-
-struct LightsInput
-{
-    LightInput lights[8];
-    uint count;
-    float padding0;
-    float padding1;
-    float padding2;
-};
-
 struct ModelConstants
 {
     float4x4 model;
@@ -135,16 +118,6 @@ float geometrySmith(float nDotV, float nDotL, float roughness)
     return ggxV * ggxL;
 }
 
-void computePointLightRadiance(LightInput light, float3 worldPosition, out float3 lightDirection, out float attenuation)
-{
-    float3 delta = light.directionOrPosition - worldPosition;
-    float distance = length(delta);
-    lightDirection = delta / max(distance, 1e-4);
-    float normalizedDistance = distance / max(light.range, 1e-4);
-    float rangeFactor = saturate(1.0 - pow(normalizedDistance, 4.0));
-    attenuation = rangeFactor * rangeFactor / max(distance * distance, 1.0);
-}
-
 float3 applyLighting(
     float3 worldPosition,
     float3 normal,
@@ -153,26 +126,30 @@ float3 applyLighting(
     float metallic,
     float roughness,
     float3 fresnelBase,
-    LightsInput lights,
+    StructuredBuffer<GpuLight> lights,
+    StructuredBuffer<uint> lists,
+    ClusteredLightConstants grid,
     int shadowLightIndex,
     float shadowVisibility,
     int pointShadowLightIndex,
     float pointShadowVisibility)
 {
     float3 result = float3(0.0, 0.0, 0.0);
-    for (int i = 0; i < int(lights.count); i++)
+    uint directional = uint(grid.counts.y);
+    uint lightCount = uint(grid.counts.x);
+    uint offset = clusterListOffset(grid, worldPosition);
+    uint localCount = grid.counts.w == 1.0 ? ClusterOverflow : lists[offset];
+    bool fullList = (localCount & ClusterOverflow) != 0u;
+    uint count = fullList ? lightCount : directional + localCount;
+    for (uint entry = 0; entry < count; entry++)
     {
-        LightInput light = lights.lights[i];
+        uint index = fullList || entry < directional ? entry : lists[offset + 1u + entry - directional];
+        GpuLight light = lights[index];
         float3 lightDirection;
-        float attenuation = 1.0;
-        if (light.type < 0.5)
-        {
-            lightDirection = -normalize(light.directionOrPosition);
-        }
-        else
-        {
-            computePointLightRadiance(light, worldPosition, lightDirection, attenuation);
-        }
+        float attenuation;
+        evaluateGpuLight(light, worldPosition, lightDirection, attenuation);
+        if (attenuation <= 0.0)
+            continue;
 
         float3 halfVector = normalize(viewDirection + lightDirection);
         float nDotL = saturate(dot(normal, lightDirection));
@@ -187,9 +164,9 @@ float3 applyLighting(
         float3 specular = distribution * geometry * fresnel / max(4.0 * nDotV * nDotL, 1e-4);
         float3 diffuse = (1.0 - fresnel) * (1.0 - metallic) * albedo / 3.14159265;
 
-        float3 radiance = light.color * light.intensity * attenuation;
-        float visibility = i == shadowLightIndex ? shadowVisibility
-            : i == pointShadowLightIndex ? pointShadowVisibility
+        float3 radiance = light.colorIntensity.rgb * light.colorIntensity.w * attenuation;
+        float visibility = int(index) == shadowLightIndex ? shadowVisibility
+            : int(index) == pointShadowLightIndex ? pointShadowVisibility
             : 1.0;
         result += (diffuse + specular) * radiance * nDotL * visibility;
     }

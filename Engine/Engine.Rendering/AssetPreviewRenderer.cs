@@ -22,6 +22,7 @@ public sealed class AssetPreviewRenderer : IDisposable
     private readonly ITexture _black;
     private readonly IBuffer _shadowBuffer;
     private readonly IBuffer _lightsBuffer;
+    private readonly IBuffer _clusterBuffer;
     private readonly Mesh _sphere;
     private bool _shadowInitialized;
     private bool _disposed;
@@ -59,11 +60,14 @@ public sealed class AssetPreviewRenderer : IDisposable
         _black = device.CreateTexture(new TextureDescription { Extent = new Size2D(1, 1), Format = TextureFormat.R8G8B8A8UNorm });
         device.UploadTextureData(_black, [0, 0, 0, 255]);
         _shadowBuffer = CreateUniform(new ShadowData { LightIndex = -1 });
-        LightsData lights = new() { Count = 3 };
-        lights.Lights[0] = new LightData { DirectionOrPosition = new Vector3(-0.5f, -0.8f, -1f).Normalized, Color = new Vector3(1f, 0.96f, 0.9f), Intensity = 3f };
-        lights.Lights[1] = new LightData { DirectionOrPosition = new Vector3(1f, -0.2f, 0.5f).Normalized, Color = new Vector3(0.75f, 0.85f, 1f), Intensity = 1.5f };
-        lights.Lights[2] = new LightData { DirectionOrPosition = new Vector3(-0.3f, -1f, 0.5f).Normalized, Color = Vector3.One, Intensity = 1f };
-        _lightsBuffer = CreateUniform(lights);
+        GpuLight[] lights =
+        [
+            GpuLight.FromLight(Light.Directional(new Vector3(-0.5f, -0.8f, -1f), new Vector3(1f, 0.96f, 0.9f), 3f)),
+            GpuLight.FromLight(Light.Directional(new Vector3(1f, -0.2f, 0.5f), new Vector3(0.75f, 0.85f, 1f), 1.5f)),
+            GpuLight.FromLight(Light.Directional(new Vector3(-0.3f, -1f, 0.5f), Vector3.One, 1f)),
+        ];
+        _lightsBuffer = CreateStorage(MemoryMarshal.AsBytes(lights.AsSpan()).ToArray(), (uint)GpuLight.SizeInBytes);
+        _clusterBuffer = CreateStorage(new byte[ClusteredLightConstants.SliceCount * (ClusteredLightConstants.ListCapacity + 1) * sizeof(uint)], sizeof(uint));
         var sphere = MeshPrimitives.Sphere(1f, 48, 32);
         _sphere = new Mesh(device, sphere.Vertices, sphere.Indices, "MaterialPreviewSphere");
     }
@@ -121,6 +125,13 @@ public sealed class AssetPreviewRenderer : IDisposable
         return buffer;
     }
 
+    private IBuffer CreateStorage(byte[] data, uint elementStride)
+    {
+        IBuffer buffer = _device.CreateBuffer(new BufferDescription { Size = (ulong)data.Length, Usage = BufferUsage.Storage | BufferUsage.TransferDestination, Memory = MemoryUsage.CpuToGpu, ElementStride = elementStride });
+        _device.UploadBufferData(buffer, data);
+        return buffer;
+    }
+
     private static byte[] Bytes<T>(T value) where T : unmanaged => MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref value, 1)).ToArray();
 
     public sealed class PreviewJob : IDisposable
@@ -133,6 +144,7 @@ public sealed class AssetPreviewRenderer : IDisposable
         private readonly ITexture _depth;
         private readonly IBuffer _camera;
         private readonly IBuffer _material;
+        private readonly IBuffer _grid;
         private readonly IDescriptorSet _frameSet;
         private readonly IDescriptorSet _materialSet;
         private readonly IDescriptorSet _tonemapSet;
@@ -154,17 +166,27 @@ public sealed class AssetPreviewRenderer : IDisposable
                 : Frame(mesh.BoundsMin, mesh.BoundsMax);
             _model = frame.Model;
             _camera = renderer.CreateUniform(new CameraData { ViewProjection = frame.Camera.ViewProjection, PreviousViewProjection = frame.Camera.ViewProjection, CameraPosition = frame.Camera.Position });
+            _grid = renderer.CreateUniform(new ClusteredLightConstants
+            {
+                CameraPositionNear = new Vector4(frame.Camera.Position, frame.Camera.NearPlane),
+                CameraForwardFar = new Vector4(frame.Camera.Forward, frame.Camera.FarPlane),
+                ExtentAndTileCounts = new Vector4(PreviewSize, PreviewSize, 1, 1),
+                Counts = new Vector4(3, 3, 32, 0),
+                ViewProjection = frame.Camera.ViewProjection,
+            });
             _material = renderer.CreateUniform(material.ToData());
             _frameSet = renderer._pbrProgram.CreateDescriptorSet(0);
             _frameSet.WriteUniformBuffer(0, _camera);
             _frameSet.WriteUniformBuffer(1, renderer._shadowBuffer);
             _frameSet.WriteTexture(2, renderer._shadow);
             _frameSet.WriteSampler(3, renderer._shadowSampler);
-            _frameSet.WriteUniformBuffer(4, renderer._lightsBuffer);
+            _frameSet.WriteStorageBuffer(4, renderer._lightsBuffer);
             _frameSet.WriteTexture(5, renderer._ibl.Irradiance);
             _frameSet.WriteTexture(6, renderer._ibl.PrefilteredSpecular);
             _frameSet.WriteTexture(7, renderer._ibl.BrdfLut);
             _frameSet.WriteSampler(8, renderer._ibl.Sampler);
+            _frameSet.WriteUniformBuffer(11, _grid);
+            _frameSet.WriteStorageBuffer(12, renderer._clusterBuffer);
             _materialSet = renderer._pbrProgram.CreateDescriptorSet(1);
             MaterialTextureSet textures = material.ResolveTextures(renderer._defaults);
             _materialSet.WriteUniformBuffer(0, _material);
@@ -227,6 +249,7 @@ public sealed class AssetPreviewRenderer : IDisposable
             _materialSet.Dispose();
             _tonemapSet.Dispose();
             _camera.Dispose();
+            _grid.Dispose();
             _material.Dispose();
             _hdr.Dispose();
             _depth.Dispose();
@@ -245,6 +268,7 @@ public sealed class AssetPreviewRenderer : IDisposable
         _disposed = true;
         _sphere.Dispose();
         _lightsBuffer.Dispose();
+        _clusterBuffer.Dispose();
         _shadowBuffer.Dispose();
         _black.Dispose();
         _shadow.Dispose();

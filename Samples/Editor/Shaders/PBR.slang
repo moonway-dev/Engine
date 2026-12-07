@@ -4,7 +4,9 @@ import Common;
 [[vk::binding(1, 0)]] ConstantBuffer<ShadowData> shadow;
 [[vk::binding(2, 0)]] Texture2D shadowMap;
 [[vk::binding(3, 0)]] SamplerComparisonState shadowSampler;
-[[vk::binding(4, 0)]] ConstantBuffer<LightsInput> lights;
+[[vk::binding(4, 0)]] StructuredBuffer<GpuLight> lights;
+[[vk::binding(11, 0)]] ConstantBuffer<ClusteredLightConstants> lightGrid;
+[[vk::binding(12, 0)]] StructuredBuffer<uint> lightLists;
 [[vk::binding(5, 0)]] TextureCube irradianceMap;
 [[vk::binding(6, 0)]] TextureCube prefilteredEnvironment;
 [[vk::binding(7, 0)]] Texture2D brdfLut;
@@ -185,6 +187,8 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
         roughness,
         fresnelBase,
         lights,
+        lightLists,
+        lightGrid,
         shadow.lightIndex,
         shadowVisibility,
 #if defined(RT_SHADOWS) && RT_SHADOWS
@@ -200,6 +204,15 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     if (shadow.lightIndex >= 0 && shadowAmount > 1.0)
         ambientShadowFactor = saturate(1.0 - (shadowAmount - 1.0) * (1.0 - shadowVisibility) * 0.6);
     float3 color = indirect * ambientShadowFactor + emissive + direct;
+    if (lightGrid.counts.w == 2.0)
+    {
+        uint header = lightLists[clusterListOffset(lightGrid, input.worldPosition)];
+        float occupancy = saturate(float(header & ~ClusterOverflow) / float(ClusterListCapacity));
+        float3 heat = (header & ClusterOverflow) != 0u
+            ? float3(1.0, 0.02, 0.02)
+            : lerp(float3(0.02, 0.14, 0.6), float3(1.0, 0.65, 0.02), occupancy);
+        color = lerp(color, heat, 0.65);
+    }
     if (shadow.debugCascades != 0u && shadowViewDepth(input.worldPosition) < shadow.cameraForwardAndDistance.w)
     {
         uint cascade = shadowCascade(shadowViewDepth(input.worldPosition));

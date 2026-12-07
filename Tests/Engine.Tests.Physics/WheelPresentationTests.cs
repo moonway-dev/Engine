@@ -8,6 +8,16 @@ namespace Engine.Tests.Physics;
 
 public sealed class WheelPresentationTests
 {
+    [Theory]
+    [InlineData(0.3f, 0.8f, 0.3f)]
+    [InlineData(0.3f, 0.6f, 0.1f)]
+    [InlineData(0.3f, 0.45f, -0.05f)]
+    public void VisualTravelKeepsWheelAboveGround(float travel, float anchorHeight, float expected)
+    {
+        float result = WheelCollider.ConstrainVisualTravel(travel, new Vector3(0f, anchorHeight, 0f), Vector3.Up, 0.5f, Vector3.Up, Vector3.Zero);
+        Assert.InRange(result, expected - 0.0001f, expected + 0.0001f);
+    }
+
     [Fact]
     public void GizmoRestCenterMatchesNeutralAnchorWithoutInventingScale()
     {

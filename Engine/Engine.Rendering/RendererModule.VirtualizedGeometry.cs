@@ -193,7 +193,7 @@ public sealed partial class RendererModule
         _gameVgLookup.Clear();
     }
 
-    private void PrepareVirtualizedGeometry(
+    private unsafe void PrepareVirtualizedGeometry(
         List<RayTracingDrawItem> preparedDrawItems,
         bool gameView,
         Camera camera,
@@ -234,6 +234,10 @@ public sealed partial class RendererModule
                 settings.ForcedClusterLevel, settings.FullDetailDistance, boundsExpansion);
             if (selection.VisibleClusters == 0 || selection.VisibleClusters > VgVisibleSlotCapacity - _vgVisibleScratch.Count)
                 continue;
+            VirtualGeometryMaximumCut = Math.Max(VirtualGeometryMaximumCut, clusters.Data.Levels - 1);
+            if (settings.ForcedClusterLevel < 0 && boundsExpansion == 0f
+                && (ulong)selection.MaximumIndexCount * (uint)selection.VisibleClusters >= mesh.IndexCount)
+                continue;
             uint visibleBase = (uint)(viewBase + (ulong)_vgVisibleScratch.Count);
             FrameAllocation allocation = _uniformRing.Allocate(MeshClusterConstants.SizeInBytes);
             MeshClusterConstants constants = new()
@@ -254,14 +258,18 @@ public sealed partial class RendererModule
             draws.Add(new VirtualGeometryDraw(item, selection.MaximumIndexCount, (uint)selection.VisibleClusters,
                 (uint)selection.SelectedTriangles, set, prepassSet));
             lookup[item] = draws.Count - 1;
-            VirtualGeometryMaximumCut = Math.Max(VirtualGeometryMaximumCut, clusters.Data.Levels - 1);
             VirtualGeometryVisibleClusters += selection.VisibleClusters;
             VirtualGeometryDrawnTriangles += selection.SelectedTriangles;
         }
         if (draws.Count == 0)
             return;
-        _device.UploadBufferData(_vgVisibleBuffer!, MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(_vgVisibleScratch)),
-            viewBase * sizeof(uint));
+        Span<uint> visible = CollectionsMarshal.AsSpan(_vgVisibleScratch);
+        IBuffer visibleBuffer = _vgVisibleBuffer!;
+        IntPtr mapped = _rhi!.Backend == GraphicsBackend.Vulkan ? visibleBuffer.Map() : IntPtr.Zero;
+        if (mapped != IntPtr.Zero)
+            visible.CopyTo(new Span<uint>((uint*)mapped + (nint)viewBase, visible.Length));
+        else
+            _device.UploadBufferData(visibleBuffer, MemoryMarshal.AsBytes(visible), viewBase * sizeof(uint));
         CollectClusterSkinningDispatches(draws);
         VirtualGeometryActive = true;
         VirtualGeometryDrawnItems += draws.Count;
@@ -333,7 +341,7 @@ public sealed partial class RendererModule
         frameSet.WriteUniformBuffer(1, _uniformRing.Buffer, shadowAllocation.Offset, (ulong)Marshal.SizeOf<ShadowData>());
         frameSet.WriteTexture(2, _graph.GetTexture(shadowDepth));
         frameSet.WriteSampler(3, _shadowCompareSampler!);
-        frameSet.WriteUniformBuffer(4, _uniformRing.Buffer, _lightsAllocation.Offset, (ulong)Marshal.SizeOf<LightsData>());
+        BindClusteredLighting(frameSet, gameView, 4, 11, 12);
         frameSet.WriteTexture(5, _iblResources.Irradiance);
         frameSet.WriteTexture(6, _iblResources.PrefilteredSpecular);
         frameSet.WriteTexture(7, _iblResources.BrdfLut);
