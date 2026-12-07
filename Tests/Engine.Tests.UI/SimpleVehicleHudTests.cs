@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
 using Engine.UI;
 using Xunit;
 
@@ -29,12 +30,17 @@ public sealed class SimpleVehicleHudTests
         Assert.True(backend.HasElement("ActiveCategory"));
         Assert.True(backend.HasElement("DetailText"));
         Assert.True(backend.HasElement("FocusRow"));
+        Assert.True(backend.HasElement("PreviousSection"));
+        Assert.True(backend.HasElement("NextSection"));
+        Assert.True(backend.HasElement("ResetBindings"));
+        Assert.True(backend.HasElement("InputBindings"));
         for (int slot = 0; slot < 10; slot++)
         {
             Assert.True(backend.HasElement($"Label{slot}"));
             Assert.True(backend.HasElement($"Choice{slot}"));
             Assert.True(backend.HasElement($"Toggle{slot}"));
             Assert.True(backend.HasElement($"Range{slot}"));
+            Assert.False(backend.HasElement($"Binding{slot}"));
         }
 
         backend.SetVisible("SettingsLayer", true);
@@ -44,6 +50,9 @@ public sealed class SimpleVehicleHudTests
         backend.SetVisible("Toggle0", true);
         backend.SetVisible("Range0", false);
         backend.SetText("Label0", "Ray tracing");
+        backend.SetText("SectionTitle", "Driving");
+        backend.SetText("RowCounter", "1 / 19");
+        backend.SetVisible("ResetBindings", true);
         system.Pump();
 
         Canvas panel = Assert.Single(view.Root.GetLogicalDescendants().OfType<Canvas>(), control => control.Name == "SettingsPanel");
@@ -55,5 +64,26 @@ public sealed class SimpleVehicleHudTests
         Assert.Equal("Ray tracing", backend.GetText("Label0"));
         Assert.True(backend.IsVisible("Toggle0"));
         Assert.False(backend.IsVisible("Choice0"));
+        Assert.Equal(Position("PreviousSection").X + backend.GetActualWidth("PreviousSection")!.Value, Position("SectionTitle").X, 3);
+        Assert.Equal(Position("SectionTitle").X + backend.GetActualWidth("SectionTitle")!.Value, Position("NextSection").X, 3);
+        Assert.Equal(Position("RowCounter").Y, Position("ResetBindings").Y, 3);
+        Assert.InRange(Position("ResetBindings").X - Position("RowCounter").X, 1, 80);
+
+        var bindings = Assert.Single(panel.GetLogicalDescendants().OfType<ItemsControl>(), control => control.Name == "InputBindings");
+        Assert.Empty(bindings.Items);
+        backend.SetVisible("Row0", false);
+        backend.SetItemsSource("InputBindings", new BindingRow[] { new("Accelerate", "W"), new("Handbrake", "Space") });
+        system.Pump();
+        Assert.Equal(new[] { "Accelerate", "W", "Handbrake", "Space" }, BindingText());
+        backend.SetItemsSource("InputBindings", new BindingRow[] { new("Accelerate", "Up") });
+        system.Pump();
+        Assert.Equal(new[] { "Accelerate", "Up" }, BindingText());
+
+        Point Position(string id) => Assert.Single(panel.GetLogicalDescendants().OfType<Control>(), control => control.Name == id)
+            .TranslatePoint(new Point(0, 0), panel)!.Value;
+
+        string?[] BindingText() => bindings.GetVisualDescendants().OfType<TextBlock>().Select(control => control.Text).ToArray();
     }
+
+    private sealed record BindingRow(string Label, string Value);
 }

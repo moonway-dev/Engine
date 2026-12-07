@@ -95,16 +95,18 @@
                 </Canvas.Styles>
                 <TextBlock Text="Settings" Canvas.Left="28" Canvas.Top="23" FontSize="32" FontWeight="Bold"/>
                 <TextBlock Classes="tab" Text="Graphics" Canvas.Left="28" Canvas.Top="85"/>
-                <TextBlock Classes="tab" Text="Shadows" Canvas.Left="144" Canvas.Top="85"/>
-                <TextBlock Classes="tab" Text="Lighting" Canvas.Left="260" Canvas.Top="85"/>
-                <TextBlock Classes="tab" Text="Display" Canvas.Left="376" Canvas.Top="85"/>
-                <TextBlock Classes="tab" Text="Geometry" Canvas.Left="492" Canvas.Top="85"/>
+                <TextBlock Classes="tab" Text="Audio" Canvas.Left="144" Canvas.Top="85"/>
+                <TextBlock Classes="tab" Text="Input" Canvas.Left="260" Canvas.Top="85"/>
                 <Border x:Name="ActiveCategory" Canvas.Left="28" Canvas.Top="78" Width="116" Height="34"
                         Background="#E5EFFA">
                     <TextBlock x:Name="ActiveCategoryLabel" Text="Graphics" Foreground="#162438"
                                HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold"/>
                 </Border>
-                <TextBlock x:Name="SectionTitle" Canvas.Left="28" Canvas.Top="120" FontSize="15" FontWeight="Bold" Classes="muted"/>
+                <StackPanel Canvas.Left="28" Canvas.Top="112" Height="33" Orientation="Horizontal">
+                    <TextBlock x:Name="PreviousSection" Classes="arrow" Text="&#8249;" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="SectionTitle" VerticalAlignment="Center" FontSize="15" FontWeight="Bold" Classes="muted"/>
+                    <TextBlock x:Name="NextSection" Classes="arrow" Text="&#8250;" VerticalAlignment="Center"/>
+                </StackPanel>
                 <Border x:Name="FocusRow" Canvas.Left="28" Canvas.Top="145" Width="582" Height="33">
                     <Border.Background>
                         <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
@@ -119,7 +121,26 @@
                 <TextBlock x:Name="DetailText" Canvas.Left="665" Canvas.Top="185" Width="267" TextWrapping="Wrap"
                            FontSize="16" LineHeight="24" Classes="muted"/>
                 <TextBlock x:Name="RowCounter" Canvas.Left="28" Canvas.Top="509" Classes="muted" FontSize="13"/>
+                <TextBlock x:Name="ResetBindings" Text="Reset bindings" Canvas.Left="100" Canvas.Top="509" Width="150"
+                           FontWeight="Medium" Foreground="#A9D0FF" IsVisible="False"/>
                 <TextBlock Text="Back" Canvas.Left="834" Canvas.Top="509" Width="98" TextAlignment="Right" FontWeight="Medium"/>
+                <ItemsControl x:Name="InputBindings" Canvas.Left="28" Canvas.Top="145" Width="582">
+                    <ItemsControl.Template>
+                        <ControlTemplate>
+                            <ItemsPresenter x:Name="PART_ItemsPresenter"/>
+                        </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Canvas Width="582" Height="33">
+                                <Border Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                                <TextBlock Text="{ReflectionBinding Label}" Canvas.Left="15" Canvas.Top="6"/>
+                                <TextBlock Text="{ReflectionBinding Value}" Canvas.Left="363" Canvas.Top="6" Width="209"
+                                           TextAlignment="Right" Foreground="#A9D0FF"/>
+                            </Canvas>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <Canvas x:Name="Row0" Width="610" Height="33" Canvas.Top="145">
                     <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
                     <TextBlock x:Name="Label0" Canvas.Left="43" Canvas.Top="6"/>

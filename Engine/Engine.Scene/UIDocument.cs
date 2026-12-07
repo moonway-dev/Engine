@@ -1,3 +1,5 @@
+using System.Collections;
+
 namespace Engine.Scene;
 
 public interface IUIDocumentBackend
@@ -5,6 +7,7 @@ public interface IUIDocumentBackend
     bool HasElement(string id);
     string? GetText(string id);
     void SetText(string id, string value);
+    void SetItemsSource(string id, IEnumerable? items);
     void SetVisible(string id, bool visible);
     bool IsVisible(string id);
     float? GetWidth(string id);
@@ -67,6 +70,8 @@ public sealed class UIDocument : Component
     public string? GetText(string id) => _backend?.GetText(id);
 
     public void SetText(string id, string value) => _backend?.SetText(id, value);
+
+    public void SetItemsSource(string id, IEnumerable? items) => _backend?.SetItemsSource(id, items);
 
     public void SetVisible(string id, bool visible) => _backend?.SetVisible(id, visible);
 

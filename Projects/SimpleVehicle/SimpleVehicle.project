@@ -68,6 +68,18 @@
     -11,
     -9
   ],
+  "AudioMixers": [
+    {
+      "Id": "3daef725-f5a2-4da0-94fd-b3decd13407b",
+      "Name": "Music",
+      "Volume": 1
+    },
+    {
+      "Id": "df0dd1a7-4945-4dfd-a64f-fbc3fed8d10d",
+      "Name": "SFX",
+      "Volume": 1
+    }
+  ],
   "Build": {
     "ProductName": "SimpleVehicleGame",
     "Version": "1.0.0",

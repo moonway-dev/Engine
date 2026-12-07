@@ -128,6 +128,32 @@ public sealed class VehicleScriptTests : IDisposable
         Assert.Equal(0f, wheel.MotorTorque);
     }
 
+    [Fact]
+    public void RadioRoutesEachStationThroughMusicMixer()
+    {
+        string projectRoot = Directory.CreateTempSubdirectory().FullName;
+        IAudioClipLoader? previousLoader = Engine.Scripting.Audio.Loader;
+        try
+        {
+            using Engine.Audio.AudioModule audio = new(projectRoot);
+            audio.CreateMixer("Music", Path.Combine(projectRoot, "Test.project"));
+            Engine.Scripting.Audio.Loader = audio;
+            GameObject hud = _scene.CreateObject("HUD");
+            RadioController radio = Attach<RadioController>(hud);
+            radio.Stations = [new(), new()];
+            radio.OnStart();
+
+            Assert.Equal(2, hud.Children.Count);
+            Guid mixerId = audio.FindMixer("Music")!.Id;
+            Assert.All(hud.Children, child => Assert.Equal(mixerId, child.GetComponent<Engine.Audio.AudioSource>()!.MixerId));
+        }
+        finally
+        {
+            Engine.Scripting.Audio.Loader = previousLoader;
+            Directory.Delete(projectRoot, true);
+        }
+    }
+
     public void Dispose()
     {
         Engine.Scripting.Physics.InterpolatedPoseGetter = null;

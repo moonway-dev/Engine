@@ -1,6 +1,5 @@
 using Engine.Mathematics;
 using Engine.Physics;
-using Engine.Platform;
 using Engine.Scene;
 using Engine.Scripting;
 using SceneFootprint = Engine.Rendering.SceneFootprint;
@@ -16,6 +15,9 @@ public enum MinimapExpandCurve
 
 public sealed class HudController : ScriptBehaviour
 {
+    [InspectorAssetDrop("InputActions")]
+    public AssetReference InputActions;
+
     public EntityReference Car;
     public EntityReference Camera;
     public EntityReference Ui;
@@ -34,9 +36,6 @@ public sealed class HudController : ScriptBehaviour
     [InspectorTooltip("Minimap zoom factor while the full-screen view is open.")]
     [InspectorRange(0.1f, 1f)]
     public float FullscreenZoom = 0.45f;
-
-    [InspectorTooltip("Key that toggles the full-screen minimap.")]
-    public KeyCode ToggleKey = KeyCode.M;
 
     private UIDocument? _document;
     private GameObject? _car;
@@ -72,6 +71,8 @@ public sealed class HudController : ScriptBehaviour
         public Vector3 Albedo;
         public float[] PointBuffer = new float[64];
     }
+
+    private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
 
     public override void OnStart()
     {
@@ -121,7 +122,7 @@ public sealed class HudController : ScriptBehaviour
     private void UpdateExpand()
     {
         UIDocument document = _document!;
-        if (ToggleKey != KeyCode.Unknown && Input.IsKeyPressed(ToggleKey))
+        if (!Input.CursorCaptureSuppressed && Actions.IsPressed("Hud.Toggle"))
         {
             _expanded = !_expanded;
             document.RequestSmoothFrames(ExpandDuration + 0.2f);

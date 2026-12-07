@@ -106,6 +106,53 @@ public sealed class EditorCommandHistoryTests
 
 public sealed class SceneDocumentEditorTests
 {
+    private sealed class TestEditorObject : IEditorObject
+    {
+        public string Title => "Test asset";
+        public CommandHistory History { get; } = new();
+        public int SaveCount { get; private set; }
+
+        public void Save()
+        {
+            SaveCount++;
+            History.MarkSavePoint();
+        }
+    }
+
+    [Fact]
+    public void EditorObjectUsesItsOwnHistoryAndSavesThroughInterface()
+    {
+        string directory = CreateTempDirectory();
+        try
+        {
+            SceneModel scene = new("Main");
+            DelegatingSceneHost host = new(scene);
+            using SceneDocument document = new(host, scene);
+            using EditorContext context = new(document, directory);
+            TestEditorObject asset = new();
+            context.SelectEditorObject(asset);
+            Assert.Same(asset.History, context.History);
+            Assert.Equal(asset.Title, context.ActiveTitle);
+            context.SaveActive();
+
+            int value = 0;
+            context.History.Execute(new PropertyCommand<int>("Change asset", "value", () => value, next => value = next, 0, 1));
+            Assert.True(context.Undo());
+            Assert.Equal(0, value);
+            Assert.True(context.Redo());
+            Assert.Equal(1, value);
+            context.SelectScene();
+            Assert.Same(document.History, context.History);
+            context.SaveAll();
+            Assert.Equal(2, asset.SaveCount);
+            Assert.True(asset.History.IsAtSavePoint);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
     [Fact]
     public void SaveAsEditUndoRedo_UpdatesPathAndDirtyState()
     {

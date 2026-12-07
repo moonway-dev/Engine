@@ -20,6 +20,8 @@ public sealed class PlayModeController : IDisposable
     private readonly Engine.Physics.PhysicsModule? _physics;
     private readonly Engine.Scene.SceneBehavioursModule? _behaviours;
     private readonly Engine.Audio.AudioModule? _audio;
+    private (Engine.Scripting.AudioMixer Mixer, float Volume)[]? _editMixerVolumes;
+    private float _editMasterVolume;
     private SceneModel? _editScene;
     private SceneModel? _playScene;
     private IEnumerator<(string Label, float Fraction)>? _startup;
@@ -105,6 +107,8 @@ public sealed class PlayModeController : IDisposable
         SceneDocument document = _context.Document;
         _editScene = document.Scene;
         _editTimeScale = Engine.Scripting.Time.TimeScale;
+        _editMixerVolumes = _audio?.Mixers.Select(mixer => (mixer, mixer.Volume)).ToArray();
+        _editMasterVolume = _audio?.MasterVolume ?? 1f;
         SceneModel playScene = _editScene.Clone(CloneIdPolicy.PreserveIds);
         _playScene = playScene;
         yield return ("Attaching the play scene", 0.55f);
@@ -133,6 +137,7 @@ public sealed class PlayModeController : IDisposable
     {
         if (_playScene is null || _editScene is null || !ReferenceEquals(_context.Document.Scene, _playScene))
         {
+            RestoreMixerVolumes();
             _playScene = null;
             _editScene = null;
             return;
@@ -154,6 +159,7 @@ public sealed class PlayModeController : IDisposable
         }
         finally
         {
+            RestoreMixerVolumes();
             _suppressSceneWatch = false;
         }
         _playScene = null;
@@ -185,12 +191,24 @@ public sealed class PlayModeController : IDisposable
             _audio.StopAll();
             _audio.SimulationActive = false;
         }
+        RestoreMixerVolumes();
         _playScene = null;
         _editScene = null;
         if (_scripts is not null)
             Engine.Scripting.Time.TimeScale = _editTimeScale;
         State = EditorPlayState.Stopped;
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RestoreMixerVolumes()
+    {
+        if (_editMixerVolumes is null)
+            return;
+        foreach (var (mixer, volume) in _editMixerVolumes)
+            mixer.Volume = volume;
+        if (_audio is not null)
+            _audio.MasterVolume = _editMasterVolume;
+        _editMixerVolumes = null;
     }
 
     public void TogglePlay()

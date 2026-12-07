@@ -15,19 +15,23 @@ public sealed class EditorContext : IDisposable
 
     public SceneDocument Document { get; }
 
+    private readonly HashSet<IEditorObject> _editorObjects = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, MaterialDocument> _materials = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AnimationClipDocument> _clips = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AnimationLibraryDocument> _libraries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, InputActionsDocument> _inputActions = new(StringComparer.OrdinalIgnoreCase);
 
     public MaterialAssetStore Materials { get; }
     public AnimationClipAssetStore Clips { get; }
     public AnimationLibraryAssetStore Libraries { get; }
     public AssetDatabase? ModelAssets { get; set; }
-    public MaterialDocument? SelectedMaterial { get; private set; }
-    public AnimationClipDocument? SelectedClip { get; private set; }
-    public AnimationLibraryDocument? SelectedLibrary { get; private set; }
-    public CommandHistory History => SelectedMaterial?.History ?? SelectedClip?.History ?? SelectedLibrary?.History ?? Document.History;
-    public string ActiveTitle => SelectedMaterial?.Title ?? SelectedClip?.Title ?? SelectedLibrary?.Title ?? Document.Title;
+    public IEditorObject? SelectedEditorObject { get; private set; }
+    public MaterialDocument? SelectedMaterial => SelectedEditorObject as MaterialDocument;
+    public AnimationClipDocument? SelectedClip => SelectedEditorObject as AnimationClipDocument;
+    public AnimationLibraryDocument? SelectedLibrary => SelectedEditorObject as AnimationLibraryDocument;
+    internal bool CanEditSceneSelection => SelectedEditorObject?.AllowsSceneEditing ?? true;
+    public CommandHistory History => SelectedEditorObject?.History ?? Document.History;
+    public string ActiveTitle => SelectedEditorObject?.Title ?? Document.Title;
     public string? Error { get; set; }
     public bool ShowColliderGizmos { get; set; }
     public bool Undo() => History.Undo();
@@ -35,24 +39,16 @@ public sealed class EditorContext : IDisposable
 
     public void SaveActive()
     {
-        if (SelectedMaterial is { } material)
-            material.Save();
-        else if (SelectedClip is { } clip)
-            clip.Save();
-        else if (SelectedLibrary is { } library)
-            library.Save();
+        if (SelectedEditorObject is { } editorObject)
+            editorObject.Save();
         else
             Document.Save();
     }
 
     public void SaveAll()
     {
-        foreach (MaterialDocument material in _materials.Values.Where(value => value.IsDirty))
-            material.Save();
-        foreach (AnimationClipDocument clip in _clips.Values.Where(value => value.IsDirty))
-            clip.Save();
-        foreach (AnimationLibraryDocument library in _libraries.Values.Where(value => value.IsDirty))
-            library.Save();
+        foreach (IEditorObject editorObject in _editorObjects.Where(value => !value.History.IsAtSavePoint))
+            editorObject.Save();
         if (Document.IsDirty)
             Document.Save();
     }
@@ -65,9 +61,7 @@ public sealed class EditorContext : IDisposable
             document = new MaterialDocument(Materials, canonical);
             _materials.Add(canonical.Key, document);
         }
-        History.EndMergeGroup();
-        SelectedMaterial = document;
-        SelectedClip = null;
+        SelectEditorObject(document);
     }
 
     public void SelectClip(AssetReference reference)
@@ -78,10 +72,7 @@ public sealed class EditorContext : IDisposable
             document = new AnimationClipDocument(Clips, canonical);
             _clips.Add(canonical.Key, document);
         }
-        History.EndMergeGroup();
-        SelectedClip = document;
-        SelectedMaterial = null;
-        SelectedLibrary = null;
+        SelectEditorObject(document);
     }
 
     public void SelectLibrary(AssetReference reference)
@@ -92,18 +83,28 @@ public sealed class EditorContext : IDisposable
             document = new AnimationLibraryDocument(Libraries, canonical);
             _libraries.Add(canonical.Key, document);
         }
-        History.EndMergeGroup();
-        SelectedLibrary = document;
-        SelectedClip = null;
-        SelectedMaterial = null;
+        SelectEditorObject(document);
     }
 
-    public void SelectScene()
+    public void SelectScene() => SelectEditorObject(null);
+
+    public void SelectEditorObject(IEditorObject? editorObject)
     {
         History.EndMergeGroup();
-        SelectedMaterial = null;
-        SelectedClip = null;
-        SelectedLibrary = null;
+        SelectedEditorObject = editorObject;
+        if (editorObject is not null)
+            _editorObjects.Add(editorObject);
+    }
+
+    internal void SelectInputActions(string path)
+    {
+        string fullPath = Materials.ResolvePath(path);
+        if (!_inputActions.TryGetValue(fullPath, out InputActionsDocument? document))
+        {
+            document = new InputActionsDocument(fullPath);
+            _inputActions.Add(fullPath, document);
+        }
+        SelectEditorObject(document);
     }
 
     public void RefreshLibraries()
@@ -181,6 +182,7 @@ public sealed class EditorContext : IDisposable
     }
 
     public string AssetsRoot { get; }
+    internal Engine.Audio.AudioModule? Audio { get; init; }
 
     public EditorContext(SceneDocument document, string assetsRoot, MaterialAssetStore? materials = null)
     {

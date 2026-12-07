@@ -49,7 +49,7 @@ public sealed class ToolbarPanel
                 ImGui.Separator();
                 if (ImGui.MenuItem("Save", "Ctrl+S"))
                 {
-                    if (_context.SelectedMaterial is null && document.Path is null)
+                    if (_context.SelectedEditorObject is null && document.Path is null)
                         OpenPathDialog(saveAs: true);
                     else
                         Try(_context.SaveActive);
@@ -75,9 +75,9 @@ public sealed class ToolbarPanel
                 if (ImGui.MenuItem(_context.History.RedoName is { } redo ? $"Redo {redo}" : "Redo", "Ctrl+Y", false, _context.History.CanRedo))
                     _context.Redo();
                 ImGui.Separator();
-                if (ImGui.MenuItem("Duplicate", "Ctrl+D", false, _context.SelectedMaterial is null && document.SelectedObject is not null))
+                if (ImGui.MenuItem("Duplicate", "Ctrl+D", false, _context.CanEditSceneSelection && document.SelectedObject is not null))
                     _context.Hierarchy.Duplicate(document.SelectedObject);
-                if (ImGui.MenuItem("Delete", "Delete", false, _context.SelectedMaterial is null && document.SelectedObject is not null))
+                if (ImGui.MenuItem("Delete", "Delete", false, _context.CanEditSceneSelection && document.SelectedObject is not null))
                     _context.Hierarchy.Delete(document.SelectedObject);
                 ImGui.EndMenu();
             }

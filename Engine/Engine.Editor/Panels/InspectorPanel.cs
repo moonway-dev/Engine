@@ -40,13 +40,13 @@ public sealed class InspectorPanel : EditorPanel
             return;
         }
         IsOpen = open;
-        if (_context.SelectedMaterial is { } materialDocument)
+        if (_context.SelectedEditorObject is { } editorObject)
         {
             try
             {
-                MaterialInspector.Draw(_context, materialDocument);
+                editorObject.DrawInspector(_context);
             }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
             {
                 _context.Error = exception.Message;
             }

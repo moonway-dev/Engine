@@ -28,6 +28,11 @@ public sealed class AudioSource : Component
     public float Volume { get; set; } = 1f;
 
     [InspectorGroup("Playback")]
+    [InspectorLabel("Audio Mixer")]
+    [InspectorTooltip("Mixer that scales this source's volume.")]
+    public Guid MixerId { get; set; }
+
+    [InspectorGroup("Playback")]
     [InspectorRange(0.1f, 4f)]
     [InspectorTooltip("Playback speed. Higher values raise the pitch.")]
     public float Pitch { get; set; } = 1f;

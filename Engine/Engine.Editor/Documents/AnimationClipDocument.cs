@@ -7,8 +7,11 @@ using Engine.Scene;
 
 namespace Engine.Editor.Documents;
 
-public sealed class AnimationClipDocument : IDisposable
+public sealed class AnimationClipDocument : IEditorObject, IDisposable
 {
+    bool IEditorObject.AllowsSceneEditing => true;
+    void IEditorObject.Save() => Save();
+
     private readonly AnimationClipAssetStore _store;
     private AnimationClipAsset _asset;
     private string _diskContent;

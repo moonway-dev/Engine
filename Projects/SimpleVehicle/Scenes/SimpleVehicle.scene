@@ -220,6 +220,7 @@
             "CollisionProbeHeight": 2.2,
             "CollisionRadius": 0.35,
             "CollisionRecovery": 5,
+            "InputActions": "Vehicle.actions",
             "LookOffset": [
               0,
               1,
@@ -3558,8 +3559,8 @@
             "ExpandCurve": "EaseInOut",
             "ExpandDuration": 0.42,
             "FullscreenZoom": 0.45,
+            "InputActions": "Vehicle.actions",
             "MapPixelsPerMeter": 2.4,
-            "ToggleKey": "M",
             "Ui": "8c30201b-cb1a-4d35-938c-aa5290379b53"
           },
           "referenceKinds": {
@@ -3575,7 +3576,7 @@
           "properties": {
             "Script": "SettingsMenu",
             "Enabled": true,
-            "ToggleKey": "Escape"
+            "InputActions": "Vehicle.actions"
           }
         },
         {
@@ -3589,9 +3590,8 @@
             "BlurRadius": 9,
             "BlurStrength": 1,
             "Camera": "c3000000-0000-0000-0000-000000000020",
-            "HoldKey": "Tab",
+            "InputActions": "Vehicle.actions",
             "OpenDuration": 0.26,
-            "PowerKey": "R",
             "StartPowered": false,
             "Stations": [
               {
@@ -3738,13 +3738,11 @@
             "AllWheelDrive": false,
             "BrakeTorque": 6200,
             "BurnoutEntrySpeedKmh": 4,
-            "BurnoutForwardKey": "W",
             "BurnoutFrontLateralGrip": 1.35,
             "BurnoutHoldBrakeTorque": 23750,
             "BurnoutMaxYawRate": 1.15,
             "BurnoutPivotForwardOffset": 0.85,
             "BurnoutRearGrip": 0.09,
-            "BurnoutReverseKey": "S",
             "BurnoutSpinUpTime": 1.4,
             "BurnoutTorqueMultiplier": 8,
             "BurnoutTurnTorque": 4.2,
@@ -3755,11 +3753,11 @@
             "ExhaustResonance": 38,
             "FrontBrakeBias": 0.62,
             "HandbrakeFrontBrakeFraction": 0.12,
-            "HandbrakeKey": "Space",
             "HandbrakeRearGrip": 0.28,
             "HandbrakeTorque": 8100,
             "HighSpeedSteerDegrees": 9,
             "IdleRpm": 650,
+            "InputActions": "Vehicle.actions",
             "MaxRpm": 6500,
             "MaxSpeedKmh": 190,
             "MaxSteerDegrees": 22.154,
@@ -3793,6 +3791,7 @@
             "Loop": true,
             "MaxDistance": 45,
             "MinDistance": 1.5,
+            "MixerId": "3daef725-f5a2-4da0-94fd-b3decd13407b",
             "Mute": false,
             "Pitch": 1,
             "PlayOnAwake": true,

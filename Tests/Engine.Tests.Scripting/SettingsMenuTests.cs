@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Engine.Platform;
 using Engine.Scene;
 using Engine.Scripting;
@@ -16,7 +17,7 @@ public sealed class SettingsMenuTests
         UIDocument document = owner.AddComponent<UIDocument>();
         document.Backend = DispatchProxy.Create<IUIDocumentBackend, DocumentProxy>();
         DocumentProxy backend = (DocumentProxy)document.Backend;
-        SettingsMenu menu = new() { Component = owner.AddComponent<Script>() };
+        SettingsMenu menu = new() { Component = owner.AddComponent<Script>(), InputActions = new("Custom.actions") };
         IWindow window = DispatchProxy.Create<IWindow, PlayerControllerTests.InputWindowProxy>();
         KeyboardState keyboard = new();
         ((PlayerControllerTests.InputWindowProxy)window).Keyboard = keyboard;
@@ -29,11 +30,22 @@ public sealed class SettingsMenuTests
             RayTracingReflectionsEnabled = true,
             ShadowMode = QualityShadowMode.RayTraced,
             GiMode = QualityGiMode.RayTraced,
+            VirtualizedGeometryEnabled = true,
         };
         float previousDelta = Time.UnscaledDeltaTime;
+        var previousProjectPath = Application.ProjectPath;
+        string projectRoot = Directory.CreateTempSubdirectory().FullName;
         try
         {
+            string actionsPath = Path.Combine(AppContext.BaseDirectory, "Vehicle.actions");
+            var actions = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(actionsPath))!;
+            actions["Drive.Handbrake"] = ["Space", "H", "J", "K"];
+            File.WriteAllText(Path.Combine(projectRoot, menu.InputActions.Key), InputActionAsset.Serialize(actions));
+            Application.ProjectPath = () => projectRoot;
             menu.OnStart();
+            VehicleInput input = VehicleInput.Get(scene, menu.InputActions);
+            Assert.Same(input, VehicleInput.Get(scene, new AssetReference("./" + menu.InputActions.Key)));
+            input.Actions.ResetBindings();
             Tick(0.06f, escape: true);
             float openingOpacity = backend.Opacity["SettingsLayer"];
             Assert.InRange(openingOpacity, 0.1f, 0.2f);
@@ -55,8 +67,8 @@ public sealed class SettingsMenuTests
             Assert.Equal(1f, backend.Opacity["SettingsLayer"]);
 
             const float scale = (600f - 32f) / 960f;
-            backend.PointerX = 300f + (550f - 480f) * scale;
-            backend.PointerY = 230f + (95f - 275f) * scale;
+            backend.PointerX = 300f + (43f - 480f) * scale;
+            backend.PointerY = 230f + (125f - 275f) * scale;
             typeof(MouseState).GetMethod("SetDown", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(window.Mouse, [MouseButton.Left]);
             backend.PointerDown = true;
@@ -80,23 +92,48 @@ public sealed class SettingsMenuTests
             Assert.Equal("Virtualized geometry", backend.Text["DetailTitle"]);
             Assert.Equal("2 / 6", backend.Text["RowCounter"]);
 
+            Click(180f, 95f);
+            Assert.Equal("Audio", backend.Text["ActiveCategoryLabel"]);
+            Assert.Equal("Master volume", backend.Text["Label0"]);
+            Click(295f, 95f);
+            Assert.Equal("Input", backend.Text["ActiveCategoryLabel"]);
+            Assert.Equal("W", backend.BindingRows[0].Value);
+            Assert.Equal(10, backend.BindingRows.Length);
+            Assert.Equal("H", backend.BindingRows[9].Value);
+            Assert.False(backend.Visible["Row0"]);
+            Click(173f, 125f);
+            Assert.Equal(new[] { "J", "K" }, backend.BindingRows.Select(row => row.Value));
+            Assert.Equal("1 / 2", backend.Text["RowCounter"]);
+            Click(43f, 125f);
+            Assert.Equal("W", backend.BindingRows[0].Value);
+            Click(500f, 150f);
+            Assert.StartsWith("Press a control", backend.BindingRows[0].Value);
+            Tick(0f, escape: true);
+            Assert.Equal("W", backend.BindingRows[0].Value);
+            Assert.Equal(1f, backend.Opacity["SettingsLayer"]);
+            Tick(0f);
+
             Click(80f, 95f);
             Assert.True(backend.Visible["Row2"]);
             Click(580f, 190f);
             Assert.False(Quality.RayTracingEnabled);
             Assert.False(backend.Visible["Row2"]);
-            Click(180f, 95f);
+            Click(173f, 125f);
             Assert.Equal("Cascaded", backend.Text["ChoiceValue0"]);
-            Click(295f, 95f);
+            Click(173f, 125f);
             Assert.Equal("SSGI", backend.Text["ChoiceValue0"]);
-            Click(80f, 95f);
-            Click(580f, 190f);
-            Assert.True(Quality.RayTracingEnabled);
-            Assert.True(Quality.RayTracingReflectionsEnabled);
+            Assert.True(backend.Visible["Row1"]);
+            Click(405f, 154f);
+            Assert.Equal("Off", backend.Text["ChoiceValue0"]);
+            Assert.False(backend.Visible["Row1"]);
+            Assert.False(backend.Visible["Row2"]);
+            Click(585f, 154f);
+            Assert.Equal("SSGI", backend.Text["ChoiceValue0"]);
+
+            ((QualityTests.FakeBackend)Quality.Backend!).IsRayTracingAvailable = false;
             Click(180f, 95f);
-            Assert.Equal("Ray traced", backend.Text["ChoiceValue0"]);
-            Click(295f, 95f);
-            Assert.Equal("Ray traced", backend.Text["ChoiceValue0"]);
+            Click(80f, 95f);
+            Assert.False(backend.Visible["Row1"]);
 
             void Click(float x, float y)
             {
@@ -130,6 +167,8 @@ public sealed class SettingsMenuTests
             Quality.Backend = previousQuality;
             Time.UnscaledDeltaTime = previousDelta;
             Input.Window = null;
+            Application.ProjectPath = previousProjectPath;
+            Directory.Delete(projectRoot, true);
         }
 
         void Tick(float delta, bool escape = false)
@@ -147,6 +186,7 @@ public sealed class SettingsMenuTests
         public Dictionary<string, float> Opacity { get; } = [];
         public Dictionary<string, bool> Visible { get; } = [];
         public Dictionary<string, string> Text { get; } = [];
+        internal SettingsMenu.BindingRow[] BindingRows { get; private set; } = [];
         public float PointerX { get; set; }
         public float PointerY { get; set; }
         public bool PointerDown { get; set; }
@@ -159,7 +199,7 @@ public sealed class SettingsMenuTests
                 case "get_HasPointer":
                     return true;
                 case nameof(IUIDocumentBackend.GetActualWidth):
-                    return 600f;
+                    return (string)args![0]! == "SectionTitle" ? 100f : 600f;
                 case nameof(IUIDocumentBackend.GetActualHeight):
                     return 460f;
                 case "get_PointerX":
@@ -170,6 +210,9 @@ public sealed class SettingsMenuTests
                     return PointerDown;
                 case nameof(IUIDocumentBackend.SetText):
                     Text[(string)args![0]!] = (string)args[1]!;
+                    break;
+                case nameof(IUIDocumentBackend.SetItemsSource):
+                    BindingRows = (SettingsMenu.BindingRow[]?)args![1] ?? [];
                     break;
                 case nameof(IUIDocumentBackend.SetOpacity):
                     Opacity[(string)args![0]!] = (float)args[1]!;

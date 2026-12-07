@@ -4,7 +4,7 @@ using Engine.Scene;
 
 namespace Engine.Audio;
 
-public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scripting.IAudioClipLoader
+public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.Scripting.IAudioClipLoader, Engine.Scripting.IAudioMixerProvider
 {
     public const string LogCategory = "Audio";
 
@@ -59,7 +59,7 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
 
     internal delegate AudioClip? ClipDecoder(string path, out string? error);
 
-    private readonly string _projectRoot;
+    private string _projectRoot;
     private readonly ClipDecoder _decode;
     private readonly IAudioBackend? _injectedBackend;
     private readonly Dictionary<AudioSource, Voice> _voices = [];
@@ -154,6 +154,7 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
     public void Initialize(IEngineContext context)
     {
         _log = context.Logging.CreateLogger(LogCategory);
+        LoadMixers();
         ComponentRegistry.RegisterGlobal(() => new AudioSource());
         ComponentRegistry.RegisterGlobal(() => new AudioListener());
 
@@ -730,9 +731,9 @@ public sealed class AudioModule : IUpdatableModule, IDisposable, Engine.Scriptin
 
     private float ComputeGain(AudioSource source, bool spatial, Vector3 position)
     {
-        float volume = Math.Clamp(source.Volume, 0f, 1f);
         if (source.Mute)
             return 0f;
+        float volume = Math.Clamp(source.Volume, 0f, 1f) * (FindMixer(source.MixerId)?.Volume ?? 1f);
         if (!spatial)
             return volume;
         float distance = Vector3.Distance(_listenerPosition, position);

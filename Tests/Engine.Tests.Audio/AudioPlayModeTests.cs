@@ -50,8 +50,12 @@ public sealed class AudioPlayModeTests : IDisposable
         using SceneDocument document = new(new StubHost(), _scene);
         using EditorContext context = new(document, _root);
         using PlayModeController controller = new(context, null, null, null, null, _module);
+        _module.CreateMixer("Effects");
+        var mixer = Assert.Single(Engine.Scripting.Audio.Mixers);
+        mixer.Volume = 0.75f;
 
         controller.EnterPlay();
+        mixer.Volume = 0.25f;
         SceneModel playScene = document.Scene;
         _module.AttachScene(playScene);
         _module.Update(_frame);
@@ -74,6 +78,7 @@ public sealed class AudioPlayModeTests : IDisposable
         _module.AttachScene(document.Scene);
         Assert.Empty(_backend.Voices);
         Assert.False(source.IsPlaying);
+        Assert.Equal(0.75f, mixer.Volume);
     }
 
     [Fact]
@@ -96,7 +101,7 @@ public sealed class AudioPlayModeTests : IDisposable
             string spatial = DrawInspector(AudioBlendMode.ThreeD);
             Assert.Contains("2D", flat);
             Assert.Contains("3D", spatial);
-            foreach (string label in new[] { "Clip", "Volume", "Pitch", "Loop", "Play On Awake", "Mute" })
+            foreach (string label in new[] { "Clip", "Volume", "Audio Mixer", "Pitch", "Loop", "Play On Awake", "Mute" })
             {
                 Assert.Contains(label, flat);
                 Assert.Contains(label, spatial);

@@ -2,6 +2,8 @@ using Engine.Assets;
 using Engine.Core;
 using Engine.Editor;
 using Engine.Editor.Build;
+using Engine.Editor.Documents;
+using Engine.Scripting;
 using Xunit;
 
 namespace Engine.Tests.Assets;
@@ -85,6 +87,7 @@ public sealed class BuildPipelineTests : IDisposable
     public void PlayerOutput_KeepsUiAssetsOnlyInDataPacks()
     {
         WriteFile("Interface/Nested/Hud.xaml", "<Grid />");
+        WriteFile("Controls.actions", """{"Jump":["Space"]}""");
         WriteFile("Interface/Nested/Fonts/Custom.ttf", [1, 2, 3]);
         WriteFile("Engine/Engine.UI/Fonts/Default.ttf", [4, 5, 6]);
         WriteFile("Engine/Engine.UI/Shaders/UiComposite.slang", "void psMain() {}\n");
@@ -108,6 +111,7 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.Equal([1, 2, 3], ReadAll(set.OpenRead("Interface/Nested/Fonts/Custom.ttf")));
         Assert.False(set.Exists("Fonts/Default.ttf"));
         Assert.True(set.Exists("Interface/Nested/Hud.xaml"));
+        Assert.True(set.Exists("Controls.actions"));
         Assert.True(set.Exists("Shaders/UiComposite.slang"));
         Assert.True(set.Exists("Shaders/Splash.slang"));
         Assert.Equal([7, 8, 9], ReadAll(set.OpenRead("Branding/logo.png")));
@@ -119,6 +123,22 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(output, "content")));
         Assert.All(Directory.GetFiles(Path.Combine(output, "Data")), path =>
             Assert.True(Path.GetFileName(path) == "manifest.bin" || Path.GetExtension(path) == ".pack"));
+    }
+
+    [Fact]
+    public void InputActionsDocumentSavesEditsWithUndoAndRedo()
+    {
+        WriteFile("Controls.actions", """{"Jump":["Space"]}""");
+        string path = Path.Combine(_root, "Controls.actions");
+        InputActionsDocument document = new(path);
+        document.Edit(actions => actions["Jump"] = ["Mouse/Right", "J"]);
+        Assert.True(document.IsDirty);
+        Assert.True(document.History.Undo());
+        Assert.Equal("Space", Assert.Single(document.Actions["Jump"]));
+        Assert.True(document.History.Redo());
+        document.Save();
+        Assert.False(document.IsDirty);
+        Assert.Equal(new[] { "Mouse/Right", "J" }, InputActionAsset.Load(path).GetBindings("Jump"));
     }
 
     [Fact]
@@ -147,9 +167,19 @@ public sealed class BuildPipelineTests : IDisposable
     [Fact]
     public void Collect_RewritesStartupSceneInProjectFile()
     {
+        WriteFile("TestGame.project", """
+            {
+              "LastScene": "Scenes/Old.scene",
+              "AudioMixers": [{ "Id": "c1ce78ce-cab5-4600-92c7-8fd228810f64", "Name": "Music", "Volume": 0.4 }]
+            }
+            """);
         AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(startupScene: "Scenes/Main.scene"), Path.Combine(_root, "Shaders"), includeScriptAssembly: false);
         string project = System.Text.Encoding.UTF8.GetString(result.Entries["TestGame.project"]);
         Assert.Contains("\"LastScene\": \"Scenes/Main.scene\"", project);
+        using var settings = System.Text.Json.JsonDocument.Parse(project);
+        var mixer = Assert.Single(settings.RootElement.GetProperty("AudioMixers").EnumerateArray());
+        Assert.Equal("Music", mixer.GetProperty("Name").GetString());
+        Assert.Equal(0.4f, mixer.GetProperty("Volume").GetSingle());
         string buildInfo = System.Text.Encoding.UTF8.GetString(result.Entries["build.json"]);
         Assert.Contains("startupScene", buildInfo);
     }

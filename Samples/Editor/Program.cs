@@ -412,6 +412,7 @@ internal sealed class EditorAppModule(
         EditorModule editor = _editor!;
         editor.PlayMode?.ExitPlay();
         string projectRoot = Path.GetDirectoryName(Path.GetFullPath(projectFilePath))!;
+        audio.SetProjectRoot(projectRoot);
         _assets = new AssetDatabase(rhiModule.Instance!.Device, projectRoot);
         renderer.ProjectRoot = projectRoot;
         renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");

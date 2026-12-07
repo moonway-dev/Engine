@@ -1,0 +1,83 @@
+{
+  "Drive.Forward": [
+    "W",
+    "Up"
+  ],
+  "Drive.Reverse": [
+    "S",
+    "Down"
+  ],
+  "Drive.Left": [
+    "A",
+    "Left"
+  ],
+  "Drive.Right": [
+    "D",
+    "Right"
+  ],
+  "Drive.Handbrake": [
+    "Space"
+  ],
+  "Camera.LookX": [
+    "Mouse/X"
+  ],
+  "Camera.LookY": [
+    "Mouse/Y"
+  ],
+  "Camera.Zoom": [
+    "Mouse/ScrollY"
+  ],
+  "Hud.Toggle": [
+    "M"
+  ],
+  "Radio.Power": [
+    "R"
+  ],
+  "Radio.Select": [
+    "Q"
+  ],
+  "Radio.Previous": [
+    "Left"
+  ],
+  "Radio.Next": [
+    "Right"
+  ],
+  "Radio.Scroll": [
+    "Mouse/ScrollY"
+  ],
+  "Menu.Toggle": [
+    "Escape"
+  ],
+  "Menu.Tab": [
+    "Tab"
+  ],
+  "Menu.Reverse": [
+    "LeftShift",
+    "RightShift"
+  ],
+  "Menu.Up": [
+    "Up"
+  ],
+  "Menu.Down": [
+    "Down"
+  ],
+  "Menu.Left": [
+    "Left"
+  ],
+  "Menu.Right": [
+    "Right"
+  ],
+  "Menu.Confirm": [
+    "Enter",
+    "KeyPadEnter"
+  ],
+  "Menu.PreviousPage": [
+    "PageUp"
+  ],
+  "Menu.NextPage": [
+    "PageDown"
+  ],
+  "Menu.Pointer": [
+    "Mouse/Left"
+  ]
+}

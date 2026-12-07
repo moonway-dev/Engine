@@ -4,6 +4,7 @@ using Engine.Mathematics;
 using Engine.Rendering;
 using Engine.Editor.Build;
 using Engine.Physics;
+using Engine.Scripting;
 
 namespace Engine.Editor;
 
@@ -40,6 +41,7 @@ public sealed class ProjectSettings
     public bool VSync = true;
     public List<string> PhysicsLayers = ["Default"];
     public List<long> LayerCollisionMasks = [-1L];
+    public AudioMixer[] AudioMixers = [];
     public EngineBuildProfile Build = new();
 
     public long MaskForLayer(int layer)
@@ -173,6 +175,7 @@ public sealed class ProjectSettings
         ProjectSettings copy = (ProjectSettings)MemberwiseClone();
         copy.PhysicsLayers = [..PhysicsLayers];
         copy.LayerCollisionMasks = [..LayerCollisionMasks];
+        copy.AudioMixers = CopyMixers(AudioMixers);
         return copy;
     }
 
@@ -206,8 +209,12 @@ public sealed class ProjectSettings
         VSync = source.VSync;
         PhysicsLayers = [..source.PhysicsLayers];
         LayerCollisionMasks = [..source.LayerCollisionMasks];
+        AudioMixers = CopyMixers(source.AudioMixers);
         Build = source.Build;
     }
+
+    internal static AudioMixer[] CopyMixers(IEnumerable<AudioMixer> mixers) =>
+        mixers.Select(mixer => new AudioMixer(mixer.Id, mixer.Name, mixer.Volume)).ToArray();
 
     public void ApplyTo(RendererModule renderer, Engine.Assets.AssetDatabase? assets = null)
     {

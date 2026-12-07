@@ -125,7 +125,7 @@ public static class ComponentPropertyInspector
                 && property.GetIndexParameters().Length == 0
                 && property.DeclaringType != typeof(Component)
                 && property.GetCustomAttribute<InspectorHiddenAttribute>() is null
-                && IsSupported(property.PropertyType))
+                && (IsSupported(property.PropertyType) || IsAudioMixerProperty(property)))
             .OrderBy(property => property.MetadataToken)
             .ToList();
         IReadOnlyList<PropertyInfo> result = properties;
@@ -142,6 +142,9 @@ public static class ComponentPropertyInspector
             return false;
         return IsList(type) ? IsEditable(ElementType(type)) : IsRecord(type);
     }
+
+    private static bool IsAudioMixerProperty(MemberInfo member) =>
+        member.DeclaringType == typeof(AudioSource) && member.Name == nameof(AudioSource.MixerId);
 
     private static bool IsLeaf(Type type) =>
         type.IsEnum
@@ -212,7 +215,9 @@ public static class ComponentPropertyInspector
         string? tooltip)
     {
         InspectorEditing.PrepareField(label);
-        if (type == typeof(bool))
+        if (IsAudioMixerProperty(member))
+            DrawAudioMixer(context, component, member, id, read, write);
+        else if (type == typeof(bool))
             DrawBool(context, component, member, id, read, write);
         else if (type == typeof(int))
             DrawInt(context, component, member, id, read, write);
@@ -242,6 +247,31 @@ public static class ComponentPropertyInspector
             DrawRecordMember(context, component, member, id, type, read, write);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(tooltip ?? $"{label} ({type.Name})");
+    }
+
+    private static void DrawAudioMixer(EditorContext context, Component component, MemberInfo member, string id,
+        Func<Component, object> read, Action<Component, object> write)
+    {
+        Guid current = (Guid)read(component);
+        string preview = current == Guid.Empty ? "None" : context.Audio?.FindMixer(current)?.Name ?? "Missing Mixer";
+        if (!ImGui.BeginCombo(id, preview))
+            return;
+        if (ImGui.Selectable("None", current == Guid.Empty))
+            Execute(context, component, member, read, write, Guid.Empty, false);
+        if (context.Audio is { } audio)
+        {
+            foreach (var mixer in audio.Mixers)
+            {
+                ImGui.PushID(mixer.Id.ToString("N"));
+                bool selected = mixer.Id == current;
+                if (ImGui.Selectable(mixer.Name, selected) && !selected)
+                    Execute(context, component, member, read, write, mixer.Id, false);
+                if (selected)
+                    ImGui.SetItemDefaultFocus();
+                ImGui.PopID();
+            }
+        }
+        ImGui.EndCombo();
     }
 
     private static void DrawList(

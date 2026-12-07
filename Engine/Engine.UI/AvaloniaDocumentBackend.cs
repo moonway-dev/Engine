@@ -1,3 +1,4 @@
+using System.Collections;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -107,6 +108,15 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
                 input.Text = value;
                 _dirty = true;
                 break;
+        }
+    });
+
+    public void SetItemsSource(string id, IEnumerable? items) => UiDispatcher.Post(() =>
+    {
+        if (Find(id) is ItemsControl control && !ReferenceEquals(control.ItemsSource, items))
+        {
+            control.ItemsSource = items;
+            _dirty = true;
         }
     });
 

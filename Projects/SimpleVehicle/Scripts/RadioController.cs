@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using Engine.Audio;
 using Engine.Mathematics;
-using Engine.Platform;
 using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
@@ -35,6 +34,9 @@ public sealed class RadioStation
 
 public sealed class RadioController : ScriptBehaviour
 {
+    [InspectorAssetDrop("InputActions")]
+    public AssetReference InputActions;
+
     private const string Layer = "RadioLayer";
     private const string Backdrop = "RadioBackdrop";
     private const string Viewbox = "RadioViewbox";
@@ -70,12 +72,6 @@ public sealed class RadioController : ScriptBehaviour
 
     [InspectorTooltip("Camera hosting the post-process stack used for the backdrop blur.")]
     public EntityReference Camera;
-
-    [InspectorTooltip("Hold this key to open the radio selector.")]
-    public KeyCode HoldKey = KeyCode.Tab;
-
-    [InspectorTooltip("Turns the radio on and off.")]
-    public KeyCode PowerKey = KeyCode.R;
 
     [InspectorRange(0f, 1f)]
     public float Volume = 0.8f;
@@ -139,6 +135,8 @@ public sealed class RadioController : ScriptBehaviour
     [InspectorHidden]
     public static bool CapturesInput { get; private set; }
 
+    private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
+
     public override void OnStart()
     {
         _document = Ui.Resolve(Scene)?.GetComponent<UIDocument>()
@@ -167,13 +165,13 @@ public sealed class RadioController : ScriptBehaviour
             EnsureBlur();
             ApplyStation(_active, 1f, false);
         }
-        if (!Input.CursorCaptureSuppressed && Input.IsKeyPressed(PowerKey) && _sources.Count > 0)
+        if (!Input.CursorCaptureSuppressed && Actions.IsPressed("Radio.Power") && _sources.Count > 0)
         {
             _powered = !_powered;
             document.RequestSmoothFrames(0.5f);
             ApplyStation(_active, 1f, true);
         }
-        bool open = !Input.CursorCaptureSuppressed && Stations.Count > 0 && Input.IsKeyDown(HoldKey);
+        bool open = !Input.CursorCaptureSuppressed && Stations.Count > 0 && Actions.IsDown("Radio.Select");
         CapturesInput = open;
         if (open != _open)
         {
@@ -215,10 +213,12 @@ public sealed class RadioController : ScriptBehaviour
     {
         if (_sources.Count > 0 || Stations.Count == 0)
             return;
+        Guid mixerId = Audio.FindMixer("Music")?.Id ?? Guid.Empty;
         for (int index = 0; index < Stations.Count; index++)
         {
             GameObject host = CreateChild($"Radio_{index}");
             AudioSource source = host.AddComponent<AudioSource>();
+            source.MixerId = mixerId;
             source.BlendMode = AudioBlendMode.TwoD;
             source.SpatialBlend = 0f;
             source.Loop = false;
@@ -355,7 +355,7 @@ public sealed class RadioController : ScriptBehaviour
 
     private void ReadInput(UIDocument document)
     {
-        float scroll = Input.ScrollDelta.Y;
+        float scroll = Actions.ReadValue("Radio.Scroll");
         if (Stations.Count > 1 && MathF.Abs(scroll) > 0.0001f)
         {
             _scroll += scroll;
@@ -370,9 +370,9 @@ public sealed class RadioController : ScriptBehaviour
         {
             _scroll = 0f;
         }
-        if (Input.IsKeyPressed(KeyCode.Left))
+        if (Actions.IsPressed("Radio.Previous"))
             SelectStation(_active - 1, -1);
-        else if (Input.IsKeyPressed(KeyCode.Right))
+        else if (Actions.IsPressed("Radio.Next"))
             SelectStation(_active + 1, 1);
     }
 

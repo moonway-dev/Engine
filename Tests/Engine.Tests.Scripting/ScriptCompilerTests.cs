@@ -100,7 +100,7 @@ public sealed class ScriptCompilerTests : IDisposable
     }
 
     [Fact]
-    public void Compile_ResolvesAudioComponents()
+    public void Compile_ResolvesAudioComponentsAndMixers()
     {
         File.WriteAllText(Path.Combine(_root, "AudioProbe.cs"),
             """
@@ -110,7 +110,13 @@ public sealed class ScriptCompilerTests : IDisposable
             {
                 public override void OnStart()
                 {
-                    GetComponent<Engine.Audio.AudioSource>()?.Play();
+                    var source = GetComponent<Engine.Audio.AudioSource>();
+                    if (source is not null && Audio.FindMixer("Music") is AudioMixer mixer)
+                    {
+                        source.MixerId = mixer.Id;
+                        mixer.Volume = 0.5f;
+                        source.Play();
+                    }
                 }
             }
             """);

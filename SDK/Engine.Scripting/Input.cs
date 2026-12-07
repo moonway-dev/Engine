@@ -64,6 +64,8 @@ public static class Input
 
     public static bool IsMouseReleased(MouseButton button) => Window?.Mouse.IsReleased(button) ?? false;
 
+    public static InputActionAsset LoadActions(string path) => InputActionAsset.Load(path);
+
     public static void DefineAction(string name, params KeyCode[] keys)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);

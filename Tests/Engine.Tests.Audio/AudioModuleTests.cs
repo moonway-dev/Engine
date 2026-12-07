@@ -264,9 +264,51 @@ public sealed class AudioModuleTests : IDisposable
     }
 
     [Fact]
+    public void MixerVolumeUpdatesPlayingVoiceAndPersistsAcrossProjectSwitch()
+    {
+        string projectPath = ProjectFilePath.Resolve(_root);
+        File.WriteAllText(projectPath, """{ "Exposure": 1.5, "LastScene": "Scenes/Main.scene" }""");
+        _module.CreateMixer("Music");
+        var mixer = Assert.IsType<Engine.Scripting.AudioMixer>(Engine.Scripting.Audio.FindMixer("music"));
+        Assert.Same(mixer, Engine.Scripting.Audio.FindMixer(mixer.Id));
+
+        AudioSource source = AddSource();
+        source.BlendMode = AudioBlendMode.TwoD;
+        source.Volume = 0.5f;
+        source.MixerId = mixer.Id;
+        mixer.Volume = 0.4f;
+        _module.SaveMixers();
+        var settings = Engine.Editor.ProjectSettings.Load(projectPath);
+        Assert.Equal(1.5f, settings.Exposure);
+        Assert.Equal("Scenes/Main.scene", settings.LastScene);
+        Assert.Equal(mixer.Id, Assert.Single(settings.AudioMixers).Id);
+        settings.Save(projectPath);
+        _module.SimulationActive = true;
+        _module.Update(_frame);
+        FakeVoice voice = SingleVoice();
+        Assert.Equal(0.2f, voice.Gain, 3);
+
+        mixer.Volume = 0f;
+        _module.Update(_frame);
+        Assert.Same(voice, SingleVoice());
+        Assert.Equal(0f, voice.Gain);
+        Assert.True(source.IsPlaying);
+
+        source.MixerId = Guid.NewGuid();
+        _module.Update(_frame);
+        Assert.Equal(0.5f, voice.Gain, 3);
+
+        _module.SetProjectRoot(Path.Combine(_root, "Audio"));
+        Assert.Empty(Engine.Scripting.Audio.Mixers);
+        _module.SetProjectRoot(_root);
+        Assert.Equal(0.4f, Engine.Scripting.Audio.FindMixer(mixer.Id)!.Volume, 3);
+    }
+
+    [Fact]
     public void SceneRoundTripKeepsSettingsAndDropsRuntimeState()
     {
         AudioSource source = AddSource();
+        source.MixerId = Guid.NewGuid();
         source.Volume = 0.4f;
         source.Pitch = 1.5f;
         source.Loop = true;
@@ -286,6 +328,7 @@ public sealed class AudioModuleTests : IDisposable
         AudioListener restoredListener = restored.EnumerateHierarchy().Single(gameObject => gameObject.Name == "Listener").GetComponent<AudioListener>()!;
 
         Assert.Equal("Audio/tone.wav", restoredSource.Clip);
+        Assert.Equal(source.MixerId, restoredSource.MixerId);
         Assert.Equal(0.4f, restoredSource.Volume, 3);
         Assert.Equal(1.5f, restoredSource.Pitch, 3);
         Assert.True(restoredSource.Loop);

@@ -113,6 +113,8 @@ public sealed class EditorOverlay : IDisposable
         _gameView = new ViewportPanel("Game View", tracksDesiredExtent: false);
         _assistant = mcp is null ? null : new AssistantPanel(mcp);
         _panels = [_hierarchy, _inspector, _projectBrowser, _console, _stats, _projectSettings, _sceneSettings, _sceneView, _gameView, _animation, _animationGraph];
+        if (context.Audio is { } audio)
+            _panels.Add(new AudioMixersPanel(audio, playMode, projectSettings, projectSettingsPath) { IsOpen = false });
         if (_assistant is not null)
             _panels.Add(_assistant);
         _projectSettings.VSyncChanged += OnVSyncChanged;
@@ -146,7 +148,7 @@ public sealed class EditorOverlay : IDisposable
         HandleSceneViewInteraction();
         if (_context.Error is { } error)
         {
-            ImGui.Begin("Material Error");
+            ImGui.Begin("Editor Error");
             ImGui.TextWrapped(error);
             if (ImGui.Button("Dismiss"))
                 _context.Error = null;
@@ -225,7 +227,7 @@ public sealed class EditorOverlay : IDisposable
             _context.SelectScene();
         if (sceneImageClicked && _sceneView.OverlayItemActive)
             return;
-        if (_context.SelectedMaterial is not null)
+        if (!_context.CanEditSceneSelection)
         {
             _gizmo.CancelDrag();
             return;
@@ -238,7 +240,7 @@ public sealed class EditorOverlay : IDisposable
             _context.Document.Select(hit?.GameObject);
         }
         GameObject? selected = _context.Document.SelectedObject;
-        if (selected is null || _context.SelectedMaterial is not null || !sceneImageHovered || !_sceneView.IsWindowFocused)
+        if (selected is null || !sceneImageHovered || !_sceneView.IsWindowFocused)
             return;
         if (WantCaptureKeyboard || WantTextInput || ImGui.IsAnyItemActive() || ImGui.IsAnyItemFocused())
             return;
@@ -609,15 +611,15 @@ public sealed class EditorOverlay : IDisposable
         });
         _hotkeys.Register(new EditorHotkeyBinding("edit.duplicate", "Duplicate", new EditorHotkey(KeyCode.D, KeyModifiers.Control), () => _context.Hierarchy.Duplicate(_context.Document.SelectedObject))
         {
-            CanExecute = () => _context.SelectedMaterial is null && _context.Document.SelectedObject is not null,
+            CanExecute = () => _context.CanEditSceneSelection && _context.Document.SelectedObject is not null,
         });
         _hotkeys.Register(new EditorHotkeyBinding("edit.delete", "Delete", new EditorHotkey(KeyCode.Delete), () => _context.Hierarchy.Delete(_context.Document.SelectedObject))
         {
-            CanExecute = () => _context.SelectedMaterial is null && _context.Document.SelectedObject is not null,
+            CanExecute = () => _context.CanEditSceneSelection && _context.Document.SelectedObject is not null,
         });
         _hotkeys.Register(new EditorHotkeyBinding("edit.rename", "Rename", new EditorHotkey(KeyCode.F2), _hierarchy.BeginRenameSelected)
         {
-            CanExecute = () => _context.SelectedMaterial is null && _context.Document.SelectedObject is not null,
+            CanExecute = () => _context.CanEditSceneSelection && _context.Document.SelectedObject is not null,
         });
         _hotkeys.Register(new EditorHotkeyBinding("transform.translate", "Translate Mode", new EditorHotkey(KeyCode.W), () => _context.TransformMode = TransformMode.Translate));
         _hotkeys.Register(new EditorHotkeyBinding("transform.rotate", "Rotate Mode", new EditorHotkey(KeyCode.E), () => _context.TransformMode = TransformMode.Rotate));
@@ -639,7 +641,7 @@ public sealed class EditorOverlay : IDisposable
         {
             _context.SaveActive();
         }
-        catch (InvalidOperationException) when (_context.SelectedMaterial is null && _context.Document.Path is null)
+        catch (InvalidOperationException) when (_context.SelectedEditorObject is null && _context.Document.Path is null)
         {
             _toolbar.RequestSaveAs();
         }

@@ -2,13 +2,15 @@ using System.Linq;
 using Engine.Audio;
 using Engine.Mathematics;
 using Engine.Physics;
-using Engine.Platform;
 using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
 
 public sealed class CarController : ScriptBehaviour
 {
+    [InspectorAssetDrop("InputActions")]
+    public AssetReference InputActions;
+
     [InspectorRange(100f, 12000f)]
     public float MotorTorque = 3800f;
     [InspectorRange(100f, 8000f)]
@@ -88,9 +90,6 @@ public sealed class CarController : ScriptBehaviour
     [InspectorTooltip("Extra damping applied when the car is standing still, so it does not creep.")]
     public float ParkingDamping = 400f;
 
-    public KeyCode HandbrakeKey = KeyCode.Space;
-    public KeyCode BurnoutForwardKey = KeyCode.W;
-    public KeyCode BurnoutReverseKey = KeyCode.S;
 
     private WheelCollider[] _wheels = [];
     private Rigidbody? _rigidbody;
@@ -176,6 +175,8 @@ public sealed class CarController : ScriptBehaviour
     public int CurrentGear => _currentGear;
 public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(MaxRpm - IdleRpm, 1f), 0f, 1f);
 
+    private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
+
     public override void OnStart()
     {
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
@@ -229,11 +230,14 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             return;
         }
 
-        _burnoutInput = Input.IsKeyDown(BurnoutForwardKey) &&
-                        Input.IsKeyDown(BurnoutReverseKey);
-        _throttle = _burnoutInput ? 1f : MathUtil.Clamp(Input.GetAxis("Vertical"), -1f, 1f);
-        _steeringInput = MathUtil.Clamp(Input.GetAxis("Horizontal"), -1f, 1f);
-        _handbrake = Input.IsKeyDown(HandbrakeKey);
+        InputActionAsset actions = Actions;
+        _burnoutInput = actions.IsDown("Drive.Forward", 0) && actions.IsDown("Drive.Reverse", 0);
+        _throttle = _burnoutInput ? 1f : Axis("Drive.Forward", "Drive.Reverse");
+        _steeringInput = Axis("Drive.Right", "Drive.Left");
+        _handbrake = actions.IsDown("Drive.Handbrake");
+
+        float Axis(string positive, string negative) =>
+            (actions.IsDown(positive) ? 1f : 0f) - (actions.IsDown(negative) ? 1f : 0f);
     }
 
     private void UpdateTireSmoke()

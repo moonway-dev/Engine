@@ -18,6 +18,7 @@ public enum AssetKind
     Script,
     Xaml,
     Audio,
+    InputActions,
 }
 
 public sealed record AssetEntry(
@@ -161,6 +162,7 @@ public sealed class ProjectBrowserModel
             ".animlib" => AssetKind.AnimationLibrary,
             ".cs" => AssetKind.Script,
             ".xaml" => AssetKind.Xaml,
+            ".actions" => AssetKind.InputActions,
             _ when AudioFormats.IsSupportedExtension(extension) => AssetKind.Audio,
             _ when ModelImporter.IsSupportedExtension(extension) => AssetKind.Mesh,
             _ => AssetKind.Unknown,

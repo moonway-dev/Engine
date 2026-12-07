@@ -4,6 +4,9 @@ using Engine.Scripting;
 
 public sealed class ChaseCamera : ScriptBehaviour
 {
+    [InspectorAssetDrop("InputActions")]
+    public AssetReference InputActions;
+
     public EntityReference Target;
     public Vector3 Offset = new(0f, 3.2f, 8.5f);
     public Vector3 LookOffset = new(0f, 1.4f, 0f);
@@ -71,6 +74,8 @@ public sealed class ChaseCamera : ScriptBehaviour
             _camera.FieldOfViewY = _baseFov;
         _initialized = false;
     }
+
+    private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
 
     public override void OnStart()
     {
@@ -172,7 +177,7 @@ public sealed class ChaseCamera : ScriptBehaviour
             return;
         if (RadioController.CapturesInput)
             return;
-        float scroll = Input.GetAxis("Mouse ScrollWheel");
+        float scroll = Actions.ReadValue("Camera.Zoom") * 0.1f;
         if (MathF.Abs(scroll) > 0.001f)
         {
             _targetZoomDistance = MathUtil.Clamp(
@@ -191,7 +196,7 @@ public sealed class ChaseCamera : ScriptBehaviour
     {
         if (Input.HasWindow && !Input.IsCursorLocked)
             return;
-        Vector2 mouse = Input.MouseDelta;
+        Vector2 mouse = new(Actions.ReadValue("Camera.LookX"), Actions.ReadValue("Camera.LookY"));
         if (mouse.LengthSquared > 0.01f)
         {
             _orbitIdleTime = 0f;

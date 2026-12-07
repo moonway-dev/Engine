@@ -3,13 +3,17 @@ using Light = Engine.Rendering.Light;
 using System.Text.Json;
 using Engine.Assets;
 using Engine.Editor.Commands;
+using Engine.Editor.Panels;
 using Engine.Rendering;
 using Engine.Scene;
 
 namespace Engine.Editor.Documents;
 
-public sealed class MaterialDocument : IDisposable
+public sealed class MaterialDocument : IEditorObject, IDisposable
 {
+    void IEditorObject.DrawInspector(EditorContext context) => MaterialInspector.Draw(context, this);
+    void IEditorObject.Save() => Save();
+
     private readonly MaterialAssetStore _store;
     private MaterialAsset _asset;
     private string _diskContent;

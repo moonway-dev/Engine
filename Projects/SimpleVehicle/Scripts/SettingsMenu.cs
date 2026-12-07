@@ -1,23 +1,36 @@
 using System.Globalization;
+using System.IO;
 using Engine.Platform;
 using Engine.Scene;
 using Engine.Scripting;
 
 public sealed class SettingsMenu : ScriptBehaviour
 {
-    private enum ControlKind { Choice, Toggle, Range }
+    [InspectorAssetDrop("InputActions")]
+    public AssetReference InputActions;
+
+    private enum ControlKind { Choice, Toggle, Range, Binding }
 
     private sealed record Setting(string Label, ControlKind Kind, Func<float> Read, Action<float> Write,
-        Func<float, string> Format, float Minimum, float Maximum, float Step = 1f);
+        Func<float, string> Format, float Minimum, float Maximum, float Step = 1f)
+    {
+        public string? Action { get; init; }
+        public int BindingIndex { get; init; }
+    }
+
+    private sealed record InputPage(string Title, Setting[] Rows);
+    internal sealed record BindingRow(string Label, string Value);
 
     private const string GameplayHud = "GameplayHud";
     private const string SettingsLayer = "SettingsLayer";
+    private const string InputBindings = "InputBindings";
     private const float AnimationDuration = 0.24f;
     private const float PanelWidth = 960f;
     private const float PanelHeight = 550f;
     private const float ViewportInset = 16f;
     private const float CategoryLeft = 28f;
     private const float CategoryWidth = 116f;
+    private const float SectionArrowWidth = 30f;
     private const float FirstRowY = 145f;
     private const float RowHeight = 33f;
     private const int RowSlots = 10;
@@ -31,10 +44,8 @@ public sealed class SettingsMenu : ScriptBehaviour
         ["Off", "TAA", "FXAA", "SMAA", "MSAA 4×", "MSAA 2×", "MSAA 8×", "MSAA 16×", "SMAA T2x"];
     private static readonly int[] ShadowResolutions = [512, 1024, 2048, 4096];
 
-    private static readonly string[] TabNames = ["Graphics", "Shadows", "Lighting", "Display", "Geometry"];
-
-    private static readonly string[] SectionNames =
-        ["Rendering and ray tracing", "Directional shadows", "Indirect lighting", "Screen and edges", "Mesh detail"];
+    private static readonly string[] TabNames = ["Graphics", "Audio", "Input"];
+    private static readonly string[] GraphicsSections = ["Rendering and ray tracing", "Shadows", "Lighting", "Display", "Geometry"];
 
     private static readonly Dictionary<string, string> Descriptions = new()
     {
@@ -65,51 +76,55 @@ public sealed class SettingsMenu : ScriptBehaviour
         ["Dicing rate"] = "Increase subdivision density for tessellated meshes. Changes rebuild mesh clusters.",
     };
 
-    public KeyCode ToggleKey = KeyCode.Escape;
-
     private UIDocument? _document;
-    private Setting[][] _categories = [];
+    private Setting[][] _graphics = [];
+    private Setting[][] _audio = [];
+    private InputPage[] _input = [];
+    private Setting[] _rows = [];
+    private Setting? _capture;
+    private string? _inputError;
     private CursorMode _previousCursorMode;
     private bool _open;
     private bool _shown;
     private float _progress;
     private bool _pointerDown;
-    private bool _displayedRayTracing;
     private int _dragSlot = -1;
     private int _category;
+    private int _page;
     private int _selectedRow;
     private int _preset = -1;
 
     private static bool RayTracingActive => Quality.IsRayTracingAvailable && Quality.RayTracingEnabled;
 
-    private ReadOnlySpan<Setting> VisibleRows => _category == 0 && !RayTracingActive
-        ? _categories[0].AsSpan(0, 2)
-        : _categories[_category];
+    private int PageCount => _category switch { 0 => _graphics.Length, 1 => _audio.Length, _ => _input.Length };
+
+    private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
 
     public override void OnStart()
     {
         _document = Owner.GetComponent<UIDocument>() ?? Find("HUD")?.GetComponent<UIDocument>();
-        _categories = BuildCategories();
+        _graphics = BuildGraphics();
     }
 
     public override void OnUpdate()
     {
         if (_document is not { } document)
             return;
-        if (Input.IsKeyPressed(ToggleKey) && (_shown || document.HasElement(SettingsLayer)))
+        if (_capture is not null)
+        {
+            UpdateCapture(document);
+            return;
+        }
+        if (Actions.IsPressed("Menu.Toggle") && (_shown || document.HasElement(SettingsLayer)))
             SetOpen(!_open);
         if (!_shown)
             return;
         Animate(document);
         if (_open && _progress >= 0.5f)
         {
-            if (_displayedRayTracing != RayTracingActive)
-            {
-                _dragSlot = -1;
-                PopulateCategory(document);
-            }
             UpdateKeyboard(document);
-            UpdatePointer(document);
+            if (_capture is null)
+                UpdatePointer(document);
         }
     }
 
@@ -123,8 +138,10 @@ public sealed class SettingsMenu : ScriptBehaviour
         _open = _shown = _pointerDown = false;
         _progress = 0f;
         _dragSlot = -1;
+        _capture = null;
         if (_document is not { } document)
             return;
+        document.SetItemsSource(InputBindings, null);
         document.SetVisible(SettingsLayer, false);
         document.SetOpacity(SettingsLayer, 0f);
         document.SetOpacity(GameplayHud, 1f);
@@ -136,13 +153,15 @@ public sealed class SettingsMenu : ScriptBehaviour
         UIDocument document = _document!;
         _open = open;
         _dragSlot = -1;
-        _pointerDown = Input.IsMouseDown(MouseButton.Left);
+        _pointerDown = Actions.IsDown("Menu.Pointer");
         if (open && !_shown)
         {
             _shown = true;
             _previousCursorMode = Input.CursorMode;
             Input.CursorCaptureSuppressed = true;
             Input.SetCursorLocked(false);
+            _audio = BuildAudio();
+            _input = BuildInput();
             PopulateCategory(document);
             document.SetOpacity(SettingsLayer, 0f);
             document.SetVisible(SettingsLayer, true);
@@ -175,21 +194,29 @@ public sealed class SettingsMenu : ScriptBehaviour
 
     private void UpdateKeyboard(UIDocument document)
     {
-        if (Input.IsKeyPressed(KeyCode.Tab))
+        InputActionAsset actions = Actions;
+        if (actions.IsPressed("Menu.Tab"))
         {
-            int direction = Input.IsKeyDown(KeyCode.LeftShift) || Input.IsKeyDown(KeyCode.RightShift) ? -1 : 1;
-            SelectCategory(document, (_category + direction + _categories.Length) % _categories.Length);
+            int direction = actions.IsDown("Menu.Reverse") ? -1 : 1;
+            SelectCategory(document, (_category + direction + TabNames.Length) % TabNames.Length);
         }
 
-        ReadOnlySpan<Setting> rows = VisibleRows;
-        int rowDirection = Input.IsKeyPressed(KeyCode.Up) ? -1 : Input.IsKeyPressed(KeyCode.Down) ? 1 : 0;
+        if (actions.IsPressed("Menu.PreviousPage"))
+            MovePage(document, -1);
+        else if (actions.IsPressed("Menu.NextPage"))
+            MovePage(document, 1);
+        if (_rows.Length == 0)
+            return;
+        int rowDirection = actions.IsPressed("Menu.Up") ? -1 : actions.IsPressed("Menu.Down") ? 1 : 0;
         if (rowDirection != 0)
-            SelectRow(document, (_selectedRow + rowDirection + rows.Length) % rows.Length);
+            SelectRow(document, (_selectedRow + rowDirection + _rows.Length) % _rows.Length);
 
-        int directionX = Input.IsKeyPressed(KeyCode.Left) ? -1 : Input.IsKeyPressed(KeyCode.Right) ? 1 : 0;
+        Setting row = _rows[_selectedRow];
+        if (row.Kind == ControlKind.Binding && actions.IsPressed("Menu.Confirm"))
+            BeginCapture(document, row);
+        int directionX = actions.IsPressed("Menu.Left") ? -1 : actions.IsPressed("Menu.Right") ? 1 : 0;
         if (directionX == 0)
             return;
-        Setting row = rows[_selectedRow];
         switch (row.Kind)
         {
             case ControlKind.Choice:
@@ -209,6 +236,18 @@ public sealed class SettingsMenu : ScriptBehaviour
         if (_category == category)
             return;
         _category = category;
+        _page = 0;
+        _selectedRow = 0;
+        _dragSlot = -1;
+        PopulateCategory(document);
+    }
+
+    private void MovePage(UIDocument document, int direction)
+    {
+        int count = PageCount;
+        if (count < 2)
+            return;
+        _page = (_page + direction + count) % count;
         _selectedRow = 0;
         _dragSlot = -1;
         PopulateCategory(document);
@@ -222,17 +261,27 @@ public sealed class SettingsMenu : ScriptBehaviour
 
     private void RefreshDetail(UIDocument document)
     {
-        ReadOnlySpan<Setting> rows = VisibleRows;
-        Setting row = rows[_selectedRow];
+        document.SetVisible("FocusRow", _rows.Length > 0);
+        if (_rows.Length == 0)
+        {
+            document.SetText("DetailTitle", string.Empty);
+            document.SetText("DetailText", string.Empty);
+            document.SetText("RowCounter", string.Empty);
+            return;
+        }
+        Setting row = _rows[_selectedRow];
         document.SetPosition("FocusRow", CategoryLeft, FirstRowY + _selectedRow * RowHeight);
         document.SetText("DetailTitle", row.Label);
-        document.SetText("DetailText", Descriptions[row.Label]);
-        document.SetText("RowCounter", $"{_selectedRow + 1} / {rows.Length}");
+        string detail = row.Kind == ControlKind.Binding
+            ? _inputError ?? (_capture is not null ? "Press a key or mouse button. Press the menu key to cancel." : "Click the binding or press Enter to change it.")
+            : _category == 1 ? "Adjust the volume from 0% to 100%." : Descriptions.GetValueOrDefault(row.Label, string.Empty);
+        document.SetText("DetailText", detail);
+        document.SetText("RowCounter", $"{_selectedRow + 1} / {_rows.Length}");
     }
 
     private void UpdatePointer(UIDocument document)
     {
-        if (!Input.IsMouseDown(MouseButton.Left))
+        if (!Actions.IsDown("Menu.Pointer"))
         {
             _pointerDown = false;
             _dragSlot = -1;
@@ -241,7 +290,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         if (_progress < 0.5f || (_pointerDown && _dragSlot < 0))
             return;
         if (document.GetActualWidth("HudRoot") is not float width || document.GetActualHeight("HudRoot") is not float height
-            || !document.HasPointer || !document.PointerDown)
+            || !document.HasPointer)
             return;
         bool pressed = !_pointerDown;
         _pointerDown = true;
@@ -260,20 +309,40 @@ public sealed class SettingsMenu : ScriptBehaviour
             SetOpen(false);
             return;
         }
-        if (y is >= 78f and < 112f && x >= CategoryLeft && x < CategoryLeft + _categories.Length * CategoryWidth)
+        if (_category == 2 && PageCount > 0 && y is >= 502f and < 542f && x is >= 100f and < 250f)
+        {
+            string previous = Actions.SerializeOverrides();
+            Actions.ResetBindings();
+            SaveBindings(previous);
+            PopulateCategory(document);
+            return;
+        }
+        if (y is >= 78f and < 112f && x >= CategoryLeft && x < CategoryLeft + TabNames.Length * CategoryWidth)
         {
             int category = (int)((x - CategoryLeft) / CategoryWidth);
             SelectCategory(document, category);
             return;
         }
+        if (PageCount > 1 && y is >= 112f and < FirstRowY)
+        {
+            float titleLeft = CategoryLeft + SectionArrowWidth;
+            if (x >= CategoryLeft && x < titleLeft)
+                MovePage(document, -1);
+            else if (x >= titleLeft && document.GetActualWidth("SectionTitle") is float titleWidth)
+            {
+                float nextLeft = titleLeft + titleWidth;
+                if (x >= nextLeft && x < nextLeft + SectionArrowWidth)
+                    MovePage(document, 1);
+            }
+            return;
+        }
         if (y < FirstRowY || x is < 28f or >= 610f)
             return;
         int slot = (int)((y - FirstRowY) / RowHeight);
-        ReadOnlySpan<Setting> rows = VisibleRows;
-        if (slot >= rows.Length)
+        if (slot >= _rows.Length)
             return;
         SelectRow(document, slot);
-        Setting row = rows[slot];
+        Setting row = _rows[slot];
         switch (row.Kind)
         {
             case ControlKind.Toggle when x is >= 553f and < 610f:
@@ -289,21 +358,34 @@ public sealed class SettingsMenu : ScriptBehaviour
                 _dragSlot = slot;
                 SetRange(slot, x);
                 break;
+            case ControlKind.Binding when x is >= 390f and < 610f:
+                BeginCapture(document, row);
+                break;
         }
     }
 
     private void StepChoice(int slot, int direction)
     {
-        Setting row = _categories[_category][slot];
+        Setting row = _rows[slot];
         float current = row.Read();
-        float maximum = !RayTracingActive && slot == 0 && _category is 1 or 2 ? row.Maximum - 1 : row.Maximum;
+        float maximum = !RayTracingActive && row.Label is ("Shadow mode" or "Global illumination") ? row.Maximum - 1 : row.Maximum;
         float next = current < row.Minimum ? (direction > 0 ? row.Minimum : maximum) : current + direction;
-        SetValue(slot, next < row.Minimum ? maximum : next > maximum ? row.Minimum : next);
+        int choices = (int)(maximum - row.Minimum) + 1;
+        for (int attempt = 0; attempt < choices; attempt++)
+        {
+            next = next < row.Minimum ? maximum : next > maximum ? row.Minimum : next;
+            if (row.Label != "Antialiasing" || Quality.SupportsAntialiasing((QualityAntialiasing)next))
+            {
+                SetValue(slot, next);
+                return;
+            }
+            next += direction;
+        }
     }
 
     private void SetRange(int slot, float x)
     {
-        Setting row = _categories[_category][slot];
+        Setting row = _rows[slot];
         float fraction = Math.Clamp((x - TrackLeft) / TrackWidth, 0f, 1f);
         float steps = MathF.Round(fraction * (row.Maximum - row.Minimum) / row.Step);
         SetValue(slot, Math.Clamp(row.Minimum + steps * row.Step, row.Minimum, row.Maximum));
@@ -311,52 +393,64 @@ public sealed class SettingsMenu : ScriptBehaviour
 
     private void SetValue(int slot, float value)
     {
-        Setting row = _categories[_category][slot];
+        Setting row = _rows[slot];
         float previous = row.Read();
         if (MathF.Abs(previous - value) < 1e-5f)
             return;
         row.Write(value);
-        if (_category == 0 && slot == 0)
+        if (_category == 0)
         {
-            PopulateCategory(_document!);
-            return;
-        }
-        if (MathF.Abs(previous - row.Read()) >= 1e-5f && _preset >= 0)
-        {
-            _preset = -1;
-            if (_category == 0)
-                ShowValue(_document!, 0, _categories[0][0]);
-        }
-        if (_category == 0 && slot == 1)
-        {
-            PopulateCategory(_document!);
-            return;
+            if (row.Label != "Quality preset" && MathF.Abs(previous - row.Read()) >= 1e-5f)
+                _preset = -1;
+            if (row.Kind != ControlKind.Range)
+            {
+                PopulateCategory(_document!, row);
+                return;
+            }
+            if (_page == 0)
+                ShowValue(_document!, 0, _rows[0]);
         }
         ShowValue(_document!, slot, row);
         RefreshDetail(_document!);
     }
 
-    private void PopulateCategory(UIDocument document)
+    private void PopulateCategory(UIDocument document, Setting? selected = null)
     {
-        _displayedRayTracing = RayTracingActive;
+        int count = PageCount;
+        _page = Math.Clamp(_page, 0, Math.Max(0, count - 1));
+        _rows = _category switch
+        {
+            0 => _graphics[_page].Where(IsVisible).ToArray(),
+            1 => _audio[_page],
+            _ => count > 0 ? _input[_page].Rows : [],
+        };
         document.SetPosition("ActiveCategory", CategoryLeft + _category * CategoryWidth, 78f);
         document.SetText("ActiveCategoryLabel", TabNames[_category]);
-        document.SetText("SectionTitle", SectionNames[_category]);
-        ReadOnlySpan<Setting> rows = VisibleRows;
+        document.SetText("SectionTitle", _category switch
+        {
+            0 => GraphicsSections[_page],
+            1 => count > 1 ? $"Volume · {_page + 1} / {count}" : "Volume",
+            _ => count > 0 ? _input[_page].Title : "No bindings",
+        });
+        document.SetVisible("PreviousSection", count > 1);
+        document.SetVisible("NextSection", count > 1);
+        document.SetVisible("ResetBindings", _category == 2 && count > 0);
+        RefreshBindingRows(document);
         for (int slot = 0; slot < RowSlots; slot++)
         {
-            bool visible = slot < rows.Length;
+            bool visible = _category != 2 && slot < _rows.Length;
             document.SetVisible($"Row{slot}", visible);
             if (!visible)
                 continue;
-            Setting row = rows[slot];
+            Setting row = _rows[slot];
             document.SetText($"Label{slot}", row.Label);
             document.SetVisible($"Choice{slot}", row.Kind == ControlKind.Choice);
             document.SetVisible($"Toggle{slot}", row.Kind == ControlKind.Toggle);
             document.SetVisible($"Range{slot}", row.Kind == ControlKind.Range);
             ShowValue(document, slot, row);
         }
-        _selectedRow = Math.Min(_selectedRow, rows.Length - 1);
+        int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);
+        _selectedRow = Math.Clamp(index, 0, Math.Max(0, _rows.Length - 1));
         RefreshDetail(document);
     }
 
@@ -382,7 +476,103 @@ public sealed class SettingsMenu : ScriptBehaviour
         }
     }
 
-    private Setting[][] BuildCategories() =>
+    private static bool IsVisible(Setting row) => row.Label switch
+    {
+        "Ray tracing" => Quality.IsRayTracingAvailable,
+        "RT reflections" or "Samples" or "Resolution scale" or "Adaptive quality" => RayTracingActive,
+        "Reflection strength" or "Reflection quality" => RayTracingActive && Quality.RayTracingReflectionsEnabled,
+        "Shadow quality" => RayTracingActive && Quality.ShadowMode == QualityShadowMode.RayTraced,
+        "GI quality" => RayTracingActive && Quality.GiMode == QualityGiMode.RayTraced,
+        "Intensity" => Quality.ShadowMode != QualityShadowMode.Off,
+        "Resolution" or "Distance" => Quality.ShadowMode == QualityShadowMode.Cascaded
+            || (!RayTracingActive && Quality.ShadowMode == QualityShadowMode.RayTraced),
+        "SSGI intensity" or "SSGI radius" => Quality.GiMode == QualityGiMode.ScreenSpace
+            || (!RayTracingActive && Quality.GiMode == QualityGiMode.RayTraced),
+        "SMAA quality" => Quality.EffectiveAntialiasing is QualityAntialiasing.Smaa or QualityAntialiasing.SmaaT2x,
+        "Geometry detail (px/edge)" or "Full detail distance" or "Tessellation" => Quality.VirtualizedGeometryEnabled,
+        "Dicing rate" => Quality.VirtualizedGeometryEnabled && Quality.VirtualizedGeometry.Tessellation,
+        _ => true,
+    };
+
+    private void RefreshBindingRows(UIDocument document) => document.SetItemsSource(InputBindings, _category == 2
+        ? _rows.Select(row => new BindingRow(row.Label, ReferenceEquals(row, _capture) ? "Press a control…" : row.Format(0f))).ToArray()
+        : null);
+
+    private void BeginCapture(UIDocument document, Setting row)
+    {
+        _capture = row;
+        _inputError = null;
+        RefreshBindingRows(document);
+        RefreshDetail(document);
+    }
+
+    private void UpdateCapture(UIDocument document)
+    {
+        Setting row = _capture!;
+        InputActionAsset actions = Actions;
+        if (!actions.IsPressed("Menu.Toggle"))
+        {
+            string? control = InputActionAsset.ReadPressedControl();
+            if (control is null)
+                return;
+            string previous = actions.SerializeOverrides();
+            if (actions.TryRebind(row.Action!, row.BindingIndex, control))
+                SaveBindings(previous);
+        }
+        _capture = null;
+        _pointerDown = actions.IsDown("Menu.Pointer");
+        PopulateCategory(document, row);
+    }
+
+    private void SaveBindings(string previous)
+    {
+        try
+        {
+            VehicleInput.Get(Scene, InputActions).Save();
+            _inputError = null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            Actions.ApplyOverrides(previous);
+            _inputError = $"Could not save bindings. {exception.Message}";
+        }
+    }
+
+    private static Setting[][] BuildAudio()
+    {
+        List<Setting> rows =
+        [
+            Range("Master volume", 0f, 1f, 0.01f, () => Audio.MasterVolume, value => Audio.MasterVolume = value, "0%"),
+        ];
+        foreach (AudioMixer mixer in Audio.Mixers)
+            rows.Add(Range(mixer.Name, 0f, 1f, 0.01f, () => mixer.Volume, value => mixer.Volume = value, "0%"));
+        return rows.Chunk(RowSlots).ToArray();
+    }
+
+    private InputPage[] BuildInput() =>
+    [
+        .. BindingPages("Driving", ("Accelerate", "Drive.Forward"), ("Brake / reverse", "Drive.Reverse"),
+            ("Steer left", "Drive.Left"), ("Steer right", "Drive.Right"), ("Handbrake", "Drive.Handbrake")),
+        .. BindingPages("HUD and radio", ("Toggle minimap", "Hud.Toggle"), ("Radio power", "Radio.Power"), ("Radio selector", "Radio.Select"),
+            ("Previous station", "Radio.Previous"), ("Next station", "Radio.Next")),
+    ];
+
+    private IEnumerable<InputPage> BindingPages(string title, params (string Label, string Action)[] actions)
+    {
+        Setting[][] pages = Bindings(actions).Chunk(RowSlots).ToArray();
+        return pages.Select((rows, index) => new InputPage(pages.Length > 1 ? $"{title} · {index + 1} / {pages.Length}" : title, rows));
+    }
+
+    private IEnumerable<Setting> Bindings((string Label, string Action)[] actions) =>
+        actions.SelectMany(action => Actions.GetBindings(action.Action).Select((_, index) =>
+            new Setting(index switch { 0 => action.Label, 1 => $"{action.Label} (alternate)", _ => $"{action.Label} (alternate {index})" }, ControlKind.Binding,
+                () => 0f, _ => { }, _ => Actions.GetBindings(action.Action)[index], 0f, 0f)
+            {
+                Action = action.Action,
+                BindingIndex = index,
+            }));
+
+    private Setting[][] BuildGraphics() =>
     [
         [
             Choice("Quality preset", PresetNames, () => _preset, value =>

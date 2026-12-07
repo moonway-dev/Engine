@@ -25,6 +25,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
     private bool _draggingTile;
     private float _zoom = 88f;
     private bool _createRequested;
+    private AssetKind _createKind;
     private string _createPath = "Materials/NewMaterial.mat";
     private AssetReference _createParent;
 
@@ -103,7 +104,12 @@ public sealed class ProjectBrowserPanel : EditorPanel
     {
         float width = ImGui.GetContentRegionAvail().X;
         if (ImGui.SmallButton("Create"))
-            RequestCreate(default);
+            ImGui.OpenPopup("CreateAssetTypes");
+        if (ImGui.BeginPopup("CreateAssetTypes"))
+        {
+            DrawCreateTypes(_model.CurrentDirectory);
+            ImGui.EndPopup();
+        }
         if (width >= 240f)
         {
             ImGui.SameLine(0f, 6f);
@@ -287,10 +293,10 @@ public sealed class ProjectBrowserPanel : EditorPanel
     {
         if (!ImGui.BeginPopupContextItem("FolderContext"))
             return;
-        if (ImGui.MenuItem("Create Material"))
+        if (ImGui.BeginMenu("Create"))
         {
-            RequestCreate(default);
-            _createPath = (folder.RelativePath.Length == 0 ? string.Empty : folder.RelativePath + "/") + "NewMaterial.mat";
+            DrawCreateTypes(folder.RelativePath);
+            ImGui.EndMenu();
         }
         if (ImGui.MenuItem("Open"))
             Navigate(folder.RelativePath);
@@ -427,13 +433,13 @@ public sealed class ProjectBrowserPanel : EditorPanel
         }
         if (ImGui.BeginPopupContextItem("AssetContext"))
         {
-            if (entry.IsDirectory && ImGui.MenuItem("Create Material"))
+            if (entry.IsDirectory && ImGui.BeginMenu("Create"))
             {
-                RequestCreate(default);
-                _createPath = entry.RelativePath + "/NewMaterial.mat";
+                DrawCreateTypes(entry.RelativePath);
+                ImGui.EndMenu();
             }
             if (entry.Kind == AssetKind.Material && ImGui.MenuItem("Create Variant"))
-                RequestCreate(entry.RelativePath);
+                RequestCreate(AssetKind.Material, _model.CurrentDirectory, "NewVariant.mat", entry.RelativePath);
             if (ImGui.MenuItem(entry.IsDirectory ? "Open Folder" : "Open"))
                 Activate(entry);
             if (ImGui.MenuItem("Refresh"))
@@ -462,8 +468,12 @@ public sealed class ProjectBrowserPanel : EditorPanel
                 _context.SelectClip(entry.RelativePath);
             else if (entry.Kind == AssetKind.AnimationLibrary)
                 _context.SelectLibrary(entry.RelativePath);
+            else if (entry.Kind == AssetKind.InputActions)
+                _context.SelectInputActions(entry.RelativePath);
+            else if (_context.SelectedEditorObject is not null)
+                _context.SelectScene();
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _error = exception.Message;
         }
@@ -482,6 +492,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
         AssetKind.Script => "ios-script",
         AssetKind.Xaml => "ios-ui",
         AssetKind.Audio => "ios-audio",
+        AssetKind.InputActions => "ios-script",
         _ => "document",
     };
 
@@ -510,21 +521,39 @@ public sealed class ProjectBrowserPanel : EditorPanel
                 case AssetKind.Material: _context.SelectMaterial(entry.RelativePath); break;
                 case AssetKind.AnimationClip: _context.SelectClip(entry.RelativePath); break;
                 case AssetKind.AnimationLibrary: _context.SelectLibrary(entry.RelativePath); break;
-                case AssetKind.Scene: _context.Document.Open(entry.FullPath); break;
+                case AssetKind.InputActions: _context.SelectInputActions(entry.RelativePath); break;
+                case AssetKind.Scene:
+                    _context.Document.Open(entry.FullPath);
+                    _context.SelectScene();
+                    break;
                 case AssetKind.Prefab: InstantiatePrefab(entry); break;
             }
             _error = null;
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _error = exception.Message;
         }
     }
 
-    private void RequestCreate(AssetReference parent)
+    private void DrawCreateTypes(string directory)
     {
+        if (ImGui.MenuItem("Scene"))
+            RequestCreate(AssetKind.Scene, directory, "NewScene.scene");
+        if (ImGui.MenuItem("Input Actions"))
+            RequestCreate(AssetKind.InputActions, directory, "NewInput.actions");
+        if (ImGui.MenuItem("Material"))
+            RequestCreate(AssetKind.Material, directory, "NewMaterial.mat");
+        if (ImGui.MenuItem("Folder"))
+            RequestCreate(AssetKind.Folder, directory, "NewFolder");
+    }
+
+    private void RequestCreate(AssetKind kind, string directory, string fileName, AssetReference parent = default)
+    {
+        _createKind = kind;
         _createParent = parent;
-        _createPath = parent.IsEmpty ? "Materials/NewMaterial.mat" : "Materials/NewVariant.mat";
+        _createPath = Path.Combine(directory, fileName).Replace('\\', '/');
+        _error = null;
         _createRequested = true;
     }
 
@@ -532,29 +561,27 @@ public sealed class ProjectBrowserPanel : EditorPanel
     {
         if (_createRequested)
         {
-            ImGui.OpenPopup("Create Material");
+            ImGui.OpenPopup("Create Asset");
             _createRequested = false;
         }
         bool open = true;
-        if (!ImGui.BeginPopupModal("Create Material", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+        if (!ImGui.BeginPopupModal("Create Asset", ref open, ImGuiWindowFlags.AlwaysAutoResize))
             return;
+        ImGui.TextUnformatted(_createKind == AssetKind.InputActions ? "Input Actions" : _createKind.ToString());
         ImGui.TextUnformatted("Path relative to project");
         ImGui.SetNextItemWidth(280f);
-        ImGui.InputText("##MaterialPath", ref _createPath, 1024);
+        ImGui.InputText("##AssetPath", ref _createPath, 1024);
         if (_error is not null)
             ImGui.TextWrapped(_error);
         if (ImGui.Button("Create"))
         {
             try
             {
-                if (!Path.GetExtension(_createPath).Equals(".mat", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("Material path must end in .mat.");
-                AssetReference parent = _createParent.IsEmpty ? default : _context.Materials.GetReference(_createParent.Key);
-                _context.CreateMaterial(_createPath, parent);
+                CreateAsset();
                 Refresh();
                 ImGui.CloseCurrentPopup();
             }
-            catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
+            catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)
             {
                 _error = exception.Message;
             }
@@ -563,6 +590,46 @@ public sealed class ProjectBrowserPanel : EditorPanel
         if (ImGui.Button("Cancel"))
             ImGui.CloseCurrentPopup();
         ImGui.EndPopup();
+    }
+
+    private void CreateAsset()
+    {
+        string path = _context.Materials.ResolvePath(_createPath);
+        if (_createKind == AssetKind.Folder)
+        {
+            if (Directory.Exists(path))
+                throw new IOException("Folder already exists.");
+            Directory.CreateDirectory(path);
+            _selectedPath = path;
+            return;
+        }
+
+        string extension = _createKind switch
+        {
+            AssetKind.Scene => ".scene",
+            AssetKind.InputActions => ".actions",
+            _ => ".mat",
+        };
+        if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Asset path must end in {extension}.");
+        if (_createKind == AssetKind.Material)
+        {
+            AssetReference parent = _createParent.IsEmpty ? default : _context.Materials.GetReference(_createParent.Key);
+            _context.CreateMaterial(_createPath, parent);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            string content = _createKind == AssetKind.InputActions
+                ? "{}" : new Engine.Scene.Scene(Path.GetFileNameWithoutExtension(path)).ToJson();
+            using (StreamWriter writer = new(File.Open(path, FileMode.CreateNew, FileAccess.Write)))
+                writer.Write(content);
+            if (_createKind == AssetKind.InputActions)
+                _context.SelectInputActions(path);
+            else
+                _context.SelectScene();
+        }
+        _selectedPath = path;
     }
 
     private void InstantiatePrefab(AssetEntry entry)
