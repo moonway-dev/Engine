@@ -1,3 +1,4 @@
+using Engine.Core;
 using System.Text.Json;
 using Engine.Mathematics;
 using Engine.Rendering;
@@ -134,18 +135,17 @@ public sealed class ProjectSettings
 
     public static void WriteLastScene(string projectRoot, string scenePath)
     {
-        ProjectSettings settings = Load(projectFile(projectRoot));
+        string projectFile = ProjectFilePath.Resolve(projectRoot);
+        ProjectSettings settings = Load(projectFile);
         settings.LastScene = Path.GetRelativePath(projectRoot, scenePath).Replace(Path.DirectorySeparatorChar, '/');
-        settings.Save(projectFile(projectRoot));
+        settings.Save(projectFile);
     }
-
-    private static string projectFile(string projectRoot) => Path.Combine(projectRoot, "Project.project");
 
     public static string? ReadLastScene(string projectRoot)
     {
         try
         {
-            string projectFile = Path.Combine(projectRoot, "Project.project");
+            string projectFile = ProjectFilePath.Resolve(projectRoot);
             if (!File.Exists(projectFile))
                 return null;
             string relative = Load(projectFile).LastScene;

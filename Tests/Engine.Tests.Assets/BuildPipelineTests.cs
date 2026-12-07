@@ -44,7 +44,7 @@ public sealed class BuildPipelineTests : IDisposable
             }
             """);
         WriteFile("Scripts/TestScript.cs.meta", Meta("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa05"));
-        WriteFile("Project.project", """{ "LastScene": "Scenes/Main.scene", "Exposure": 1.5 }""");
+        WriteFile("TestGame.project", """{ "LastScene": "Scenes/Main.scene", "Exposure": 1.5 }""");
         Directory.CreateDirectory(Path.Combine(_root, "Shaders"));
         WriteFile("Shaders/PBR.slang", "void vsMain() {}\n");
     }
@@ -71,7 +71,7 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.True(result.Entries.ContainsKey("Textures/albedo.png"));
         Assert.True(result.Entries.ContainsKey("Textures/albedo.png.meta"));
         Assert.True(result.Entries.ContainsKey("Models/mesh.obj"));
-        Assert.True(result.Entries.ContainsKey("Project.project"));
+        Assert.True(result.Entries.ContainsKey("TestGame.project"));
         Assert.True(result.Entries.ContainsKey("build.json"));
         Assert.True(result.Entries.ContainsKey("Shaders/PBR.slang"));
         Assert.False(result.Entries.ContainsKey("Scripts/Scripts.dll"));
@@ -148,7 +148,7 @@ public sealed class BuildPipelineTests : IDisposable
     public void Collect_RewritesStartupSceneInProjectFile()
     {
         AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(startupScene: "Scenes/Main.scene"), Path.Combine(_root, "Shaders"), includeScriptAssembly: false);
-        string project = System.Text.Encoding.UTF8.GetString(result.Entries["Project.project"]);
+        string project = System.Text.Encoding.UTF8.GetString(result.Entries["TestGame.project"]);
         Assert.Contains("\"LastScene\": \"Scenes/Main.scene\"", project);
         string buildInfo = System.Text.Encoding.UTF8.GetString(result.Entries["build.json"]);
         Assert.Contains("startupScene", buildInfo);
@@ -209,9 +209,47 @@ public sealed class BuildPipelineTests : IDisposable
     }
 
     [Fact]
+    public void ProjectFilePath_ResolvesNamedFileInsidePack()
+    {
+        Dictionary<string, byte[]> entries = new(StringComparer.Ordinal)
+        {
+            ["TestGame.project"] = [1],
+            ["Nested/Another.project"] = [2],
+        };
+        AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(_root, "data"), entries, null);
+        string playerRoot = Path.Combine(_root, "player", "Data");
+        using AssetPackSet pack = AssetPackSet.Load(packed.ManifestPath);
+        try
+        {
+            VirtualFileSystem.Mount(playerRoot, pack);
+            string projectPath = ProjectFilePath.Resolve(playerRoot);
+            Assert.Equal(Path.Combine(playerRoot, "TestGame.project"), projectPath);
+            Assert.True(VirtualFileSystem.Exists(projectPath));
+        }
+        finally
+        {
+            VirtualFileSystem.UnmountAll();
+        }
+    }
+
+    [Fact]
+    public void ProjectFilePath_SavesNewProjectByFolderNameAndResolvesLegacyFile()
+    {
+        string projectRoot = Path.Combine(_root, "TestGame");
+        string scene = Path.Combine(projectRoot, "Scenes", "Main.scene");
+        ProjectSettings.WriteLastScene(projectRoot, scene);
+        Assert.True(File.Exists(Path.Combine(projectRoot, "TestGame.project")));
+
+        string legacyRoot = Path.Combine(_root, "Legacy");
+        string legacyPath = Path.Combine(legacyRoot, "Project.project");
+        new ProjectSettings().Save(legacyPath);
+        Assert.Equal(legacyPath, ProjectFilePath.Resolve(legacyRoot));
+    }
+
+    [Fact]
     public void VirtualFileSystem_FallsBackToDiskWhenUnmounted()
     {
-        string file = Path.Combine(_root, "Project.project");
+        string file = Path.Combine(_root, "TestGame.project");
         Assert.True(VirtualFileSystem.Exists(file));
         Assert.Equal(File.ReadAllText(file), VirtualFileSystem.ReadAllText(file));
     }
@@ -226,8 +264,8 @@ public sealed class BuildPipelineTests : IDisposable
             using AssetPackSet pack = AssetPackSet.Load(packed.ManifestPath);
             VirtualFileSystem.Mount(_root, pack);
             Assert.True(VirtualFileSystem.Exists(Path.Combine(_root, "Only", "This.asset")));
-            Assert.False(VirtualFileSystem.Exists(Path.Combine(_root, "Project.project")));
-            Assert.Null(VirtualFileSystem.TryOpenRead(Path.Combine(_root, "Project.project")));
+            Assert.False(VirtualFileSystem.Exists(Path.Combine(_root, "TestGame.project")));
+            Assert.Null(VirtualFileSystem.TryOpenRead(Path.Combine(_root, "TestGame.project")));
             Assert.DoesNotContain("Models/Primitives/unit_box.obj", pack.ListFiles());
             ModelData primitive = ModelCache.Load(PrimitiveMeshAssets.EngineKey("unit_box"), _root, out bool cacheHit);
             Assert.False(cacheHit);

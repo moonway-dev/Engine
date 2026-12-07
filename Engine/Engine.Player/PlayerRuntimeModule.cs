@@ -291,7 +291,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     {
         try
         {
-            string projectFile = Path.Combine(projectRoot, "Project.project");
+            string projectFile = ProjectFilePath.Resolve(projectRoot);
             string? json = VirtualFileSystem.TryReadAllText(projectFile);
             if (json is null)
                 return null;
@@ -315,7 +315,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     {
         try
         {
-            string projectFile = Path.Combine(projectRoot, "Project.project");
+            string projectFile = ProjectFilePath.Resolve(projectRoot);
             if (!File.Exists(projectFile))
                 return;
             string relative = Path.GetRelativePath(projectRoot, scenePath).Replace(Path.DirectorySeparatorChar, '/');

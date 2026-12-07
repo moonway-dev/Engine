@@ -1,1 +1,1 @@
-dotnet run --project Samples\Editor -- --editor --project Projects\SimpleVehicle\Project.project --backend dx11
+dotnet run --project Samples\Editor -- --editor --project Projects\SimpleVehicle\SimpleVehicle.project --backend dx11

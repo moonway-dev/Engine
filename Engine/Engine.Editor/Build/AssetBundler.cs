@@ -1,3 +1,4 @@
+using Engine.Core;
 ﻿using System.Security.Cryptography;
 using System.Text.Json;
 using Engine.Assets;
@@ -50,10 +51,10 @@ public static class AssetBundler
         }
 
         string startup = request.Profile.StartupScene;
-        string projectFile = Path.Combine(projectRoot, "Project.project");
+        string projectFile = ProjectFilePath.Resolve(projectRoot);
         if (File.Exists(projectFile))
         {
-            entries["Project.project"] = string.IsNullOrWhiteSpace(startup)
+            entries[Path.GetFileName(projectFile)] = string.IsNullOrWhiteSpace(startup)
                 ? File.ReadAllBytes(projectFile)
                 : RewriteStartupScene(projectFile, startup);
         }

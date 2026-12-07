@@ -107,7 +107,7 @@ public static class PlayerApplication
 
     private static void ApplyPhysicsLayerConfig(string projectRoot, PhysicsModule physics)
     {
-        string? json = VirtualFileSystem.TryReadAllText(Path.Combine(projectRoot, "Project.project"));
+        string? json = VirtualFileSystem.TryReadAllText(ProjectFilePath.Resolve(projectRoot));
         if (json is null)
             return;
         try
@@ -194,15 +194,15 @@ public static class PlayerApplication
             throw new DirectoryNotFoundException($"Project directory '{full}' not found.");
         }
         string packaged = Path.Combine(AppContext.BaseDirectory, "Data");
-        if (!File.Exists(Path.Combine(packaged, "manifest.bin")) && !File.Exists(Path.Combine(packaged, "Project.project")))
+        if (!File.Exists(Path.Combine(packaged, "manifest.bin")) && !File.Exists(ProjectFilePath.Resolve(packaged)))
             packaged = Path.Combine(AppContext.BaseDirectory, "data");
-        if (File.Exists(Path.Combine(packaged, "manifest.bin")) || File.Exists(Path.Combine(packaged, "Project.project")))
+        if (File.Exists(Path.Combine(packaged, "manifest.bin")) || File.Exists(ProjectFilePath.Resolve(packaged)))
             return packaged;
         string? current = Directory.GetCurrentDirectory();
         for (int i = 0; i < 6 && current is not null; i++)
         {
             string candidate = Path.Combine(current, "Projects", "Showcase");
-            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "Project.project")))
+            if (Directory.Exists(candidate) && File.Exists(ProjectFilePath.Resolve(candidate)))
                 return candidate;
             current = Path.GetDirectoryName(current);
         }
@@ -262,7 +262,7 @@ public sealed class PlayerBuildInfo
             {
             }
         }
-        string? projectJson = VirtualFileSystem.TryReadAllText(Path.Combine(projectRoot, "Project.project"));
+        string? projectJson = VirtualFileSystem.TryReadAllText(ProjectFilePath.Resolve(projectRoot));
         if (projectJson is null)
             return new PlayerBuildInfo();
         try

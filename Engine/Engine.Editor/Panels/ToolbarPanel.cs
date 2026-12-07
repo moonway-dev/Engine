@@ -1,3 +1,4 @@
+using Engine.Core;
 ﻿using System.Diagnostics;
 using Engine.Editor.Build;
 using Engine.Editor.Documents;
@@ -182,7 +183,7 @@ public sealed class ToolbarPanel
 
     private void OpenProjectDialog()
     {
-        _pathBuffer = FindProjectFile(_context.AssetsRoot) ?? Path.Combine(_context.AssetsRoot, "Project.project");
+        _pathBuffer = FindProjectFile(_context.AssetsRoot) ?? ProjectFilePath.Default(_context.AssetsRoot);
         _showOpenProject = true;
         _error = null;
     }
@@ -194,9 +195,9 @@ public sealed class ToolbarPanel
         {
             try
             {
-                string? match = Directory.EnumerateFiles(current, "*.project", SearchOption.TopDirectoryOnly).FirstOrDefault();
-                if (match is not null)
-                    return Path.GetFullPath(match);
+                string match = ProjectFilePath.Resolve(current);
+                if (File.Exists(match))
+                    return match;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

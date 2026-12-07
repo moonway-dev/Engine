@@ -8,7 +8,7 @@ internal static class PlayerSettingsApplier
 {
     public static bool ReadVSync(string projectRoot)
     {
-        using JsonDocument? document = TryLoad(Path.Combine(projectRoot, "Project.project"));
+        using JsonDocument? document = TryLoad(ProjectFilePath.Resolve(projectRoot));
         if (document is null)
             return true;
         return document.RootElement.TryGetProperty("VSync", out JsonElement value) && value.ValueKind == JsonValueKind.True;
@@ -16,7 +16,7 @@ internal static class PlayerSettingsApplier
 
     public static void Apply(RendererModule renderer, string projectRoot)
     {
-        using JsonDocument? document = TryLoad(Path.Combine(projectRoot, "Project.project"));
+        using JsonDocument? document = TryLoad(ProjectFilePath.Resolve(projectRoot));
         if (document is null)
             return;
         JsonElement root = document.RootElement;

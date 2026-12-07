@@ -332,8 +332,8 @@ public sealed class EditorModule : IUpdatableModule
             return projectFile;
         string? projectRoot = Path.GetDirectoryName(assetsRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         return string.IsNullOrEmpty(projectRoot)
-            ? Path.Combine(assetsRoot, "Project.project")
-            : Path.Combine(projectRoot, "Project.project");
+            ? ProjectFilePath.Default(assetsRoot)
+            : ProjectFilePath.Default(projectRoot);
     }
 
     private static string? FindProjectFile(string directory)
@@ -343,9 +343,9 @@ public sealed class EditorModule : IUpdatableModule
         {
             try
             {
-                string? match = Directory.EnumerateFiles(current, "*.project", SearchOption.TopDirectoryOnly).FirstOrDefault();
-                if (match is not null)
-                    return Path.GetFullPath(match);
+                string match = ProjectFilePath.Resolve(current);
+                if (File.Exists(match))
+                    return match;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {

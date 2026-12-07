@@ -116,7 +116,7 @@ internal static class Program
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
-        string settingsPath = Path.Combine(projectRoot, "Project.project");
+        string settingsPath = ProjectFilePath.Resolve(projectRoot);
         ProjectSettings settings = File.Exists(settingsPath) ? ProjectSettings.Load(settingsPath) : new ProjectSettings();
         if (options.BuildMode is not null)
             settings.Build.Mode = options.BuildMode;
@@ -517,7 +517,7 @@ internal sealed class EditorAppModule(
         renderer.MeshRequestResolver = _assets.RequestMesh;
         renderer.ClusterProxyResolver = _assets.GetClusterProxyMesh;
         renderer.ClusterResidencyResolver = _assets.TryRestoreClusters;
-        ProjectSettings editorSettings = ProjectSettings.Load(Path.Combine(projectRoot, "Project.project"));
+        ProjectSettings editorSettings = ProjectSettings.Load(ProjectFilePath.Resolve(projectRoot));
         editorSettings.ApplyTo(renderer, _assets);
         renderer.SkinnedMeshRequestResolver = _assets.RequestSkinnedMesh;
         renderer.SkinnedModelPartRequestResolver = (key, part) => _assets.RequestSkinnedMesh(key, part);
