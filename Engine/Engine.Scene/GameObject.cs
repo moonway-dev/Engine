@@ -233,6 +233,13 @@ public sealed class GameObject
         return false;
     }
 
+    internal void ChangeScene(Scene scene)
+    {
+        Scene = scene;
+        foreach (GameObject child in _children)
+            child.ChangeScene(scene);
+    }
+
     public GameObject Clone() => Scene.CloneSubtree(this, CloneIdPolicy.GenerateNewIds);
 
     public GameObject Clone(CloneIdPolicy idPolicy, GameObject? parent = null) =>

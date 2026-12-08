@@ -386,6 +386,21 @@ public static class SceneSerializer
             .ToDictionary(property => property.Name, StringComparer.OrdinalIgnoreCase);
         foreach ((string key, JsonElement element) in properties)
         {
+            if (component is NetworkManager manager)
+            {
+                if (key.Equals("TransportComponent", StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyProperty(component, writableProperties[nameof(NetworkManager.Transport)], element);
+                    continue;
+                }
+                if (key.Equals(nameof(NetworkManager.Transport), StringComparison.OrdinalIgnoreCase)
+                    && element.ValueKind == JsonValueKind.String && element.GetString() is { } transportName
+                    && !Guid.TryParse(transportName, out _))
+                {
+                    manager.TransportName = transportName;
+                    continue;
+                }
+            }
             if (!writableProperties.TryGetValue(key, out PropertyInfo? property))
                 continue;
             ApplyProperty(component, property, element);

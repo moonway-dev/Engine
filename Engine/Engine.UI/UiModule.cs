@@ -104,7 +104,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         for (int index = _documents.Count - 1; index >= 0; index--)
         {
             DocumentEntry entry = _documents[index];
-            if (!ReferenceEquals(entry.Document.Scene, scene))
+            if (entry.Document.Owner is not { } owner || !ReferenceEquals(owner.Scene, scene))
                 DestroyEntry(entry);
         }
     }

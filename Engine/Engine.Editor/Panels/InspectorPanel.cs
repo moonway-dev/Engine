@@ -1,6 +1,7 @@
 using System.Reflection;
 using Engine.Editor.Commands;
 using Engine.Editor.Documents;
+using Engine.Editor.DragDrop;
 using Engine.Editor.Inspection;
 using Engine.Editor.Models;
 using Engine.Mathematics;
@@ -106,6 +107,12 @@ public sealed class InspectorPanel : EditorPanel
                     : component.ComponentTypeName;
                 if (DrawComponentRow(label, EditorIcons.ForComponent(component), _selectedComponent == component.Id, component.Enabled))
                     _selectedComponent = component.Id;
+                if (ImGui.BeginDragDropSource())
+                {
+                    ImGuiDragPayloads.SetComponent(component.Id);
+                    ImGui.TextUnformatted(label);
+                    ImGui.EndDragDropSource();
+                }
                 bool remove = false;
                 if (ImGui.BeginPopupContextItem("ComponentActions"))
                 {

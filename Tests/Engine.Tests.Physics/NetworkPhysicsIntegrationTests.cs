@@ -13,6 +13,54 @@ namespace Engine.Tests.Physics;
 public sealed class NetworkPhysicsIntegrationTests
 {
     [Fact]
+    public void HostUsesTransportComponentAndReportsInvalidReference()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        var scene = new Scene.Scene("Host");
+        var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        var transport = scene.CreateObject("Transport").AddComponent<CountingTransportComponent>();
+        manager.Mode = NetworkMode.Host;
+        manager.Port = port;
+        manager.Transport = new ComponentReference(transport.Id);
+        var physics = new PhysicsModule();
+        physics.Initialize(ApplicationBuilder.Create().Build().Context);
+        physics.AttachScene(scene);
+        var frame = new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+        try
+        {
+            physics.Update(frame);
+            Assert.Equal(1, transport.Created);
+            Assert.Equal(1, transport.Transport.Listens);
+            Assert.Equal(1, manager.LocalPlayerId);
+            manager.Mode = NetworkMode.Offline;
+            physics.Update(frame);
+            manager.Transport = new ComponentReference(Guid.NewGuid());
+            manager.Mode = NetworkMode.Host;
+            physics.Update(frame);
+            Assert.Equal("NetworkManager requires an active network transport component.", manager.Status);
+            Assert.Equal(1, transport.Created);
+        }
+        finally
+        {
+            physics.Shutdown();
+        }
+    }
+
+    private sealed class CountingTransportComponent : NetworkTransportComponent
+    {
+        public readonly CountingTransport Transport = new();
+        public int Created;
+        public override INetworkTransport CreateTransport()
+        {
+            Created++;
+            return Transport;
+        }
+    }
+
+    [Fact]
     public async Task ServerReplicatesMovingBodyToClient()
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
@@ -151,19 +199,17 @@ public sealed class NetworkPhysicsIntegrationTests
         }
     }
     [Fact]
-    public async Task HostUsesRegisteredTransportAndSpawnsOwnedPlayers()
+    public async Task HostUsesTransportComponentAndSpawnsOwnedPlayers()
     {
         var probe = new TcpListener(IPAddress.Loopback, 0);
         probe.Start();
         int port = ((IPEndPoint)probe.LocalEndpoint).Port;
         probe.Stop();
-        var transport = new CountingTransport();
-        string name = "test-" + Guid.NewGuid().ToString("N");
-        NetworkTransports.Register(name, () => transport);
         var hostScene = new Scene.Scene("Host");
+        var hostTransport = hostScene.CreateObject("Transport").AddComponent<CountingTransportComponent>();
         var hostManager = hostScene.CreateObject("Manager").AddComponent<NetworkManager>();
         hostManager.Mode = NetworkMode.Host;
-        hostManager.Transport = name;
+        hostManager.Transport = new ComponentReference(hostTransport.Id);
         hostManager.Port = port;
         hostManager.MaxPlayers = 2;
         var start2 = hostScene.CreateObject("Second");
@@ -187,9 +233,10 @@ public sealed class NetworkPhysicsIntegrationTests
         second.AddComponent<NetworkVisibility>();
         second.Active = false;
         var clientScene = new Scene.Scene("Client");
+        var clientTransport = clientScene.CreateObject("Transport").AddComponent<CountingTransportComponent>();
         var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
         clientManager.Mode = NetworkMode.Client;
-        clientManager.Transport = name;
+        clientManager.Transport = new ComponentReference(clientTransport.Id);
         clientManager.Port = port;
         var clientObject = clientScene.CreateObject("Player 2");
         var clientId = clientObject.AddComponent<NetworkIdentity>();
@@ -224,8 +271,8 @@ public sealed class NetworkPhysicsIntegrationTests
             Assert.Equal(new Vector3(10, 0, 0), first.Transform.Position);
             Assert.Equal(new Vector3(20, 0, 0), second.Transform.Position);
             Assert.Equal(new Vector3(20, 0, 0), clientObject.Transform.Position);
-            Assert.True(transport.Listens > 0);
-            Assert.True(transport.Connects > 0);
+            Assert.True(hostTransport.Transport.Listens > 0);
+            Assert.True(clientTransport.Transport.Connects > 0);
             Assert.True(clientManager.SendInput(clientId, new byte[] { 42 }));
             for (int i = 0; i < 300 && received is null; i++)
             {
@@ -339,6 +386,67 @@ public sealed class NetworkPhysicsIntegrationTests
         finally
         {
             foreach (var module in modules) module.Shutdown();
+        }
+    }
+
+    [Fact]
+    public async Task OwnerPhysicsClientInputReachesServer()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        var hostScene = new Scene.Scene("Host");
+        var hostManager = hostScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        hostManager.Mode = NetworkMode.Host;
+        hostManager.Port = port;
+        var hostObject = hostScene.CreateObject("Owned body");
+        var hostIdentity = hostObject.AddComponent<NetworkIdentity>();
+        hostIdentity.NetworkId = 42;
+        hostIdentity.OwnerId = 2;
+        hostObject.AddComponent<NetworkTransform>().OwnerSimulatesPhysics = true;
+        var clientScene = new Scene.Scene("Client");
+        var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        clientManager.Mode = NetworkMode.Client;
+        clientManager.Port = port;
+        var clientObject = clientScene.CreateObject("Owned body");
+        var clientIdentity = clientObject.AddComponent<NetworkIdentity>();
+        clientIdentity.NetworkId = 42;
+        clientIdentity.OwnerId = 2;
+        clientObject.AddComponent<NetworkTransform>().OwnerSimulatesPhysics = true;
+        NetworkIdentity? receivedIdentity = null;
+        byte[]? received = null;
+        hostManager.InputReceived += (identity, input) => { receivedIdentity = identity; received = input.ToArray(); };
+        var host = new PhysicsModule();
+        var client = new PhysicsModule();
+        host.Initialize(ApplicationBuilder.Create().Build().Context);
+        client.Initialize(ApplicationBuilder.Create().Build().Context);
+        host.AttachScene(hostScene);
+        client.AttachScene(clientScene);
+        try
+        {
+            var frame = new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+            for (int i = 0; i < 300 && clientManager.LocalPlayerId != 2; i++)
+            {
+                host.Update(frame);
+                client.Update(frame);
+                await Task.Delay(10);
+            }
+            Assert.Equal(2, clientManager.LocalPlayerId);
+            Assert.True(clientManager.SendInput(clientIdentity, new byte[] { 7, 8, 9 }));
+            for (int i = 0; i < 300 && received is null; i++)
+            {
+                host.Update(frame);
+                client.Update(frame);
+                await Task.Delay(10);
+            }
+            Assert.Same(hostIdentity, receivedIdentity);
+            Assert.Equal(new byte[] { 7, 8, 9 }, received);
+        }
+        finally
+        {
+            client.Shutdown();
+            host.Shutdown();
         }
     }
 

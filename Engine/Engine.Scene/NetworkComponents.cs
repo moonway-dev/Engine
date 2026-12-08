@@ -1,4 +1,5 @@
 using Engine.Mathematics;
+using Engine.Core.Networking;
 
 namespace Engine.Scene;
 
@@ -59,15 +60,29 @@ public enum NetworkMode
     Host
 }
 
+public abstract class NetworkTransportComponent : Component
+{
+    public abstract INetworkTransport CreateTransport();
+}
+
+[InspectorCategory("Networking")]
+public sealed class TcpTransport : NetworkTransportComponent
+{
+    public override INetworkTransport CreateTransport() => new TcpNetworkTransport();
+}
+
 [InspectorCategory("Networking")]
 public sealed class NetworkManager : Component
 {
     public NetworkMode Mode { get; set; }
     public string Address { get; set; } = "127.0.0.1";
-    public string Transport { get; set; } = "Tcp";
+    public ComponentReference Transport { get; set; }
+    [InspectorHidden]
+    public string TransportName { get; set; } = "Tcp";
     public int Port { get; set; } = 7777;
     public int TickRate { get; set; } = 60;
     public int MaxPlayers { get; set; } = 16;
+    public int MaxStateBytes { get; set; } = 1024 * 1024;
 
     [InspectorAssetDrop("Prefab")]
     public AssetReference PlayerPrefab { get; set; }
@@ -87,6 +102,12 @@ public sealed class NetworkManager : Component
     public void BindInputSender(Func<NetworkIdentity, ReadOnlyMemory<byte>, bool>? sender) => _inputSender = sender;
     public bool SendInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => _inputSender?.Invoke(identity, input) ?? false;
     public void DispatchInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => InputReceived?.Invoke(identity, input);
+    private Func<NetworkManager, string, NetworkMode, bool>? _sceneStarter;
+
+    public void BindSceneStarter(Func<NetworkManager, string, NetworkMode, bool>? starter) => _sceneStarter = starter;
+    public bool StartHostAndLoadScene(string scenePath) => _sceneStarter?.Invoke(this, scenePath, NetworkMode.Host) ?? false;
+    public bool StartClientAndLoadScene(string scenePath) => _sceneStarter?.Invoke(this, scenePath, NetworkMode.Client) ?? false;
+
     [InspectorButton("Start Server")]
     public void StartServer() => Mode = NetworkMode.Server;
     [InspectorButton("Start Client")]

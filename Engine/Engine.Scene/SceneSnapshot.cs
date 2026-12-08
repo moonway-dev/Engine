@@ -213,7 +213,9 @@ public sealed class SceneSnapshot
                     }
                     scene.ReRegisterWithId(component, componentIds[componentData.Id]);
                     component.Enabled = componentData.Enabled;
-                    SceneSerializer.ApplyProperties(component, componentData.Properties);
+                    SceneSerializer.ApplyProperties(component, component is Script
+                        ? RemapProperties(componentData.Properties, componentData.ReferenceKinds, references)
+                        : componentData.Properties);
                     componentsBySourceId[componentData.Id] = component;
                 }
             }
@@ -246,11 +248,17 @@ public sealed class SceneSnapshot
                 {
                     foreach ((string propertyName, SceneReferenceKind kind) in source.ReferenceKinds)
                     {
+                        if (source.Properties is null || !TryGetProperty(source.Properties, propertyName, out JsonElement serialized))
+                            continue;
+                        if (component is NetworkManager && propertyName.Equals(nameof(NetworkManager.Transport), StringComparison.OrdinalIgnoreCase)
+                            && serialized.ValueKind == JsonValueKind.String && !Guid.TryParse(serialized.GetString(), out _))
+                            continue;
+                        string targetName = component is NetworkManager && propertyName.Equals("TransportComponent", StringComparison.OrdinalIgnoreCase)
+                            ? nameof(NetworkManager.Transport) : propertyName;
                         PropertyInfo? property = component.GetType().GetProperty(
-                            propertyName,
+                            targetName,
                             BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
-                        if (property is null || !property.CanWrite || source.Properties is null
-                            || !TryGetProperty(source.Properties, propertyName, out JsonElement serialized))
+                        if (property is null || !property.CanWrite)
                             continue;
                         JsonElement remapped = SceneReferenceRemapper.RemapJson(serialized, kind, references);
                         SceneSerializer.ApplyProperty(component, property, remapped);

@@ -1,4 +1,5 @@
 using System.Reflection;
+using Engine.Core;
 using Engine.Platform;
 using Engine.Scene;
 using Engine.Scripting;
@@ -8,6 +9,51 @@ namespace Engine.Tests.Scripting;
 
 public sealed class InputActionAssetTests
 {
+    [Fact]
+    public void CarPrefabInstantiatesLocalHudWithRemappedReference()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Projects", "SimpleVehicle")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string project = Path.Combine(directory.FullName, "Projects", "SimpleVehicle");
+        using ScriptingModule scripting = new(Path.Combine(project, "Scripts"));
+        scripting.Initialize(ApplicationBuilder.Create().Build().Context);
+        Assert.True(scripting.LastCompileSuccessful, string.Join(Environment.NewLine, scripting.LastErrors));
+        var scene = new Engine.Scene.Scene("Prefab test");
+        scene.ComponentRegistry.Register(() => new UIDocument(), "UI Document");
+        scripting.AttachScene(scene);
+        PrefabAsset prefab = PrefabAsset.FromJson(File.ReadAllText(Path.Combine(project, "Prefabs", "Car.prefab")), "Prefabs/Car.prefab");
+        GameObject car = prefab.Instantiate(scene);
+        Script controller = Assert.Single(car.Components.OfType<Script>(), script => script.Script == "LocalPlayerHud");
+        object instance = Assert.IsAssignableFrom<ScriptBehaviour>(controller.Instance);
+        EntityReference reference = (EntityReference)instance.GetType().GetField("Hud")!.GetValue(instance)!;
+        GameObject hud = Assert.IsType<GameObject>(reference.Resolve(scene));
+        Assert.Same(car, hud.Parent);
+        Assert.False(hud.Active);
+        Assert.NotNull(hud.GetComponent<UIDocument>());
+        Script hudController = Assert.Single(hud.Components.OfType<Script>(), script => script.Script == "HudController");
+        object hudInstance = Assert.IsAssignableFrom<ScriptBehaviour>(hudController.Instance);
+        EntityReference ui = (EntityReference)hudInstance.GetType().GetField("Ui")!.GetValue(hudInstance)!;
+        Assert.Same(hud, ui.Resolve(scene));
+        foreach (string name in new[] { "HudController", "SettingsMenu", "RadioController" })
+            Assert.Contains(hud.Components.OfType<Script>(), script => script.Script == name && script.Instance is not null);
+
+        string sceneJson = File.ReadAllText(Path.Combine(project, "Scenes", "SimpleVehicle.scene"));
+        var level = SceneSerializer.FromJson(sceneJson, scene.ComponentRegistry);
+        scripting.AttachScene(level);
+        GameObject radio = Assert.IsType<GameObject>(level.FindByName("Radio"));
+        Assert.NotNull(radio.GetComponent<NetworkIdentity>());
+        Script radioManager = Assert.Single(radio.Components.OfType<Script>(), script => script.Script == "RadioManager");
+        object radioInstance = Assert.IsAssignableFrom<ScriptBehaviour>(radioManager.Instance);
+        var stations = Assert.IsAssignableFrom<System.Collections.ICollection>(radioInstance.GetType().GetField("Stations")!.GetValue(radioInstance));
+        Assert.True(stations.Count > 0);
+        Assert.Contains(radio.Components.OfType<Script>(), script => script.Script == "RadioNetwork" && script.Instance is not null);
+        GameObject camera = Assert.Single(level.EnumerateHierarchy(), gameObject => gameObject.Tag == "Camera");
+        Assert.Equal("ChaseCamera", camera.Name);
+        Assert.DoesNotContain(level.EnumerateHierarchy(), gameObject => gameObject.Name == "HUD" && gameObject.Parent is null);
+    }
+
     [Fact]
     public void RebindingChangesActiveControlsAndKeepsOtherDefaults()
     {

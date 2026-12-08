@@ -161,6 +161,12 @@ internal sealed class FakeAudioBackend : IAudioBackend
     public float GetPlaybackSeconds(uint source) =>
         Voices.TryGetValue(source, out FakeVoice? voice) ? voice.Seconds : 0f;
 
+    public void SetPlaybackSeconds(uint source, float seconds)
+    {
+        if (Voices.TryGetValue(source, out FakeVoice? voice))
+            voice.Seconds = seconds;
+    }
+
     public void SetListener(Vector3 position, Vector3 forward, Vector3 up, Vector3 velocity, float gain)
     {
         ListenerUpdates++;

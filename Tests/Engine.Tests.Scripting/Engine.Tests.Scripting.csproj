@@ -14,7 +14,11 @@
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\CarController.cs" Link="Vehicle\CarController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\ChaseCamera.cs" Link="Vehicle\ChaseCamera.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\RadioController.cs" Link="Vehicle\RadioController.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\RadioManager.cs" Link="Vehicle\RadioManager.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\RadioNetwork.cs" Link="Vehicle\RadioNetwork.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\LocalPlayerHud.cs" Link="Vehicle\LocalPlayerHud.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\SettingsMenu.cs" Link="Vehicle\SettingsMenu.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\MenuController.cs" Link="Vehicle\MenuController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\VehicleInput.cs" Link="Vehicle\VehicleInput.cs" />
     <None Include="..\..\Projects\SimpleVehicle\Vehicle.actions" Link="Vehicle.actions" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

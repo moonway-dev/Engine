@@ -162,6 +162,34 @@ public sealed class Scene
         _diagnostics.Add(diagnostic);
     }
 
+    public void MoveRootTo(GameObject root, Scene destination)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!ReferenceEquals(root.Scene, this) || root.Parent is not null)
+            throw new InvalidOperationException("Only a root object in this scene can be moved.");
+        if (ReferenceEquals(this, destination))
+            return;
+        GameObject[] objects = EnumerateHierarchy().Where(item => ReferenceEquals(item, root) || root.IsAncestorOf(item)).ToArray();
+        if (objects.Any(item => destination._objectsById.ContainsKey(item.Id) || item.Components.Any(component => destination._componentsById.ContainsKey(component.Id))))
+            throw new InvalidOperationException("The destination already contains an object or component with the same ID.");
+        _rootObjects.Remove(root);
+        foreach (GameObject item in objects)
+        {
+            _objectsById.Remove(item.Id);
+            foreach (Component component in item.Components)
+                _componentsById.Remove(component.Id);
+        }
+        root.ChangeScene(destination);
+        foreach (GameObject item in objects)
+        {
+            destination.Register(item);
+            foreach (Component component in item.Components)
+                destination.Register(component);
+        }
+        destination.AddToRoots(root);
+    }
+
     public void Remove(GameObject gameObject)
     {
         ArgumentNullException.ThrowIfNull(gameObject);
@@ -347,6 +375,7 @@ public sealed class ComponentRegistry
         RegisterIfMissing(typeof(NetworkTransform), () => new NetworkTransform());
         RegisterIfMissing(typeof(NetworkRigidbody), () => new NetworkRigidbody());
         RegisterIfMissing(typeof(NetworkManager), () => new NetworkManager());
+        RegisterIfMissing(typeof(TcpTransport), () => new TcpTransport());
         RegisterIfMissing(typeof(NetworkAnimator), () => new NetworkAnimator());
         RegisterIfMissing(typeof(NetworkVisibility), () => new NetworkVisibility());
         RegisterIfMissing(typeof(NetworkStatistics), () => new NetworkStatistics());

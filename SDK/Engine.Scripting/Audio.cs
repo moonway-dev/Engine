@@ -5,6 +5,8 @@ public interface IAudioClipLoader
     void Preload(string clip);
 
     bool IsClipReady(string clip);
+
+    float? GetClipDuration(string clip) => null;
 }
 
 public sealed class AudioMixer(Guid id, string name, float volume = 1f)
@@ -63,4 +65,7 @@ public static class Audio
 
     public static bool IsClipReady(string clip) =>
         !string.IsNullOrWhiteSpace(clip) && Loader?.IsClipReady(clip) == true;
+
+    public static float? GetClipDuration(string clip) =>
+        string.IsNullOrWhiteSpace(clip) ? null : Loader?.GetClipDuration(clip);
 }

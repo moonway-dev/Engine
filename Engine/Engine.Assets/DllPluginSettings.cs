@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Engine.Assets;
 
@@ -9,11 +10,29 @@ public sealed class DllPluginSettings
 
     public static DllPluginSettings Load(string dllPath)
     {
-        string path = dllPath + ".plugin.json";
-        return File.Exists(path) ? JsonSerializer.Deserialize<DllPluginSettings>(File.ReadAllText(path)) ?? new() : new();
+        string metadataPath = dllPath + ".meta";
+        if (File.Exists(metadataPath))
+        {
+            JsonNode? metadata = JsonNode.Parse(File.ReadAllText(metadataPath));
+            if (metadata is not JsonObject objectMetadata)
+                throw new InvalidDataException("Asset metadata must be a JSON object.");
+            if (objectMetadata.TryGetPropertyValue("Plugin", out JsonNode? plugin))
+                return plugin?.Deserialize<DllPluginSettings>() ?? new();
+        }
+
+        return new();
     }
 
-    public void Save(string dllPath) => File.WriteAllText(dllPath + ".plugin.json", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    public void Save(string dllPath)
+    {
+        string metadataPath = dllPath + ".meta";
+        JsonObject metadata = File.Exists(metadataPath)
+            ? JsonNode.Parse(File.ReadAllText(metadataPath)) as JsonObject
+                ?? throw new InvalidDataException("Asset metadata must be a JSON object.")
+            : new JsonObject { ["Version"] = 1, ["Guid"] = Guid.NewGuid().ToString("N") };
+        metadata["Plugin"] = JsonSerializer.SerializeToNode(this);
+        File.WriteAllText(metadataPath, metadata.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
 
     public bool Matches(string target) => Enabled && (Platforms is null || Platforms.Length == 0 || Platforms.Any(platform => string.Equals(platform, target, StringComparison.OrdinalIgnoreCase)));
 

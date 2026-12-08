@@ -38,6 +38,7 @@ public sealed class HudController : ScriptBehaviour
 
     private UIDocument? _document;
     private GameObject? _car;
+    private GameObject? _parentCar;
     private GameObject? _camera;
     private Vector3 _previousCarPosition;
     private GameObject? _previousCar;
@@ -82,8 +83,16 @@ public sealed class HudController : ScriptBehaviour
             ?? Owner.GetComponent<UIDocument>()
             ?? Find("HUD")?.GetComponent<UIDocument>();
 
-        _car = Scene.FindWithTag("Player");
-        _camera = Camera.Resolve(Scene) ?? Find("Main Camera");
+        for (GameObject? parent = Owner.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent.GetComponent<CarController>() is not null)
+            {
+                _parentCar = parent;
+                break;
+            }
+        }
+        _car = _parentCar ?? Scene.FindWithTag("Player");
+        _camera = Camera.Resolve(Scene) ?? Scene.FindWithTag("Camera") ?? Find("Main Camera");
         UpdateExpand();
         ScanScene();
     }
@@ -92,7 +101,7 @@ public sealed class HudController : ScriptBehaviour
     {
         if (_document is null)
             return;
-        _car = Scene.FindWithTag("Player");
+        _car = _parentCar ?? Scene.FindWithTag("Player");
 
         if (Time.TotalTime >= _nextScan)
         {

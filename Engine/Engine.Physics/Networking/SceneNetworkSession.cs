@@ -62,12 +62,16 @@ internal sealed class SceneNetworkSession : IDisposable
         _physics = physics;
         _playerPrefab = playerPrefab;
         Mode = manager.Mode;
-        _transport = NetworkTransports.Create(manager.Transport);
+        _transport = manager.Transport.IsEmpty
+            ? NetworkTransports.Create(manager.TransportName)
+            : manager.Transport.Resolve<NetworkTransportComponent>(manager.Scene) is { IsActiveInHierarchy: true } transport
+                ? transport.CreateTransport()
+                : throw new InvalidOperationException("NetworkManager requires an active network transport component.");
         _starts = manager.Scene.EnumerateHierarchy().Select(gameObject => gameObject.GetComponent<NetworkPlayerStart>())
             .OfType<NetworkPlayerStart>().Where(start => start.IsActiveInHierarchy).OrderBy(start => start.Order).ToArray();
-        _settings = new NetworkSettings { TickRate = manager.TickRate, MaxPlayers = manager.MaxPlayers };
-        if (manager.TickRate is < 1 or > 240 || manager.MaxPlayers is < 1 or > 256 || manager.Port is < 1 or > 65535)
-            throw new InvalidOperationException("Invalid networking tick rate, player limit or port.");
+        _settings = new NetworkSettings { TickRate = manager.TickRate, MaxPlayers = manager.MaxPlayers, MaxStateBytes = manager.MaxStateBytes };
+        if (manager.TickRate is < 1 or > 240 || manager.MaxPlayers is < 1 or > 256 || manager.Port is < 1 or > 65535 || manager.MaxStateBytes is < 1 or > 16777216)
+            throw new InvalidOperationException("Invalid networking tick rate, player limit, port or state size limit.");
 
         var statistics = new List<NetworkStatistics>();
         foreach (GameObject gameObject in manager.Scene.EnumerateHierarchy())
@@ -285,10 +289,14 @@ internal sealed class SceneNetworkSession : IDisposable
                 || !identity.IsActiveInHierarchy || identity.OwnerId != input.PlayerId)
                 continue;
 
+            if (input.OwnerState is null)
+            {
+                Manager.DispatchInput(identity, input.Payload);
+                continue;
+            }
+
             if (_entities.GetValueOrDefault(input.EntityId) is not { OwnerSimulates: true } entity)
             {
-                if (input.OwnerState is null)
-                    Manager.DispatchInput(identity, input.Payload);
                 continue;
             }
 

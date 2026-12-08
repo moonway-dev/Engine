@@ -114,6 +114,39 @@ public sealed class PlayModeControllerTests : IDisposable
     }
 
     [Fact]
+    public void HostTransitionMovesManagerAndStopRestoresMenuScene()
+    {
+        _scene.CreateObject("Network").AddComponent<NetworkManager>().Address = "192.0.2.1";
+        SceneModel game = new("Game");
+        game.CreateObject("Track");
+        SceneSerializer.Save(game, Path.Combine(_root, "game.scene"));
+        using PlayModeController controller = CreateController();
+        controller.EnterPlay();
+        SceneModel menuPlayScene = _host.ActiveScene!;
+        NetworkManager manager = Assert.Single(menuPlayScene.AllComponents.OfType<NetworkManager>());
+
+        Assert.True(manager.StartHostAndLoadScene("game.scene"));
+        Assert.Equal("Loading scene", manager.Status);
+        Assert.Same(menuPlayScene, _host.ActiveScene);
+        controller.AdvanceStartup();
+
+        SceneModel gamePlayScene = _host.ActiveScene!;
+        Assert.NotSame(menuPlayScene, gamePlayScene);
+        Assert.Equal(EditorPlayState.Playing, controller.State);
+        Assert.NotNull(gamePlayScene.FindByName("Track"));
+        Assert.Same(manager, Assert.Single(gamePlayScene.AllComponents.OfType<NetworkManager>()));
+        Assert.Same(gamePlayScene, manager.Owner.Scene);
+        Assert.Equal(NetworkMode.Host, manager.Mode);
+        Assert.Equal("192.0.2.1", manager.Address);
+
+        controller.ExitPlay();
+        Assert.Equal(EditorPlayState.Stopped, controller.State);
+        Assert.Same(_scene, _host.ActiveScene);
+        Assert.NotNull(_scene.FindByName("Ground"));
+        Assert.Null(_scene.FindByName("Track"));
+    }
+
+    [Fact]
     public void PauseAndStep_Transitions()
     {
         PlayModeController controller = CreateController();

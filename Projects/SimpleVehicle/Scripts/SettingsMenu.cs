@@ -8,6 +8,8 @@ public sealed class SettingsMenu : ScriptBehaviour
 {
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
+    public string BackgroundLayer = "GameplayHud";
+    public bool ToggleWithMenuAction = true;
 
     private enum ControlKind { Choice, Toggle, Range, Binding }
 
@@ -21,7 +23,6 @@ public sealed class SettingsMenu : ScriptBehaviour
     private sealed record InputPage(string Title, Setting[] Rows);
     internal sealed record BindingRow(string Label, string Value);
 
-    private const string GameplayHud = "GameplayHud";
     private const string SettingsLayer = "SettingsLayer";
     private const string InputBindings = "InputBindings";
     private const float AnimationDuration = 0.24f;
@@ -83,6 +84,7 @@ public sealed class SettingsMenu : ScriptBehaviour
     private Setting? _capture;
     private string? _inputError;
     private CursorMode _previousCursorMode;
+    private bool _previousCursorCaptureSuppressed;
     private bool _open;
     private bool _shown;
     private float _progress;
@@ -96,6 +98,20 @@ public sealed class SettingsMenu : ScriptBehaviour
     private static bool RayTracingActive => Quality.IsRayTracingAvailable && Quality.RayTracingEnabled;
 
     private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
+
+    public bool IsOpen => _shown;
+
+    public void Open()
+    {
+        if (_document is not null && _document.HasElement(SettingsLayer))
+            SetOpen(true);
+    }
+
+    public void Close()
+    {
+        if (_document is not null && _shown)
+            SetOpen(false);
+    }
 
     public override void OnStart()
     {
@@ -112,7 +128,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             UpdateCapture(document);
             return;
         }
-        if (Actions.IsPressed("Menu.Toggle") && (_shown || document.HasElement(SettingsLayer)))
+        if (Actions.IsPressed("Menu.Toggle") && (_shown || (ToggleWithMenuAction && document.HasElement(SettingsLayer))))
             SetOpen(!_open);
         if (!_shown)
             return;
@@ -130,7 +146,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         if (_shown)
         {
             Input.CursorMode = _previousCursorMode;
-            Input.CursorCaptureSuppressed = false;
+            Input.CursorCaptureSuppressed = _previousCursorCaptureSuppressed;
         }
         _open = _shown = _pointerDown = false;
         _progress = 0f;
@@ -141,8 +157,8 @@ public sealed class SettingsMenu : ScriptBehaviour
         document.SetItemsSource(InputBindings, null);
         document.SetVisible(SettingsLayer, false);
         document.SetOpacity(SettingsLayer, 0f);
-        document.SetOpacity(GameplayHud, 1f);
-        document.SetVisible(GameplayHud, true);
+        document.SetOpacity(BackgroundLayer, 1f);
+        document.SetVisible(BackgroundLayer, true);
     }
 
     private void SetOpen(bool open)
@@ -155,6 +171,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         {
             _shown = true;
             _previousCursorMode = Input.CursorMode;
+            _previousCursorCaptureSuppressed = Input.CursorCaptureSuppressed;
             Input.CursorCaptureSuppressed = true;
             Input.SetCursorLocked(false);
             _audio = BuildAudio();
@@ -163,7 +180,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             document.SetOpacity(SettingsLayer, 0f);
             document.SetVisible(SettingsLayer, true);
         }
-        document.SetVisible(GameplayHud, !open || _progress < 1f);
+        document.SetVisible(BackgroundLayer, !open || _progress < 1f);
         document.RequestSmoothFrames(AnimationDuration + 0.1f);
     }
 
@@ -176,16 +193,16 @@ public sealed class SettingsMenu : ScriptBehaviour
             _progress = Math.Clamp(_progress + (_open ? step : -step), 0f, 1f);
             float eased = _progress * _progress * (3f - 2f * _progress);
             document.SetOpacity(SettingsLayer, eased);
-            document.SetOpacity(GameplayHud, 1f - eased);
+            document.SetOpacity(BackgroundLayer, 1f - eased);
             if (_progress == 1f)
-                document.SetVisible(GameplayHud, false);
+                document.SetVisible(BackgroundLayer, false);
         }
         if (!_open && _progress == 0f)
         {
             document.SetVisible(SettingsLayer, false);
             _shown = false;
             Input.CursorMode = _previousCursorMode;
-            Input.CursorCaptureSuppressed = false;
+            Input.CursorCaptureSuppressed = _previousCursorCaptureSuppressed;
         }
     }
 

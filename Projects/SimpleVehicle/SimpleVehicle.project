@@ -54,7 +54,7 @@
   "RayTracingReflectionQuality": 3,
   "RayTracingGiQuality": 3,
   "RayTracingAdaptiveQuality": true,
-  "LastScene": "Scenes/SimpleVehicle.scene",
+  "LastScene": "Scenes/Menu.scene",
   "VSync": false,
   "PhysicsLayers": [
     "Default",
@@ -84,9 +84,10 @@
     "ProductName": "SimpleVehicleGame",
     "Version": "1.0.0",
     "Scenes": [
+      "Scenes/Menu.scene",
       "Scenes/SimpleVehicle.scene"
     ],
-    "StartupScene": "Scenes/SimpleVehicle.scene",
+    "StartupScene": "Scenes/Menu.scene",
     "Platform": "win-x64",
     "Mode": "Managed",
     "Configuration": "Release",

@@ -128,6 +128,14 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    public void ReplacePlayScene(Scene.Scene playScene)
+    {
+        ArgumentNullException.ThrowIfNull(playScene);
+        ReplaceScene(playScene);
+        SetSelection(null);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     public void ExitPlayMode(Scene.Scene editScene)
     {
         ArgumentNullException.ThrowIfNull(editScene);

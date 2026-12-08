@@ -125,14 +125,20 @@ public sealed class AudioSource : Component
     [InspectorHidden]
     internal bool PlayRequested { get; set; }
 
+    [SceneIgnore]
+    [InspectorHidden]
+    internal float? PendingSeek { get; set; }
+
     public void Play()
     {
+        PendingSeek = null;
         PlayRequested = true;
         Module?.Play(this);
     }
 
     public void Stop()
     {
+        PendingSeek = null;
         PlayRequested = false;
         Module?.Stop(this);
         if (Module is null)
@@ -155,5 +161,16 @@ public sealed class AudioSource : Component
         Module?.Resume(this);
         if (Module is null)
             IsPaused = false;
+    }
+
+    public void Seek(float seconds)
+    {
+        if (!float.IsFinite(seconds) || seconds < 0f)
+            throw new ArgumentOutOfRangeException(nameof(seconds));
+        PendingSeek = seconds;
+        if (Module is { } module)
+            module.Seek(this);
+        else
+            PlaybackTime = seconds;
     }
 }

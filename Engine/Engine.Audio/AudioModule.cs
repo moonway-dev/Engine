@@ -145,6 +145,14 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
             && entry.Clip is not null;
     }
 
+    public float? GetClipDuration(string clip)
+    {
+        string path = ResolveClipPath(clip);
+        if (path.Length == 0)
+            return null;
+        return GetClipEntry(path).Clip is { } decoded ? (float)decoded.Duration.TotalSeconds : null;
+    }
+
     public bool IsAvailable => _backend is { IsAvailable: true };
 
     public string? DeviceName => _backend?.DeviceName;
@@ -259,6 +267,7 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
             return;
         }
         StopVoice(voice, resetWake: false);
+        voice.ClipPath = ResolveClipPath(source.Clip);
         StartVoice(voice, source);
     }
 
@@ -271,6 +280,23 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         source.IsPlaying = false;
         source.IsPaused = false;
         source.PlaybackTime = 0f;
+    }
+
+    internal void Seek(AudioSource source)
+    {
+        if (source.PendingSeek is not { } seconds || !_voices.TryGetValue(source, out Voice? voice)
+            || !voice.Started || _backend is not { IsAvailable: true })
+            return;
+        if (voice.Procedural)
+        {
+            source.PendingSeek = null;
+            throw new NotSupportedException("Procedural audio cannot seek.");
+        }
+        if (_clips.TryGetValue(voice.ClipPath, out ClipEntry? entry) && entry.Clip is { } clip)
+            seconds = MathF.Min(seconds, MathF.Max(0f, (float)clip.Duration.TotalSeconds - 1f / clip.SampleRate));
+        _backend.SetPlaybackSeconds(voice.Handle, seconds);
+        source.PlaybackTime = seconds;
+        source.PendingSeek = null;
     }
 
     internal void Pause(AudioSource source)
@@ -436,6 +462,7 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         _log?.Debug($"Playing '{clipPath}' ({entry.Clip.Duration.TotalSeconds:F2}s, {entry.Clip.SampleRate} Hz)");
         SetVoiceState(voice, source);
         _backend.Play(voice.Handle);
+        Seek(source);
     }
 
     private void StartProceduralVoice(Voice voice, AudioSource source)

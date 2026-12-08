@@ -53,6 +53,7 @@ public static class ComponentInspectorHooks
 
 public static class ComponentPropertyInspector
 {
+    private static Guid _droppedComponentObject;
     private static readonly Dictionary<Type, IReadOnlyList<PropertyInfo>> PropertyCache = [];
 
     private static readonly JsonSerializerOptions CloneOptions = new()
@@ -167,6 +168,7 @@ public static class ComponentPropertyInspector
         || type == typeof(Quaternion)
         || type == typeof(AssetReference)
         || type == typeof(EntityReference)
+        || type == typeof(ComponentReference)
         || type == typeof(GameObject)
         || type == typeof(Transform);
 
@@ -225,8 +227,6 @@ public static class ComponentPropertyInspector
         InspectorEditing.PrepareField(label);
         if (IsAudioMixerProperty(member))
             DrawAudioMixer(context, component, member, id, read, write);
-        else if (member.DeclaringType == typeof(NetworkManager) && member.Name == nameof(NetworkManager.Transport))
-            DrawNetworkTransport(context, component, member, id, read, write);
         else if (type == typeof(bool))
             DrawBool(context, component, member, id, read, write);
         else if (type == typeof(int))
@@ -251,32 +251,14 @@ public static class ComponentPropertyInspector
             DrawObjectReference(context, component, member, id, read, write, type);
         else if (type == typeof(EntityReference))
             DrawEntityReference(context, component, member, id, read, write);
+        else if (type == typeof(ComponentReference))
+            DrawComponentReference(context, component, member, id, read, write);
         else if (IsList(type))
             DrawList(context, component, member, id, type, read, write);
         else if (IsRecord(type))
             DrawRecordMember(context, component, member, id, type, read, write);
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(tooltip ?? $"{label} ({type.Name})");
-    }
-
-    private static void DrawNetworkTransport(EditorContext context, Component component, MemberInfo member, string id,
-        Func<Component, object> read, Action<Component, object> write)
-    {
-        string current = (string)read(component);
-        if (!ImGui.BeginCombo(id, current))
-            return;
-
-        foreach (string name in NetworkTransports.Names)
-        {
-            bool selected = name.Equals(current, StringComparison.OrdinalIgnoreCase);
-            if (ImGui.Selectable(name, selected) && !selected)
-                Execute(context, component, member, read, write, name, false);
-        }
-
-        if (ImGui.InputTextWithHint("##TransportName", "Custom transport name", ref current, 128))
-            Execute(context, component, member, read, write, current);
-        InspectorEditing.EndMergeAfterEdit(context);
-        ImGui.EndCombo();
     }
 
     private static void DrawAudioMixer(EditorContext context, Component component, MemberInfo member, string id,
@@ -820,6 +802,58 @@ public static class ComponentPropertyInspector
             ImGui.SetTooltip(gameObject is null
                 ? $"{member.Name}: drag a hierarchy object here, right-click clears"
                 : $"{member.Name}: {gameObject.Name}\nClick selects it, right-click clears, drag another object to reassign.");
+        }
+    }
+
+    private static void DrawComponentReference(
+        EditorContext context, Component component, MemberInfo member, string id,
+        Func<Component, object> read, Action<Component, object> write)
+    {
+        var value = (ComponentReference)read(component);
+        bool transportOnly = member.DeclaringType == typeof(NetworkManager) && member.Name == nameof(NetworkManager.Transport);
+        Component? target = value.IsEmpty ? null : context.Document.Scene.FindComponentById(value.Id);
+        EditorTheme.PushFieldButton();
+        bool pressed = ImGui.Button(target is null ? $"None{id}" : $"{target.Owner.Name} / {target.ComponentTypeName}{id}", new NumericsVector2(-1f, 0f));
+        ImGui.PopStyleColor(3);
+        if (pressed && target is not null)
+            context.Document.Select(target.Owner);
+        if (ImGui.IsItemClicked(ImGuiMouseButton.Right) && !value.IsEmpty)
+            Execute(context, component, member, read, write, ComponentReference.Empty, false);
+        if (ImGui.BeginDragDropTarget())
+        {
+            Guid? droppedComponent = ImGuiDragPayloads.AcceptComponent();
+            if (droppedComponent is Guid componentId && context.Document.Scene.FindComponentById(componentId) is { } candidate
+                && (!transportOnly || candidate is NetworkTransportComponent))
+                Execute(context, component, member, read, write, new ComponentReference(componentId), false);
+            Guid? dropped = ImGuiDragPayloads.AcceptGameObject();
+            if (dropped is Guid droppedId && context.Document.Scene.FindById(droppedId) is { } droppedObject)
+            {
+                Component[] candidates = droppedObject.Components.Where(candidate => !transportOnly || candidate is NetworkTransportComponent).ToArray();
+                if (candidates.Length == 1)
+                    Execute(context, component, member, read, write, new ComponentReference(candidates[0].Id), false);
+                else if (candidates.Length > 1)
+                {
+                    _droppedComponentObject = droppedObject.Id;
+                    ImGui.OpenPopup($"SelectComponent{id}");
+                }
+            }
+            ImGui.EndDragDropTarget();
+        }
+        if (ImGui.BeginPopup($"SelectComponent{id}"))
+        {
+            if (context.Document.Scene.FindById(_droppedComponentObject) is { } droppedObject)
+            {
+                foreach (Component candidate in droppedObject.Components)
+                {
+                    if (transportOnly && candidate is not NetworkTransportComponent)
+                        continue;
+                    ImGui.PushID(candidate.Id.ToString());
+                    if (ImGui.Selectable(candidate.ComponentTypeName))
+                        Execute(context, component, member, read, write, new ComponentReference(candidate.Id), false);
+                    ImGui.PopID();
+                }
+            }
+            ImGui.EndPopup();
         }
     }
 

@@ -258,6 +258,14 @@ internal sealed unsafe class OpenAlAudioBackend : IAudioBackend
         return seconds;
     }
 
+    public void SetPlaybackSeconds(uint source, float seconds)
+    {
+        if (!IsAvailable || source == 0)
+            return;
+        _al!.SetSourceProperty(source, SourceFloat.SecOffset, seconds);
+        CaptureError();
+    }
+
     public void SetListener(Vector3 position, Vector3 forward, Vector3 up, Vector3 velocity, float gain)
     {
         if (!IsAvailable)

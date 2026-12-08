@@ -1,0 +1,139 @@
+{
+  "version": 2,
+  "name": "Menu",
+  "skyColor": [
+    0,
+    0,
+    0,
+    1
+  ],
+  "skyboxMode": "SolidColor",
+  "sunDirection": [
+    0.35,
+    0.45,
+    -0.55
+  ],
+  "cloudsEnabled": false,
+  "cloudPreset": "Sunny",
+  "cloudCoverage": 0.3,
+  "cloudDensity": 0.55,
+  "cloudWindSpeed": 0.3,
+  "objects": [
+    {
+      "id": "d020ef65-0a13-4f1a-8a08-bd4477878003",
+      "name": "Network Manager",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "9288648d-107a-45a5-bdfe-1a3e233dc477",
+          "type": "NetworkManager",
+          "enabled": false,
+          "properties": {
+            "Address": "127.0.0.1",
+            "LocalPlayerTag": "Player",
+            "MaxPlayers": 8,
+            "MaxStateBytes": 1048576,
+            "Mode": "Offline",
+            "PlayerPrefab": "Prefabs/Car.prefab",
+            "Port": 7777,
+            "TickRate": 60,
+            "Transport": "0c796c31-4010-4b24-8ff0-243ca8bfa705",
+            "TransportName": "Tcp"
+          },
+          "referenceKinds": {
+            "Transport": "Component"
+          }
+        },
+        {
+          "id": "0c796c31-4010-4b24-8ff0-243ca8bfa705",
+          "type": "TcpTransport",
+          "enabled": true
+        },
+        {
+          "id": "0e78a0f8-50af-4605-8435-f5dbb119ce60",
+          "type": "NetworkStatistics",
+          "enabled": true
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "25878148-9507-402a-bfa3-fcb1de2b8de3",
+      "name": "Menu",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "565ca56c-a458-434f-99a5-0c309cc21a57",
+          "type": "UI Document",
+          "enabled": true,
+          "properties": {
+            "SortOrder": 0,
+            "XamlSource": "Ui/Menu.xaml"
+          }
+        },
+        {
+          "id": "178e79dd-74be-4905-b74a-950d78772e1c",
+          "type": "MenuController",
+          "enabled": true,
+          "properties": {
+            "Script": "MenuController",
+            "Enabled": true,
+            "GameScene": "Scenes/SimpleVehicle.scene",
+            "InputActions": "Vehicle.actions"
+          }
+        },
+        {
+          "id": "20b38a5a-a77c-43ba-9ade-f990d1368db3",
+          "type": "SettingsMenu",
+          "enabled": true,
+          "properties": {
+            "Script": "SettingsMenu",
+            "Enabled": true,
+            "BackgroundLayer": "MenuBackground",
+            "InputActions": "Vehicle.actions",
+            "ToggleWithMenuAction": false
+          }
+        }
+      ],
+      "unknownComponents": []
+    }
+  ]
+}

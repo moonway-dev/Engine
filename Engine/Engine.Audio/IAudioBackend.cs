@@ -63,6 +63,8 @@ internal interface IAudioBackend : IDisposable
 
     float GetPlaybackSeconds(uint source);
 
+    void SetPlaybackSeconds(uint source, float seconds);
+
     void SetListener(Vector3 position, Vector3 forward, Vector3 up, Vector3 velocity, float gain);
 
     string? TakeError();

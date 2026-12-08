@@ -29,6 +29,7 @@ public readonly record struct AssetDragPayload(AssetKind Kind, string RelativePa
 public static class ImGuiDragPayloads
 {
     public const string GameObjectPayloadType = "ENGINE_GAME_OBJECT";
+    public const string ComponentPayloadType = "ENGINE_COMPONENT";
     public const string SceneOrderPayloadType = "ENGINE_SCENE_ORDER";
 
     public static unsafe void SetAsset(AssetDragPayload payload)
@@ -80,5 +81,21 @@ public static class ImGuiDragPayloads
         Span<byte> bytes = stackalloc byte[16];
         new ReadOnlySpan<byte>((void*)payload.Data, 16).CopyTo(bytes);
         return new Guid(bytes);
+    }
+
+    public static unsafe void SetComponent(Guid id)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        id.TryWriteBytes(bytes);
+        fixed (byte* data = bytes)
+            ImGui.SetDragDropPayload(ComponentPayloadType, (IntPtr)data, 16);
+    }
+
+    public static unsafe Guid? AcceptComponent()
+    {
+        ImGuiPayloadPtr payload = ImGui.AcceptDragDropPayload(ComponentPayloadType);
+        if (payload.NativePtr == null || !payload.IsDelivery() || payload.Data == IntPtr.Zero || payload.DataSize != 16)
+            return null;
+        return new Guid(new ReadOnlySpan<byte>((void*)payload.Data, 16));
     }
 }

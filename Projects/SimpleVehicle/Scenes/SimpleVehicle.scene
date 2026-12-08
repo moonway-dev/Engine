@@ -22,6 +22,7 @@
     {
       "id": "c3000000-0000-0000-0000-000000000001",
       "name": "Ground",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -129,6 +130,7 @@
     {
       "id": "c3000000-0000-0000-0000-000000000020",
       "name": "ChaseCamera",
+      "tag": "Camera",
       "active": true,
       "transform": {
         "position": [
@@ -243,8 +245,7 @@
             "YawFollowSpeed": 2.5,
             "ZoomSmooth": 10,
             "ZoomSpeed": 12
-          },
-          "referenceKinds": {}
+          }
         },
         {
           "id": "c344e2c9-d72e-47d6-b8ea-399211d8a87f",
@@ -260,6 +261,7 @@
     {
       "id": "c3000000-0000-0000-0000-000000000030",
       "name": "Sun",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -318,6 +320,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100001",
       "name": "SuspensionTrack",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -343,6 +346,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100005",
       "name": "Bump01",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -451,6 +455,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100009",
       "name": "Bump02",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -559,6 +564,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100013",
       "name": "Bump03",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -667,6 +673,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100017",
       "name": "Bump04",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -775,6 +782,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100021",
       "name": "Bump05",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -883,6 +891,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100025",
       "name": "SpeedBump01",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -991,6 +1000,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100029",
       "name": "SpeedBump02",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -1099,6 +1109,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100037",
       "name": "Ramp",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -1203,6 +1214,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100901",
       "name": "RampBack",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100001",
       "transform": {
@@ -1307,6 +1319,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100038",
       "name": "BumpField",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -1332,6 +1345,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100042",
       "name": "FieldCube01",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100038",
       "transform": {
@@ -1440,6 +1454,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100046",
       "name": "FieldCube02",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100038",
       "transform": {
@@ -1548,6 +1563,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100050",
       "name": "FieldCube03",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100038",
       "transform": {
@@ -1656,6 +1672,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100054",
       "name": "FieldCube04",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100038",
       "transform": {
@@ -1764,6 +1781,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100058",
       "name": "FieldCube05",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100038",
       "transform": {
@@ -1872,6 +1890,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100059",
       "name": "Pyramid",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -1897,6 +1916,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100063",
       "name": "PyramidCube01",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -1998,6 +2018,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "e4d389ba-b31a-519b-91f8-76ddd901afe3",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1001,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "2843ae2c-8d55-5b2c-8deb-ebc4bfdd357d",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2005,6 +2045,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100067",
       "name": "PyramidCube02",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2106,6 +2147,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "344af409-e8d8-58ec-b2c6-094ee918ac75",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1002,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "45e114eb-c0e7-5e84-b814-a61adbf4fb64",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2113,6 +2174,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100071",
       "name": "PyramidCube03",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2214,6 +2276,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "97e78b78-feab-57b5-aab9-0244eb7e9ab3",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1003,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "59aa749d-88ba-5e98-b265-d173b59f5b4c",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2221,6 +2303,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100075",
       "name": "PyramidCube04",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2322,6 +2405,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "8099b021-449c-5628-a739-7a8800eff8bd",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1004,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "82fcc5de-cd53-5a8d-a7f6-f802022be5bf",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2329,6 +2432,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100079",
       "name": "PyramidCube05",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2430,6 +2534,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "3d70b93f-6373-53c1-8420-7f0d90ca94b9",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1005,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "e24b8d8b-0e57-5d9b-ac66-e6b60cd49d2c",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2437,6 +2561,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100083",
       "name": "PyramidCube06",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2538,6 +2663,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "096c2a7f-767a-5543-8aec-c584ff25cffd",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1006,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "1775c73c-8a6b-576d-8d0a-d02f104d489d",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2545,6 +2690,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100087",
       "name": "PyramidCube07",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2646,6 +2792,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "4b845369-b185-59eb-a405-a8e139937f15",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1007,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "4f5e0ffa-9d53-578b-a99e-ff2256f66eb7",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2653,6 +2819,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100091",
       "name": "PyramidCube08",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2754,6 +2921,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "68eb07b1-9798-585b-ba4e-c422b0690643",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1008,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "d5591676-b8a5-5f07-81a7-d6ff7b346f64",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2761,6 +2948,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100095",
       "name": "PyramidCube09",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2862,6 +3050,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "7633e89b-153c-507b-9fba-0aeeea9a1d77",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1009,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "3b57a1a2-b155-56e3-9fda-f770293b99de",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2869,6 +3077,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100099",
       "name": "PyramidCube10",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -2970,6 +3179,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "256547d9-bcf7-5db0-961b-be6b2e18a8dd",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1010,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "9d607324-3634-50f1-a509-8456db97f838",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -2977,6 +3206,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100103",
       "name": "PyramidCube11",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -3078,6 +3308,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "b04bd07e-15a8-5c4f-bd3a-dcc23a3a14e5",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1011,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "cf8dc6f8-269c-5fd2-9a4c-8b6330639fb5",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -3085,6 +3335,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100107",
       "name": "PyramidCube12",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -3186,6 +3437,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "a9c76517-b4cc-52ec-ab7e-c10fcae6748f",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1012,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "f2f3143e-e02b-539a-9afe-cf73c55b9626",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -3193,6 +3464,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100111",
       "name": "PyramidCube13",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -3294,6 +3566,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "9a448480-337e-5695-ac6f-d79622b0c869",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1013,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "75686fe8-2bfe-5be9-80e4-70bdfcdba4f8",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -3301,6 +3593,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100115",
       "name": "PyramidCube14",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -3402,6 +3695,26 @@
               1
             ]
           }
+        },
+        {
+          "id": "fccf934e-57cb-5404-8145-b7ec39e889ac",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1014,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "204ae572-c98f-5853-b889-4c0d039f38c7",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
@@ -3409,6 +3722,7 @@
     {
       "id": "e1a00000-0000-0000-0000-000000100119",
       "name": "PyramidCube15",
+      "tag": "Untagged",
       "active": true,
       "parentId": "e1a00000-0000-0000-0000-000000100059",
       "transform": {
@@ -3510,13 +3824,34 @@
               1
             ]
           }
+        },
+        {
+          "id": "801f4271-54e8-5237-b8a7-f8cf5418a12b",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 1015,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "be498c62-0150-5340-a584-3649965a9f8e",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "OwnerSimulatesPhysics": false,
+            "ServerSimulatesPhysics": true,
+            "SynchronizeRotation": true,
+            "SynchronizeScale": true
+          }
         }
       ],
       "unknownComponents": []
     },
     {
-      "id": "8c30201b-cb1a-4d35-938c-aa5290379b53",
-      "name": "HUD",
+      "id": "5f6afbd3-357b-4314-9cbe-8cde07175635",
+      "name": "Radio",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3538,58 +3873,29 @@
       },
       "components": [
         {
-          "id": "d7712b8a-0af5-45b0-9f86-4765d4fb43b9",
-          "type": "UI Document",
+          "id": "1e250e6c-ec55-4716-82cf-e84b6d247d39",
+          "type": "NetworkIdentity",
           "enabled": true,
           "properties": {
-            "SortOrder": 0,
-            "XamlSource": "Ui/HUD.xaml"
+            "NetworkId": 1020,
+            "OwnerId": 0
           }
         },
         {
-          "id": "4835bd09-8a6b-4edf-bf8f-9351860cb588",
-          "type": "HudController",
+          "id": "ef6af9ef-6b18-45c6-bc75-f12432c8d981",
+          "type": "NetworkVisibility",
           "enabled": true,
           "properties": {
-            "Script": "HudController",
-            "Enabled": true,
-            "Camera": "c3000000-0000-0000-0000-000000000020",
-            "ExpandCurve": "EaseInOut",
-            "ExpandDuration": 0.42,
-            "FullscreenZoom": 0.45,
-            "InputActions": "Vehicle.actions",
-            "MapPixelsPerMeter": 2.4,
-            "Ui": "8c30201b-cb1a-4d35-938c-aa5290379b53"
-          },
-          "referenceKinds": {
-            "Camera": "Entity",
-            "Ui": "Entity"
+            "SynchronizeActiveState": true
           }
         },
         {
-          "id": "ef9c938c-8042-4f3a-9c57-082b4c38f777",
-          "type": "SettingsMenu",
+          "id": "9e21a79d-107b-4d0b-b2f8-5291a27df155",
+          "type": "RadioManager",
           "enabled": true,
           "properties": {
-            "Script": "SettingsMenu",
+            "Script": "RadioManager",
             "Enabled": true,
-            "InputActions": "Vehicle.actions"
-          }
-        },
-        {
-          "id": "9f4b6c2d-77e1-4c58-9d8a-6a3f1c0b5e42",
-          "type": "RadioController",
-          "enabled": true,
-          "properties": {
-            "Script": "RadioController",
-            "Enabled": true,
-            "BackgroundStations": true,
-            "BlurRadius": 9,
-            "BlurStrength": 1,
-            "Camera": "c3000000-0000-0000-0000-000000000020",
-            "InputActions": "Vehicle.actions",
-            "OpenDuration": 0.26,
-            "StartPowered": false,
             "Stations": [
               {
                 "name": "RAP RADIO",
@@ -3673,62 +3979,19 @@
                 ]
               }
             ],
-            "SwipeDuration": 0.45,
-            "SwitchSpeed": 9,
-            "Ui": "00000000-0000-0000-0000-000000000000",
-            "Volume": 0.22
-          },
-          "referenceKinds": {
-            "Camera": "Entity",
-            "Ui": "Entity"
-          }
-        }
-      ],
-      "unknownComponents": []
-    },
-    {
-      "id": "d020ef65-0a13-4f1a-8a08-bd4477878003",
-      "name": "Network Manager",
-      "active": true,
-      "transform": {
-        "position": [
-          0,
-          0,
-          0
-        ],
-        "rotation": [
-          0,
-          0,
-          0,
-          1
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "components": [
-        {
-          "id": "9288648d-107a-45a5-bdfe-1a3e233dc477",
-          "type": "NetworkManager",
-          "enabled": true,
-          "properties": {
-            "Mode": "Offline",
-            "Address": "127.0.0.1",
-            "Transport": "Tcp",
-            "Port": 7777,
-            "TickRate": 60,
-            "MaxPlayers": 8,
-            "PlayerPrefab": "Prefabs/Car.prefab",
-            "LocalPlayerTag": "Player"
+            "BackgroundStations": true,
+            "Volume": 0.22,
+            "StartPowered": false
           }
         },
         {
-          "id": "0e78a0f8-50af-4605-8435-f5dbb119ce60",
-          "type": "NetworkStatistics",
+          "id": "bd06d23f-296a-4cf0-b8f2-26c9dc4d1972",
+          "type": "RadioNetwork",
           "enabled": true,
-          "properties": {}
+          "properties": {
+            "Script": "RadioNetwork",
+            "Enabled": true
+          }
         }
       ],
       "unknownComponents": []
@@ -3736,6 +3999,7 @@
     {
       "id": "ec55b9bc-dd27-4229-876f-ea3e7d5bcd27",
       "name": "Player Start 1",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3770,6 +4034,7 @@
     {
       "id": "74bf6500-a290-42f1-9bfb-ae540c4bd55a",
       "name": "Player Start 2",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3804,6 +4069,7 @@
     {
       "id": "43da09f3-ee78-4899-97cb-58a0a64dc04a",
       "name": "Player Start 3",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3838,6 +4104,7 @@
     {
       "id": "c860b6f3-20e0-4267-840c-869a568e94aa",
       "name": "Player Start 4",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3872,6 +4139,7 @@
     {
       "id": "fea748b1-be5c-4edc-8e41-4fd25abba0ee",
       "name": "Player Start 5",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3906,6 +4174,7 @@
     {
       "id": "a7f753f5-8617-4a04-a161-f279b46bbe27",
       "name": "Player Start 6",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3940,6 +4209,7 @@
     {
       "id": "eee2bf03-54b4-4ff5-8188-92e6d67e1ce6",
       "name": "Player Start 7",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [
@@ -3974,6 +4244,7 @@
     {
       "id": "6a70a793-8c32-44ba-917e-d77ed0b3c43a",
       "name": "Player Start 8",
+      "tag": "Untagged",
       "active": true,
       "transform": {
         "position": [

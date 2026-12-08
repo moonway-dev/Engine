@@ -1,36 +1,10 @@
 using System;
 using System.Collections.Generic;
-using Engine.Audio;
+using System.Linq;
 using Engine.Mathematics;
 using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
-
-public sealed class RadioTrack
-{
-    public string Title { get; set; } = string.Empty;
-
-    public string Artist { get; set; } = string.Empty;
-
-    [InspectorAssetDrop("Audio")]
-    [InspectorTooltip("Audio file path relative to the project folder.")]
-    public string Clip { get; set; } = string.Empty;
-}
-
-public sealed class RadioStation
-{
-    public string Name { get; set; } = string.Empty;
-
-    [InspectorAssetDrop("Texture")]
-    [InspectorTooltip("Station cover art shown in the selector row.")]
-    public string Logo { get; set; } = string.Empty;
-
-    [InspectorRange(0f, 1f)]
-    [InspectorTooltip("Cover hue used while the station has no cover art.")]
-    public float Tint { get; set; } = 0.58f;
-
-    public List<RadioTrack> Tracks { get; set; } = [];
-}
 
 public sealed class RadioController : ScriptBehaviour
 {
@@ -56,25 +30,15 @@ public sealed class RadioController : ScriptBehaviour
     private const float ArrowTop = 96f;
     private const float SingleLineShift = 9.5f;
     private const float SwipeOffset = 64f;
-    private const float GainFadeSeconds = 0.22f;
     private const int SlotCount = 8;
 
-    static RadioController()
-    {
-        SceneSerializer.RegisterSupportedType(typeof(RadioStation));
-        SceneSerializer.RegisterSupportedType(typeof(RadioTrack));
-    }
+    private List<RadioStation> Stations => _radio?.Stations ?? [];
 
-    public List<RadioStation> Stations = [];
-
-    [InspectorTooltip("Entity hosting the UI document. Empty falls back to this object or to an object named HUD.")]
+    [InspectorTooltip("Entity hosting the UI document. Empty uses this object.")]
     public EntityReference Ui;
 
     [InspectorTooltip("Camera hosting the post-process stack used for the backdrop blur.")]
     public EntityReference Camera;
-
-    [InspectorRange(0f, 1f)]
-    public float Volume = 0.8f;
 
     [InspectorRange(0.05f, 1f)]
     public float OpenDuration = 0.26f;
@@ -91,11 +55,6 @@ public sealed class RadioController : ScriptBehaviour
     [InspectorRange(0f, 1f)]
     public float BlurStrength = 1f;
 
-    [InspectorTooltip("Keep every station playing in the background. Off pauses inactive stations and resumes them where they stopped.")]
-    public bool BackgroundStations = true;
-
-    public bool StartPowered = true;
-
     private sealed class SwipeRow
     {
         public string ElementA = string.Empty;
@@ -107,13 +66,6 @@ public sealed class RadioController : ScriptBehaviour
         public float Direction = 1f;
     }
 
-    private readonly List<AudioSource> _sources = [];
-    private readonly List<float> _gains = [];
-    private readonly List<float> _silent = [];
-    private readonly List<int> _trackIndex = [];
-    private readonly List<int> _orderPos = [];
-    private readonly List<List<int>> _orders = [];
-    private readonly List<List<int>> _nextOrders = [];
     private readonly SwipeRow[] _rows =
     [
         new SwipeRow { ElementA = "TitleA", ElementB = "TitleB", Top = 90f },
@@ -131,6 +83,8 @@ public sealed class RadioController : ScriptBehaviour
     private float _rowPosition;
     private float _lineShift;
     private int _active;
+    private RadioManager? _radio;
+    private int _lastTrack = -1;
 
     [InspectorHidden]
     public static bool CapturesInput { get; private set; }
@@ -140,36 +94,55 @@ public sealed class RadioController : ScriptBehaviour
     public override void OnStart()
     {
         _document = Ui.Resolve(Scene)?.GetComponent<UIDocument>()
-            ?? Owner.GetComponent<UIDocument>()
-            ?? Find("HUD")?.GetComponent<UIDocument>();
-        _powered = StartPowered;
-        BuildSources();
+            ?? Owner.GetComponent<UIDocument>();
+        ResolveRadio();
+        if (_radio is not null)
+        {
+            _powered = _radio.Powered;
+            _active = _radio.ActiveStation;
+            _lastTrack = _radio.CurrentTrack;
+        }
         BuildSlots();
         EnsureBlur();
         ApplyStation(_active, 1f, false);
-        if (_sources.Count > 0)
-        {
-            _rowPosition = _active;
-            _gains[_active] = _powered ? 1f : 0f;
-        }
+        _rowPosition = _active;
+    }
+
+    private void ResolveRadio()
+    {
+        if (_radio is not null)
+            return;
+        _radio = Scene.EnumerateHierarchy().Select(gameObject => gameObject.GetComponent<RadioManager>()).FirstOrDefault(radio => radio is not null);
+        if (_radio is null)
+            return;
     }
 
     public override void OnUpdate()
     {
-        if (_document is not { } document)
+        ResolveRadio();
+        if (_document is not { } document || _radio is null)
             return;
         if (!_built && Stations.Count > 0)
         {
-            BuildSources();
             BuildSlots();
             EnsureBlur();
             ApplyStation(_active, 1f, false);
+            _built = true;
         }
-        if (!Input.CursorCaptureSuppressed && Actions.IsPressed("Radio.Power") && _sources.Count > 0)
+        int active = _radio.ActiveStation;
+        bool powered = _radio.Powered;
+        int track = _radio.CurrentTrack;
+        if (active != _active || powered != _powered || track != _lastTrack)
         {
-            _powered = !_powered;
-            document.RequestSmoothFrames(0.5f);
+            _active = active;
+            _powered = powered;
+            _lastTrack = track;
             ApplyStation(_active, 1f, true);
+            document.RequestSmoothFrames(0.4f);
+        }
+        if (!Input.CursorCaptureSuppressed && Actions.IsPressed("Radio.Power") && Stations.Count > 0)
+        {
+            _radio.TogglePower();
         }
         bool open = !Input.CursorCaptureSuppressed && Stations.Count > 0 && Actions.IsDown("Radio.Select");
         CapturesInput = open;
@@ -188,7 +161,6 @@ public sealed class RadioController : ScriptBehaviour
         Animate(document);
         if (_open && _openProgress > 0.3f)
             ReadInput(document);
-        UpdateAudio();
         UpdateBlur();
     }
 
@@ -206,150 +178,6 @@ public sealed class RadioController : ScriptBehaviour
             document.SetVisible(Layer, false);
             document.SetOpacity(GameplayHud, 1f);
             document.SetVisible(GameplayHud, true);
-        }
-    }
-
-    private void BuildSources()
-    {
-        if (_sources.Count > 0 || Stations.Count == 0)
-            return;
-        Guid mixerId = Audio.FindMixer("Music")?.Id ?? Guid.Empty;
-        for (int index = 0; index < Stations.Count; index++)
-        {
-            GameObject host = CreateChild($"Radio_{index}");
-            AudioSource source = host.AddComponent<AudioSource>();
-            source.MixerId = mixerId;
-            source.BlendMode = AudioBlendMode.TwoD;
-            source.SpatialBlend = 0f;
-            source.Loop = false;
-            source.PlayOnAwake = false;
-            source.Volume = 0f;
-            _sources.Add(source);
-            _gains.Add(0f);
-            _silent.Add(0f);
-            _trackIndex.Add(0);
-            _orderPos.Add(0);
-            _orders.Add([]);
-            _nextOrders.Add([]);
-            FillOrder(_orders[index], Stations[index].Tracks.Count, -1);
-            PlayCurrent(index);
-        }
-        _built = true;
-    }
-
-    private static void FillOrder(List<int> order, int count, int avoid)
-    {
-        order.Clear();
-        for (int index = 0; index < count; index++)
-            order.Add(index);
-        for (int index = order.Count - 1; index > 0; index--)
-        {
-            int swap = Random.Shared.Next(index + 1);
-            (order[index], order[swap]) = (order[swap], order[index]);
-        }
-        if (order.Count > 1 && order[0] == avoid)
-        {
-            int swap = 1 + Random.Shared.Next(order.Count - 1);
-            (order[0], order[swap]) = (order[swap], order[0]);
-        }
-    }
-
-    private int SuccessorIndex(int station)
-    {
-        List<RadioTrack> tracks = Stations[station].Tracks;
-        if (tracks.Count == 0)
-            return -1;
-        List<int> order = _orders[station];
-        int position = _orderPos[station] + 1;
-        if (position < order.Count)
-            return order[position] % tracks.Count;
-        List<int> next = _nextOrders[station];
-        if (next.Count == 0)
-            FillOrder(next, tracks.Count, _trackIndex[station]);
-        return next[0] % tracks.Count;
-    }
-
-    private void PreloadSuccessor(int station)
-    {
-        int index = SuccessorIndex(station);
-        if (index < 0 || index >= Stations[station].Tracks.Count)
-            return;
-        Engine.Scripting.Audio.Preload(Stations[station].Tracks[index].Clip);
-    }
-
-    private void PlayCurrent(int station)
-    {
-        AudioSource source = _sources[station];
-        List<RadioTrack> tracks = Stations[station].Tracks;
-        if (tracks.Count == 0)
-            return;
-        List<int> order = _orders[station];
-        if (order.Count == 0)
-            return;
-        int position = _orderPos[station] % order.Count;
-        _orderPos[station] = position;
-        int track = order[position] % tracks.Count;
-        _trackIndex[station] = track;
-        source.Clip = tracks[track].Clip;
-        _silent[station] = 0f;
-        if (!string.IsNullOrWhiteSpace(tracks[track].Clip))
-            source.Play();
-        PreloadSuccessor(station);
-    }
-
-    private void AdvanceTrack(int station, bool report)
-    {
-        List<RadioTrack> tracks = Stations[station].Tracks;
-        if (tracks.Count == 0)
-            return;
-        List<int> order = _orders[station];
-        int position = _orderPos[station] + 1;
-        if (position >= order.Count)
-        {
-            List<int> next = _nextOrders[station];
-            if (next.Count == 0)
-                FillOrder(next, tracks.Count, _trackIndex[station]);
-            _orders[station] = next;
-            order.Clear();
-            _nextOrders[station] = order;
-            position = 0;
-        }
-        _orderPos[station] = position;
-        PlayCurrent(station);
-        if (report && station == _active)
-            ApplyStation(station, 1f, true);
-    }
-
-    private void UpdateAudio()
-    {
-        float deltaTime = MathF.Max(Time.UnscaledDeltaTime, 0f);
-        for (int index = 0; index < _sources.Count; index++)
-        {
-            AudioSource source = _sources[index];
-            bool audible = index == _active;
-            float target = _powered && audible ? 1f : 0f;
-            float step = GainFadeSeconds > 0f ? deltaTime / GainFadeSeconds : 1f;
-            float gain = _gains[index];
-            _gains[index] = MathF.Abs(target - gain) <= step ? target : gain + MathF.Sign(target - gain) * step;
-            source.Volume = _gains[index] * Volume;
-            if (!BackgroundStations && !audible)
-            {
-                if (!source.IsPaused)
-                    source.Pause();
-                continue;
-            }
-            if (source.IsPaused)
-                source.Resume();
-            if (string.IsNullOrWhiteSpace(source.Clip))
-                continue;
-            if (source.IsPlaying || source.IsLoading)
-            {
-                _silent[index] = 0f;
-                continue;
-            }
-            _silent[index] += deltaTime;
-            if (_silent[index] >= 0.4f)
-                AdvanceTrack(index, true);
         }
     }
 
@@ -383,9 +211,7 @@ public sealed class RadioController : ScriptBehaviour
         int wrapped = ((index % Stations.Count) + Stations.Count) % Stations.Count;
         if (wrapped == _active)
             return;
-        _active = wrapped;
-        ApplyStation(_active, direction, true);
-        _document?.RequestSmoothFrames(0.4f);
+        _radio?.SelectStation(wrapped);
     }
 
     private void ApplyStation(int station, float direction, bool swipe)
@@ -393,7 +219,7 @@ public sealed class RadioController : ScriptBehaviour
         if (Stations.Count == 0)
             return;
         List<RadioTrack> tracks = Stations[station].Tracks;
-        RadioTrack? track = tracks.Count > 0 ? tracks[_trackIndex.Count > station ? _trackIndex[station] % tracks.Count : 0] : null;
+        RadioTrack? track = tracks.Count > 0 ? tracks[(_radio?.GetTrack(station) ?? 0) % tracks.Count] : null;
         if (!_powered)
         {
             SetRow(0, "OFF", swipe, direction);
@@ -667,7 +493,7 @@ public sealed class RadioController : ScriptBehaviour
 
     private PostProcessStack? ResolveStack()
     {
-        GameObject? reference = Camera.Resolve(Scene);
+        GameObject? reference = Camera.Resolve(Scene) ?? Scene.FindWithTag("Camera");
         if (reference is not null && FindStack(reference) is { } direct)
             return direct;
         foreach (string name in new[] { "ChaseCamera", "Main Camera", "Camera" })

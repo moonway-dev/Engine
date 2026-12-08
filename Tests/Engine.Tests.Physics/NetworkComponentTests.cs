@@ -1,11 +1,96 @@
 using Engine.Mathematics;
 using Engine.Scene;
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Engine.Tests.Physics;
 
 public sealed class NetworkComponentTests
 {
+    [Fact]
+    public void MovingManagerPreservesInstancesAndComponentReferences()
+    {
+        var source = new Scene.Scene("Menu");
+        var target = new Scene.Scene("Game");
+        var root = source.CreateObject("Manager");
+        var manager = root.AddComponent<NetworkManager>();
+        var child = source.CreateObject("Transport", root);
+        var transport = child.AddComponent<TcpTransport>();
+        manager.Transport = new ComponentReference(transport.Id);
+
+        source.MoveRootTo(root, target);
+
+        Assert.Null(source.FindById(root.Id));
+        Assert.Null(source.FindById(child.Id));
+        Assert.Same(root, target.FindById(root.Id));
+        Assert.Same(child, target.FindById(child.Id));
+        Assert.Same(manager, root.GetComponent<NetworkManager>());
+        Assert.Same(transport, manager.Transport.Resolve<TcpTransport>(target));
+        Assert.Same(target, child.Scene);
+    }
+
+    [Fact]
+    public void NetworkSceneStarterReceivesRequestedMode()
+    {
+        var manager = new Scene.Scene().CreateObject("Manager").AddComponent<NetworkManager>();
+        string? path = null;
+        NetworkMode mode = NetworkMode.Offline;
+        manager.BindSceneStarter((source, requestedPath, requestedMode) =>
+        {
+            Assert.Same(manager, source);
+            path = requestedPath;
+            mode = requestedMode;
+            return true;
+        });
+
+        Assert.True(manager.StartClientAndLoadScene("Scenes/Game.scene"));
+        Assert.Equal("Scenes/Game.scene", path);
+        Assert.Equal(NetworkMode.Client, mode);
+    }
+
+    [Fact]
+    public void LegacyTransportNameAndComponentReferenceLoadFromScene()
+    {
+        var scene = new Scene.Scene("Network");
+        var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        var transport = scene.CreateObject("Transport").AddComponent<TcpTransport>();
+        JsonNode json = JsonNode.Parse(SceneSerializer.ToJson(scene))!;
+        JsonNode managerNode = json["objects"]!.AsArray()
+            .SelectMany(obj => obj!["components"]!.AsArray())
+            .Single(component => (string?)component!["type"] == "NetworkManager")!;
+        JsonObject properties = managerNode["properties"]!.AsObject();
+        properties["Transport"] = "CustomTransport";
+        properties["TransportComponent"] = transport.Id.ToString();
+        properties.Remove("TransportName");
+        managerNode["referenceKinds"] = new JsonObject { ["TransportComponent"] = "Component" };
+        var loaded = SceneSerializer.FromJson(json.ToJsonString(), new ComponentRegistry());
+        var restored = loaded.FindById(manager.Owner.Id)!.GetComponent<NetworkManager>()!;
+        Assert.Equal("CustomTransport", restored.TransportName);
+        Assert.Equal(transport.Id, restored.Transport.Id);
+        Assert.Same(loaded.FindById(transport.Owner.Id)!.GetComponent<TcpTransport>(), restored.Transport.Resolve<TcpTransport>(loaded));
+        var clone = loaded.Clone(CloneIdPolicy.GenerateNewIds);
+        var clonedManager = clone.FindByName("Manager")!.GetComponent<NetworkManager>()!;
+        var clonedTransport = clone.FindByName("Transport")!.GetComponent<TcpTransport>()!;
+        Assert.NotEqual(transport.Id, clonedTransport.Id);
+        Assert.Same(clonedTransport, clonedManager.Transport.Resolve<TcpTransport>(clone));
+    }
+
+    [Fact]
+    public void TransportComponentReferenceRoundTripsThroughSceneSerialization()
+    {
+        var scene = new Scene.Scene("Network");
+        var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        var transport = scene.CreateObject("Transport").AddComponent<TcpTransport>();
+        manager.Transport = new ComponentReference(transport.Id);
+
+        var loaded = SceneSerializer.FromJson(SceneSerializer.ToJson(scene), new ComponentRegistry());
+        var restoredManager = loaded.FindById(manager.Owner.Id)!.GetComponent<NetworkManager>()!;
+        var restoredTransport = loaded.FindById(transport.Owner.Id)!.GetComponent<TcpTransport>()!;
+
+        Assert.Equal(transport.Id, restoredManager.Transport.Id);
+        Assert.Same(restoredTransport, restoredManager.Transport.Resolve<TcpTransport>(loaded));
+    }
+
     [Fact]
     public void BuiltInComponentsRoundTripThroughSceneSerialization()
     {
