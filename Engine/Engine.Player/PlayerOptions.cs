@@ -7,6 +7,7 @@ public sealed class PlayerOptions
     public int Width { get; private set; }
     public int Height { get; private set; }
     public int Frames { get; private set; }
+    public bool FrameStats { get; private set; }
     public string? RequestedBackendName { get; private set; }
     public bool Validation { get; private set; }
     public bool VSync { get; private set; } = true;
@@ -38,6 +39,9 @@ public sealed class PlayerOptions
                     break;
                 case "--frames":
                     options.Frames = ParseInt(args, ref i, options.Frames);
+                    break;
+                case "--frame-stats":
+                    options.FrameStats = true;
                     break;
                 case "--scene":
                     if (i + 1 < args.Length)

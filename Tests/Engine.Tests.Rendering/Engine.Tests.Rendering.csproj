@@ -9,6 +9,7 @@
     <ProjectReference Include="..\..\Engine\Engine.Shaders\Engine.Shaders.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Rendering\Engine.Rendering.csproj" />
     <ProjectReference Include="..\..\Engine\Engine.Editor\Engine.Editor.csproj" />
+    <ProjectReference Include="..\..\Engine\Engine.Player\Engine.Player.csproj" />
     <ProjectReference Include="..\..\Backends\Engine.Backends.Null\Engine.Backends.Null.csproj" />
     <ProjectReference Include="..\..\SDK\Engine.Mathematics\Engine.Mathematics.csproj" />
   </ItemGroup>

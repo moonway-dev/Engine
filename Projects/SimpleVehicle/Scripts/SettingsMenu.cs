@@ -8,7 +8,6 @@ public sealed class SettingsMenu : ScriptBehaviour
 {
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
-    public string BackgroundLayer = "GameplayHud";
     public bool ToggleWithMenuAction = true;
 
     private enum ControlKind { Choice, Toggle, Range, Binding }
@@ -157,8 +156,6 @@ public sealed class SettingsMenu : ScriptBehaviour
         document.SetItemsSource(InputBindings, null);
         document.SetVisible(SettingsLayer, false);
         document.SetOpacity(SettingsLayer, 0f);
-        document.SetOpacity(BackgroundLayer, 1f);
-        document.SetVisible(BackgroundLayer, true);
     }
 
     private void SetOpen(bool open)
@@ -180,7 +177,6 @@ public sealed class SettingsMenu : ScriptBehaviour
             document.SetOpacity(SettingsLayer, 0f);
             document.SetVisible(SettingsLayer, true);
         }
-        document.SetVisible(BackgroundLayer, !open || _progress < 1f);
         document.RequestSmoothFrames(AnimationDuration + 0.1f);
     }
 
@@ -193,9 +189,6 @@ public sealed class SettingsMenu : ScriptBehaviour
             _progress = Math.Clamp(_progress + (_open ? step : -step), 0f, 1f);
             float eased = _progress * _progress * (3f - 2f * _progress);
             document.SetOpacity(SettingsLayer, eased);
-            document.SetOpacity(BackgroundLayer, 1f - eased);
-            if (_progress == 1f)
-                document.SetVisible(BackgroundLayer, false);
         }
         if (!_open && _progress == 0f)
         {

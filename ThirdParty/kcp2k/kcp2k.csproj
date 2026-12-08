@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RepositoryUrl>https://github.com/MirrorNetworking/kcp2k</RepositoryUrl>
+    <RepositoryCommit>66efda6686f649838d42f078fbaabf56ac449de4</RepositoryCommit>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Update="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="Licenses/kcp2k.txt" />
+  </ItemGroup>
+</Project>

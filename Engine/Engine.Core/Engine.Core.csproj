@@ -1,2 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\..\ThirdParty\kcp2k\kcp2k.csproj" />
+  </ItemGroup>
 </Project>

@@ -114,6 +114,23 @@ public sealed class PlayModeControllerTests : IDisposable
     }
 
     [Fact]
+    public void NetworkManagerAppearsInPersistentGroupImmediatelyOnPlay()
+    {
+        NetworkManager manager = _scene.CreateObject("Network").AddComponent<NetworkManager>();
+        manager.Enabled = false;
+        SceneDocument document = new(_host, _scene, Path.Combine(_root, "scene.json"));
+        EditorContext context = new(document, _root);
+        using PlayModeController controller = new(context, null);
+        Assert.Empty(document.GetHierarchyRoots().PersistentRoots);
+        controller.EnterPlay();
+        GameObject persistent = Assert.Single(document.GetHierarchyRoots().PersistentRoots);
+        Assert.Equal(manager.Owner.Id, persistent.Id);
+        Assert.False(manager.Owner.IsDontDestroyOnLoad);
+        controller.ExitPlay();
+        Assert.Empty(document.GetHierarchyRoots().PersistentRoots);
+    }
+
+    [Fact]
     public void HostTransitionMovesManagerAndStopRestoresMenuScene()
     {
         _scene.CreateObject("Network").AddComponent<NetworkManager>().Address = "192.0.2.1";
@@ -144,6 +161,54 @@ public sealed class PlayModeControllerTests : IDisposable
         Assert.Same(_scene, _host.ActiveScene);
         Assert.NotNull(_scene.FindByName("Ground"));
         Assert.Null(_scene.FindByName("Track"));
+    }
+
+    [Fact]
+    public void SceneLoadPreservesMarkedRootsAndChildrenAcrossTransitions()
+    {
+        SceneSerializer.Save(new SceneModel("First"), Path.Combine(_root, "first.scene"));
+        SceneSerializer.Save(new SceneModel("Second"), Path.Combine(_root, "second.scene"));
+        using PlayModeController controller = CreateController();
+        controller.EnterPlay();
+        SceneModel initial = _host.ActiveScene!;
+        GameObject root = initial.CreateObject("Persistent");
+        GameObject child = initial.CreateObject("Child", root);
+        root.DontDestroyOnLoad();
+        Assert.Throws<InvalidOperationException>(() => child.DontDestroyOnLoad());
+        Assert.True(initial.LoadScene("first.scene"));
+        controller.AdvanceStartup();
+        SceneModel first = _host.ActiveScene!;
+        Assert.Same(root, first.FindById(root.Id));
+        Assert.Same(child, first.FindById(child.Id));
+        Assert.Null(first.FindByName("Ground"));
+        Assert.True(first.LoadScene("second.scene"));
+        controller.AdvanceStartup();
+        Assert.Same(root, _host.ActiveScene!.FindById(root.Id));
+        Assert.Same(child, _host.ActiveScene!.FindById(child.Id));
+        root.Destroy();
+        Assert.Null(_host.ActiveScene!.FindById(root.Id));
+        controller.ExitPlay();
+        Assert.Null(_scene.FindByName("Persistent"));
+    }
+
+    [Fact]
+    public void NetworkManagerPersistsAndReplacesItsOriginalWhenReturningOffline()
+    {
+        GameObject network = _scene.CreateObject("Network");
+        NetworkManager configured = network.AddComponent<NetworkManager>();
+        configured.OfflineScene = new AssetReference("menu.scene");
+        SceneSerializer.Save(_scene, Path.Combine(_root, "menu.scene"));
+        SceneSerializer.Save(new SceneModel("Game"), Path.Combine(_root, "game.scene"));
+        using PlayModeController controller = CreateController();
+        controller.EnterPlay();
+        NetworkManager manager = Assert.Single(_host.ActiveScene!.AllComponents.OfType<NetworkManager>());
+        Assert.True(manager.StartHostAndLoadScene("game.scene"));
+        controller.AdvanceStartup();
+        Assert.True(manager.Owner.IsDontDestroyOnLoad);
+        Assert.True(manager.LoadOfflineScene());
+        controller.AdvanceStartup();
+        Assert.Same(manager, Assert.Single(_host.ActiveScene!.AllComponents.OfType<NetworkManager>()));
+        Assert.Equal(NetworkMode.Offline, manager.Mode);
     }
 
     [Fact]

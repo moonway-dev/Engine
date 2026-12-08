@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Net.Sockets;
 
 namespace Engine.Core.Networking;
@@ -52,14 +51,10 @@ public sealed class NetworkConnection : INetworkConnection
 
     public async ValueTask SendAsync(NetworkPacket packet, CancellationToken cancellationToken = default)
     {
-        Validate(packet.Kind, packet.Tick, packet.Payload.Length);
+        byte[] header = NetworkPacketHeader.Encode(packet, Settings);
         await _send.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var header = new byte[13];
-            header[0] = (byte)packet.Kind;
-            BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(1), packet.Tick);
-            BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(9), packet.Payload.Length);
             await _stream.WriteAsync(header, cancellationToken).ConfigureAwait(false);
             await _stream.WriteAsync(packet.Payload, cancellationToken).ConfigureAwait(false);
         }
@@ -79,15 +74,12 @@ public sealed class NetworkConnection : INetworkConnection
         await _receive.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var header = new byte[13];
-            await _stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
-            var kind = (NetworkPacketKind)header[0];
-            var tick = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(1));
-            var length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(9));
-            Validate(kind, tick, length);
-            var payload = new byte[length];
+            var bytes = new byte[NetworkPacketHeader.Size];
+            await _stream.ReadExactlyAsync(bytes, cancellationToken).ConfigureAwait(false);
+            var header = NetworkPacketHeader.Decode(bytes, Settings);
+            var payload = new byte[header.Length];
             await _stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
-            return new NetworkPacket(kind, tick, payload);
+            return new NetworkPacket(header.Kind, header.Tick, payload);
         }
         catch
         {
@@ -101,19 +93,4 @@ public sealed class NetworkConnection : INetworkConnection
     }
 
     public void Dispose() => _client.Dispose();
-
-    private void Validate(NetworkPacketKind kind, long tick, int length)
-    {
-        var maxLength = kind switch
-        {
-            NetworkPacketKind.Welcome => sizeof(int),
-            NetworkPacketKind.Input => Settings.MaxInputBytes,
-            NetworkPacketKind.Frame => Settings.MaxPlayers * (2 * sizeof(int) + Settings.MaxInputBytes),
-            NetworkPacketKind.Snapshot => Settings.MaxStateBytes,
-            NetworkPacketKind.OwnerState => Math.Min(Settings.MaxStateBytes, MaxOwnerStateBytes),
-            _ => -1
-        };
-        if (tick < 0 || length < 0 || length > maxLength || kind == NetworkPacketKind.Welcome && length != sizeof(int))
-            throw new InvalidDataException("Invalid network packet header.");
-    }
 }

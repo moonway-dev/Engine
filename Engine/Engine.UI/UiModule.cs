@@ -13,7 +13,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
 {
     private readonly RhiModule _rhi;
     private readonly RendererModule _renderer;
-    private readonly string _projectRoot;
+    private string _projectRoot;
     private readonly List<Engine.Scene.Scene> _scenes = [];
     private readonly List<DocumentEntry> _documents = [];
     private readonly List<UiOverlayDocument> _overlays = [];
@@ -32,12 +32,13 @@ public sealed class UiModule : IUpdatableModule, IDisposable
     private uint _systemHeight;
     private bool _suspended;
     private bool _playMode;
+    private ProjectRootChange? _projectRootChange;
 
     public UiModule(RhiModule rhi, RendererModule renderer, string projectRoot)
     {
         _rhi = rhi;
         _renderer = renderer;
-        _projectRoot = projectRoot;
+        _projectRoot = Path.GetFullPath(projectRoot);
     }
 
     public string Name => "UI";
@@ -54,6 +55,135 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             _playMode = value;
             _needsCapture = true;
         }
+    }
+
+    public void SetProjectRoot(string projectRoot)
+    {
+        using ProjectRootChange change = PrepareProjectRoot(projectRoot);
+        change.Commit();
+        change.FinalizeChange();
+    }
+
+    public ProjectRootChange PrepareProjectRoot(string projectRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_projectRootChange is not null)
+            throw new InvalidOperationException("A UI project root change is already in progress.");
+        return _projectRootChange = new ProjectRootChange(this, Path.GetFullPath(projectRoot));
+    }
+
+    public sealed class ProjectRootChange : IDisposable
+    {
+        private readonly UiModule _owner;
+        private readonly string _newRoot;
+        private readonly string _oldRoot;
+        private DocumentEntry[] _oldDocuments = [];
+        private Engine.Scene.Scene[] _oldScenes = [];
+        private (UiOverlayDocument Overlay, AvaloniaDocumentBackend Backend)[] _oldOverlays = [];
+        private string[] _oldReloads = [];
+        private FileSystemWatcher? _oldWatcher;
+        private bool _committed;
+        private bool _finished;
+
+        internal ProjectRootChange(UiModule owner, string root)
+        {
+            _owner = owner;
+            _newRoot = root;
+            _oldRoot = owner._projectRoot;
+        }
+
+        public void Commit()
+        {
+            if (_finished || _committed)
+                throw new InvalidOperationException("UI project root change is not pending.");
+            _oldDocuments = _owner._documents.ToArray();
+            _oldScenes = _owner._scenes.ToArray();
+            _oldOverlays = _owner._overlays.Select(overlay => (overlay, overlay.Backend)).ToArray();
+            _oldReloads = _owner._reloadQueue.ToArray();
+            _oldWatcher = _owner._watcher;
+            _committed = true;
+            try
+            {
+                _owner._watcher = null;
+                if (_oldWatcher is not null)
+                    _oldWatcher.EnableRaisingEvents = false;
+                _owner._reloadQueue.Clear();
+                for (int index = _oldDocuments.Length - 1; index >= 0; index--)
+                    _oldDocuments[index].View.Detach();
+                _owner._documents.Clear();
+                _owner._projectRoot = _newRoot;
+                _owner._system?.SetProjectRoot(_newRoot);
+                foreach (UiOverlayDocument overlay in _owner._overlays)
+                    overlay.SetProjectRoot(_newRoot);
+                if (_owner._system is not null)
+                    _owner.StartWatcher();
+                _owner._needsCapture = true;
+            }
+            catch
+            {
+                Rollback();
+                throw;
+            }
+        }
+
+        public void Rollback()
+        {
+            if (_finished)
+                return;
+            if (_committed)
+            {
+                _owner.StopWatcher();
+                foreach (DocumentEntry entry in _owner._documents.ToArray())
+                    if (!_oldDocuments.Contains(entry))
+                        _owner.DestroyEntry(entry);
+                _owner._projectRoot = _oldRoot;
+                _owner._system?.SetProjectRoot(_oldRoot);
+                foreach (var (overlay, backend) in _oldOverlays)
+                    overlay.RestoreBackend(backend);
+                _owner._scenes.Clear();
+                _owner._scenes.AddRange(_oldScenes);
+                _owner._documents.Clear();
+                foreach (DocumentEntry entry in _oldDocuments)
+                {
+                    _owner._documents.Add(entry);
+                    entry.Document.Backend = entry.Backend;
+                    entry.View.Attach();
+                }
+                _owner._reloadQueue.Clear();
+                foreach (string path in _oldReloads)
+                    _owner._reloadQueue.Enqueue(path);
+                _owner._watcher = _oldWatcher;
+                if (_oldWatcher is not null)
+                    _oldWatcher.EnableRaisingEvents = true;
+                _owner._needsCapture = true;
+            }
+            _finished = true;
+            _owner._projectRootChange = null;
+        }
+
+        public void FinalizeChange()
+        {
+            if (_finished || !_committed)
+                throw new InvalidOperationException("UI project root change has not been committed.");
+            _finished = true;
+            _owner._projectRootChange = null;
+            try
+            {
+                foreach (DocumentEntry entry in _oldDocuments)
+                {
+                    if (ReferenceEquals(entry.Document.Backend, entry.Backend))
+                        entry.Document.Backend = null;
+                    entry.View.Dispose();
+                }
+            }
+            finally
+            {
+                _oldWatcher?.Dispose();
+            }
+        }
+
+        public void Dispose() => Rollback();
     }
 
     public void SetSuspended(bool suspended)
@@ -296,9 +426,17 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         }
     }
 
-    private void OnXamlFileChanged(object? sender, FileSystemEventArgs args) => QueueReload(args.FullPath);
+    private void OnXamlFileChanged(object? sender, FileSystemEventArgs args)
+    {
+        if (ReferenceEquals(sender, _watcher))
+            QueueReload(args.FullPath);
+    }
 
-    private void OnXamlFileRenamed(object? sender, RenamedEventArgs args) => QueueReload(args.FullPath);
+    private void OnXamlFileRenamed(object? sender, RenamedEventArgs args)
+    {
+        if (ReferenceEquals(sender, _watcher))
+            QueueReload(args.FullPath);
+    }
 
     private void QueueReload(string path)
     {
@@ -320,11 +458,9 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                 _reloadQueue.Enqueue(path);
                 continue;
             }
-            string source = System.IO.Path.GetRelativePath(_projectRoot, path).Replace(System.IO.Path.DirectorySeparatorChar, '/');
             foreach (DocumentEntry entry in _documents.ToArray())
             {
-                if (string.Equals(entry.Source, source, StringComparison.OrdinalIgnoreCase))
-                    ReloadEntry(entry);
+                ReloadEntry(entry);
             }
         }
     }
@@ -444,7 +580,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
 
     private string DocumentPath(string source) => Path.Combine(_projectRoot, source.Replace('\\', '/'));
 
-    public void Shutdown()
+    private void StopWatcher()
     {
         if (_watcher is not null)
         {
@@ -455,6 +591,12 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             _watcher.Dispose();
             _watcher = null;
         }
+    }
+
+    public void Shutdown()
+    {
+        _projectRootChange?.Rollback();
+        StopWatcher();
         foreach (DocumentEntry entry in _documents.ToArray())
         {
             entry.Document.Backend = null;
@@ -528,9 +670,21 @@ public sealed class UiOverlayDocument : IDisposable
         }
     }
 
-    internal AvaloniaDocumentBackend Backend { get; }
+    internal AvaloniaDocumentBackend Backend { get; private set; }
 
     internal AvaloniaUiView View { get; }
+
+    internal void SetProjectRoot(string projectRoot)
+    {
+        Backend = new AvaloniaDocumentBackend(View.Root, projectRoot);
+        Document.Backend = Backend;
+    }
+
+    internal void RestoreBackend(AvaloniaDocumentBackend backend)
+    {
+        Backend = backend;
+        Document.Backend = backend;
+    }
 
     public void Dispose()
     {

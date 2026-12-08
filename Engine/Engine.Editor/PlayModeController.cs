@@ -28,7 +28,7 @@ public sealed class PlayModeController : IDisposable
     private long _startupTimestamp;
     private float _editTimeScale = 1f;
     private bool _suppressSceneWatch;
-    private (NetworkManager Manager, string Path, NetworkMode Mode)? _networkTransition;
+    private (SceneLoadRequest Request, string Path)? _sceneTransition;
 
 
     public (string Label, float Fraction)? StartupProgress { get; private set; }
@@ -72,7 +72,7 @@ public sealed class PlayModeController : IDisposable
     {
         if (_startup is null)
         {
-            ProcessNetworkTransition();
+            ProcessSceneTransition();
             return;
         }
         try
@@ -119,8 +119,8 @@ public sealed class PlayModeController : IDisposable
         yield return ("Attaching the play scene", 0.55f);
         document.EnterPlayMode(playScene);
         yield return ("Starting scripts and simulation", 0.8f);
-        foreach (NetworkManager manager in playScene.AllComponents.OfType<NetworkManager>())
-            manager.BindSceneStarter(RequestNetworkTransition);
+        playScene.SceneLoader = RequestSceneTransition;
+        playScene.BeginRuntime();
         _scripts?.BeginPlay(playScene);
         if (_physics is not null)
             _physics.SimulationActive = true;
@@ -132,36 +132,36 @@ public sealed class PlayModeController : IDisposable
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private bool RequestNetworkTransition(NetworkManager manager, string path, NetworkMode mode)
+    private bool RequestSceneTransition(SceneLoadRequest request)
     {
-        if (State != EditorPlayState.Playing || _networkTransition is not null || _playScene is null ||
-            !ReferenceEquals(manager.Owner.Scene, _playScene) || manager.Owner.Parent is not null || string.IsNullOrWhiteSpace(path))
+        if (State != EditorPlayState.Playing || _sceneTransition is not null || _playScene is null || string.IsNullOrWhiteSpace(request.Path))
             return false;
-        string resolved = _context.Materials.ResolvePath(new AssetReference(path));
+        string resolved = _context.Materials.ResolvePath(new AssetReference(request.Path));
         if (!File.Exists(resolved))
         {
-            manager.Status = $"Scene not found: {path}";
+            request.Failed?.Invoke($"Scene not found: {request.Path}");
             return false;
         }
-        manager.Status = "Loading scene";
-        _networkTransition = (manager, resolved, mode);
+        _sceneTransition = (request, resolved);
         return true;
     }
 
-    private void ProcessNetworkTransition()
+    private void ProcessSceneTransition()
     {
-        if (_networkTransition is not { } transition || _playScene is null)
+        if (_sceneTransition is not { } transition || _playScene is null)
             return;
-        _networkTransition = null;
+        _sceneTransition = null;
         try
         {
             SceneModel previous = _playScene;
             SceneModel next = SceneManager.Load(transition.Path, previous.ComponentRegistry);
-            _scripts?.EndPlay(previous);
+            transition.Request.Prepare?.Invoke(next);
+            previous.MoveDontDestroyOnLoadTo(next);
             _scripts?.DetachScene(previous);
-            previous.MoveRootTo(transition.Manager.Owner, next);
-            transition.Manager.Enabled = true;
-            transition.Manager.Mode = transition.Mode;
+            previous.SceneLoader = null;
+            next.SceneLoader = RequestSceneTransition;
+            next.BeginRuntime();
+            transition.Request.Completed?.Invoke();
             _playScene = next;
             _suppressSceneWatch = true;
             try
@@ -176,7 +176,7 @@ public sealed class PlayModeController : IDisposable
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
         {
-            transition.Manager.Status = exception.Message;
+            transition.Request.Failed?.Invoke(exception.Message);
             _context.Error = $"Scene transition failed: {exception.Message}";
         }
     }
@@ -186,7 +186,7 @@ public sealed class PlayModeController : IDisposable
         if (State == EditorPlayState.Stopped && _startup is null)
             return;
         ClearStartup();
-        _networkTransition = null;
+        _sceneTransition = null;
         ExitAttachedScene();
     }
 
@@ -202,6 +202,7 @@ public sealed class PlayModeController : IDisposable
         _suppressSceneWatch = true;
         try
         {
+            _context.Document.Scene.SceneLoader = null;
             _scripts?.EndPlay(_context.Document.Scene);
             _context.Document.ExitPlayMode(_editScene!);
             if (_physics is not null)

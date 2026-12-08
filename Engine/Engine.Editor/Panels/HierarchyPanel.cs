@@ -30,6 +30,7 @@ public sealed class HierarchyPanel : EditorPanel
     private readonly HashSet<Guid> _pendingExpand = [];
     private Guid? _pressedId;
     private bool _draggingRow;
+    private bool _expandGroups;
 
     public override string Title => "Hierarchy";
 
@@ -54,16 +55,20 @@ public sealed class HierarchyPanel : EditorPanel
         DrawToolbar();
         SceneDocument document = _context.Document;
         TrackSelectionExpansion(document);
-        GameObject[] roots = document.Scene.RootObjects.ToArray();
+        (GameObject[] sceneRoots, GameObject[] persistentRoots) = document.GetHierarchyRoots();
         string search = _search.Trim();
         _matching.Clear();
         if (search.Length != 0)
-            foreach (GameObject root in roots)
+        {
+            foreach (GameObject root in sceneRoots.Concat(persistentRoots))
                 CollectMatches(root, search);
-        if (roots.Length == 0 || (search.Length != 0 && _matching.Count == 0))
-            ImGui.TextDisabled(roots.Length == 0 ? "No objects in this scene" : "No matching objects");
-        foreach (GameObject root in roots)
-            DrawObjectNode(root, search.Length != 0);
+        }
+        DrawRootGroup("Scene", document.Scene.Name, sceneRoots, search.Length != 0);
+        if (persistentRoots.Length != 0)
+            DrawRootGroup("Persistent", "Dont Destroy On Load", persistentRoots, search.Length != 0);
+        if (search.Length != 0 && _matching.Count == 0)
+            ImGui.TextDisabled("No matching objects");
+        _expandGroups = false;
         if (ImGui.BeginDragDropTarget())
         {
             Guid? dropped = ImGuiDragPayloads.AcceptGameObject();
@@ -126,11 +131,34 @@ public sealed class HierarchyPanel : EditorPanel
         if (selected == _lastSelectedId)
             return;
         _lastSelectedId = selected;
+        _expandGroups = selected is not null;
         _pendingExpand.Clear();
         if (selected is not { } id)
             return;
         for (GameObject? current = document.Scene.FindById(id)?.Parent; current is not null; current = current.Parent)
             _pendingExpand.Add(current.Id);
+    }
+
+    private void DrawRootGroup(string id, string label, GameObject[] roots, bool searching)
+    {
+        ImGui.PushID(id);
+        if (_expandGroups || searching)
+            ImGui.SetNextItemOpen(true, ImGuiCond.Always);
+        bool open = ImGui.TreeNodeEx(label, ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.SpanAvailWidth | ImGuiTreeNodeFlags.FramePadding);
+        if (ImGui.BeginDragDropTarget())
+        {
+            Guid? dropped = ImGuiDragPayloads.AcceptGameObject();
+            if (dropped is Guid objectId)
+                _context.Hierarchy.Reparent(_context.Document.Scene.FindById(objectId), null);
+            ImGui.EndDragDropTarget();
+        }
+        if (open)
+        {
+            foreach (GameObject root in roots)
+                DrawObjectNode(root, searching);
+            ImGui.TreePop();
+        }
+        ImGui.PopID();
     }
 
     private bool CollectMatches(GameObject gameObject, string search)

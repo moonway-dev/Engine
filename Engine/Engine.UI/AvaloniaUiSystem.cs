@@ -21,7 +21,7 @@ public sealed class AvaloniaUiSystem : IDisposable
 
     internal static Dispatcher? Dispatcher { get; private set; }
 
-    private readonly string _projectRoot;
+    private string _projectRoot;
     private readonly ILogger? _log;
     private readonly Panel _host = new();
     private readonly Panel _overlayHost = new();
@@ -66,6 +66,13 @@ public sealed class AvaloniaUiSystem : IDisposable
             Bootstrap();
             CreateWindow();
         }
+    }
+
+    public void SetProjectRoot(string projectRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+        string root = Path.GetFullPath(projectRoot);
+        UiDispatcher.Invoke(() => _projectRoot = root);
     }
 
     public uint Width { get; private set; }
@@ -349,13 +356,28 @@ public sealed class AvaloniaUiSystem : IDisposable
     {
         byte[]? bytes = ProjectPaths.ReadAllBytes(_projectRoot, source)
             ?? throw new InvalidOperationException($"UI document '{source}' was not found in '{_projectRoot}'.");
-        string xaml = Encoding.UTF8.GetString(bytes);
+        string xaml = ExpandIncludes(Encoding.UTF8.GetString(bytes), new HashSet<string>(StringComparer.OrdinalIgnoreCase) { source });
         object? loaded = AvaloniaRuntimeXamlLoader.Load(
             xaml,
             localAssembly: typeof(AvaloniaUiSystem).Assembly,
             uri: new Uri(ProjectPaths.Resolve(_projectRoot, source)));
         return loaded as Control
             ?? throw new InvalidOperationException($"UI document '{source}' did not load as a control.");
+    }
+
+    private string ExpandIncludes(string xaml, HashSet<string> stack)
+    {
+        return System.Text.RegularExpressions.Regex.Replace(xaml, @"<\?include\s+([^?\s]+)\s*\?>", match =>
+        {
+            string source = match.Groups[1].Value;
+            if (!stack.Add(source))
+                throw new InvalidOperationException($"Circular UI include: '{source}'.");
+            byte[] bytes = ProjectPaths.ReadAllBytes(_projectRoot, source)
+                ?? throw new InvalidOperationException($"UI include '{source}' was not found.");
+            string result = ExpandIncludes(Encoding.UTF8.GetString(bytes), stack);
+            stack.Remove(source);
+            return result;
+        });
     }
 
     private static Control LoadDocumentResource(string resourceName, string baseUri)
@@ -567,6 +589,8 @@ internal sealed class EngineUiApplication : Avalonia.Application
 public sealed class AvaloniaUiView : IDisposable
 {
     private bool _disposed;
+    private Panel? _detachedParent;
+    private int _detachedIndex;
 
     internal AvaloniaUiView(Control root, string xamlPath)
     {
@@ -577,6 +601,29 @@ public sealed class AvaloniaUiView : IDisposable
     public Control Root { get; }
 
     public string XamlPath { get; }
+
+    internal void Detach()
+    {
+        UiDispatcher.Invoke(() =>
+        {
+            if (Root.Parent is Panel parent)
+            {
+                _detachedParent = parent;
+                _detachedIndex = parent.Children.IndexOf(Root);
+                parent.Children.Remove(Root);
+            }
+        });
+    }
+
+    internal void Attach()
+    {
+        UiDispatcher.Invoke(() =>
+        {
+            if (_detachedParent is { } parent && Root.Parent is null)
+                parent.Children.Insert(Math.Clamp(_detachedIndex, 0, parent.Children.Count), Root);
+            _detachedParent = null;
+        });
+    }
 
     public bool Visible
     {

@@ -1,0 +1,291 @@
+    <Grid x:Name="SettingsLayer" Panel.ZIndex="10" IsVisible="False" Opacity="0">
+        <Grid.Background>
+            <LinearGradientBrush StartPoint="0%,100%" EndPoint="100%,0%">
+                <GradientStop Color="#FF101826" Offset="0"/>
+                <GradientStop Color="#FF22334B" Offset="0.62"/>
+                <GradientStop Color="#FF35506C" Offset="1"/>
+            </LinearGradientBrush>
+        </Grid.Background>
+        <Viewbox Margin="16" Stretch="Uniform" StretchDirection="Both" IsHitTestVisible="False">
+            <Canvas x:Name="SettingsPanel" Width="960" Height="550">
+                <Canvas.Styles>
+                    <Style Selector="TextBlock">
+                        <Setter Property="FontFamily" Value="avares://Engine.UI/Fonts#Roboto"/>
+                        <Setter Property="Foreground" Value="#F1F5FC"/>
+                        <Setter Property="FontSize" Value="15"/>
+                    </Style>
+                    <Style Selector="TextBlock.tab">
+                        <Setter Property="TextAlignment" Value="Center"/>
+                        <Setter Property="Width" Value="116"/>
+                        <Setter Property="FontWeight" Value="Medium"/>
+                    </Style>
+                    <Style Selector="TextBlock.muted">
+                        <Setter Property="Foreground" Value="#A6BAD3"/>
+                    </Style>
+                    <Style Selector="TextBlock.arrow">
+                        <Setter Property="Foreground" Value="#84BEFF"/>
+                        <Setter Property="FontSize" Value="20"/>
+                        <Setter Property="Width" Value="30"/>
+                        <Setter Property="TextAlignment" Value="Center"/>
+                    </Style>
+                </Canvas.Styles>
+                <TextBlock Text="Settings" Canvas.Left="28" Canvas.Top="23" FontSize="32" FontWeight="Bold"/>
+                <TextBlock Classes="tab" Text="Graphics" Canvas.Left="28" Canvas.Top="85"/>
+                <TextBlock Classes="tab" Text="Audio" Canvas.Left="144" Canvas.Top="85"/>
+                <TextBlock Classes="tab" Text="Input" Canvas.Left="260" Canvas.Top="85"/>
+                <Border x:Name="ActiveCategory" Canvas.Left="28" Canvas.Top="78" Width="116" Height="34"
+                        Background="#E5EFFA">
+                    <TextBlock x:Name="ActiveCategoryLabel" Text="Graphics" Foreground="#162438"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold"/>
+                </Border>
+                <StackPanel Canvas.Left="28" Canvas.Top="112" Height="33" Orientation="Horizontal">
+                    <TextBlock x:Name="SectionTitle" VerticalAlignment="Center" FontSize="15" FontWeight="Bold" Classes="muted"/>
+                </StackPanel>
+                <Border x:Name="FocusRow" Canvas.Left="28" Canvas.Top="145" Width="582" Height="33">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+                            <GradientStop Color="#577CA5" Offset="0"/>
+                            <GradientStop Color="#334E6E" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <TextBlock x:Name="DetailTitle" Canvas.Left="665" Canvas.Top="120" Width="267"
+                           TextWrapping="Wrap" FontSize="19" FontWeight="Bold"/>
+                <Border Canvas.Left="665" Canvas.Top="166" Width="267" Height="1" Background="#69829D"/>
+                <TextBlock x:Name="DetailText" Canvas.Left="665" Canvas.Top="185" Width="267" TextWrapping="Wrap"
+                           FontSize="16" LineHeight="24" Classes="muted"/>
+                <TextBlock x:Name="RowCounter" Canvas.Left="28" Canvas.Top="509" Classes="muted" FontSize="13"/>
+                <TextBlock x:Name="ResetBindings" Text="Reset bindings" Canvas.Left="100" Canvas.Top="509" Width="150"
+                           FontWeight="Medium" Foreground="#A9D0FF" IsVisible="False"/>
+                <TextBlock Text="Back" Canvas.Left="834" Canvas.Top="509" Width="98" TextAlignment="Right" FontWeight="Medium"/>
+                <ItemsControl x:Name="InputBindings" Canvas.Left="28" Canvas.Top="145" Width="582">
+                    <ItemsControl.Template>
+                        <ControlTemplate>
+                            <ItemsPresenter x:Name="PART_ItemsPresenter"/>
+                        </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Canvas Width="582" Height="33">
+                                <Border Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                                <TextBlock Text="{ReflectionBinding Label}" Canvas.Left="15" Canvas.Top="6"/>
+                                <TextBlock Text="{ReflectionBinding Value}" Canvas.Left="363" Canvas.Top="6" Width="209"
+                                           TextAlignment="Right" Foreground="#A9D0FF"/>
+                            </Canvas>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Canvas x:Name="Row0" Width="610" Height="33" Canvas.Top="145">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label0" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice0" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue0" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle0" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue0" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn0" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb0" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range0" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill0" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb0" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue0" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row1" Width="610" Height="33" Canvas.Top="178">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label1" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice1" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue1" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle1" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue1" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn1" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb1" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range1" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill1" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb1" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue1" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row2" Width="610" Height="33" Canvas.Top="211">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label2" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice2" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue2" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle2" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue2" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn2" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb2" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range2" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill2" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb2" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue2" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row3" Width="610" Height="33" Canvas.Top="244">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label3" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice3" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue3" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle3" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue3" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn3" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb3" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range3" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill3" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb3" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue3" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row4" Width="610" Height="33" Canvas.Top="277">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label4" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice4" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue4" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle4" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue4" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn4" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb4" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range4" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill4" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb4" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue4" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row5" Width="610" Height="33" Canvas.Top="310">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label5" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice5" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue5" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle5" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue5" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn5" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb5" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range5" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill5" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb5" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue5" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row6" Width="610" Height="33" Canvas.Top="343">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label6" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice6" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue6" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle6" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue6" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn6" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb6" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range6" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill6" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb6" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue6" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row7" Width="610" Height="33" Canvas.Top="376">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label7" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice7" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue7" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle7" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue7" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn7" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb7" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range7" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill7" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb7" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue7" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row8" Width="610" Height="33" Canvas.Top="409">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label8" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice8" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue8" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle8" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue8" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn8" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb8" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range8" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill8" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb8" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue8" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+                <Canvas x:Name="Row9" Width="610" Height="33" Canvas.Top="442">
+                    <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
+                    <TextBlock x:Name="Label9" Canvas.Left="43" Canvas.Top="6"/>
+                    <Canvas x:Name="Choice9" Width="610" Height="33">
+                        <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
+                        <TextBlock x:Name="ChoiceValue9" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
+                        <TextBlock Classes="arrow" Text="&#8250;" Canvas.Left="569" Canvas.Top="2"/>
+                    </Canvas>
+                    <Canvas x:Name="Toggle9" Width="610" Height="33">
+                        <TextBlock x:Name="ToggleValue9" Canvas.Left="492" Canvas.Top="6" Width="60" TextAlignment="Right"/>
+                        <Border Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#415675"/>
+                        <Border x:Name="ToggleOn9" Canvas.Left="566" Canvas.Top="8" Width="34" Height="17" CornerRadius="9" Background="#5895DE"/>
+                        <Ellipse x:Name="ToggleThumb9" Width="11" Height="11" Canvas.Left="569" Canvas.Top="11" Fill="#F1F5FC"/>
+                    </Canvas>
+                    <Canvas x:Name="Range9" Width="610" Height="33">
+                        <Border Canvas.Left="407" Canvas.Top="15" Width="130" Height="4" CornerRadius="2" Background="#415675"/>
+                        <Border x:Name="RangeFill9" Canvas.Left="407" Canvas.Top="15" Width="0" Height="4" CornerRadius="2" Background="#77B5FF"/>
+                        <Ellipse x:Name="RangeThumb9" Width="10" Height="10" Canvas.Left="402" Canvas.Top="12" Fill="#F1F5FC"/>
+                        <TextBlock x:Name="RangeValue9" Canvas.Left="547" Canvas.Top="6" Width="53" TextAlignment="Right"/>
+                    </Canvas>
+                </Canvas>
+            </Canvas>
+        </Viewbox>
+    </Grid>
+

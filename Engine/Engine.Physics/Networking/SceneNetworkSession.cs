@@ -47,6 +47,8 @@ internal sealed class SceneNetworkSession : IDisposable
     private Update? _received;
     private string? _error;
     private int _assignedPlayer;
+    private int _disconnected;
+    private bool _offlineTransitionRequested;
     private long _tick;
     private bool _hasSnapshot;
     private double _elapsed;
@@ -67,10 +69,11 @@ internal sealed class SceneNetworkSession : IDisposable
             : manager.Transport.Resolve<NetworkTransportComponent>(manager.Scene) is { IsActiveInHierarchy: true } transport
                 ? transport.CreateTransport()
                 : throw new InvalidOperationException("NetworkManager requires an active network transport component.");
+        int port = physics.NetworkPortOverride ?? _transport.Port;
         _starts = manager.Scene.EnumerateHierarchy().Select(gameObject => gameObject.GetComponent<NetworkPlayerStart>())
             .OfType<NetworkPlayerStart>().Where(start => start.IsActiveInHierarchy).OrderBy(start => start.Order).ToArray();
         _settings = new NetworkSettings { TickRate = manager.TickRate, MaxPlayers = manager.MaxPlayers, MaxStateBytes = manager.MaxStateBytes };
-        if (manager.TickRate is < 1 or > 240 || manager.MaxPlayers is < 1 or > 256 || manager.Port is < 1 or > 65535 || manager.MaxStateBytes is < 1 or > 16777216)
+        if (manager.TickRate is < 1 or > 240 || manager.MaxPlayers is < 1 or > 256 || port is < 1 or > 65535 || manager.MaxStateBytes is < 1 or > 16777216)
             throw new InvalidOperationException("Invalid networking tick rate, player limit, port or state size limit.");
 
         var statistics = new List<NetworkStatistics>();
@@ -85,7 +88,7 @@ internal sealed class SceneNetworkSession : IDisposable
 
         if (Mode is NetworkMode.Server or NetworkMode.Host)
         {
-            _listener = _transport.Listen(manager.Address, manager.Port, _settings);
+            _listener = _transport.Listen(manager.Address, port, _settings);
             try
             {
                 if (Mode == NetworkMode.Host)
@@ -115,7 +118,7 @@ internal sealed class SceneNetworkSession : IDisposable
                 gameObject.Active = false;
             }
             manager.BindInputSender(QueueInput);
-            _ = ReceiveAsync(manager.Address, manager.Port, _stop.Token);
+            _ = ReceiveAsync(manager.Address, port, _stop.Token);
         }
     }
 
@@ -152,10 +155,15 @@ internal sealed class SceneNetworkSession : IDisposable
 
     public NetworkManager Manager { get; }
     public NetworkMode Mode { get; }
+    public int RemotePeerCount => Mode == NetworkMode.Client
+        ? (Volatile.Read(ref _assignedPlayer) > 0 && Volatile.Read(ref _disconnected) == 0 ? 1 : 0)
+        : _spawnedPeers.Count;
 
     public void Advance(float deltaSeconds)
     {
         PublishStatistics();
+        if (Mode == NetworkMode.Client && Volatile.Read(ref _disconnected) != 0 && !_offlineTransitionRequested)
+            _offlineTransitionRequested = Manager.LoadOfflineScene();
         if (Volatile.Read(ref _error) is { } error)
         {
             Manager.LocalPlayerId = 0;
@@ -602,6 +610,7 @@ internal sealed class SceneNetworkSession : IDisposable
 
     private async Task ReceiveAsync(string address, int port, CancellationToken cancellationToken)
     {
+        bool connected = false;
         try
         {
             using var connection = await ConnectWithRetryAsync(address, port, cancellationToken);
@@ -613,6 +622,7 @@ internal sealed class SceneNetworkSession : IDisposable
                 throw new InvalidDataException("Invalid network player ID.");
 
             Volatile.Write(ref _assignedPlayer, playerId);
+            connected = true;
             using var disconnected = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var outbound = SendAsync(connection, _clientInputs.Reader, disconnected.Token);
             var inbound = ReceiveSnapshotsAsync(connection, disconnected.Token);
@@ -631,6 +641,11 @@ internal sealed class SceneNetworkSession : IDisposable
         {
             if (!cancellationToken.IsCancellationRequested)
                 Volatile.Write(ref _error, exception.Message);
+        }
+        finally
+        {
+            if (connected && !cancellationToken.IsCancellationRequested)
+                Volatile.Write(ref _disconnected, 1);
         }
     }
 

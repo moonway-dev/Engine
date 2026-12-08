@@ -27,6 +27,17 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
 
     public bool IsUntitled => Path is null;
 
+    public bool IsPlaying { get; private set; }
+
+    public (GameObject[] SceneRoots, GameObject[] PersistentRoots) GetHierarchyRoots()
+    {
+        GameObject[] roots = Scene.RootObjects.ToArray();
+        if (!IsPlaying)
+            return (roots, []);
+        return (roots.Where(root => !root.IsDontDestroyOnLoad).ToArray(),
+            roots.Where(root => root.IsDontDestroyOnLoad).ToArray());
+    }
+
     public bool IsDirty => !History.IsAtSavePoint;
 
     public string DisplayName => System.IO.Path.GetFileNameWithoutExtension(Path) is { Length: > 0 } name
@@ -66,6 +77,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     public void New(string name = "Untitled")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        IsPlaying = false;
         Path = null;
         SetSelection(null);
         ReplaceScene(new Scene.Scene(name, Scene.ComponentRegistry));
@@ -77,6 +89,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     {
         string normalized = RequirePath(path);
         SceneModel loaded = SceneManager.Load(normalized, Scene.ComponentRegistry);
+        IsPlaying = false;
         Path = normalized;
         SetSelection(null);
         ReplaceScene(loaded);
@@ -122,6 +135,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     {
         ArgumentNullException.ThrowIfNull(playScene);
         _dirtyBeforePlay = IsDirty;
+        IsPlaying = true;
         ReplaceScene(playScene);
         SetSelection(_selectedObjectId is Guid playId && playScene.FindById(playId) is not null ? playId : null);
         History.Reset(markSaved: true);
@@ -139,6 +153,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     public void ExitPlayMode(Scene.Scene editScene)
     {
         ArgumentNullException.ThrowIfNull(editScene);
+        IsPlaying = false;
         ReplaceScene(editScene);
         SetSelection(_selectedObjectId is Guid editId && editScene.FindById(editId) is not null ? editId : null);
         History.Reset(markSaved: !_dirtyBeforePlay);
@@ -164,6 +179,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     {
         if (_suppressHostChange)
             return;
+        IsPlaying = false;
         Path = null;
         SetSelection(null);
         History.Reset(markSaved: true);

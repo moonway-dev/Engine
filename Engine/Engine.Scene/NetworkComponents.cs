@@ -68,24 +68,27 @@ public abstract class NetworkTransportComponent : Component
 [InspectorCategory("Networking")]
 public sealed class TcpTransport : NetworkTransportComponent
 {
-    public override INetworkTransport CreateTransport() => new TcpNetworkTransport();
+    public int Port { get; set; } = NetworkTransports.DefaultPort;
+
+    public override INetworkTransport CreateTransport() => new TcpNetworkTransport { Port = Port };
 }
 
 [InspectorCategory("Networking")]
-public sealed class NetworkManager : Component
+public sealed class NetworkManager : Component, ISceneRuntimeComponent
 {
     public NetworkMode Mode { get; set; }
     public string Address { get; set; } = "127.0.0.1";
     public ComponentReference Transport { get; set; }
     [InspectorHidden]
     public string TransportName { get; set; } = "Tcp";
-    public int Port { get; set; } = 7777;
     public int TickRate { get; set; } = 60;
     public int MaxPlayers { get; set; } = 16;
     public int MaxStateBytes { get; set; } = 1024 * 1024;
 
     [InspectorAssetDrop("Prefab")]
     public AssetReference PlayerPrefab { get; set; }
+    [InspectorAssetDrop("Scene")]
+    public AssetReference OfflineScene { get; set; }
     public string LocalPlayerTag { get; set; } = "Player";
 
     [System.Text.Json.Serialization.JsonIgnore]
@@ -96,17 +99,77 @@ public sealed class NetworkManager : Component
     [InspectorHidden]
     public int LocalPlayerId { get; set; }
 
+    private bool _sceneTransitionPending;
     private Func<NetworkIdentity, ReadOnlyMemory<byte>, bool>? _inputSender;
     public event Action<NetworkIdentity, ReadOnlyMemory<byte>>? InputReceived;
+
+    public void OnPlayStart()
+    {
+        if (Owner.Parent is null)
+            Owner.DontDestroyOnLoad();
+    }
 
     public void BindInputSender(Func<NetworkIdentity, ReadOnlyMemory<byte>, bool>? sender) => _inputSender = sender;
     public bool SendInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => _inputSender?.Invoke(identity, input) ?? false;
     public void DispatchInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => InputReceived?.Invoke(identity, input);
-    private Func<NetworkManager, string, NetworkMode, bool>? _sceneStarter;
+    public bool StartHostAndLoadScene(string scenePath) => StartScene(scenePath, NetworkMode.Host);
+    public bool StartClientAndLoadScene(string scenePath) => StartScene(scenePath, NetworkMode.Client);
+    public bool LoadOfflineScene() => !OfflineScene.IsEmpty && StartScene(OfflineScene.Key, NetworkMode.Offline);
 
-    public void BindSceneStarter(Func<NetworkManager, string, NetworkMode, bool>? starter) => _sceneStarter = starter;
-    public bool StartHostAndLoadScene(string scenePath) => _sceneStarter?.Invoke(this, scenePath, NetworkMode.Host) ?? false;
-    public bool StartClientAndLoadScene(string scenePath) => _sceneStarter?.Invoke(this, scenePath, NetworkMode.Client) ?? false;
+    private bool StartScene(string path, NetworkMode mode)
+    {
+        if (Owner?.Scene.SceneLoader is not { } loader || Owner.Parent is not null || _sceneTransitionPending)
+            return false;
+
+        NetworkMode previousMode = Mode;
+        bool previousEnabled = Enabled;
+        bool finished = false;
+        _sceneTransitionPending = true;
+        if (mode == NetworkMode.Offline)
+        {
+            Mode = NetworkMode.Offline;
+            Enabled = false;
+        }
+
+        try
+        {
+            bool accepted = loader(new SceneLoadRequest(path, next =>
+            {
+                Owner.DontDestroyOnLoad();
+                if (next.FindById(Owner.Id) is { } duplicate && duplicate.GetComponent<NetworkManager>() is not null)
+                    next.Remove(duplicate);
+            }, () =>
+            {
+                finished = true;
+                _sceneTransitionPending = false;
+                Mode = mode;
+                Enabled = mode != NetworkMode.Offline;
+            }, error =>
+            {
+                finished = true;
+                _sceneTransitionPending = false;
+                Mode = previousMode;
+                Enabled = previousEnabled;
+                Status = error;
+            }));
+            if (!accepted && !finished)
+            {
+                _sceneTransitionPending = false;
+                Mode = previousMode;
+                Enabled = previousEnabled;
+            }
+            else if (accepted && !finished)
+                Status = "Loading scene";
+            return accepted;
+        }
+        catch
+        {
+            _sceneTransitionPending = false;
+            Mode = previousMode;
+            Enabled = previousEnabled;
+            throw;
+        }
+    }
 
     [InspectorButton("Start Server")]
     public void StartServer() => Mode = NetworkMode.Server;

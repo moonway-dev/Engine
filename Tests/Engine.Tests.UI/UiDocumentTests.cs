@@ -5,6 +5,9 @@ using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
 using Engine.Scene;
 using Engine.UI;
+using Engine.RHI;
+using Engine.Rendering;
+using System.Reflection;
 using Xunit;
 
 [assembly: AvaloniaTestApplication(typeof(Engine.Tests.UI.UiTestApplication))]
@@ -24,6 +27,55 @@ public static class UiTestApplication
 
 public class UiDocumentTests
 {
+    [AvaloniaFact]
+    public void ProjectRootRollbackRestoresOriginalDocumentViewBackendAndWatcher()
+    {
+        using TempUiProject first = TempUiProject.Create("""<TextBlock xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Label" Text="First"/>""");
+        using TempUiProject second = TempUiProject.Create("""<TextBlock xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Name="Label" Text="Second"/>""");
+        var rhi = new RhiModule(null!);
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Samples", "Editor", "Shaders")))
+            directory = directory.Parent;
+        var renderer = new RendererModule(rhi, Path.Combine(directory!.FullName, "Samples", "Editor", "Shaders"));
+        using var module = new UiModule(rhi, renderer, first.Root);
+        var system = new AvaloniaUiSystem(first.Root);
+        typeof(UiModule).GetField("_system", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(module, system);
+        var scene = new Engine.Scene.Scene();
+        UIDocument document = scene.CreateObject("HUD").AddComponent<UIDocument>();
+        document.XamlSource = "Ui/Hud.xaml";
+        module.AttachScene(scene);
+        typeof(UiModule).GetMethod("SyncDocuments", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(module, null);
+        File.SetLastWriteTimeUtc(Path.Combine(first.Root, "Ui", "Hud.xaml"), DateTime.UtcNow.AddSeconds(-2));
+        typeof(UiModule).GetMethod("StartWatcher", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(module, null);
+        system.Pump();
+        var entries = (System.Collections.IList)typeof(UiModule).GetField("_documents", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module)!;
+        var original = Assert.IsType<DocumentEntry>(Assert.Single(entries.Cast<object>()));
+        PropertyInfo backendProperty = typeof(UIDocument).GetProperty("Backend", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var backend = backendProperty.GetValue(document);
+        document.SetText("Label", "Unsaved UI state");
+        var view = original.View;
+        var watcher = typeof(UiModule).GetField("_watcher", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module);
+        Assert.NotNull(watcher);
+        using (var change = module.PrepareProjectRoot(second.Root))
+        {
+            change.Commit();
+            Assert.Empty(entries.Cast<object>());
+            typeof(UiModule).GetMethod("SyncDocuments", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(module, null);
+            Assert.NotSame(backend, backendProperty.GetValue(document));
+            Assert.Equal("Second", document.GetText("Label"));
+            change.Rollback();
+        }
+        typeof(UiModule).GetMethod("ProcessReloads", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(module, null);
+        system.Pump();
+        var restored = Assert.IsType<DocumentEntry>(Assert.Single(entries.Cast<object>()));
+        Assert.Same(original, restored);
+        Assert.Same(view, restored.View);
+        Assert.Same(backend, backendProperty.GetValue(document));
+        Assert.Same(watcher, typeof(UiModule).GetField("_watcher", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(module));
+        Assert.Equal("Unsaved UI state", document.GetText("Label"));
+        Assert.NotNull(view.Root.Parent);
+    }
+
     [Fact]
     public void DocumentApiIsSafeWithoutBackend()
     {
@@ -44,6 +96,38 @@ public class UiDocumentTests
         Assert.Null(document.GetActualHeight("SpeedValue"));
         Assert.Null(document.GetOpacity("SpeedValue"));
         Assert.Null(document.GetValue("SpeedValue"));
+    }
+
+    [AvaloniaFact]
+    public void SharedXamlIsLoadedByEachDocument()
+    {
+        using TempUiProject project = TempUiProject.Create("""<Grid xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><?include Ui/Settings.xaml?></Grid>""");
+        string ui = Path.Combine(project.Root, "Ui");
+        File.WriteAllText(Path.Combine(ui, "Settings.xaml"), """<TextBlock x:Name="Shared" Text="First"/>""");
+        File.Copy(Path.Combine(ui, "Hud.xaml"), Path.Combine(ui, "Menu.xaml"));
+        using AvaloniaUiSystem system = new(project.Root);
+        AvaloniaUiView hud = system.CreateView("Ui/Hud.xaml");
+        Assert.Equal("First", new AvaloniaDocumentBackend(hud.Root, project.Root).GetText("Shared"));
+        File.WriteAllText(Path.Combine(ui, "Settings.xaml"), """<TextBlock x:Name="Shared" Text="Updated"/>""");
+        AvaloniaUiView menu = system.CreateView("Ui/Menu.xaml");
+        AvaloniaUiView reloadedHud = system.CreateView("Ui/Hud.xaml");
+        Assert.Equal("Updated", new AvaloniaDocumentBackend(menu.Root, project.Root).GetText("Shared"));
+        Assert.Equal("Updated", new AvaloniaDocumentBackend(reloadedHud.Root, project.Root).GetText("Shared"));
+    }
+
+    [AvaloniaFact]
+    public void ProjectRootSwitchLoadsDocumentsAndIncludesFromNewProject()
+    {
+        using TempUiProject first = TempUiProject.Create("""<Grid xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><?include Ui/Settings.xaml?></Grid>""");
+        using TempUiProject second = TempUiProject.Create("""<Grid xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><?include Ui/Settings.xaml?></Grid>""");
+        File.WriteAllText(Path.Combine(first.Root, "Ui", "Settings.xaml"), """<TextBlock x:Name="Shared" Text="First"/>""");
+        File.WriteAllText(Path.Combine(second.Root, "Ui", "Settings.xaml"), """<TextBlock x:Name="Shared" Text="Second"/>""");
+        using AvaloniaUiSystem system = new(first.Root);
+        using AvaloniaUiView firstView = system.CreateView("Ui/Hud.xaml");
+        Assert.Equal("First", new AvaloniaDocumentBackend(firstView.Root, first.Root).GetText("Shared"));
+        system.SetProjectRoot(second.Root);
+        using AvaloniaUiView secondView = system.CreateView("Ui/Hud.xaml");
+        Assert.Equal("Second", new AvaloniaDocumentBackend(secondView.Root, second.Root).GetText("Shared"));
     }
 
     [AvaloniaFact]

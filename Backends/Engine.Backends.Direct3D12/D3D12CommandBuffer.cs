@@ -75,8 +75,19 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     internal void ResetForFrame()
     {
+        if (_open)
+            return;
         D3D12Map.Throw(_allocator.Reset(), "Reset command allocator");
         D3D12Map.Throw(_list.Reset(_allocator, default(ComPtr<ID3D12PipelineState>)), "Reset command list");
+        _open = true;
+        Reset();
+    }
+
+    internal void ReleaseRecordedReferences()
+    {
+        Close();
+        D3D12Map.Throw(_allocator.Reset(), "Reset command allocator (release)");
+        D3D12Map.Throw(_list.Reset(_allocator, default(ComPtr<ID3D12PipelineState>)), "Reset command list (release)");
         _open = true;
         Reset();
     }

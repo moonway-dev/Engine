@@ -16,6 +16,20 @@ public sealed class McpServerOptions
     public string? StatusPath { get; set; }
 }
 
+public sealed class McpBindingSnapshot
+{
+    public McpBindingSnapshot(IMcpEngineBridge bridge, string? statusPath, Task drained)
+    {
+        Bridge = bridge;
+        StatusPath = statusPath;
+        Drained = drained;
+    }
+
+    public IMcpEngineBridge Bridge { get; }
+    public string? StatusPath { get; }
+    public Task Drained { get; }
+}
+
 public sealed class McpServer : IDisposable
 {
     private const string ProtocolVersion = "2025-06-18";
@@ -28,10 +42,28 @@ public sealed class McpServer : IDisposable
 
     private readonly object _stateLock = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _sessions = [];
+    private readonly HashSet<Task> _admittedDispatches = [];
+    private DispatchPause? _dispatchPause;
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptTask;
-    private IMcpEngineBridge? _bridge;
+
+    private sealed class DispatchPause(McpServer server) : IDisposable
+    {
+        public TaskCompletionSource Resumed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Dispose() => server.ResumeDispatch(this);
+    }
+
+    private sealed class Binding(IMcpEngineBridge bridge)
+    {
+        public IMcpEngineBridge Bridge { get; } = bridge;
+        public int Active;
+        public bool Retired;
+        public TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private Binding? _binding;
     private McpServerOptions _options = new();
 
     public bool IsRunning { get; private set; }
@@ -61,26 +93,115 @@ public sealed class McpServer : IDisposable
         {
             if (IsRunning)
                 throw new InvalidOperationException("The MCP server is already running.");
-            _bridge = bridge;
+            _binding = new Binding(bridge);
             _options = options;
             Port = options.Port;
-            _listener = new HttpListener();
-            _listener.Prefixes.Add($"http://127.0.0.1:{Port}/mcp/");
-            _listener.Prefixes.Add($"http://localhost:{Port}/mcp/");
-            _listener.Start();
+            HttpListener listener = _listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{Port}/mcp/");
+            listener.Prefixes.Add($"http://localhost:{Port}/mcp/");
+            listener.Start();
             _cts = new CancellationTokenSource();
+            CancellationToken cancellation = _cts.Token;
             IsRunning = true;
             _sessions.Clear();
-            _acceptTask = Task.Run(() => AcceptLoopAsync(_listener, _cts.Token));
+            _acceptTask = Task.Run(() => AcceptLoopAsync(listener, cancellation));
             WriteStatusFile();
             Log?.Invoke($"MCP server listening on http://127.0.0.1:{Port}/mcp");
         }
     }
 
-    public void Stop()
+    public IDisposable PauseDispatch(out Task drained)
     {
         lock (_stateLock)
         {
+            if (_dispatchPause is not null)
+                throw new InvalidOperationException("MCP dispatch is already paused.");
+            drained = Task.WhenAll(_admittedDispatches);
+            return _dispatchPause = new DispatchPause(this);
+        }
+    }
+
+    private void ResumeDispatch(DispatchPause pause)
+    {
+        lock (_stateLock)
+        {
+            if (!ReferenceEquals(_dispatchPause, pause))
+                return;
+            _dispatchPause = null;
+            pause.Resumed.SetResult();
+        }
+    }
+
+    public McpBindingSnapshot SwapBinding(IMcpEngineBridge bridge, string? statusPath)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        lock (_stateLock)
+        {
+            if (!IsRunning || _binding is null)
+                throw new InvalidOperationException("The MCP server is not running.");
+            string? oldPath = _options.StatusPath;
+            string? newPath = statusPath is null ? null : Path.GetFullPath(statusPath);
+            bool samePath = oldPath is null ? newPath is null : newPath is not null &&
+                string.Equals(Path.GetFullPath(oldPath), newPath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            if (!samePath && newPath is not null)
+                WriteNewStatusFile(newPath);
+            if (!samePath && oldPath is not null)
+            {
+                try
+                {
+                    File.Delete(oldPath);
+                }
+                catch (Exception error)
+                {
+                    if (newPath is not null)
+                    {
+                        try { File.Delete(newPath); }
+                        catch (Exception cleanup) { throw new AggregateException(error, cleanup); }
+                    }
+                    throw;
+                }
+            }
+            Binding previous = _binding;
+            _binding = new Binding(bridge);
+            _options.StatusPath = newPath;
+            Retire(previous);
+            return new McpBindingSnapshot(previous.Bridge, oldPath, previous.Drained.Task);
+        }
+    }
+
+    private void Retire(Binding binding)
+    {
+        binding.Retired = true;
+        if (binding.Active == 0)
+            binding.Drained.TrySetResult();
+    }
+
+    private void WriteNewStatusFile(string path)
+    {
+        string? directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            JsonObject status = new() { ["port"] = Port, ["pid"] = Environment.ProcessId, ["url"] = $"http://127.0.0.1:{Port}/mcp" };
+            File.WriteAllText(temp, status.ToJsonString(JsonSerializerOptions.Default));
+            File.Move(temp, path, false);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+                File.Delete(temp);
+        }
+    }
+
+    public void Stop() => Stop(out _);
+
+    public void Stop(out Task drained)
+    {
+        lock (_stateLock)
+        {
+            drained = Task.WhenAll(_admittedDispatches);
             if (!IsRunning)
                 return;
             IsRunning = false;
@@ -98,7 +219,9 @@ public sealed class McpServer : IDisposable
             _cts?.Dispose();
             _cts = null;
             _acceptTask = null;
-            _bridge = null;
+            if (_binding is { } binding)
+                Retire(binding);
+            _binding = null;
             DeleteStatusFile();
             Log?.Invoke("MCP server stopped");
         }
@@ -136,13 +259,11 @@ public sealed class McpServer : IDisposable
         try
         {
             string? sessionId = context.Request.Headers["Mcp-Session-Id"];
-            if (sessionId is not null)
-                _sessions[sessionId] = DateTimeOffset.UtcNow;
             if (context.Request.HttpMethod is "POST")
             {
                 using StreamReader reader = new(context.Request.InputStream, Encoding.UTF8);
                 string body = await reader.ReadToEndAsync(cancellation).ConfigureAwait(false);
-                (string response, int status, string? session) = HandleMessage(body, sessionId);
+                (string response, int status, string? session) = await HandleMessageAsync(body, sessionId, cancellation).ConfigureAwait(false);
                 context.Response.StatusCode = status;
                 context.Response.ContentType = "application/json";
                 if (session is not null)
@@ -153,12 +274,22 @@ public sealed class McpServer : IDisposable
             }
             else
             {
+                lock (_stateLock)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (sessionId is not null)
+                        _sessions[sessionId] = DateTimeOffset.UtcNow;
+                }
                 context.Response.StatusCode = 405;
                 context.Response.ContentType = "application/json";
                 byte[] payload = Encoding.UTF8.GetBytes(JsonRpcError(null, -32600, "Only POST is supported."));
                 context.Response.ContentLength64 = payload.Length;
                 await context.Response.OutputStream.WriteAsync(payload, cancellation).ConfigureAwait(false);
             }
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            context.Response.Abort();
         }
         catch (Exception exception)
         {
@@ -179,9 +310,54 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    internal (string Response, int Status, string? Session) HandleMessage(string body, string? sessionId)
+    internal async Task<(string Response, int Status, string? Session)> HandleMessageAsync(
+        string body, string? sessionId, CancellationToken cancellation = default)
     {
-        IMcpEngineBridge? bridge = _bridge;
+        Binding? binding;
+        TaskCompletionSource finished;
+        string? untrackedSession = sessionId;
+        while (true)
+        {
+            Task resumed;
+            lock (_stateLock)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (untrackedSession is not null)
+                {
+                    _sessions[untrackedSession] = DateTimeOffset.UtcNow;
+                    untrackedSession = null;
+                }
+                if (_dispatchPause is null)
+                {
+                    finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _admittedDispatches.Add(finished.Task);
+                    binding = _binding;
+                    if (binding is not null)
+                        binding.Active++;
+                    break;
+                }
+                resumed = _dispatchPause.Resumed.Task;
+            }
+            await resumed.WaitAsync(cancellation).ConfigureAwait(false);
+        }
+        try
+        {
+            return HandleMessageCore(body, sessionId, binding?.Bridge);
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                if (binding is not null && --binding.Active == 0 && binding.Retired)
+                    binding.Drained.TrySetResult();
+                _admittedDispatches.Remove(finished.Task);
+                finished.SetResult();
+            }
+        }
+    }
+
+    private (string Response, int Status, string? Session) HandleMessageCore(string body, string? sessionId, IMcpEngineBridge? bridge)
+    {
         JsonNode? root;
         try
         {

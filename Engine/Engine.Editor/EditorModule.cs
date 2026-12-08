@@ -31,11 +31,15 @@ public sealed class EditorModule : IUpdatableModule
     private EditorOverlay? _overlay;
     private ILogger? _log;
     private IEngineContext? _engineContext;
-    private MemoryLogSink? _memoryLogSink;
+    private readonly MemoryLogSink _memoryLogSink = new();
     private EditorMcpBridge? _mcpBridge;
     private McpHub? _mcp;
+    private string? _pendingProjectPath;
+    private IDisposable? _mcpDispatchPause;
+    private Task _mcpDispatchDrained = Task.CompletedTask;
     private IWindow? _window;
     private Scene.Scene? _scene;
+    private string? _projectPath;
     private string? _pendingScenePath;
     private ITexture? _viewTexture;
     private ITexture? _gameTexture;
@@ -70,7 +74,35 @@ public sealed class EditorModule : IUpdatableModule
 
     public event Action<string>? ProjectOpenRequested;
 
-    public void RequestProjectOpen(string projectFilePath) => ProjectOpenRequested?.Invoke(projectFilePath);
+    public bool CanSwitchProject => PlayMode is null or { State: EditorPlayState.Stopped, StartupProgress: null };
+
+    public void RequestProjectOpen(string projectFilePath) => _pendingProjectPath = projectFilePath;
+
+    public void ProcessProjectOpenRequest()
+    {
+        if (_pendingProjectPath is not { } path)
+            return;
+        if (_mcpDispatchPause is null && _mcp is not null)
+            _mcpDispatchPause = _mcp.PauseDispatch(out _mcpDispatchDrained);
+        if (!_mcpDispatchDrained.IsCompleted)
+            return;
+        _pendingProjectPath = null;
+        try
+        {
+            ProjectOpenRequested?.Invoke(path);
+        }
+        finally
+        {
+            ReleaseMcpDispatchPause();
+        }
+    }
+
+    private void ReleaseMcpDispatchPause()
+    {
+        _mcpDispatchPause?.Dispose();
+        _mcpDispatchPause = null;
+        _mcpDispatchDrained = Task.CompletedTask;
+    }
 
     public EditorModule(
         RhiModule rhiModule,
@@ -114,12 +146,141 @@ public sealed class EditorModule : IUpdatableModule
             {
                 try
                 {
-                    Engine.Editor.ProjectSettings.WriteLastScene(ResolveAssetsPath(), scenePath);
+                    SaveLastScene(scenePath);
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                 }
             }
+        }
+    }
+
+    public void SwitchProject(ProjectSwitchPreparation project, Engine.Assets.AssetDatabase assets,
+        Action<ProjectSwitchTransaction>? configureServices = null)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(assets);
+        if (!CanSwitchProject)
+            throw new InvalidOperationException("Stop play mode before switching projects.");
+        Task drained = _mcpDispatchDrained;
+        using IDisposable? dispatchPause = _mcpDispatchPause is null ? _mcp?.PauseDispatch(out drained) : null;
+        if (!drained.IsCompleted)
+            throw new InvalidOperationException("Wait for active MCP requests before switching projects.");
+
+        string? oldRoot = _assetsDirectory;
+        string? oldProjectPath = _projectPath;
+        Scene.Scene? oldScene = _scene;
+        string? oldPendingPath = _pendingScenePath;
+        var oldMaterials = MaterialStore;
+        var oldAssets = ModelAssets;
+        var oldOverlay = _overlay;
+        var oldAdapter = _sceneHostAdapter;
+        var oldPreviews = _previews;
+        var oldPlayMode = PlayMode;
+        var oldBridge = _mcpBridge;
+        string[] oldLayers = PhysicsLayers.Names.ToArray();
+        bool oldVsync = _rhiModule.Instance?.VSync ?? true;
+        ProjectSettings oldSettings = ProjectSettings.FromRenderer(_renderer, oldVsync);
+        using var uiChange = Ui?.PrepareProjectRoot(project.Root);
+        EditorMcpBridge? newBridge = null;
+        ProjectSwitchTransaction.Run(transaction =>
+        {
+            transaction.Step(() =>
+            {
+                _overlay = null;
+                _sceneHostAdapter = null;
+                _previews = null;
+                PlayMode = null;
+                _assetsDirectory = project.Root;
+                _projectPath = project.ProjectPath;
+                _scene = project.Scene;
+                _pendingScenePath = project.ScenePath;
+                MaterialStore = assets.Materials;
+                ModelAssets = assets;
+            }, () =>
+            {
+                _overlay = oldOverlay;
+                _sceneHostAdapter = oldAdapter;
+                _previews = oldPreviews;
+                PlayMode = oldPlayMode;
+                _assetsDirectory = oldRoot;
+                _projectPath = oldProjectPath;
+                _scene = oldScene;
+                _pendingScenePath = oldPendingPath;
+                MaterialStore = oldMaterials;
+                ModelAssets = oldAssets;
+            });
+            transaction.Step(() => CreateOverlay(project),
+                () => ReleaseWorkspace(_overlay, _sceneHostAdapter, PlayMode, _previews));
+            if (uiChange is not null)
+            {
+                transaction.Step(() =>
+                {
+                    uiChange.Commit();
+                    Ui!.AttachScene(project.Scene);
+                }, uiChange.Rollback);
+            }
+            transaction.Step(() =>
+            {
+                PhysicsLayers.SetNames(project.Settings.PhysicsLayers);
+                project.Settings.ApplyTo(_renderer, assets);
+                OnVSyncChanged(project.Settings.VSync);
+            }, () =>
+            {
+                PhysicsLayers.SetNames(oldLayers);
+                oldSettings.ApplyTo(_renderer);
+                OnVSyncChanged(oldVsync);
+            });
+            transaction.Step(project.Scripts.Commit, project.Scripts.Rollback);
+            configureServices?.Invoke(transaction);
+            if (_mcp is { } hub)
+            {
+                transaction.Step(() =>
+                {
+                    newBridge = CreateMcpBridge(project.Root);
+                    hub.SwapBinding(newBridge, Path.Combine(project.Root, "Cache", "mcp-server.json"));
+                    _mcpBridge = newBridge;
+                }, () => newBridge?.Dispose());
+            }
+        });
+
+        CompleteProjectSwitch("releasing the previous workspace", () => ReleaseWorkspace(oldOverlay, oldAdapter, oldPlayMode, oldPreviews));
+        CompleteProjectSwitch("attaching the renderer", () => _renderer.AttachScene(project.Scene));
+        CompleteProjectSwitch("attaching audio", () => Audio?.AttachProject(project.Scene, project.Root, project.Settings.AudioMixers));
+        CompleteProjectSwitch("publishing the new scene", () => _sceneHostAdapter!.Publish());
+        _renderer.ColliderGizmoSource = CollectColliderGizmos;
+        CompleteProjectSwitch("finalizing UI", () => uiChange?.FinalizeChange());
+        CompleteProjectSwitch("finalizing scripts", project.Scripts.FinalizeChange);
+        CompleteProjectSwitch("releasing the previous MCP bridge", () => oldBridge?.Dispose());
+        if (project.ScenePath is { } scenePath)
+            CompleteProjectSwitch("saving the last opened scene", () => SaveLastScene(scenePath));
+    }
+
+    private void ReleaseWorkspace(EditorOverlay? overlay, SceneHostAdapter? adapter, PlayModeController? playMode, AssetPreviewCache? previews)
+    {
+        adapter?.Dispose();
+        playMode?.Dispose();
+        if (overlay is not null)
+        {
+            overlay.VSyncChanged -= OnVSyncChanged;
+            overlay.Dispose();
+        }
+        if (previews is not null)
+        {
+            _rhiModule.Instance?.WaitIdle();
+            previews.Dispose();
+        }
+    }
+
+    private void CompleteProjectSwitch(string operation, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception exception)
+        {
+            _log?.Warning($"Project opened, but {operation} failed: {exception.Message}");
         }
     }
 
@@ -159,7 +320,6 @@ public sealed class EditorModule : IUpdatableModule
     {
         _engineContext = context;
         _log = context.Logging.CreateLogger(LogCategory);
-        _memoryLogSink = new MemoryLogSink();
         context.Logging.AddSink(_memoryLogSink);
         if (_rhiModule.Instance is not IRHI rhi)
             throw new InvalidOperationException("Editor requires an initialized RHI module.");
@@ -213,10 +373,22 @@ public sealed class EditorModule : IUpdatableModule
 
     public void SetMousePositionOverride(System.Numerics.Vector2? position) => _mousePositionOverride = position;
 
-    private void CreateMcp()
+    internal void CreateMcp(int port = 8777, bool enabled = true)
     {
         string projectRoot = ResolveAssetsPath();
-        _mcpBridge = new EditorMcpBridge(
+        _mcpBridge = CreateMcpBridge(projectRoot);
+        _mcp = new McpHub
+        {
+            Port = port,
+            StatusPath = Path.Combine(projectRoot, "Cache", "mcp-server.json"),
+        };
+        _mcp.Log += message => _log?.Information(message);
+        _mcp.Attach(_mcpBridge);
+        if (enabled)
+            _mcp.Start();
+    }
+
+    private EditorMcpBridge CreateMcpBridge(string projectRoot) => new(
             () => Context,
             () => PlayMode,
             () => _memoryLogSink,
@@ -224,17 +396,17 @@ public sealed class EditorModule : IUpdatableModule
             () => _renderer.ViewTexture,
             () => _renderer.GameTexture,
             projectRoot);
-        _mcp = new McpHub
-        {
-            Port = 8777,
-            StatusPath = Path.Combine(projectRoot, "Cache", "mcp-server.json"),
-        };
-        _mcp.Log += message => _log?.Information(message);
-        _mcp.Attach(_mcpBridge);
-        _mcp.Start();
+
+    private void StopMcp()
+    {
+        _mcpBridge?.Dispose();
+        _mcpBridge = null;
+        _mcp?.Dispose();
+        _mcp = null;
+        ReleaseMcpDispatchPause();
     }
 
-    private void CreateOverlay()
+    private void CreateOverlay(ProjectSwitchPreparation? project = null)
     {
         if (_previews is not null)
         {
@@ -254,33 +426,33 @@ public sealed class EditorModule : IUpdatableModule
             _sceneHostAdapter.Dispose();
             _sceneHostAdapter = null;
         }
-        if (_scene is null || _memoryLogSink is null || _window is null || _backend is null)
+        if (_scene is null)
             return;
-        _sceneHost.ActiveScene = _scene;
-        _sceneHostAdapter = new SceneHostAdapter(_sceneHost);
+        _sceneHostAdapter = new SceneHostAdapter(_sceneHost, project?.Scene);
         _sceneHostAdapter.ActiveSceneChanged += OnActiveSceneChanged;
         SceneDocument document = new(_sceneHostAdapter, _scene, _pendingScenePath);
         _pendingScenePath = null;
         EditorContext editorContext = new(document, ResolveAssetsPath(), MaterialStore) { ModelAssets = ModelAssets, Audio = Audio };
         OpenDiagnosticClip(editorContext);
-        if (_resourceRetirement is not null && _rhiModule.Instance is { } rhi)
+        ImGuiBackend? backend = _backend;
+        if (backend is not null && _resourceRetirement is not null && _rhiModule.Instance is { } rhi)
         {
             _previews = new AssetPreviewCache(rhi.Device, editorContext.Materials, editorContext.AssetsRoot,
                 () => new AssetPreviewRenderer(rhi.Device, _log!, _shaderDirectory, Path.Combine(editorContext.AssetsRoot, "Cache", "Shaders"), _renderer.ImageBasedLighting!),
-                _backend.GetTextureId, _backend.RemoveTexture, _resourceRetirement);
+                backend.GetTextureId, backend.RemoveTexture, _resourceRetirement);
         }
-        string projectSettingsPath = ResolveProjectSettingsPath();
-        ProjectSettings projectSettings = LoadProjectSettings(projectSettingsPath);
-        projectSettings.NormalizeLayers();
-        Engine.Physics.PhysicsLayers.SetNames(projectSettings.PhysicsLayers);
-        projectSettings.ApplyTo(_renderer, ModelAssets);
-        OnVSyncChanged(projectSettings.VSync);
+        string projectSettingsPath = project?.ProjectPath ?? ResolveProjectSettingsPath();
+        ProjectSettings projectSettings = project?.Settings ?? LoadProjectSettings(projectSettingsPath);
+        if (project is null)
+        {
+            projectSettings.NormalizeLayers();
+            PhysicsLayers.SetNames(projectSettings.PhysicsLayers);
+            projectSettings.ApplyTo(_renderer, ModelAssets);
+            OnVSyncChanged(projectSettings.VSync);
+        }
         PlayMode?.Dispose();
-        PlayMode = null;
         PlayMode = new PlayModeController(editorContext, ScriptRuntime, Physics, Behaviours,
             () => projectSettings.LayerCollisionMasks, Audio);
-        if (ScriptRuntime is not null)
-            ScriptRuntime.ScriptQuitRequested = _ => PlayMode?.ExitPlay();
         _overlay = new EditorOverlay(
             _renderer,
             editorContext,
@@ -290,13 +462,18 @@ public sealed class EditorModule : IUpdatableModule
             _rhiModule.Instance?.Device.Features,
             _rhiModule.Instance,
             PlayMode,
-            name => _backend.GetIconTexture(name),
+            backend is null ? null : backend.GetIconTexture,
             entry => _previews?.Request(entry) ?? default,
             path => RequestProjectOpen(path),
             EngineRoot,
             _mcp,
             Path.ChangeExtension(ResolveLayoutPath(), ".panels.json"));
-        _renderer.ColliderGizmoSource = CollectColliderGizmos;
+        if (project is null)
+        {
+            if (ScriptRuntime is not null)
+                ScriptRuntime.ScriptQuitRequested = _ => PlayMode?.ExitPlay();
+            _renderer.ColliderGizmoSource = CollectColliderGizmos;
+        }
         _overlay.VSyncChanged += OnVSyncChanged;
     }
 
@@ -390,12 +567,18 @@ public sealed class EditorModule : IUpdatableModule
         {
             try
             {
-                Engine.Editor.ProjectSettings.WriteLastScene(ResolveAssetsPath(), openedScene);
+                SaveLastScene(openedScene);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
             }
         }
+    }
+
+    private void SaveLastScene(string scenePath)
+    {
+        string root = ResolveAssetsPath();
+        ProjectSettings.WriteLastScene(root, scenePath, _projectPath ?? ProjectFilePath.Resolve(root));
     }
 
     private string ResolveAssetsPath() => string.IsNullOrWhiteSpace(_assetsDirectory)
@@ -554,9 +737,7 @@ public sealed class EditorModule : IUpdatableModule
 
     public void Shutdown()
     {
-        _mcp?.Dispose();
-        _mcpBridge = null;
-        _mcp = null;
+        StopMcp();
         _rhiModule.Instance?.WaitIdle();
         _renderer.PrepareEditorResources = null;
         _renderer.RenderEditorResources = null;
@@ -589,9 +770,7 @@ public sealed class EditorModule : IUpdatableModule
         _gameTexture = null;
         _backend?.Dispose();
         _backend = null;
-        if (_memoryLogSink is not null && _engineContext is not null)
-            _engineContext.Logging.RemoveSink(_memoryLogSink);
-        _memoryLogSink = null;
+        _engineContext?.Logging.RemoveSink(_memoryLogSink);
         if (_window is not null)
         {
             _window.KeyPressed -= OnKeyPressed;

@@ -135,12 +135,26 @@ public sealed class ProjectSettings
         }
     }
 
-    public static void WriteLastScene(string projectRoot, string scenePath)
+    public static void WriteLastScene(string projectRoot, string scenePath) =>
+        WriteLastScene(projectRoot, scenePath, ProjectFilePath.Resolve(projectRoot));
+
+    internal static void WriteLastScene(string projectRoot, string scenePath, string projectPath)
     {
-        string projectFile = ProjectFilePath.Resolve(projectRoot);
-        ProjectSettings settings = Load(projectFile);
-        settings.LastScene = Path.GetRelativePath(projectRoot, scenePath).Replace(Path.DirectorySeparatorChar, '/');
-        settings.Save(projectFile);
+        ProjectSettings settings = Load(projectPath);
+        string relative = Path.GetRelativePath(projectRoot, scenePath).Replace(Path.DirectorySeparatorChar, '/');
+        if (settings.LastScene == relative)
+            return;
+        settings.LastScene = relative;
+        string temporary = $"{projectPath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            settings.Save(temporary);
+            File.Move(temporary, projectPath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 
     public static string? ReadLastScene(string projectRoot)

@@ -33,19 +33,81 @@ public sealed class NetworkComponentTests
     public void NetworkSceneStarterReceivesRequestedMode()
     {
         var manager = new Scene.Scene().CreateObject("Manager").AddComponent<NetworkManager>();
-        string? path = null;
-        NetworkMode mode = NetworkMode.Offline;
-        manager.BindSceneStarter((source, requestedPath, requestedMode) =>
-        {
-            Assert.Same(manager, source);
-            path = requestedPath;
-            mode = requestedMode;
-            return true;
-        });
+        SceneLoadRequest? request = null;
+        manager.Owner.Scene.SceneLoader = value => { request = value; return true; };
 
         Assert.True(manager.StartClientAndLoadScene("Scenes/Game.scene"));
-        Assert.Equal("Scenes/Game.scene", path);
-        Assert.Equal(NetworkMode.Client, mode);
+        Assert.Equal("Scenes/Game.scene", request!.Path);
+        request.Prepare?.Invoke(new Scene.Scene());
+        request.Completed?.Invoke();
+        Assert.True(manager.Owner.IsDontDestroyOnLoad);
+        Assert.Equal(NetworkMode.Client, manager.Mode);
+    }
+
+    [Fact]
+    public void PlayStartMarksOnlyRootManagerAndIsIdempotent()
+    {
+        var editScene = new Scene.Scene("Edit");
+        var editManager = editScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        var playScene = editScene.Clone(CloneIdPolicy.PreserveIds);
+        var playManager = playScene.FindById(editManager.Owner.Id)!.GetComponent<NetworkManager>()!;
+        Assert.False(editManager.Owner.IsDontDestroyOnLoad);
+        Assert.False(playManager.Owner.IsDontDestroyOnLoad);
+        playManager.OnPlayStart();
+        playManager.OnPlayStart();
+        Assert.True(playManager.Owner.IsDontDestroyOnLoad);
+        Assert.False(editManager.Owner.IsDontDestroyOnLoad);
+
+        var child = playScene.CreateObject("Child", playScene.CreateObject("Parent"));
+        child.AddComponent<NetworkManager>().OnPlayStart();
+        Assert.False(child.IsDontDestroyOnLoad);
+    }
+
+    [Fact]
+    public void OfflineTransitionStopsImmediatelyAndRestoresStateOnFailure()
+    {
+        var manager = new Scene.Scene().CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        manager.OfflineScene = new AssetReference("menu.scene");
+        SceneLoadRequest? request = null;
+        manager.Owner.Scene.SceneLoader = value => { request = value; return true; };
+
+        Assert.True(manager.LoadOfflineScene());
+        Assert.Equal(NetworkMode.Offline, manager.Mode);
+        Assert.False(manager.Enabled);
+        Assert.Equal("Loading scene", manager.Status);
+        Assert.False(manager.StartClientAndLoadScene("other.scene"));
+        request!.Failed?.Invoke("Load failed");
+        Assert.Equal(NetworkMode.Host, manager.Mode);
+        Assert.True(manager.Enabled);
+        Assert.Equal("Load failed", manager.Status);
+
+        Assert.True(manager.LoadOfflineScene());
+        request!.Completed?.Invoke();
+        Assert.Equal(NetworkMode.Offline, manager.Mode);
+        Assert.False(manager.Enabled);
+        Assert.True(manager.StartClientAndLoadScene("game.scene"));
+        request!.Completed?.Invoke();
+        Assert.Equal(NetworkMode.Client, manager.Mode);
+        Assert.True(manager.Enabled);
+    }
+
+    [Fact]
+    public void RejectedAndSynchronousFailedOfflineLoadsRestoreStateAndPreserveError()
+    {
+        var manager = new Scene.Scene().CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        manager.OfflineScene = new AssetReference("menu.scene");
+        manager.Owner.Scene.SceneLoader = _ => false;
+        Assert.False(manager.LoadOfflineScene());
+        Assert.Equal(NetworkMode.Host, manager.Mode);
+        Assert.True(manager.Enabled);
+
+        manager.Owner.Scene.SceneLoader = request => { request.Failed?.Invoke("Missing scene"); return false; };
+        Assert.False(manager.LoadOfflineScene());
+        Assert.Equal(NetworkMode.Host, manager.Mode);
+        Assert.True(manager.Enabled);
+        Assert.Equal("Missing scene", manager.Status);
     }
 
     [Fact]
@@ -92,6 +154,43 @@ public sealed class NetworkComponentTests
     }
 
     [Fact]
+    public void KcpTransportSettingsRoundTripAndConfigureRuntimeTransport()
+    {
+        var scene = new Scene.Scene("Network");
+        var root = scene.CreateObject("Network");
+        var manager = root.AddComponent<NetworkManager>();
+        var transport = Assert.IsType<KcpTransport>(root.AddComponent("KcpTransport"));
+        Assert.Equal(new Engine.Core.Networking.KcpTransportSettings(),
+            Assert.IsType<Engine.Core.Networking.KcpNetworkTransport>(transport.CreateTransport()).Settings);
+        transport.Port = 9000;
+        transport.NoDelay = false;
+        transport.Interval = 30;
+        transport.Timeout = 15000;
+        transport.FastResend = 1;
+        transport.CongestionWindow = true;
+        transport.SendWindowSize = 512;
+        transport.ReceiveWindowSize = 1024;
+        manager.Transport = new ComponentReference(transport.Id);
+
+        var loaded = SceneSerializer.FromJson(SceneSerializer.ToJson(scene), new ComponentRegistry());
+        var restoredManager = loaded.FindById(root.Id)!.GetComponent<NetworkManager>()!;
+        var restoredTransport = Assert.IsType<KcpTransport>(restoredManager.Transport.Resolve<NetworkTransportComponent>(loaded));
+        Assert.Equal(transport.Id, restoredTransport.Id);
+        Assert.Equal(new Engine.Core.Networking.KcpTransportSettings
+        {
+            Port = 9000,
+            NoDelay = false,
+            Interval = 30,
+            Timeout = 15000,
+            FastResend = 1,
+            CongestionWindow = true,
+            SendWindowSize = 512,
+            ReceiveWindowSize = 1024,
+        }, Assert.IsType<Engine.Core.Networking.KcpNetworkTransport>(restoredTransport.CreateTransport()).Settings);
+        Assert.Null(typeof(NetworkManager).GetProperty("Port"));
+    }
+
+    [Fact]
     public void BuiltInComponentsRoundTripThroughSceneSerialization()
     {
         var scene = new Scene.Scene("Network");
@@ -109,9 +208,10 @@ public sealed class NetworkComponentTests
         var body = Assert.IsType<NetworkRigidbody>(obj.AddComponent("NetworkRigidbody"));
         body.HalfSize = new Vector3(1, 2, 3);
         body.InitialVelocity = new Vector3(4, 5, 6);
+        var transport = Assert.IsType<TcpTransport>(obj.AddComponent("TcpTransport"));
+        transport.Port = 9000;
         var manager = Assert.IsType<NetworkManager>(obj.AddComponent("NetworkManager"));
         manager.Mode = NetworkMode.Server;
-        manager.Port = 9000;
         manager.Status = "Running";
         var loaded = SceneSerializer.FromJson(SceneSerializer.ToJson(scene), new ComponentRegistry());
         var restored = loaded.FindById(obj.Id)!;
@@ -126,7 +226,9 @@ public sealed class NetworkComponentTests
         Assert.Equal(new Vector3(1, 2, 3), restored.GetComponent<NetworkRigidbody>()!.HalfSize);
         Assert.Equal(new Vector3(4, 5, 6), restored.GetComponent<NetworkRigidbody>()!.InitialVelocity);
         Assert.Equal(NetworkMode.Server, restored.GetComponent<NetworkManager>()!.Mode);
-        Assert.Equal(9000, restored.GetComponent<NetworkManager>()!.Port);
+        var restoredTransport = restored.GetComponent<TcpTransport>()!;
+        Assert.Equal(9000, restoredTransport.Port);
+        Assert.Equal(9000, restoredTransport.CreateTransport().Port);
         Assert.Equal("Offline", restored.GetComponent<NetworkManager>()!.Status);
     }
 }

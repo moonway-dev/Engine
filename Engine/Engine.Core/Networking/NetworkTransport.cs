@@ -16,16 +16,20 @@ public interface INetworkListener : IDisposable
 
 public interface INetworkTransport
 {
+    int Port => NetworkTransports.DefaultPort;
     INetworkListener Listen(string address, int port, NetworkSettings settings);
     ValueTask<INetworkConnection> ConnectAsync(string address, int port, NetworkSettings settings, CancellationToken cancellationToken = default);
 }
 
 public static class NetworkTransports
 {
+    public const int DefaultPort = 7777;
+
     private static readonly object Gate = new();
     private static readonly Dictionary<string, Func<INetworkTransport>> Factories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Tcp"] = static () => new TcpNetworkTransport()
+        ["Tcp"] = static () => new TcpNetworkTransport(),
+        ["Kcp"] = static () => new KcpNetworkTransport(),
     };
 
     public static void Register(string name, Func<INetworkTransport> factory)
@@ -52,6 +56,8 @@ public static class NetworkTransports
 
 public sealed class TcpNetworkTransport : INetworkTransport
 {
+    public int Port { get; init; } = NetworkTransports.DefaultPort;
+
     public INetworkListener Listen(string address, int port, NetworkSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);

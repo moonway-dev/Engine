@@ -55,6 +55,7 @@ public sealed class HudController : ScriptBehaviour
     private float _scale = 2.4f;
     private float _easeBlend;
     private readonly List<MapMarker> _markers = [];
+    private readonly List<PlayerMarker> _players = [];
 
     private const float CollapsedWidth = 280f;
     private const float CollapsedHeight = 168f;
@@ -65,6 +66,8 @@ public sealed class HudController : ScriptBehaviour
     private const float CarMarkerHalf = 7f;
     private const float MinimumMarkerPixels = 3.5f;
     private const string MapObjectParent = "MapObjects";
+    private const string MapPlayerParent = "MapPlayers";
+    private const float PlayerMarkerRadius = 10f;
 
     private sealed class MapMarker
     {
@@ -73,6 +76,13 @@ public sealed class HudController : ScriptBehaviour
         public readonly List<Vector2> WorldOutline = [];
         public Vector3 Albedo;
         public float[] PointBuffer = new float[64];
+    }
+
+    private sealed class PlayerMarker
+    {
+        public GameObject? Target;
+        public string Dot = string.Empty;
+        public string Arc = string.Empty;
     }
 
     private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
@@ -210,12 +220,14 @@ public sealed class HudController : ScriptBehaviour
         if (document is null)
             return;
 
+        GameObject[] remotePlayers = Scene.EnumerateHierarchy().Where(IsRemotePlayer).ToArray();
+        UpdatePlayerMarkers(document, remotePlayers);
         List<(GameObject Target, Vector2 Size, Vector3 Albedo)> found = [];
         foreach (GameObject gameObject in Scene.EnumerateHierarchy())
         {
             if (!gameObject.IsActiveInHierarchy)
                 continue;
-            if (SceneQuery.IsInSubtree(gameObject, _car))
+            if (IsVehicleGeometry(gameObject))
                 continue;
             if (!SceneQuery.TryGetFootprint(gameObject, out SceneFootprint footprint, includeChildren: false))
                 continue;
@@ -268,8 +280,106 @@ public sealed class HudController : ScriptBehaviour
         for (int index = 0; index < _markers.Count; index++)
             DrawMarker(document, _markers[index], origin, forward, right, _scale);
 
+        DrawPlayers(document, origin, forward, right, mapAngle);
         UpdateCarMarker(document, mapAngle);
         UpdateCompass(document, forward, right);
+    }
+
+    private bool IsVehicleGeometry(GameObject gameObject)
+    {
+        for (GameObject? current = gameObject; current is not null; current = current.Parent)
+        {
+            if (ReferenceEquals(current, _car) || current.GetComponent<CarController>() is not null ||
+                string.Equals(current.Tag, "Player", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(current.Tag, "OtherPlayer", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private bool IsRemotePlayer(GameObject gameObject)
+    {
+        if (!gameObject.IsActiveInHierarchy || ReferenceEquals(gameObject, _car))
+            return false;
+        NetworkIdentity? identity = gameObject.GetComponent<NetworkIdentity>();
+        int localOwner = _car?.GetComponent<NetworkIdentity>()?.OwnerId ?? 0;
+        return identity is { Enabled: true, OwnerId: > 0 } && identity.OwnerId != localOwner &&
+            gameObject.GetComponent<NetworkTransform>() is { Enabled: true } &&
+            gameObject.GetComponent<CarController>() is not null;
+    }
+
+    private void UpdatePlayerMarkers(UIDocument document, GameObject[] players)
+    {
+        for (int index = 0; index < players.Length; index++)
+        {
+            if (index >= _players.Count)
+            {
+                string dot = $"MapPlayerDot{index}";
+                string arc = $"MapPlayerArc{index}";
+                if (!document.AddEllipse(MapPlayerParent, dot))
+                    break;
+                if (!document.AddPolygon(MapPlayerParent, arc))
+                {
+                    document.RemoveElement(dot);
+                    break;
+                }
+                document.SetSize(dot, 7f, 7f);
+                document.SetFill(dot, 0.35f, 0.76f, 1f, 1f);
+                document.SetSize(arc, PlayerMarkerRadius * 2f, PlayerMarkerRadius * 2f);
+                document.SetPoints(arc, CreatePlayerArc());
+                document.SetFill(arc, 0.35f, 0.76f, 1f, 1f);
+                _players.Add(new PlayerMarker { Dot = dot, Arc = arc });
+            }
+            _players[index].Target = players[index];
+        }
+        for (int index = players.Length; index < _players.Count; index++)
+        {
+            _players[index].Target = null;
+            document.SetVisible(_players[index].Dot, false);
+            document.SetVisible(_players[index].Arc, false);
+        }
+    }
+
+    private static float[] CreatePlayerArc()
+    {
+        const int segments = 16;
+        const float thickness = 1.8f;
+        float[] points = new float[(segments + 1) * 4];
+        for (int i = 0; i <= segments; i++)
+        {
+            float angle = MathF.PI + MathF.PI * i / segments;
+            float cosine = MathF.Cos(angle);
+            float sine = MathF.Sin(angle);
+            points[i * 2] = PlayerMarkerRadius + cosine * PlayerMarkerRadius;
+            points[i * 2 + 1] = PlayerMarkerRadius + sine * PlayerMarkerRadius;
+            int inner = (segments * 2 + 1 - i) * 2;
+            points[inner] = PlayerMarkerRadius + cosine * (PlayerMarkerRadius - thickness);
+            points[inner + 1] = PlayerMarkerRadius + sine * (PlayerMarkerRadius - thickness);
+        }
+        return points;
+    }
+
+    private void DrawPlayers(UIDocument document, Vector2 origin, Vector2 forward, Vector2 right, float mapAngle)
+    {
+        foreach (PlayerMarker marker in _players)
+        {
+            GameObject? player = marker.Target;
+            if (player is null || !IsRemotePlayer(player) || !ReferenceEquals(Scene.FindById(player.Id), player))
+            {
+                document.SetVisible(marker.Dot, false);
+                document.SetVisible(marker.Arc, false);
+                continue;
+            }
+            Vector3 position = player.Transform.Position;
+            Vector2 point = Project(new Vector2(position.X, position.Z), origin, forward, right, _scale);
+            Vector2 direction = PlanarDirection(player.Transform.Forward);
+            float angle = MathF.Atan2(direction.X, -direction.Y);
+            document.SetPosition(marker.Dot, point.X - 3.5f, point.Y - 3.5f);
+            document.SetPosition(marker.Arc, point.X - PlayerMarkerRadius, point.Y - PlayerMarkerRadius);
+            document.SetRotation(marker.Arc, (angle - mapAngle) * MathUtil.RadToDeg);
+            document.SetVisible(marker.Dot, true);
+            document.SetVisible(marker.Arc, true);
+        }
     }
 
     private void UpdateCarMarker(UIDocument document, float mapAngle)

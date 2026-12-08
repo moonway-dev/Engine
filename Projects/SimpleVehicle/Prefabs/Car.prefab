@@ -12466,9 +12466,20 @@
           "properties": {
             "Script": "SettingsMenu",
             "Enabled": true,
-            "InputActions": "Vehicle.actions"
+              "InputActions": "Vehicle.actions",
+              "ToggleWithMenuAction": false
           }
         },
+          {
+            "id": "e714dc51-0d5c-4790-afc5-129d73aab918",
+            "type": "PauseMenu",
+            "enabled": true,
+            "properties": {
+              "Script": "PauseMenu",
+              "Enabled": true,
+              "InputActions": "Vehicle.actions"
+            }
+          },
         {
           "id": "9f4b6c2d-77e1-4c58-9d8a-6a3f1c0b5e42",
           "type": "RadioController",

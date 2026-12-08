@@ -183,6 +183,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             component.ApplyPending();
             if (component.Instance is not ScriptBehaviour behaviour)
                 continue;
+            if (_activeInstances.Any(entry => ReferenceEquals(entry.Component, component)))
+                continue;
             _activeInstances.Add((component, behaviour));
             started++;
             SafeRun(component, behaviour, behaviour.OnEnable);
@@ -236,17 +238,6 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
         ScriptCompilationResult? previous = _current;
         _current = result;
-        foreach (ScriptTypeRegistration registration in result.Scripts)
-        {
-            try
-            {
-                ComponentRegistry.RegisterGlobal(registration.ComponentType, registration.CreateComponent, registration.Key, overwrite: true);
-            }
-            catch (InvalidOperationException exception)
-            {
-                _log?.Error($"Script '{registration.Key}' conflicts with an existing component key: {exception.Message}");
-            }
-        }
         foreach (SceneModel scene in _scenes)
             RegisterInto(scene.ComponentRegistry);
         foreach (SceneModel scene in _scenes)
@@ -312,18 +303,116 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         };
     }
 
+    public ProjectChange PrepareProject(string projectRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+        string root = Path.GetFullPath(projectRoot);
+        string scriptsRoot = Path.Combine(root, "Scripts");
+        ScriptCompilationResult result = PrecompiledScripts ? LoadPrecompiledScripts() : new ScriptCompiler().Compile(scriptsRoot);
+        if (!result.Success)
+            throw new InvalidOperationException($"Project scripts failed to compile: {string.Join(Environment.NewLine, result.Errors)}");
+        return new ProjectChange(this, root, scriptsRoot, result);
+    }
+
+    public sealed class ProjectChange : IDisposable
+    {
+        private readonly ScriptingModule _owner;
+        private readonly string _root;
+        private readonly string _scriptsRoot;
+        private readonly ScriptCompilationResult _compilation;
+        private ScriptCompilationResult? _previousCompilation;
+        private string? _previousAssetsRoot;
+        private string? _previousScriptsRoot;
+        private bool _committed;
+        private bool _finished;
+
+        internal ProjectChange(ScriptingModule owner, string root, string scriptsRoot, ScriptCompilationResult compilation)
+        {
+            _owner = owner;
+            _root = root;
+            _scriptsRoot = scriptsRoot;
+            _compilation = compilation;
+        }
+
+        public SceneModel LoadScene(string? scenePath)
+        {
+            ObjectDisposedException.ThrowIf(_finished, this);
+            var registry = new ComponentRegistry { DeferScriptInstances = true };
+            registry.RegisterBuiltIns();
+            foreach (ScriptTypeRegistration script in _compilation.Scripts)
+                registry.Register(script.ComponentType, script.CreateComponent, script.Key);
+            SceneModel scene = scenePath is null ? new SceneModel("Untitled", registry) : SceneManager.Load(scenePath, registry);
+            foreach (Script script in scene.AllComponents.OfType<Script>().ToArray())
+            {
+                script.Instance = CreateInstance(_compilation, script);
+                script.ApplyPending();
+            }
+            scene.ComponentRegistry.DeferScriptInstances = false;
+            return scene;
+        }
+
+        public void Commit()
+        {
+            if (_committed || _finished)
+                throw new InvalidOperationException("The script project change is not pending.");
+            if (_owner._playingScenes.Count > 0)
+                throw new InvalidOperationException("Stop play mode before switching projects.");
+            _previousCompilation = _owner._current;
+            _previousAssetsRoot = _owner.AssetsRoot;
+            _previousScriptsRoot = _owner._scriptsRoot;
+            _owner._current = _compilation;
+            _owner.AssetsRoot = _root;
+            _owner._scriptsRoot = _scriptsRoot;
+            _committed = true;
+        }
+
+        public void Rollback()
+        {
+            if (!_committed || _finished)
+                return;
+            _owner._current = _previousCompilation;
+            _owner.AssetsRoot = _previousAssetsRoot;
+            _owner._scriptsRoot = _previousScriptsRoot!;
+            _committed = false;
+        }
+
+        public void FinalizeChange()
+        {
+            if (!_committed || _finished)
+                throw new InvalidOperationException("The script project change has not been committed.");
+            _finished = true;
+            _owner._lastCompileTime = DateTime.Now;
+            _owner._lastErrors = _compilation.Errors;
+            _owner._lastCompileSuccessful = true;
+            _owner.StopWatcher();
+            _owner._reloadQueuedAt = null;
+            _owner.StartWatcher();
+            if (_previousCompilation is not null)
+                _owner.RetireLoadContext(_previousCompilation);
+            foreach (string warning in _compilation.Errors)
+                _owner._log?.Warning(warning);
+            _owner._log?.Information($"Scripts compiled: {_compilation.Scripts.Count} script(s)");
+            _owner.ScriptsReloaded?.Invoke();
+        }
+
+        public void Dispose()
+        {
+            if (_finished)
+                return;
+            Rollback();
+            _finished = true;
+            _compilation.LoadContext?.Unload();
+        }
+    }
+
     public void SetScriptsRoot(string scriptsRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scriptsRoot);
         string full = Path.GetFullPath(scriptsRoot);
         if (full.Equals(_scriptsRoot, StringComparison.OrdinalIgnoreCase))
             return;
-        if (_watcher is not null)
-        {
-            _watcher.EnableRaisingEvents = false;
-            _watcher.Dispose();
-            _watcher = null;
-        }
+        StopWatcher();
+        _reloadQueuedAt = null;
         _scriptsRoot = full;
         foreach (SceneModel scene in _playingScenes.ToArray())
             EndPlay(scene);
@@ -403,8 +492,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         {
             if (_physics is null)
                 return null;
-            _physics.Synchronize();
-            BodyHandle? ignored = ignore is not null && _physics.TryGetBodyHandle(ignore, out BodyHandle handle) ? handle : null;
+            BodyHandle? ignored = SynchronizeQuery(_physics, ignore);
             return _physics.World.SweepSphere(origin, direction, maximumDistance, radius, out Engine.Physics.PhysicsSweepHit hit, ignored)
                 ? new Engine.Scene.ScriptRayHit(hit.Position, hit.Normal, hit.Distance)
                 : null;
@@ -533,14 +621,19 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         }
     }
 
+    private static BodyHandle? SynchronizeQuery(Engine.Physics.PhysicsModule physics, GameObject? ignore)
+    {
+        if (ignore is not null)
+            return physics.TryGetBodyHandle(ignore, out BodyHandle handle) ? handle : null;
+        physics.Synchronize();
+        return null;
+    }
+
     private Engine.Scene.ScriptRayHit? RayCastInternal(Vector3 origin, Vector3 direction, float maximumDistance, GameObject? ignore)
     {
         if (_physics is null)
             return null;
-        _physics.Synchronize();
-        BodyHandle? ignored = null;
-        if (ignore is not null && _physics.TryGetBodyHandle(ignore, out BodyHandle ignoreHandle))
-            ignored = ignoreHandle;
+        BodyHandle? ignored = SynchronizeQuery(_physics, ignore);
         try
         {
             return _physics.World.RayCast(origin, direction, maximumDistance, out Engine.Physics.PhysicsRayHit hit, ignored)
@@ -585,9 +678,11 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             ? []
             : [.. compilation.Scripts.Select(script => new ScriptDescription(script.Key, script.DisplayName, script.ComponentType, script.Category, script.CategoryOrder))];
 
-    private object? CreateInstance(Script component)
+    private object? CreateInstance(Script component) => CreateInstance(_current, component);
+
+    private static object? CreateInstance(ScriptCompilationResult? compilation, Script component)
     {
-        if (_current is not { Success: true } compilation)
+        if (compilation is not { Success: true })
             return null;
         ScriptTypeRegistration? registration = compilation.Scripts.FirstOrDefault(script =>
             script.Key.Equals(component.Script, StringComparison.OrdinalIgnoreCase));
@@ -718,29 +813,40 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             return;
         try
         {
-            FileSystemWatcher watcher = new(_scriptsRoot, "*.cs")
+            _watcher = new FileSystemWatcher(_scriptsRoot, "*.cs")
             {
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
             };
-            watcher.Changed += OnScriptFileChanged;
-            watcher.Created += OnScriptFileChanged;
-            watcher.Deleted += OnScriptFileChanged;
-            watcher.Renamed += OnScriptFileRenamed;
-            watcher.EnableRaisingEvents = true;
-            _watcher = watcher;
+            _watcher.Changed += OnScriptFileChanged;
+            _watcher.Created += OnScriptFileChanged;
+            _watcher.Deleted += OnScriptFileChanged;
+            _watcher.Renamed += OnScriptFileRenamed;
+            _watcher.EnableRaisingEvents = true;
         }
-        catch (IOException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            StopWatcher();
             _log?.Warning($"Script file watcher unavailable: {exception.Message}");
         }
     }
 
-    private void OnScriptFileChanged(object? sender, FileSystemEventArgs args) => QueueReload();
+    private void StopWatcher()
+    {
+        FileSystemWatcher? watcher = _watcher;
+        _watcher = null;
+        watcher?.Dispose();
+    }
 
-    private void OnScriptFileRenamed(object? sender, RenamedEventArgs args) => QueueReload();
+    private void OnScriptFileChanged(object? sender, FileSystemEventArgs args) => QueueReload(sender);
 
-    private void QueueReload() => _reloadQueuedAt ??= DateTime.UtcNow;
+    private void OnScriptFileRenamed(object? sender, RenamedEventArgs args) => QueueReload(sender);
+
+    private void QueueReload(object? watcher)
+    {
+        if (ReferenceEquals(watcher, _watcher))
+            _reloadQueuedAt ??= DateTime.UtcNow;
+    }
 
     private void PumpReload()
     {

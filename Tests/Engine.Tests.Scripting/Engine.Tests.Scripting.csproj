@@ -18,6 +18,8 @@
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\RadioNetwork.cs" Link="Vehicle\RadioNetwork.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\LocalPlayerHud.cs" Link="Vehicle\LocalPlayerHud.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\SettingsMenu.cs" Link="Vehicle\SettingsMenu.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\PauseMenu.cs" Link="Vehicle\PauseMenu.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\HudController.cs" Link="Vehicle\HudController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\MenuController.cs" Link="Vehicle\MenuController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\VehicleInput.cs" Link="Vehicle\VehicleInput.cs" />
     <None Include="..\..\Projects\SimpleVehicle\Vehicle.actions" Link="Vehicle.actions" CopyToOutputDirectory="PreserveNewest" />

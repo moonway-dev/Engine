@@ -13,7 +13,8 @@ public sealed class MenuController : ScriptBehaviour
         "HostServerSelection",
         "PlaySingleSelection",
         "ConnectSelection",
-        "SettingsSelection"
+        "SettingsSelection",
+        "ExitSelection"
     };
 
     private UIDocument? _document;
@@ -28,7 +29,10 @@ public sealed class MenuController : ScriptBehaviour
     private float _lastLayoutHeight = -1f;
     private CursorMode _previousCursorMode;
     private bool _previousCursorCaptureSuppressed;
-    private readonly TileBounds[] _tiles = new TileBounds[4];
+    private readonly TileBounds[] _tiles = new TileBounds[5];
+    private int _navigationRow;
+    private float _lastPointerX = float.NaN;
+    private float _lastPointerY = float.NaN;
 
     private InputActionAsset Actions => VehicleInput.Get(Scene, InputActions).Actions;
 
@@ -76,13 +80,26 @@ public sealed class MenuController : ScriptBehaviour
         }
 
         int requestedSelection = _selected;
-        if (Actions.IsPressed("Menu.Left") || Actions.IsPressed("Menu.Up"))
-            requestedSelection = (_selected + 3) % 4;
-        if (Actions.IsPressed("Menu.Right") || Actions.IsPressed("Menu.Down"))
-            requestedSelection = (_selected + 1) % 4;
+        if (Actions.IsPressed("Menu.Up"))
+            requestedSelection = _selected switch { 1 => 0, 4 => 3, _ => _selected };
+        else if (Actions.IsPressed("Menu.Down"))
+            requestedSelection = _selected switch { 0 => 1, 3 => 4, _ => _selected };
+        else if (Actions.IsPressed("Menu.Left"))
+            requestedSelection = _selected switch { 2 => _navigationRow, 3 or 4 => 2, _ => _selected };
+        else if (Actions.IsPressed("Menu.Right"))
+            requestedSelection = _selected switch { 0 or 1 => 2, 2 => 3 + _navigationRow, _ => _selected };
 
         if (requestedSelection != _selected)
             ChangeSelection(requestedSelection);
+
+        if (document.HasPointer && (document.PointerX != _lastPointerX || document.PointerY != _lastPointerY))
+        {
+            _lastPointerX = document.PointerX;
+            _lastPointerY = document.PointerY;
+            int hovered = HitTest(document.PointerX, document.PointerY);
+            if (hovered >= 0)
+                ChangeSelection(hovered);
+        }
 
         UpdateSelectionFade(document, deltaTime);
 
@@ -124,6 +141,10 @@ public sealed class MenuController : ScriptBehaviour
 
         _previousSelected = _selected;
         _selected = next;
+        if (next == 0 || next == 3)
+            _navigationRow = 0;
+        else if (next == 1 || next == 4)
+            _navigationRow = 1;
         _selectionTransition = 0f;
         _selectionTransitionActive = true;
     }
@@ -136,6 +157,9 @@ public sealed class MenuController : ScriptBehaviour
         _selectionTransition = MathF.Min(1f, _selectionTransition + deltaTime / 0.14f);
         float newOpacity = _selectionTransition;
         float oldOpacity = 1f - newOpacity;
+        for (int i = 0; i < SelectionNames.Length; i++)
+            if (i != _previousSelected && i != _selected)
+                document.SetOpacity(SelectionNames[i], 0f);
         document.SetOpacity(SelectionNames[_previousSelected], oldOpacity);
         document.SetOpacity(SelectionNames[_selected], newOpacity);
 
@@ -180,7 +204,12 @@ public sealed class MenuController : ScriptBehaviour
             outerMargin + leftColumnWidth + centerColumnWidth + tileMargin,
             outerMargin + tileMargin,
             MathF.Max(1f, rightColumnWidth - tileMargin * 2f),
-            tileHeightFull);
+            tileHeightLeft);
+        tiles[4] = new TileBounds(
+            outerMargin + leftColumnWidth + centerColumnWidth + tileMargin,
+            outerMargin + halfHeight + tileMargin,
+            MathF.Max(1f, rightColumnWidth - tileMargin * 2f),
+            tileHeightLeft);
     }
 
     private int HitTest(float x, float y)
@@ -198,6 +227,12 @@ public sealed class MenuController : ScriptBehaviour
 
     private void Activate()
     {
+        if (_selected == 4)
+        {
+            Application.Quit();
+            return;
+        }
+
         if (_selected == 3)
         {
             _settings?.Open();

@@ -25,16 +25,16 @@ public sealed class SimpleVehicleMenuTests
 
         Assert.True(backend.IsVisible("MenuBackground"));
         Assert.False(backend.IsVisible("SettingsLayer"));
-        Assert.True(backend.HasElement("Selection"));
+        Assert.True(backend.HasElement("HostServerSelection"));
         Assert.True(backend.HasElement("ServerAddress"));
-        Assert.True(backend.HasElement("MenuStatus"));
+        Assert.True(backend.HasElement("ExitSelection"));
         Assert.True(backend.HasElement("SettingsPanel"));
         Assert.True(backend.HasElement("ActiveCategory"));
         Assert.True(backend.HasElement("InputBindings"));
         Assert.Equal("127.0.0.1", backend.GetText("ServerAddress"));
         string?[] labels = view.Root.GetLogicalDescendants().OfType<TextBlock>().Select(block => block.Text).ToArray();
-        Assert.Contains("HOST", labels);
-        Assert.Contains("CONNECT", labels);
+        Assert.Contains("HOST SERVER", labels);
+        Assert.Contains("CONNECT TO SERVER", labels);
         Assert.Contains("SETTINGS", labels);
 
         backend.SetVisible("SettingsLayer", true);

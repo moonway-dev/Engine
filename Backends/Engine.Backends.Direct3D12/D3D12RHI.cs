@@ -136,7 +136,7 @@ internal sealed unsafe class D3D12RHI : IRHI
         ComPtr<IDXGISwapChain1> swapchain = default;
         swapchain.Handle = swapchainPointer;
         _extent = new Size2D((int)swapchainDescription.Width, (int)swapchainDescription.Height);
-        _swapchain = new D3D12Swapchain(_device, swapchain, swapchainDescription.Format, _extent, configuration.VSync);
+        _swapchain = new D3D12Swapchain(_device, swapchain, swapchainDescription.Format, _extent, configuration.VSync, ReleaseRecordedReferences);
 
         uint framesInFlight = Math.Max(1u, configuration.FramesInFlight);
         for (uint index = 0; index < framesInFlight; index++)
@@ -214,6 +214,12 @@ internal sealed unsafe class D3D12RHI : IRHI
     public FrameStatus BeginFrame()
     {
         D3D12Device device = _device ?? throw new InvalidOperationException("D3D12 RHI is not initialized.");
+        if (_swapchain is null)
+            return FrameStatus.Skipped;
+        _swapchain.EnsureValid();
+        if (_swapchain.IsSuspended)
+            return FrameStatus.Skipped;
+        _extent = _swapchain.Extent;
         if (_extent.Width <= 0 || _extent.Height <= 0)
             return FrameStatus.Skipped;
         Frame frame = _frames[_frameIndex];
@@ -318,6 +324,14 @@ internal sealed unsafe class D3D12RHI : IRHI
         readback.Dispose();
         commandBuffer.Dispose();
         return result;
+    }
+
+    private void ReleaseRecordedReferences()
+    {
+        foreach (Frame frame in _frames)
+            frame.CommandBuffer.ReleaseRecordedReferences();
+        foreach (D3D12CommandBuffer present in _presentCommands)
+            present.ReleaseRecordedReferences();
     }
 
     public void WaitIdle() => _device?.WaitIdle();

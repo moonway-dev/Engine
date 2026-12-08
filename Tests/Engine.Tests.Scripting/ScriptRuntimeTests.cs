@@ -80,6 +80,39 @@ public sealed class ScriptRuntimeTests : IDisposable
     }
 
     [Fact]
+    public void PersistentScriptsKeepTheirInstanceAndLifecycleAcrossSceneChanges()
+    {
+        File.WriteAllText(Path.Combine(_root, "LifecycleScript.cs"), LifecycleSource);
+        using ScriptingModule module = CreateModule();
+        SceneModel previous = new("Previous");
+        SceneModel next = new("Next");
+        module.AttachScene(previous);
+        GameObject persistent = previous.CreateObject("Persistent");
+        persistent.DontDestroyOnLoad();
+        Script script = (Script)persistent.AddComponent("LifecycleScript");
+        Script transient = (Script)previous.CreateObject("Transient").AddComponent("LifecycleScript");
+        module.BeginPlay(previous);
+        FrameTime frame = new(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+        module.Update(frame);
+        object behaviour = script.Instance!;
+        object transientBehaviour = transient.Instance!;
+        Type type = behaviour.GetType();
+        previous.MoveDontDestroyOnLoadTo(next);
+        module.DetachScene(previous);
+        module.AttachScene(next);
+        module.BeginPlay(next);
+        module.Update(frame);
+        Assert.Same(behaviour, script.Instance);
+        Assert.Equal(1, (int)type.GetProperty("EnableCount")!.GetValue(behaviour)!);
+        Assert.Equal(1, (int)type.GetProperty("StartCount")!.GetValue(behaviour)!);
+        Assert.Equal(2, (int)type.GetProperty("UpdateCount")!.GetValue(behaviour)!);
+        Assert.Equal(0, (int)type.GetProperty("DestroyCount")!.GetValue(behaviour)!);
+        Assert.Equal(1, (int)type.GetProperty("DestroyCount")!.GetValue(transientBehaviour)!);
+        module.EndPlay(next);
+        Assert.Equal(1, (int)type.GetProperty("DestroyCount")!.GetValue(behaviour)!);
+    }
+
+    [Fact]
     public void PublicScriptFacadesWorkFromCompiledGameplayCode()
     {
         File.WriteAllText(Path.Combine(_root, "Facades.cs"), """
@@ -287,6 +320,50 @@ public sealed class ScriptRuntimeTests : IDisposable
         physics.Update(time);
         Assert.True(Physics.HasBody(player));
         Assert.Equal(Vector3.Zero, Physics.GetLinearVelocity(player));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void PhysicsQueriesSynchronizeOnceAndRespectTheIgnoredBody(int ignoreKind)
+    {
+        using ScriptingModule scripting = CreateModule();
+        var physics = new Engine.Physics.PhysicsModule();
+        physics.Initialize(ApplicationBuilder.Create().Build().Context);
+        scripting.Physics = physics;
+        try
+        {
+            var scene = new SceneModel("Queries");
+            var front = scene.CreateObject("Front");
+            front.Transform.Position = new Vector3(0f, 3f, 0f);
+            front.AddComponent<Engine.Physics.Rigidbody>().Kind = Engine.Physics.RigidBodyKind.Dynamic;
+            front.AddComponent<Engine.Physics.BoxCollider>().Size = Vector3.One;
+            var back = scene.CreateObject("Back");
+            back.AddComponent<Engine.Physics.BoxCollider>().Size = Vector3.One;
+            var mesh = scene.CreateObject("Mesh probe");
+            mesh.Transform.Position = new Vector3(20f, 0f, 0f);
+            mesh.AddComponent<Engine.Physics.MeshCollider>();
+            var meshData = new PhysicsMeshData([Vector3.Zero, Vector3.Right, Vector3.Forward], [0, 1, 2]);
+            int synchronizations = 0;
+            physics.MeshDataResolver = _ => { synchronizations++; return meshData; };
+            GameObject? ignored = ignoreKind == 0 ? null : ignoreKind == 1 ? front : scene.CreateObject("No body");
+            physics.AttachScene(scene);
+
+            var origin = new Vector3(0f, 5f, 0f);
+            var ray = Assert.IsType<ScriptRayHit>(Physics.RayCast(origin, Vector3.Down, 10f, ignored));
+            Assert.Equal(1, synchronizations);
+            Assert.Equal(ignoreKind == 1 ? 4.5f : 1.5f, ray.Distance, 3);
+
+            back.Transform.Position = new Vector3(0f, -1f, 0f);
+            var sphere = Assert.IsType<ScriptRayHit>(Physics.SphereCast(origin, Vector3.Down, 10f, 0.25f, ignored));
+            Assert.Equal(2, synchronizations);
+            Assert.Equal(ignoreKind == 1 ? 5.25f : 1.25f, sphere.Distance, 2);
+        }
+        finally
+        {
+            physics.Shutdown();
+        }
     }
 
     [Fact]

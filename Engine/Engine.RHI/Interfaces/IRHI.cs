@@ -39,6 +39,8 @@ public interface IRHI : IDisposable
 
     void EndFrame(ICommandBuffer? commandBuffer);
 
+    bool? LastFramePresented => null;
+
     bool VSync { get; set; }
 
     byte[]? ReadSwapchainPixels();

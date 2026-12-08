@@ -6,6 +6,7 @@ public sealed class McpHub : IDisposable
 {
     private readonly McpServer _server = new();
     private IMcpEngineBridge? _bridge;
+    private Task _stoppedDispatchDrain = Task.CompletedTask;
     private bool _disposed;
 
     public McpServer Server => _server;
@@ -19,6 +20,26 @@ public sealed class McpHub : IDisposable
     public event Action<string>? Log;
 
     public void Attach(IMcpEngineBridge bridge) => _bridge = bridge;
+
+    public IDisposable PauseDispatch(out Task drained)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _server.PauseDispatch(out drained);
+    }
+
+    public McpBindingSnapshot SwapBinding(IMcpEngineBridge bridge, string? statusPath)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(bridge);
+        string? path = statusPath is null ? null : Path.GetFullPath(statusPath);
+        McpBindingSnapshot previous = _server.IsRunning
+            ? _server.SwapBinding(bridge, path)
+            : new McpBindingSnapshot(_bridge ?? throw new InvalidOperationException("The MCP hub has no bridge attached."),
+                StatusPath, _stoppedDispatchDrain);
+        _bridge = bridge;
+        StatusPath = path;
+        return previous;
+    }
 
     public void Start()
     {
@@ -39,7 +60,7 @@ public sealed class McpHub : IDisposable
     {
         if (!_server.IsRunning)
             return;
-        _server.Stop();
+        _server.Stop(out _stoppedDispatchDrain);
         _server.Log -= OnServerLog;
         Enabled = false;
     }

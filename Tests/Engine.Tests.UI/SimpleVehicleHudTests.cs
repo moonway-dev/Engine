@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using Engine.UI;
 using Xunit;
@@ -10,6 +11,40 @@ namespace Engine.Tests.UI;
 
 public sealed class SimpleVehicleHudTests
 {
+    [AvaloniaFact]
+    public void PausePanelIsOnLeftAndKeepsGameplayInSeparateLayers()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Projects", "SimpleVehicle")))
+            directory = directory.Parent;
+        string projectRoot = Path.Combine(directory!.FullName, "Projects", "SimpleVehicle");
+        using AvaloniaUiSystem system = new(projectRoot);
+        system.SetSize(1280, 720);
+        AvaloniaUiView view = system.CreateView("Ui/HUD.xaml");
+        system.InsertView(view, 0);
+        AvaloniaDocumentBackend backend = new(view.Root, projectRoot);
+        Assert.False(backend.IsVisible("PauseLayer"));
+        Assert.True(backend.HasElement("GameplayLayer"));
+        Assert.True(backend.HasElement("RadioContainer"));
+        backend.SetVisible("PauseLayer", true);
+        backend.SetOpacity("PauseLayer", 1f);
+        system.Pump();
+        Border panel = Assert.Single(view.Root.GetLogicalDescendants().OfType<Border>(), control => control.Name == "PausePanel");
+        Point origin = panel.TranslatePoint(new Point(0, 0), view.Root)!.Value;
+        Assert.Equal(0, origin.X, 3);
+        Assert.Equal(380, panel.Bounds.Width, 3);
+        Control gameplay = Assert.Single(view.Root.GetLogicalDescendants().OfType<Control>(), control => control.Name == "GameplayLayer");
+        Control settings = Assert.Single(view.Root.GetLogicalDescendants().OfType<Control>(), control => control.Name == "SettingsLayer");
+        Assert.True(settings.ZIndex > gameplay.ZIndex);
+        var settingsBackground = Assert.IsType<LinearGradientBrush>(Assert.IsType<Grid>(settings).Background);
+        Assert.All(settingsBackground.GradientStops, stop => Assert.Equal(255, stop.Color.A));
+        for (int i = 0; i < 3; i++)
+            Assert.True(backend.HasElement($"PauseSelection{i}"));
+        string?[] labels = panel.GetLogicalDescendants().OfType<TextBlock>().Select(text => text.Text).ToArray();
+        Assert.DoesNotContain("SIMPLE VEHICLE", labels);
+        Assert.DoesNotContain("ESC  BACK", labels);
+    }
+
     [AvaloniaTheory]
     [InlineData(1280u, 720u, 1.25d)]
     [InlineData(600u, 460u, 568d / 960d)]
@@ -30,8 +65,6 @@ public sealed class SimpleVehicleHudTests
         Assert.True(backend.HasElement("ActiveCategory"));
         Assert.True(backend.HasElement("DetailText"));
         Assert.True(backend.HasElement("FocusRow"));
-        Assert.True(backend.HasElement("PreviousSection"));
-        Assert.True(backend.HasElement("NextSection"));
         Assert.True(backend.HasElement("ResetBindings"));
         Assert.True(backend.HasElement("InputBindings"));
         for (int slot = 0; slot < 10; slot++)
@@ -64,8 +97,6 @@ public sealed class SimpleVehicleHudTests
         Assert.Equal("Ray tracing", backend.GetText("Label0"));
         Assert.True(backend.IsVisible("Toggle0"));
         Assert.False(backend.IsVisible("Choice0"));
-        Assert.Equal(Position("PreviousSection").X + backend.GetActualWidth("PreviousSection")!.Value, Position("SectionTitle").X, 3);
-        Assert.Equal(Position("SectionTitle").X + backend.GetActualWidth("SectionTitle")!.Value, Position("NextSection").X, 3);
         Assert.Equal(Position("RowCounter").Y, Position("ResetBindings").Y, 3);
         Assert.InRange(Position("ResetBindings").X - Position("RowCounter").X, 1, 80);
 

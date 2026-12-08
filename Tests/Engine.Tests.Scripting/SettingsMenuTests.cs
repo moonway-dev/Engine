@@ -49,8 +49,8 @@ public sealed class SettingsMenuTests
             Tick(0.06f, escape: true);
             float openingOpacity = backend.Opacity["SettingsLayer"];
             Assert.InRange(openingOpacity, 0.1f, 0.2f);
-            Assert.Equal(1f - openingOpacity, backend.Opacity["GameplayHud"], 5);
-            Assert.True(backend.Visible["GameplayHud"]);
+            Assert.False(backend.Opacity.ContainsKey("MenuBackground"));
+            Assert.False(backend.Visible.ContainsKey("MenuBackground"));
             Assert.True(backend.Visible["SettingsLayer"]);
             Assert.False(Input.IsCursorLocked);
             Assert.True(Input.CursorCaptureSuppressed);
@@ -63,7 +63,7 @@ public sealed class SettingsMenuTests
             Tick(0f, escape: true);
             Assert.Equal(openingOpacity, backend.Opacity["SettingsLayer"], 5);
             Tick(0.24f);
-            Assert.False(backend.Visible["GameplayHud"]);
+            Assert.False(backend.Visible.ContainsKey("MenuBackground"));
             Assert.Equal(1f, backend.Opacity["SettingsLayer"]);
 
             const float scale = (600f - 32f) / 960f;
@@ -150,14 +150,14 @@ public sealed class SettingsMenuTests
             }
 
             Tick(0.06f, escape: true);
-            Assert.True(backend.Visible["GameplayHud"]);
+            Assert.False(backend.Visible.ContainsKey("MenuBackground"));
             Assert.True(backend.Visible["SettingsLayer"]);
-            Assert.Equal(openingOpacity, backend.Opacity["GameplayHud"], 5);
+            Assert.False(backend.Opacity.ContainsKey("MenuBackground"));
             Assert.False(Input.IsCursorLocked);
             Assert.True(Input.CursorCaptureSuppressed);
             Tick(0.24f);
             Assert.False(backend.Visible["SettingsLayer"]);
-            Assert.Equal(1f, backend.Opacity["GameplayHud"]);
+            Assert.False(backend.Opacity.ContainsKey("MenuBackground"));
             Assert.True(Input.IsCursorLocked);
             Assert.False(Input.CursorCaptureSuppressed);
         }

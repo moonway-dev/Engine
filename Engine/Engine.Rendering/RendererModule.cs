@@ -55,6 +55,12 @@ public sealed partial class RendererModule : IUpdatableModule
     private Vector3 _sceneSkyCameraPosition;
     private Vector3 _gameSkyCameraPosition;
     public Func<bool>? ShouldPresentFrame { get; set; }
+    public event Action? FramePresented;
+    public ulong SubmittedFrameCount { get; private set; }
+    public ulong PresentedFrameCount { get; private set; }
+    public ulong SkippedAcquireCount { get; private set; }
+    public ulong ThrottledFrameCount { get; private set; }
+    public bool HasPresentationFeedback => _rhi?.LastFramePresented.HasValue == true;
     public Action? ColliderGizmoSource { get; set; }
     private IComputePipeline? _bloomPipeline;
     private IComputePipeline? _temporalPipeline;
@@ -965,11 +971,15 @@ public sealed partial class RendererModule : IUpdatableModule
             _rtQualityController.Update(null, false);
         start = System.Diagnostics.Stopwatch.GetTimestamp();
         if (ShouldPresentFrame?.Invoke() == false)
+        {
+            ThrottledFrameCount++;
             return;
+        }
         FrameStatus status = _rhi.BeginFrame();
         FrameWaitMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (status is FrameStatus.Skipped)
         {
+            SkippedAcquireCount++;
             if (_rhi.NonBlockingFrames)
                 Thread.Sleep(1);
             return;
@@ -1076,6 +1086,12 @@ public sealed partial class RendererModule : IUpdatableModule
         long submitStart = System.Diagnostics.Stopwatch.GetTimestamp();
         _rhi.EndFrame(commandBuffer);
         FrameSubmitMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(submitStart).TotalMilliseconds;
+        SubmittedFrameCount++;
+        if (_rhi.LastFramePresented == true)
+        {
+            PresentedFrameCount++;
+            FramePresented?.Invoke();
+        }
         foreach (RayTracingBuildGraphSlot buildSlot in _rtBuildGraphSlots)
         {
             if (!buildSlot.Recorded)

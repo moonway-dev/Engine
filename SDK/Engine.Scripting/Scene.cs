@@ -29,4 +29,8 @@ public static class Scene
     public static GameObject? Find(string name) => Finder?.Invoke(name);
 
     public static void Destroy(GameObject gameObject) => Destroyer?.Invoke(gameObject);
+
+    public static void DontDestroyOnLoad(GameObject gameObject) => gameObject.DontDestroyOnLoad();
+
+    public static bool LoadScene(string path) => ActiveScene?.LoadScene(path) ?? false;
 }

@@ -15,8 +15,13 @@ public sealed class Scene
     private readonly List<GameObject> _rootObjects = [];
     private readonly List<UnknownComponentPayload> _unknownComponents = [];
     private readonly List<SceneDiagnostic> _diagnostics = [];
+    private bool _runtimeActive;
 
     public string Name { get; set; } = "Scene";
+
+    public Func<SceneLoadRequest, bool>? SceneLoader { get; set; }
+
+    public bool LoadScene(string path) => SceneLoader?.Invoke(new SceneLoadRequest(path)) ?? false;
 
     public Vector4 SkyColor { get; set; } = new(0.35f, 0.55f, 0.85f, 1f);
 
@@ -70,6 +75,23 @@ public sealed class Scene
         Name = name;
         ComponentRegistry = componentRegistry?.Clone() ?? new ComponentRegistry();
         ComponentRegistry.RegisterBuiltIns();
+        if (componentRegistry is null)
+            ComponentRegistry.RegisterProjectScripts();
+    }
+
+    public void BeginRuntime()
+    {
+        _runtimeActive = true;
+        foreach (Component component in _componentsById.Values.ToArray())
+            StartRuntimeComponent(component);
+    }
+
+    internal void StartRuntimeComponent(Component component)
+    {
+        if (!_runtimeActive || component.PlayStarted || component is not ISceneRuntimeComponent listener)
+            return;
+        component.PlayStarted = true;
+        listener.OnPlayStart();
     }
 
     public GameObject CreateObject(string name = "GameObject", GameObject? parent = null)
@@ -160,6 +182,17 @@ public sealed class Scene
     internal void AddDiagnostic(SceneDiagnostic diagnostic)
     {
         _diagnostics.Add(diagnostic);
+    }
+
+    public void MoveDontDestroyOnLoadTo(Scene destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        GameObject[] roots = _rootObjects.Where(root => root.IsDontDestroyOnLoad).ToArray();
+        GameObject[] objects = roots.SelectMany(root => EnumerateHierarchy().Where(item => ReferenceEquals(item, root) || root.IsAncestorOf(item))).ToArray();
+        if (objects.Any(item => destination._objectsById.ContainsKey(item.Id) || item.Components.Any(component => destination._componentsById.ContainsKey(component.Id))))
+            throw new InvalidOperationException("The destination already contains a persistent object or component ID.");
+        foreach (GameObject root in roots)
+            MoveRootTo(root, destination);
     }
 
     public void MoveRootTo(GameObject root, Scene destination)
@@ -302,6 +335,8 @@ public sealed class ComponentRegistry
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Type, ComponentRegistration> _registrationsByType = [];
 
+    internal bool DeferScriptInstances { get; set; }
+
     public IReadOnlyCollection<string> RegisteredKeys => _registrations.Keys.ToArray();
 
     public static void RegisterGlobal<TComponent>(Func<TComponent> factory, string? key = null)
@@ -376,6 +411,7 @@ public sealed class ComponentRegistry
         RegisterIfMissing(typeof(NetworkRigidbody), () => new NetworkRigidbody());
         RegisterIfMissing(typeof(NetworkManager), () => new NetworkManager());
         RegisterIfMissing(typeof(TcpTransport), () => new TcpTransport());
+        RegisterIfMissing(typeof(KcpTransport), () => new KcpTransport());
         RegisterIfMissing(typeof(NetworkAnimator), () => new NetworkAnimator());
         RegisterIfMissing(typeof(NetworkVisibility), () => new NetworkVisibility());
         RegisterIfMissing(typeof(NetworkStatistics), () => new NetworkStatistics());
@@ -388,9 +424,18 @@ public sealed class ComponentRegistry
         }
     }
 
+    internal void RegisterProjectScripts()
+    {
+        foreach (ScriptDescription script in ScriptHost.AvailableScripts)
+        {
+            if (!Contains(script.Key))
+                Register(script.ComponentType, () => (Component)Activator.CreateInstance(script.ComponentType)!, script.Key);
+        }
+    }
+
     public ComponentRegistry Clone()
     {
-        ComponentRegistry clone = new();
+        ComponentRegistry clone = new() { DeferScriptInstances = DeferScriptInstances };
         foreach (ComponentRegistration registration in _registrations.Values)
             clone.Register(registration.ComponentType, registration.Factory, registration.Key);
         return clone;

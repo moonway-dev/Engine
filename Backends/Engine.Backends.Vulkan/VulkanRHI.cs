@@ -211,6 +211,8 @@ internal unsafe sealed class VulkanRHI : IRHI
 
     public bool NonBlockingFrames { get; set; }
 
+    public bool? LastFramePresented { get; private set; } = false;
+
     public FrameStatus BeginFrame()
     {
         EnsureInitialized();
@@ -435,7 +437,8 @@ internal unsafe sealed class VulkanRHI : IRHI
             try
             {
                 lock (_device.QueueLock)
-                    _swapchain!.Present(_device.PresentQueue, renderFinished, _currentImageIndex);
+                    LastFramePresented = _swapchain!.Present(_device.PresentQueue, renderFinished, _currentImageIndex)
+                        is Result.Success or Result.SuboptimalKhr;
             }
             catch
             {

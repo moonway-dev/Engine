@@ -16,7 +16,8 @@ public static class ScriptHost
 
     internal static void AttachInstance(Script component)
     {
-        if (InstanceFactory is null || string.IsNullOrWhiteSpace(component.Script))
+        if (InstanceFactory is null || component.Owner?.Scene.ComponentRegistry.DeferScriptInstances == true
+            || string.IsNullOrWhiteSpace(component.Script))
             return;
         component.Instance = InstanceFactory(component);
         if (component.Instance is not null)

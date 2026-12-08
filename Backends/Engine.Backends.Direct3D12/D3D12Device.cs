@@ -109,13 +109,26 @@ internal sealed unsafe class D3D12Device : IDevice
         {
             if (_pendingReleases[index].Fence > completed)
                 continue;
-            _pendingReleases[index].Resource.Dispose();
-            if (_pendingReleases[index].RenderTarget >= 0)
-                Descriptors.FreeRenderTarget(_pendingReleases[index].RenderTarget);
-            if (_pendingReleases[index].DepthStencil >= 0)
-                Descriptors.FreeDepthStencil(_pendingReleases[index].DepthStencil);
+            ReleasePending(index);
             _pendingReleases.RemoveAt(index);
         }
+    }
+
+    internal void ReleasePendingResources()
+    {
+        WaitIdle();
+        for (int index = _pendingReleases.Count - 1; index >= 0; index--)
+            ReleasePending(index);
+        _pendingReleases.Clear();
+    }
+
+    private void ReleasePending(int index)
+    {
+        _pendingReleases[index].Resource.Dispose();
+        if (_pendingReleases[index].RenderTarget >= 0)
+            Descriptors.FreeRenderTarget(_pendingReleases[index].RenderTarget);
+        if (_pendingReleases[index].DepthStencil >= 0)
+            Descriptors.FreeDepthStencil(_pendingReleases[index].DepthStencil);
     }
 
     internal D3D12DescriptorAllocator Descriptors { get; }

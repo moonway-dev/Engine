@@ -22,8 +22,8 @@ public sealed class NetworkPhysicsIntegrationTests
         var scene = new Scene.Scene("Host");
         var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
         var transport = scene.CreateObject("Transport").AddComponent<CountingTransportComponent>();
+        transport.Transport.Port = port;
         manager.Mode = NetworkMode.Host;
-        manager.Port = port;
         manager.Transport = new ComponentReference(transport.Id);
         var physics = new PhysicsModule();
         physics.Initialize(ApplicationBuilder.Create().Build().Context);
@@ -49,6 +49,38 @@ public sealed class NetworkPhysicsIntegrationTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RuntimePortOverrideTakesPrecedence(bool useTransportComponent)
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        var scene = new Scene.Scene("Host");
+        var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        if (useTransportComponent)
+            ConfigureTcpTransport(manager, 0);
+        var physics = new PhysicsModule { NetworkPortOverride = port };
+        physics.Initialize(ApplicationBuilder.Create().Build().Context);
+        physics.AttachScene(scene);
+        try
+        {
+            var frame = new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+            physics.Update(frame);
+            Assert.Equal(1, manager.LocalPlayerId);
+            using var client = new TcpClient();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await client.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+        }
+        finally
+        {
+            physics.Shutdown();
+        }
+    }
+
     private sealed class CountingTransportComponent : NetworkTransportComponent
     {
         public readonly CountingTransport Transport = new();
@@ -57,6 +89,98 @@ public sealed class NetworkPhysicsIntegrationTests
         {
             Created++;
             return Transport;
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ReturningToMenuDisconnectsAndDoesNotSpawnPlayer(int disconnectKind)
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        var prefabScene = new Scene.Scene("Prefab");
+        var prefabObject = prefabScene.CreateObject("Car");
+        prefabObject.AddComponent<NetworkIdentity>();
+        prefabObject.AddComponent<NetworkTransform>();
+        var prefab = PrefabAsset.Capture(prefabObject, "car.prefab");
+        var serverScene = new Scene.Scene("Server");
+        var serverManager = serverScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        serverManager.Mode = NetworkMode.Host;
+        ConfigureTcpTransport(serverManager, port);
+        serverManager.PlayerPrefab = "car.prefab";
+        serverManager.OfflineScene = "Scenes/Menu.scene";
+        SceneLoadRequest? hostRequest = null;
+        serverScene.SceneLoader = value => { hostRequest = value; return true; };
+        var clientScene = new Scene.Scene("Client");
+        var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        clientManager.Mode = NetworkMode.Client;
+        ConfigureTcpTransport(clientManager, port);
+        clientManager.PlayerPrefab = "car.prefab";
+        clientManager.OfflineScene = "Scenes/Menu.scene";
+        SceneLoadRequest? request = null;
+        clientScene.SceneLoader = value => { request = value; return true; };
+        var server = new PhysicsModule { PlayerPrefabResolver = _ => prefab };
+        var client = new PhysicsModule { PlayerPrefabResolver = _ => prefab };
+        server.Initialize(ApplicationBuilder.Create().Build().Context);
+        client.Initialize(ApplicationBuilder.Create().Build().Context);
+        server.AttachScene(serverScene);
+        client.AttachScene(clientScene);
+        try
+        {
+            var frame = new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+            for (int i = 0; i < 300 && (clientManager.LocalPlayerId == 0 || !clientScene.EnumerateHierarchy().Any(o => o.Name == "Car")); i++)
+            {
+                server.Update(frame);
+                client.Update(frame);
+                await Task.Delay(10);
+            }
+            Assert.NotEqual(0, clientManager.LocalPlayerId);
+            Assert.Contains(clientScene.EnumerateHierarchy(), o => o.Name == "Car");
+            if (disconnectKind == 2)
+                server.Shutdown();
+            else if (disconnectKind == 1)
+            {
+                Assert.True(serverManager.LoadOfflineScene());
+                server.Update(frame);
+                var hostMenu = new Scene.Scene("Menu");
+                hostRequest!.Prepare?.Invoke(hostMenu);
+                serverScene.MoveDontDestroyOnLoadTo(hostMenu);
+                hostRequest.Completed?.Invoke();
+                server.AttachScene(hostMenu);
+                server.Update(frame);
+                Assert.DoesNotContain(hostMenu.EnumerateHierarchy(), o => o.Name == "Car");
+            }
+            else
+                Assert.True(clientManager.LoadOfflineScene());
+            for (int i = 0; i < 300 && request is null; i++)
+            {
+                client.Update(frame);
+                await Task.Delay(10);
+            }
+            Assert.NotNull(request);
+            Assert.Equal("Scenes/Menu.scene", request.Path);
+            Assert.False(clientManager.Enabled);
+            Assert.Equal(NetworkMode.Offline, clientManager.Mode);
+            client.Update(frame);
+            Assert.Equal(0, clientManager.LocalPlayerId);
+            var menu = new Scene.Scene("Menu");
+            request.Prepare?.Invoke(menu);
+            clientScene.MoveDontDestroyOnLoadTo(menu);
+            request.Completed?.Invoke();
+            client.AttachScene(menu);
+            for (int i = 0; i < 4; i++)
+                client.Update(frame);
+            Assert.Same(clientManager, Assert.Single(menu.AllComponents.OfType<NetworkManager>()));
+            Assert.DoesNotContain(menu.EnumerateHierarchy(), o => o.Name == "Car");
+        }
+        finally
+        {
+            server.Shutdown();
+            client.Shutdown();
         }
     }
 
@@ -70,7 +194,7 @@ public sealed class NetworkPhysicsIntegrationTests
         var serverScene = new Scene.Scene("Server");
         var serverManager = serverScene.CreateObject("Manager").AddComponent<NetworkManager>();
         serverManager.Mode = NetworkMode.Server;
-        serverManager.Port = port;
+        ConfigureTcpTransport(serverManager, port);
         var serverStats = serverManager.Owner.AddComponent<NetworkStatistics>();
         var serverObject = serverScene.CreateObject("Body");
         var serverIdentity = serverObject.AddComponent<NetworkIdentity>();
@@ -106,7 +230,7 @@ public sealed class NetworkPhysicsIntegrationTests
         var clientScene = new Scene.Scene("Client");
         var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
         clientManager.Mode = NetworkMode.Client;
-        clientManager.Port = port;
+        ConfigureTcpTransport(clientManager, port);
         var clientStats = clientManager.Owner.AddComponent<NetworkStatistics>();
         var clientObject = clientScene.CreateObject("Body");
         var clientIdentity = clientObject.AddComponent<NetworkIdentity>();
@@ -207,10 +331,10 @@ public sealed class NetworkPhysicsIntegrationTests
         probe.Stop();
         var hostScene = new Scene.Scene("Host");
         var hostTransport = hostScene.CreateObject("Transport").AddComponent<CountingTransportComponent>();
+        hostTransport.Transport.Port = port;
         var hostManager = hostScene.CreateObject("Manager").AddComponent<NetworkManager>();
         hostManager.Mode = NetworkMode.Host;
         hostManager.Transport = new ComponentReference(hostTransport.Id);
-        hostManager.Port = port;
         hostManager.MaxPlayers = 2;
         var start2 = hostScene.CreateObject("Second");
         start2.Transform.Position = new Vector3(20, 0, 0);
@@ -234,10 +358,10 @@ public sealed class NetworkPhysicsIntegrationTests
         second.Active = false;
         var clientScene = new Scene.Scene("Client");
         var clientTransport = clientScene.CreateObject("Transport").AddComponent<CountingTransportComponent>();
+        clientTransport.Transport.Port = port;
         var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
         clientManager.Mode = NetworkMode.Client;
         clientManager.Transport = new ComponentReference(clientTransport.Id);
-        clientManager.Port = port;
         var clientObject = clientScene.CreateObject("Player 2");
         var clientId = clientObject.AddComponent<NetworkIdentity>();
         clientId.NetworkId = 102;
@@ -293,6 +417,7 @@ public sealed class NetworkPhysicsIntegrationTests
     private sealed class CountingTransport : INetworkTransport
     {
         private readonly TcpNetworkTransport _tcp = new();
+        public int Port { get; set; } = NetworkTransports.DefaultPort;
         public int Listens;
         public int Connects;
         public INetworkListener Listen(string address, int port, NetworkSettings settings)
@@ -307,13 +432,16 @@ public sealed class NetworkPhysicsIntegrationTests
         }
     }
 
-    [Fact]
-    public async Task HostAndFourClientsSpawnPrefabPlayers()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HostAndFourClientsSpawnPrefabPlayers(bool useKcp)
     {
-        var probe = new TcpListener(IPAddress.Loopback, 0);
-        probe.Start();
-        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
+        using var probe = new Socket(AddressFamily.InterNetwork, useKcp ? SocketType.Dgram : SocketType.Stream,
+            useKcp ? ProtocolType.Udp : ProtocolType.Tcp);
+        probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        int port = ((IPEndPoint)probe.LocalEndPoint!).Port;
+        probe.Close();
         var source = new Scene.Scene("Prefab");
         var sourcePlayer = source.CreateObject("Player");
         sourcePlayer.AddComponent<NetworkIdentity>();
@@ -331,7 +459,14 @@ public sealed class NetworkPhysicsIntegrationTests
                 var scene = new Scene.Scene("Peer");
                 var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
                 manager.Mode = i == 0 ? NetworkMode.Host : NetworkMode.Client;
-                manager.Port = port;
+                if (useKcp)
+                {
+                    var transport = manager.Owner.AddComponent<KcpTransport>();
+                    transport.Port = port;
+                    manager.Transport = new ComponentReference(transport.Id);
+                }
+                else
+                    ConfigureTcpTransport(manager, port);
                 manager.MaxPlayers = 5;
                 manager.PlayerPrefab = "player.prefab";
                 manager.LocalPlayerTag = "Player";
@@ -399,7 +534,7 @@ public sealed class NetworkPhysicsIntegrationTests
         var hostScene = new Scene.Scene("Host");
         var hostManager = hostScene.CreateObject("Manager").AddComponent<NetworkManager>();
         hostManager.Mode = NetworkMode.Host;
-        hostManager.Port = port;
+        ConfigureTcpTransport(hostManager, port);
         var hostObject = hostScene.CreateObject("Owned body");
         var hostIdentity = hostObject.AddComponent<NetworkIdentity>();
         hostIdentity.NetworkId = 42;
@@ -408,7 +543,7 @@ public sealed class NetworkPhysicsIntegrationTests
         var clientScene = new Scene.Scene("Client");
         var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
         clientManager.Mode = NetworkMode.Client;
-        clientManager.Port = port;
+        ConfigureTcpTransport(clientManager, port);
         var clientObject = clientScene.CreateObject("Owned body");
         var clientIdentity = clientObject.AddComponent<NetworkIdentity>();
         clientIdentity.NetworkId = 42;
@@ -468,7 +603,7 @@ public sealed class NetworkPhysicsIntegrationTests
                 var scene = new Scene.Scene("Peer");
                 var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
                 manager.Mode = i == 0 ? NetworkMode.Host : NetworkMode.Client;
-                manager.Port = port;
+                ConfigureTcpTransport(manager, port);
                 manager.MaxPlayers = 3;
                 var obj = scene.CreateObject("Owned body");
                 var identity = obj.AddComponent<NetworkIdentity>();
@@ -527,7 +662,7 @@ public sealed class NetworkPhysicsIntegrationTests
         var scene = new Scene.Scene("Host");
         var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
         manager.Mode = NetworkMode.Host;
-        manager.Port = port;
+        ConfigureTcpTransport(manager, port);
         manager.MaxPlayers = 3;
         var target = scene.CreateObject("Target");
         var identity = target.AddComponent<NetworkIdentity>();
@@ -572,4 +707,10 @@ public sealed class NetworkPhysicsIntegrationTests
         }
     }
 
+    private static void ConfigureTcpTransport(NetworkManager manager, int port)
+    {
+        var transport = manager.Owner.AddComponent<TcpTransport>();
+        transport.Port = port;
+        manager.Transport = new ComponentReference(transport.Id);
+    }
 }

@@ -49,8 +49,13 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     public string Name => "Physics";
     public Vector3 Gravity { get; set; } = new(0f, -9.81f, 0f);
     public bool SimulationActive { get; set; } = true;
+    public bool MeasureNetworkingTime { get; set; }
+    public TimeSpan NetworkingUpdateTime { get; private set; }
+    public int RemoteNetworkPeerCount => _networkSession?.RemotePeerCount ?? 0;
     public Func<GameObject, PhysicsMeshData?>? MeshDataResolver { get; set; }
     public Func<AssetReference, PrefabAsset>? PlayerPrefabResolver { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int? NetworkPortOverride { get; set; }
     public float RenderInterpolationAlpha { get; private set; } = 1f;
     public bool IsWorldInitialized => _world is not null;
 
@@ -202,8 +207,23 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             }
         }
         ApplyWheelVisuals();
-        if (SimulationActive)
+        if (!SimulationActive)
+            return;
+        if (!MeasureNetworkingTime)
+        {
             UpdateNetworking(frameTime.DeltaTime);
+            return;
+        }
+
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            UpdateNetworking(frameTime.DeltaTime);
+        }
+        finally
+        {
+            NetworkingUpdateTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        }
     }
 
     private void UpdateNetworking(float deltaSeconds)

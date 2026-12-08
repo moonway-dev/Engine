@@ -34,15 +34,12 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private SceneAssetSource? _assetSource;
     private Task<SceneModel>? _load;
     private Task<SceneModel>? _transition;
-    private NetworkManager? _transitionManager;
-    private NetworkMode _transitionMode;
+    private SceneLoadRequest? _transitionRequest;
 
     private SceneModel? _scene;
     private string? _scenePath;
     private IEngineContext? _context;
-    private long _lastPresentation;
-    private bool _presentationWasFocused;
-    private bool _multiplayerPresentation;
+    private readonly PlayerFramePacer _framePacer = new();
     private IWindow? _window;
     private ILogger? _log;
     private string _lastStage = string.Empty;
@@ -51,6 +48,10 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private int _readyFrameIndex = -1;
     private bool _wired;
     private bool _sceneReady;
+    private FrameStatsSample? _frameStats;
+
+    private readonly record struct FrameStatsSample(long Timestamp, ulong Updates, ulong Presented,
+        ulong Submitted, ulong Skipped, ulong Throttled, TimeSpan Networking);
 
     public string Name => "Player";
 
@@ -93,7 +94,9 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         {
             vulkan.NonBlockingFrames = true;
             _renderer.ShouldPresentFrame = ShouldPresent;
+            _renderer.FramePresented += _framePacer.OnPresented;
         }
+        _physics.MeasureNetworkingTime = _options.FrameStats;
         _scripting.AlwaysPlay = true;
         _physics.SimulationActive = true;
         _behaviours.SimulationActive = true;
@@ -102,30 +105,19 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Shutdown()
     {
+        _renderer.FramePresented -= _framePacer.OnPresented;
+        if (_renderer.ShouldPresentFrame == ShouldPresent)
+            _renderer.ShouldPresentFrame = null;
+        _physics.MeasureNetworkingTime = false;
     }
 
     private bool ShouldPresent()
     {
-        if (_window is null || !_window.IsVisible || _window.IsMinimized)
-        {
-            _lastPresentation = 0;
-            Thread.Sleep(1);
-            return false;
-        }
-
-        bool focused = _window.IsFocused;
-        long now = Stopwatch.GetTimestamp();
-        int maxFramesPerSecond = focused ? (_multiplayerPresentation ? 60 : 0) : 30;
-        if (focused == _presentationWasFocused && maxFramesPerSecond > 0
-            && Stopwatch.GetElapsedTime(_lastPresentation, now).TotalSeconds < 1.0 / maxFramesPerSecond)
-        {
-            Thread.Sleep(1);
-            return false;
-        }
-
-        _presentationWasFocused = focused;
-        _lastPresentation = now;
-        return true;
+        bool visible = _window is { IsVisible: true, IsMinimized: false };
+        if (_framePacer.ShouldAttempt(Stopwatch.GetTimestamp(), visible, _window?.IsFocused == true))
+            return true;
+        Thread.Sleep(1);
+        return false;
     }
 
     private void StartSceneLoad()
@@ -237,25 +229,23 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         AttachLoadedScene();
     }
 
-    private void AttachLoadedScene()
+    private void AttachLoadedScene(bool applyNetworkOptions = true)
     {
         SceneModel scene = _scene!;
-        EnsureHudDocument(scene);
+        scene.SceneLoader = StartSceneTransition;
+        scene.BeginRuntime();
         _renderer.AttachScene(scene);
         foreach (var manager in scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<Engine.Scene.NetworkManager>()))
         {
-            manager.BindSceneStarter(StartNetworkScene);
-            manager.Mode = _options.NetworkMode ?? manager.Mode;
+            manager.Mode = applyNetworkOptions ? _options.NetworkMode ?? manager.Mode : manager.Mode;
             manager.Address = _options.NetworkAddress ?? manager.Address;
-            manager.Port = _options.NetworkPort ?? manager.Port;
             if (_options.NetworkTransport is { } transportName)
             {
                 manager.TransportName = transportName;
                 manager.Transport = ComponentReference.Empty;
             }
         }
-        _multiplayerPresentation = scene.EnumerateHierarchy().Any(gameObject =>
-            gameObject.GetComponent<NetworkManager>() is { Enabled: true, Mode: not NetworkMode.Offline });
+        _physics.NetworkPortOverride = _options.NetworkPort;
         _physics.AttachScene(scene);
         _behaviours.AttachScene(scene);
         _scripting.AttachScene(scene);
@@ -265,46 +255,55 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             _ui.PlayMode = true;
         _settleStart = Stopwatch.GetTimestamp();
         _settledFrames = 0;
+        _frameStats = null;
     }
 
-    private bool StartNetworkScene(NetworkManager manager, string scenePath, NetworkMode mode)
+    private bool StartSceneTransition(SceneLoadRequest request)
     {
-        if (_transition is not null || _scene is null || _assetSource is null || _context is null || manager.Owner.Parent is not null || string.IsNullOrWhiteSpace(scenePath))
+        if (_transition is not null || _scene is null || _assetSource is null || _context is null || string.IsNullOrWhiteSpace(request.Path))
             return false;
-        string path = Path.IsPathRooted(scenePath) ? scenePath : Path.Combine(_projectRoot, scenePath);
+        string path = Path.IsPathRooted(request.Path) ? request.Path : Path.Combine(_projectRoot, request.Path);
         if (!VirtualFileSystem.Exists(path))
         {
-            manager.Status = $"Scene not found: {scenePath}";
+            request.Failed?.Invoke($"Scene not found: {request.Path}");
             return false;
         }
-        _transitionManager = manager;
-        _transitionMode = mode;
-        manager.Status = "Loading scene";
+        _transitionRequest = request;
         _transition = SceneManager.LoadAsync(path, _assetSource, _context.Dispatcher, _log, new ProgressRelay(OnLoadProgress));
         return true;
     }
 
     private void PollTransition()
     {
-        if (_transition is not { IsCompleted: true } transition || _transitionManager is not { } manager || _scene is null)
+        if (_transition is not { IsCompleted: true } transition || _transitionRequest is not { } request || _scene is null)
             return;
         _transition = null;
-        _transitionManager = null;
+        _transitionRequest = null;
         if (!transition.IsCompletedSuccessfully)
         {
-            manager.Status = transition.Exception?.GetBaseException().Message ?? "Scene loading was cancelled.";
+            request.Failed?.Invoke(transition.Exception?.GetBaseException().Message ?? "Scene loading was cancelled.");
             return;
         }
-        SceneModel previous = _scene;
-        SceneModel next = transition.Result;
-        _scripting.DetachScene(previous);
-        previous.MoveRootTo(manager.Owner, next);
-        manager.Enabled = true;
-        manager.Mode = _transitionMode;
-        _scene = next;
-        _sceneReady = false;
-        _readyFrameIndex = -1;
-        AttachLoadedScene();
+        try
+        {
+            SceneModel previous = _scene;
+            SceneModel next = transition.Result;
+            request.Prepare?.Invoke(next);
+            previous.MoveDontDestroyOnLoadTo(next);
+            _scripting.DetachScene(previous);
+            _behaviours.DetachScene(previous);
+            previous.SceneLoader = null;
+            request.Completed?.Invoke();
+            _scene = next;
+            _sceneReady = false;
+            _readyFrameIndex = -1;
+            AttachLoadedScene(applyNetworkOptions: false);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
+        {
+            request.Failed?.Invoke(exception.Message);
+            _log?.Error($"Scene transition failed: {exception.Message}");
+        }
     }
 
     private void UpdateSceneReady(in FrameTime frameTime)
@@ -325,46 +324,25 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _log?.Information($"Scene ready after {frameTime.FrameIndex} frame(s)");
     }
 
-    private void EnsureHudDocument(SceneModel scene)
+    private void ReportFrameStats(ulong update)
     {
-        if (!VirtualFileSystem.Exists(Path.Combine(_projectRoot, "Ui", "HUD.xaml"))
-            || !scene.ComponentRegistry.Contains("HudController")
-            || PlayerPrefabContainsHud(scene)
-            || scene.EnumerateHierarchy().Any(gameObject => gameObject.GetComponent<UIDocument>() is not null))
+        var current = new FrameStatsSample(Stopwatch.GetTimestamp(), update, _renderer.PresentedFrameCount,
+            _renderer.SubmittedFrameCount, _renderer.SkippedAcquireCount, _renderer.ThrottledFrameCount, _physics.NetworkingUpdateTime);
+        if (_frameStats is not { } previous)
+        {
+            _frameStats = current;
             return;
-        GameObject hudObject = scene.CreateObject("HUD");
-        UIDocument hudDocument = hudObject.AddComponent<UIDocument>();
-        hudDocument.XamlSource = "Ui/HUD.xaml";
-        if (hudObject.AddComponent("HudController") is Script hudScript && hudScript.Instance is not null)
-        {
-            GameObject? carObject = scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.Name == "Car");
-            Type scriptType = hudScript.Instance.GetType();
-            scriptType.GetField("Car")?.SetValue(hudScript.Instance, new EntityReference(carObject is null ? Guid.Empty : carObject.Id));
-            scriptType.GetField("Ui")?.SetValue(hudScript.Instance, new EntityReference(hudObject.Id));
         }
-    }
 
-    private bool PlayerPrefabContainsHud(SceneModel scene)
-    {
-        foreach (NetworkManager manager in scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()))
-        {
-            if (manager.PlayerPrefab.IsEmpty)
-                continue;
-            try
-            {
-                PrefabAsset? prefab = _physics.PlayerPrefabResolver?.Invoke(manager.PlayerPrefab);
-                if (prefab?.Snapshot.Objects.Any(gameObject => gameObject.Components.Any(component =>
-                    scene.ComponentRegistry.GetRegisteredType(component.Type) == typeof(UIDocument)
-                    || component.Type.Equals("UI Document", StringComparison.OrdinalIgnoreCase)
-                    || component.Type.Equals(nameof(UIDocument), StringComparison.OrdinalIgnoreCase))) == true)
-                    return true;
-            }
-            catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
-            {
-                _log?.Warning($"Unable to inspect player prefab HUD: {exception.Message}");
-            }
-        }
-        return false;
+        double seconds = Stopwatch.GetElapsedTime(previous.Timestamp, current.Timestamp).TotalSeconds;
+        if (seconds < 1)
+            return;
+        _frameStats = current;
+        ulong updates = current.Updates - previous.Updates;
+        string presented = _renderer.HasPresentationFeedback
+            ? ((current.Presented - previous.Presented) / seconds).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)
+            : "n/a";
+        _log?.Information(FormattableString.Invariant($"Frame stats: focused={_window?.IsFocused == true} peers={_physics.RemoteNetworkPeerCount} present_fps={presented} submit_fps={(current.Submitted - previous.Submitted) / seconds:F1} update_hz={updates / seconds:F1} skipped_acquire={current.Skipped - previous.Skipped} throttled={current.Throttled - previous.Throttled} net_ms_per_update={(current.Networking - previous.Networking).TotalMilliseconds / Math.Max(1, updates):F3}"));
     }
 
     public void Update(in FrameTime frameTime)
@@ -375,6 +353,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         PollSceneLoad(frameTime);
         PollTransition();
         UpdateSceneReady(frameTime);
+        if (_options.FrameStats && _sceneReady)
+            ReportFrameStats(frameTime.FrameIndex);
         if (_scene is null)
             return;
         if (_sceneReady && _options.Frames > 0 && _readyFrameIndex >= 0

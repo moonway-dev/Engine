@@ -100,7 +100,7 @@ public sealed class HierarchyCommands
         if (!BelongsToDocument(gameObject))
             return false;
         ValidateParent(newParent);
-        if (gameObject!.Parent == newParent)
+        if (gameObject!.Parent == newParent || (gameObject.IsDontDestroyOnLoad && newParent is not null))
             return false;
         if (newParent == gameObject || (newParent is not null && gameObject.IsAncestorOf(newParent)))
             return false;

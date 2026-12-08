@@ -68,6 +68,8 @@ public abstract class ScriptBehaviour : IAudioFilterRead
 
     public void Destroy(GameObject gameObject) => gameObject.Destroy();
 
+    public void DontDestroyOnLoad(GameObject gameObject) => gameObject.DontDestroyOnLoad();
+
     public void Log(string message) => Engine.Scripting.Log.Info(Name, message);
 
     public Vector3 GetLinearVelocity() => Physics.GetLinearVelocity(Owner);

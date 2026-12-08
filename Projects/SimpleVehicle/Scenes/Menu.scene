@@ -53,10 +53,10 @@
             "MaxPlayers": 8,
             "MaxStateBytes": 1048576,
             "Mode": "Offline",
+            "OfflineScene": "Scenes/Menu.scene",
             "PlayerPrefab": "Prefabs/Car.prefab",
-            "Port": 7777,
             "TickRate": 60,
-            "Transport": "0c796c31-4010-4b24-8ff0-243ca8bfa705",
+            "Transport": "d9f919cf-0c88-4d44-a94c-8deedc31a11a",
             "TransportName": "Tcp"
           },
           "referenceKinds": {
@@ -64,14 +64,24 @@
           }
         },
         {
-          "id": "0c796c31-4010-4b24-8ff0-243ca8bfa705",
-          "type": "TcpTransport",
-          "enabled": true
-        },
-        {
           "id": "0e78a0f8-50af-4605-8435-f5dbb119ce60",
           "type": "NetworkStatistics",
           "enabled": true
+        },
+        {
+          "id": "d9f919cf-0c88-4d44-a94c-8deedc31a11a",
+          "type": "KcpTransport",
+          "enabled": true,
+          "properties": {
+            "CongestionWindow": false,
+            "FastResend": 2,
+            "Interval": 10,
+            "NoDelay": true,
+            "Port": 7777,
+            "ReceiveWindowSize": 4096,
+            "SendWindowSize": 4096,
+            "Timeout": 10000
+          }
         }
       ],
       "unknownComponents": []
@@ -127,7 +137,6 @@
           "properties": {
             "Script": "SettingsMenu",
             "Enabled": true,
-            "BackgroundLayer": "MenuBackground",
             "InputActions": "Vehicle.actions",
             "ToggleWithMenuAction": false
           }

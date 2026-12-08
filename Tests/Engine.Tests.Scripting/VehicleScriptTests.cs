@@ -17,6 +17,8 @@ public sealed class VehicleScriptTests : IDisposable
         Script script = owner.AddComponent<Script>();
         T behaviour = new();
         typeof(ScriptBehaviour).GetProperty(nameof(ScriptBehaviour.Component))!.SetValue(behaviour, script);
+        if (behaviour is LocalPlayerHud)
+            typeof(Script).GetProperty(nameof(Script.Instance))!.SetValue(script, behaviour);
         return behaviour;
     }
 
@@ -136,6 +138,117 @@ public sealed class VehicleScriptTests : IDisposable
         Assert.Equal(visible, hud.Active);
         controller.OnDisable();
         Assert.False(hud.Active);
+    }
+
+    [Fact]
+    public void RemoteHudStaysHiddenAcrossManagerShutdownAndRemoval()
+    {
+        var manager = _scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Client;
+        GameObject player = _scene.CreateObject("Remote");
+        player.AddComponent<NetworkIdentity>().OwnerId = 2;
+        GameObject hud = _scene.CreateObject("HUD");
+        hud.SetParent(player);
+        LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
+        controller.Hud = new EntityReference(hud.Id);
+        controller.OnStart();
+        Assert.False(hud.Active);
+        manager.LocalPlayerId = 1;
+        controller.OnUpdate();
+        Assert.False(hud.Active);
+        manager.Enabled = false;
+        controller.OnUpdate();
+        Assert.False(hud.Active);
+        manager.Mode = NetworkMode.Offline;
+        controller.OnUpdate();
+        Assert.False(hud.Active);
+        manager.Owner.RemoveComponent(manager);
+        controller.OnUpdate();
+        Assert.False(hud.Active);
+    }
+
+    [Fact]
+    public void LocalHudWaitsForActiveManagerAndAssignedOwnership()
+    {
+        var inactive = _scene.CreateObject("Inactive manager").AddComponent<NetworkManager>();
+        inactive.Enabled = false;
+        var manager = _scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Client;
+        GameObject player = _scene.CreateObject("Local");
+        player.AddComponent<NetworkIdentity>().OwnerId = 2;
+        GameObject hud = _scene.CreateObject("HUD");
+        hud.SetParent(player);
+        LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
+        controller.Hud = new EntityReference(hud.Id);
+        controller.OnStart();
+        Assert.False(hud.Active);
+        manager.LocalPlayerId = 2;
+        controller.OnUpdate();
+        Assert.True(hud.Active);
+        manager.Enabled = false;
+        controller.OnUpdate();
+        Assert.False(hud.Active);
+    }
+
+    [Fact]
+    public void OfflinePlayersShareOneHudAndTransferItWhenUnavailable()
+    {
+        (GameObject player, GameObject hud, LocalPlayerHud controller) CreatePlayer(string name)
+        {
+            GameObject player = _scene.CreateObject(name);
+            player.AddComponent<NetworkIdentity>();
+            GameObject hud = _scene.CreateObject(name + " HUD");
+            hud.SetParent(player);
+            LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
+            controller.Hud = new EntityReference(hud.Id);
+            return (player, hud, controller);
+        }
+        var first = CreatePlayer("First");
+        var second = CreatePlayer("Second");
+        second.controller.OnUpdate();
+        Assert.True(first.hud.Active);
+        Assert.False(second.hud.Active);
+        first.player.Active = false;
+        second.controller.OnUpdate();
+        Assert.False(first.hud.Active);
+        Assert.True(second.hud.Active);
+        first.player.Active = true;
+        second.controller.OnUpdate();
+        Assert.True(first.hud.Active);
+        Assert.False(second.hud.Active);
+        _scene.Remove(first.player);
+        second.controller.OnUpdate();
+        Assert.True(second.hud.Active);
+    }
+
+    [Fact]
+    public void NetworkPlayersShareOneHudAndFollowOwnershipChanges()
+    {
+        var manager = _scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Client;
+        var players = new List<(NetworkIdentity identity, GameObject hud, LocalPlayerHud controller)>();
+        foreach (int owner in new[] { 1, 1, 2 })
+        {
+            GameObject player = _scene.CreateObject("Player");
+            NetworkIdentity identity = player.AddComponent<NetworkIdentity>();
+            identity.OwnerId = owner;
+            GameObject hud = _scene.CreateObject("HUD");
+            hud.SetParent(player);
+            LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
+            controller.Hud = new EntityReference(hud.Id);
+            players.Add((identity, hud, controller));
+        }
+        players[0].controller.OnUpdate();
+        Assert.All(players, player => Assert.False(player.hud.Active));
+        manager.LocalPlayerId = 1;
+        players[2].controller.OnUpdate();
+        Assert.Equal(new[] { true, false, false }, players.Select(player => player.hud.Active));
+        players[0].controller.Enabled = false;
+        players[1].controller.OnUpdate();
+        Assert.Equal(new[] { false, true, false }, players.Select(player => player.hud.Active));
+        manager.LocalPlayerId = 2;
+        players[1].controller.OnUpdate();
+        Assert.Equal(new[] { false, false, true }, players.Select(player => player.hud.Active));
     }
 
     [Fact]

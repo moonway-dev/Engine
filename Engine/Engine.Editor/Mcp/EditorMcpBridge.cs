@@ -25,6 +25,7 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
     private readonly string _scriptsRoot;
     private readonly int _mainThreadId;
     private readonly ConcurrentQueue<PendingWork> _queue = [];
+    private readonly object _disposeGate = new();
     private bool _disposed;
 
     public EditorMcpBridge(
@@ -62,7 +63,11 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
         if (Environment.CurrentManagedThreadId == _mainThreadId)
             return action.DynamicInvoke()!;
         PendingWork work = new(action);
-        _queue.Enqueue(work);
+        lock (_disposeGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _queue.Enqueue(work);
+        }
         if (!work.Completed.Wait(MainThreadTimeoutMilliseconds))
             throw new TimeoutException("The editor main thread did not respond in time.");
         if (work.Error is not null)
@@ -338,7 +343,15 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
         File.WriteAllText(resolved, content);
     });
 
-    public void Dispose() => _disposed = true;
+    public void Dispose()
+    {
+        lock (_disposeGate)
+        {
+            _disposed = true;
+            while (_queue.TryDequeue(out PendingWork? work))
+                work.Cancel();
+        }
+    }
 
     private Engine.Mcp.McpSceneInfo DescribeScene()
     {
@@ -394,6 +407,12 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
         public object? Result { get; private set; }
 
         public Exception? Error { get; private set; }
+
+        public void Cancel()
+        {
+            Error = new ObjectDisposedException(nameof(EditorMcpBridge));
+            Completed.Set();
+        }
 
         public void Execute()
         {

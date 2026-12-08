@@ -1,4 +1,6 @@
-//#param float Intensity = 0.3 [0,1] "Film grain strength"
+// Color posterization with optional 2x2 ordered dithering.
+//#param float Levels = 6.0 [2,32] "Number of tonal levels per channel"
+//#param float Dither = 0.0 [0,1] "Ordered dither amount"
 
 [[vk::binding(0, 0)]] Texture2D<float4> sceneColor;
 [[vk::binding(3, 0)]] SamplerState linearSampler;
@@ -26,20 +28,18 @@ FullscreenVertexOutput vsMain(uint vertexId : SV_VertexID)
     return output;
 }
 
-float noise(float2 seed)
-{
-    return frac(sin(dot(seed, float2(12.9898, 78.233))) * 43758.5453);
-}
-
 [shader("fragment")]
 float4 psMain(FullscreenVertexOutput input) : SV_Target
 {
-    uint width;
-    uint height;
-    sceneColor.GetDimensions(width, height);
-    float intensity = saturate(fx.Values[0].x);
     float3 color = sceneColor.SampleLevel(linearSampler, input.uv, 0).rgb;
-    float grain = noise(input.uv * float2(width, height) + fx.Globals.x * 137.0) - 0.5;
-    color += grain * intensity * 0.12;
+    float2 pixel = floor(input.position.xy);
+    float checker = frac((pixel.x + pixel.y) * 0.5);
+    float dither = (checker - 0.25) * 2.0;
+
+    float levels = max(round(fx.Values[0].x), 2.0);
+    color += dither * fx.Values[1].x / levels;
+    color = saturate(color);
+    color = floor(color * (levels - 1.0) + 0.5) / (levels - 1.0);
+
     return float4(color, 1.0);
 }

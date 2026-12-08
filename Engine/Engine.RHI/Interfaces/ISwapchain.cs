@@ -12,6 +12,8 @@ public interface ISwapchain : IDisposable
 
     bool VSync { get; set; }
 
+    bool IsSuspended => false;
+
     ITexture GetRenderTarget(uint imageIndex);
 
     void Resize(Size2D newExtent);

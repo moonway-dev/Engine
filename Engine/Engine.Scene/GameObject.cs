@@ -25,6 +25,15 @@ public sealed class GameObject
 
     public PrefabInstance? PrefabInstance { get; internal set; }
 
+    public bool IsDontDestroyOnLoad { get; private set; }
+
+    public void DontDestroyOnLoad()
+    {
+        if (Parent is not null)
+            throw new InvalidOperationException("Only root objects can be marked DontDestroyOnLoad.");
+        IsDontDestroyOnLoad = true;
+    }
+
     public bool IsActiveInHierarchy
     {
         get
@@ -94,6 +103,7 @@ public sealed class GameObject
         if (!_components.Contains(component) || !ReferenceEquals(component.Owner, this))
             throw new InvalidOperationException("The component is not attached to this GameObject.");
         component.OnAttach();
+        Scene.StartRuntimeComponent(component);
     }
 
     internal void RemoveComponentAfterFailedAttach(Component component)
@@ -119,6 +129,7 @@ public sealed class GameObject
         try
         {
             component.OnAttach();
+            Scene.StartRuntimeComponent(component);
         }
         catch
         {
@@ -201,6 +212,8 @@ public sealed class GameObject
 
     public void SetParent(GameObject? newParent)
     {
+        if (newParent is not null && IsDontDestroyOnLoad)
+            throw new InvalidOperationException("A DontDestroyOnLoad object must remain a root object.");
         if (newParent == this)
             throw new InvalidOperationException("Cannot parent a GameObject to itself.");
         if (newParent is not null && !ReferenceEquals(newParent.Scene, Scene))

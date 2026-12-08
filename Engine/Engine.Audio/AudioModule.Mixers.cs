@@ -28,6 +28,15 @@ public sealed partial class AudioModule
         LoadMixers();
     }
 
+    public void AttachProject(Engine.Scene.Scene scene, string projectRoot, IEnumerable<AudioMixer> mixers)
+    {
+        string root = Path.GetFullPath(projectRoot);
+        AttachScene(scene);
+        _projectRoot = root;
+        _mixers.Clear();
+        AddMixers(mixers);
+    }
+
     public void CreateMixer(string name, string? projectPath = null)
     {
         name = name.Trim();
@@ -73,17 +82,21 @@ public sealed partial class AudioModule
             if (project.RootElement.ValueKind != JsonValueKind.Object
                 || !project.RootElement.TryGetProperty(MixersProperty, out JsonElement settings))
                 return;
-            AudioMixer?[] mixers = settings.Deserialize<AudioMixer?[]>() ?? [];
-            foreach (AudioMixer? mixer in mixers)
-            {
-                if (mixer is not null && mixer.Id != Guid.Empty && !string.IsNullOrWhiteSpace(mixer.Name)
-                    && FindMixer(mixer.Name) is null)
-                    _mixers.TryAdd(mixer.Id, mixer);
-            }
+            AddMixers(settings.Deserialize<AudioMixer?[]>() ?? []);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             _log?.Warning($"Could not load audio mixers: {exception.Message}");
+        }
+    }
+
+    private void AddMixers(IEnumerable<AudioMixer?> mixers)
+    {
+        foreach (AudioMixer? mixer in mixers)
+        {
+            if (mixer is not null && mixer.Id != Guid.Empty && !string.IsNullOrWhiteSpace(mixer.Name)
+                && FindMixer(mixer.Name) is null)
+                _mixers.TryAdd(mixer.Id, mixer);
         }
     }
 }

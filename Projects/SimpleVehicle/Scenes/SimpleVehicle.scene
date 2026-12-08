@@ -168,13 +168,16 @@
           "properties": {
             "Steps": [
               {
-                "Enabled": false,
+                "Enabled": true,
                 "Shader": "Shaders/MotionBlur.slang",
                 "Stage": "AfterPostProcess",
                 "Order": 0,
                 "Values": {
-                  "MaxLength": 64,
-                  "Strength": 1
+                  "MaxLength": 48.274,
+                  "Strength": 1,
+                  "Shutter": 0.857,
+                  "MotionThreshold": 0.252,
+                  "DepthThreshold": 0.015
                 }
               },
               {
@@ -182,25 +185,6 @@
                 "Shader": "Shaders/Vignette.slang",
                 "Stage": "AfterPostProcess",
                 "Order": 1
-              },
-              {
-                "Enabled": false,
-                "Shader": "Shaders/ChromaticAberration.slang",
-                "Stage": "AfterUI",
-                "Order": 2,
-                "Values": {
-                  "Scale": 0.02,
-                  "Strength": 1
-                }
-              },
-              {
-                "Enabled": false,
-                "Shader": "Shaders/FilmGrain.slang",
-                "Stage": "AfterPostProcess",
-                "Order": 3,
-                "Values": {
-                  "Intensity": 1
-                }
               },
               {
                 "Enabled": true,
@@ -3896,6 +3880,9 @@
           "properties": {
             "Script": "RadioManager",
             "Enabled": true,
+            "BackgroundStations": true,
+            "LocalPlayerTag": "Player",
+            "StartPowered": false,
             "Stations": [
               {
                 "name": "RAP RADIO",
@@ -3908,9 +3895,9 @@
                     "clip": "Radio/Rap Radio/FLA Flow (feat 454) - Denzel Curry.mp3"
                   },
                   {
-                    "title": "One of Them Ones (feat. Quavo & Rob49)",
+                    "title": "One of Them Ones (feat. Quavo \u0026 Rob49)",
                     "artist": "Mustard",
-                    "clip": "Radio/Rap Radio/One of Them Ones (feat Quavo & Rob49) - Mustard.mp3"
+                    "clip": "Radio/Rap Radio/One of Them Ones (feat Quavo \u0026 Rob49) - Mustard.mp3"
                   },
                   {
                     "title": "soak city (feat. BlueBucksClan)",
@@ -3979,9 +3966,7 @@
                 ]
               }
             ],
-            "BackgroundStations": true,
-            "Volume": 0.22,
-            "StartPowered": false
+            "Volume": 0.22
           }
         },
         {

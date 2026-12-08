@@ -4,6 +4,8 @@ public abstract class Component
 {
     public Guid Id { get; internal set; } = Guid.NewGuid();
 
+    internal bool PlayStarted { get; set; }
+
     public GameObject Owner { get; internal set; } = null!;
 
     public Transform Transform => Owner.Transform;

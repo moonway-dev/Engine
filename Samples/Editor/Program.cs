@@ -40,7 +40,16 @@ internal static class Program
         }
         RendererModule renderer = new(rhiModule, Path.Combine(AppContext.BaseDirectory, "Shaders"));
         PhysicsModule physics = new();
-        string projectRoot = options.ProjectPath is not null ? ResolveExplicitProjectRoot(options.ProjectPath) : ResolveProjectRoot();
+        string projectRoot;
+        try
+        {
+            projectRoot = options.ProjectPath is not null ? ResolveExplicitProjectRoot(options.ProjectPath) : ResolveProjectRoot();
+        }
+        catch (DirectoryNotFoundException exception)
+        {
+            Console.Error.WriteLine(exception.Message);
+            return 1;
+        }
         ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
 {
     Physics = physics,
@@ -382,9 +391,13 @@ internal sealed class EditorAppModule(
         {
             if (args.Current is not null)
             {
+                if (args.Previous is not null && !ReferenceEquals(args.Previous, args.Current))
+                {
+                    scripting.DetachScene(args.Previous);
+                    behaviours.DetachScene(args.Previous);
+                }
                 _scene = args.Current;
                 _cameraObject = null;
-                EnsureHudDocument(args.Current);
                 physics.AttachScene(args.Current);
                 behaviours.AttachScene(args.Current);
                 scripting.AttachScene(args.Current);
@@ -394,40 +407,87 @@ internal sealed class EditorAppModule(
 
     private void OnProjectOpenRequested(string projectFilePath)
     {
-        if (_editor is null)
-            return;
         try
         {
             OpenProject(projectFilePath);
         }
-        catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+        catch (Exception exception)
         {
-            if (_editor.Context is { } context)
+            if (_editor?.Context is { } context)
                 context.Error = $"Failed to open project: {exception.Message}";
+            _log?.Error($"Failed to open project '{projectFilePath}': {exception}");
         }
     }
 
     private void OpenProject(string projectFilePath)
     {
         EditorModule editor = _editor!;
-        editor.PlayMode?.ExitPlay();
-        string projectRoot = Path.GetDirectoryName(Path.GetFullPath(projectFilePath))!;
-        audio.SetProjectRoot(projectRoot);
-        _assets = new AssetDatabase(rhiModule.Instance!.Device, projectRoot);
-        renderer.ProjectRoot = projectRoot;
-        renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
-        editor.SetAssetsRoot(projectRoot);
-        editor.MaterialStore = _assets.Materials;
-        editor.ModelAssets = _assets;
-        scripting.SetScriptsRoot(Path.Combine(projectRoot, "Scripts"));
-        scripting.AssetsRoot = projectRoot;
-        string? scenePath = FindLastOpenedScene(projectRoot) ?? FindFirstScene(projectRoot);
-        Engine.Scene.Scene scene = scenePath is not null ? Engine.Scene.SceneManager.Load(scenePath) : new Engine.Scene.Scene("Untitled");
-        if (scenePath is not null)
-            WriteLastOpenedScene(projectRoot, scenePath);
-        _scene = scene;
-        _cameraObject = scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.GetComponent<Engine.Scene.Camera>() is not null);
-        editor.AttachScene(scene, scenePath);
+        if (!editor.CanSwitchProject)
+            throw new InvalidOperationException("Stop play mode before switching projects.");
+        using ProjectSwitchPreparation project = ProjectSwitchPreparation.Prepare(projectFilePath, scripting);
+        AssetDatabase previousAssets = _assets!;
+        string previousRoot = projectRoot;
+        string? previousRendererRoot = renderer.ProjectRoot;
+        string? previousShaderCache = renderer.ShaderCacheDirectory;
+        string? previousCloudsCache = renderer.CloudsCacheDirectory;
+        AssetDatabase nextAssets = new(_rhi!.Device, project.Root);
+        try
+        {
+            nextAssets.Diagnostic += message => _log?.Warning(message);
+            editor.SwitchProject(project, nextAssets, transaction => transaction.Step(() =>
+            {
+                projectRoot = project.Root;
+                _assets = nextAssets;
+                renderer.ProjectRoot = project.Root;
+                renderer.ShaderCacheDirectory = Path.Combine(project.Root, "Cache", "Shaders");
+                renderer.CloudsCacheDirectory = Path.Combine(project.Root, "Cache", "Clouds");
+            }, () =>
+            {
+                projectRoot = previousRoot;
+                _assets = previousAssets;
+                renderer.ProjectRoot = previousRendererRoot;
+                renderer.ShaderCacheDirectory = previousShaderCache;
+                renderer.CloudsCacheDirectory = previousCloudsCache;
+            }));
+        }
+        catch
+        {
+            ReleaseProjectAssets(nextAssets);
+            throw;
+        }
+        _cameraObject = null;
+        _flyInitialized = false;
+        ReleaseProjectAssets(previousAssets);
+    }
+
+    private void ReleaseProjectAssets(AssetDatabase assets)
+    {
+        try
+        {
+            _rhi?.WaitIdle();
+            assets.Dispose();
+        }
+        catch (Exception exception)
+        {
+            _log?.Warning($"Could not release project assets: {exception.Message}");
+        }
+    }
+
+    private void BindAssetResolvers()
+    {
+        renderer.MeshResolver = key => _assets!.LoadMesh(key);
+        renderer.MeshRequestResolver = key => _assets!.RequestMesh(key);
+        renderer.ClusterProxyResolver = mesh => _assets!.GetClusterProxyMesh(mesh);
+        renderer.ClusterResidencyResolver = mesh => _assets!.TryRestoreClusters(mesh);
+        renderer.MeshImportFailedResolver = key => _assets!.IsMeshImportFailed(key);
+        renderer.SkinnedMeshRequestResolver = key => _assets!.RequestSkinnedMesh(key);
+        renderer.SkinnedModelPartRequestResolver = (key, part) => _assets!.RequestSkinnedMesh(key, part);
+        renderer.ModelPartRequestResolver = (key, part) => _assets!.RequestMesh(key, part);
+        physics.MeshDataResolver = gameObject => _assets!.RequestPhysicsMesh(gameObject);
+        physics.PlayerPrefabResolver = reference => PrefabAsset.Load(_assets!.Catalog.ResolvePath(reference), reference.Key);
+        AnimationModelResolver.SkeletonResolver = key => _assets!.GetModelSkeleton(key);
+        AnimationModelResolver.ClipResolver = (key, clip) => _assets!.GetClip(key, clip);
+        AnimationModelResolver.LibraryResolver = (key, library) => _assets!.GetAnimationLibrary(key, library);
     }
 
     public void Initialize(IEngineContext context)
@@ -443,22 +503,6 @@ internal sealed class EditorAppModule(
         physics.SimulationActive = !options.Editor;
         behaviours.SimulationActive = !options.Editor;
         audio.SimulationActive = !options.Editor;
-    }
-
-    private void EnsureHudDocument(Engine.Scene.Scene scene)
-    {
-        if (scene.EnumerateHierarchy().Any(gameObject => gameObject.GetComponent<Engine.Scene.UIDocument>() is not null))
-            return;
-        GameObject hudObject = scene.CreateObject("HUD");
-        Engine.Scene.UIDocument hudDocument = hudObject.AddComponent<Engine.Scene.UIDocument>();
-        hudDocument.XamlSource = "Ui/HUD.xaml";
-        if (scene.ComponentRegistry.Contains("HudController") && hudObject.AddComponent("HudController") is Engine.Scene.Script hudScript && hudScript.Instance is not null)
-        {
-            GameObject? carObject = scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.Name == "Car");
-            Type scriptType = hudScript.Instance.GetType();
-            scriptType.GetField("Car")?.SetValue(hudScript.Instance, new Engine.Scene.EntityReference(carObject is null ? Guid.Empty : carObject.Id));
-            scriptType.GetField("Ui")?.SetValue(hudScript.Instance, new Engine.Scene.EntityReference(hudObject.Id));
-        }
     }
 
     private void EnsureScene()
@@ -486,9 +530,8 @@ internal sealed class EditorAppModule(
             _scene = new Engine.Scene.Scene("Untitled");
         }
 
-        EnsureHudDocument(_scene);
         _cameraObject = _scene.EnumerateHierarchy().FirstOrDefault(gameObject => gameObject.GetComponent<Engine.Scene.Camera>() is not null);
-        renderer.MeshResolver = _assets.LoadMesh;
+        BindAssetResolvers();
         if (Environment.GetEnvironmentVariable("ENGINE_NOGI") == "1")
             renderer.GiMode = GlobalIlluminationMode.Off;
         if (Environment.GetEnvironmentVariable("ENGINE_SSGI") == "1")
@@ -515,22 +558,10 @@ internal sealed class EditorAppModule(
             renderer.RayTracingSamples = rtSamples;
         if (Enum.TryParse(Environment.GetEnvironmentVariable("ENGINE_AA"), true, out AntialiasingMode antialiasingMode))
             renderer.Antialiasing = antialiasingMode;
-        renderer.MeshRequestResolver = _assets.RequestMesh;
-        renderer.ClusterProxyResolver = _assets.GetClusterProxyMesh;
-        renderer.ClusterResidencyResolver = _assets.TryRestoreClusters;
         ProjectSettings editorSettings = ProjectSettings.Load(ProjectFilePath.Resolve(projectRoot));
         editorSettings.ApplyTo(renderer, _assets);
-        renderer.SkinnedMeshRequestResolver = _assets.RequestSkinnedMesh;
-        renderer.SkinnedModelPartRequestResolver = (key, part) => _assets.RequestSkinnedMesh(key, part);
         Animation.Bridge = new AnimationScriptBridge();
-        AnimationModelResolver.SkeletonResolver = _assets.GetModelSkeleton;
-        AnimationModelResolver.ClipResolver = _assets.GetClip;
-        AnimationModelResolver.LibraryResolver = _assets.GetAnimationLibrary;
-        renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
-        renderer.ModelPartRequestResolver = (key, part) => _assets.RequestMesh(key, part);
         _assets.Diagnostic += message => _log!.Warning(message);
-        physics.MeshDataResolver = _assets.RequestPhysicsMesh;
-        physics.PlayerPrefabResolver = reference => Engine.Scene.PrefabAsset.Load(_assets.Catalog.ResolvePath(reference), reference.Key);
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
@@ -624,6 +655,7 @@ internal sealed class EditorAppModule(
     public void Update(in FrameTime frameTime)
     {
         EnsureScene();
+        _editor?.ProcessProjectOpenRequest();
         _assets?.PumpClusterUploads();
         if (_scene is null)
             return;
@@ -725,10 +757,9 @@ internal sealed class EditorAppModule(
         if (options.Frames > 0 && frameTime.FrameIndex >= (ulong)options.Frames)
             _context!.RequestExit();
 
-        if (_screenshotPath is not null && frameTime.FrameIndex >= (ulong)_screenshotFrame && renderer.SwapchainTargetTexture is not null)
+        if (_screenshotPath is not null && frameTime.FrameIndex >= (ulong)_screenshotFrame && renderer.DebugPresentTexture is { } screenshotTexture)
         {
             _rhi!.WaitIdle();
-            ITexture screenshotTexture = renderer.DebugPresentTexture!;
             byte[]? pixels = _rhi.ReadTexturePixels(screenshotTexture, renderer.DebugPresentLayout);
             if (pixels is not null)
             {

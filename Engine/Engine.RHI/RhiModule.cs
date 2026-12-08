@@ -4,7 +4,7 @@ using Engine.Platform;
 
 namespace Engine.RHI;
 
-public sealed class RhiModule : IEngineModule
+public sealed class RhiModule : IEngineModule, IUpdatableModule
 {
     private readonly IRhiFactory _factory;
     private readonly RHIConfiguration _configuration;
@@ -12,6 +12,7 @@ public sealed class RhiModule : IEngineModule
     private IRHI? _rhi;
     private IWindow? _window;
     private ILogger? _log;
+    private Size2D? _pendingResize;
 
     public string Name => "RHI";
 
@@ -59,12 +60,28 @@ public sealed class RhiModule : IEngineModule
         _deviceConfigured?.Invoke(this, _rhi.Device);
     }
 
-    private void OnWindowResized(Size2D size) => _rhi?.Swapchain.Resize(size);
+    private void OnWindowResized(Size2D size) => _pendingResize = size;
+
+    public void Update(in FrameTime frameTime)
+    {
+        if (_rhi is null || _window is null)
+            return;
+        Size2D framebuffer = _window.FramebufferSize;
+        if (_pendingResize is { } pending)
+        {
+            _pendingResize = null;
+            framebuffer = pending;
+        }
+        ISwapchain swapchain = _rhi.Swapchain;
+        if (framebuffer != swapchain.Extent || swapchain.IsSuspended)
+            swapchain.Resize(framebuffer);
+    }
 
     public void Shutdown()
     {
         if (_window is not null)
             _window.Resized -= OnWindowResized;
+        _pendingResize = null;
         _window = null;
         _rhi?.Dispose();
         _rhi = null;
