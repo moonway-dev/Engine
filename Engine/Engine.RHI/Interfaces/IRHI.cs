@@ -19,6 +19,8 @@ public interface IRHI : IDisposable
 
     ISwapchain Swapchain { get; }
 
+    ITemporalGraphics? Temporal => null;
+
     uint CurrentImageIndex { get; }
 
     uint CurrentFrameSlot { get; }

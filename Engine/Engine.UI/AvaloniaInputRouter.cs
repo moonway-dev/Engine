@@ -14,6 +14,11 @@ internal sealed class AvaloniaInputRouter : IDisposable
     private readonly IWindow _window;
     private readonly Func<Vector2, Point?> _pointer;
     private bool _disposed;
+    private TopLevel? _hoverTarget;
+    private TopLevel? _keyboardTarget;
+    private TopLevel? _captureTarget;
+    private Point _capturePoint;
+    private int _pressedButtons;
 
     public AvaloniaInputRouter(IWindow window, Func<Vector2, Point?> pointer)
     {
@@ -32,44 +37,84 @@ internal sealed class AvaloniaInputRouter : IDisposable
 
     public bool InputEnabled { get; set; }
 
+    public Func<Vector2, (TopLevel Target, Point Point)?>? AlternatePointer { get; init; }
+
+    private (TopLevel Target, Point Point)? Pick(Vector2 position)
+    {
+        var hit = AlternatePointer?.Invoke(position);
+        if (hit is null && Target is { } screen && _pointer(position) is { } point)
+            hit = (screen, point);
+        if (_captureTarget is null)
+            return hit;
+        _capturePoint = hit is { } next && ReferenceEquals(next.Target, _captureTarget) ? next.Point : new Point(-1, -1);
+        return (_captureTarget, _capturePoint);
+    }
+
+    public void ReleaseTarget(TopLevel? target)
+    {
+        if (target is null)
+            return;
+        if (ReferenceEquals(_hoverTarget, target))
+            _hoverTarget = null;
+        if (ReferenceEquals(_keyboardTarget, target))
+            _keyboardTarget = null;
+        if (ReferenceEquals(_captureTarget, target))
+        {
+            _captureTarget = null;
+            _pressedButtons = 0;
+        }
+    }
+
     private void OnMouseMoved(Vector2 position)
     {
-        if (!InputEnabled || Target is not { } target || _pointer(position) is not { } point)
+        if (!InputEnabled)
             return;
+        var hit = Pick(position);
         AvaloniaRawInputModifiers mapped = ToModifiers(_window.Keyboard.Modifiers);
-        UiDispatcher.Post(() => target.MouseMove(point, mapped));
+        if (_hoverTarget is { } previous && !ReferenceEquals(previous, hit?.Target))
+            UiDispatcher.Post(() => previous.MouseMove(new Point(-1, -1), mapped));
+        _hoverTarget = hit?.Target;
+        if (hit is { } next)
+            UiDispatcher.Post(() => next.Target.MouseMove(next.Point, mapped));
     }
 
     private void OnMouseButtonPressed(MouseButton button, KeyModifiers modifiers)
     {
-        if (!InputEnabled || Target is not { } target || _pointer(_window.Mouse.Position) is not { } point)
+        if (!InputEnabled || Pick(_window.Mouse.Position) is not { } hit)
             return;
+        _keyboardTarget = _captureTarget = hit.Target;
+        _capturePoint = hit.Point;
+        _pressedButtons |= 1 << (int)button;
         AvaloniaMouseButton mapped = ToMouseButton(button);
         AvaloniaRawInputModifiers raw = ToModifiers(modifiers);
-        UiDispatcher.Post(() => target.MouseDown(point, mapped, raw));
+        UiDispatcher.Post(() => hit.Target.MouseDown(hit.Point, mapped, raw));
     }
 
     private void OnMouseButtonReleased(MouseButton button, KeyModifiers modifiers)
     {
-        if (!InputEnabled || Target is not { } target || _pointer(_window.Mouse.Position) is not { } point)
+        var hit = InputEnabled ? Pick(_window.Mouse.Position) : null;
+        _pressedButtons &= ~(1 << (int)button);
+        if (_pressedButtons == 0)
+            _captureTarget = null;
+        if (hit is not { } next)
             return;
         AvaloniaMouseButton mapped = ToMouseButton(button);
         AvaloniaRawInputModifiers raw = ToModifiers(modifiers);
-        UiDispatcher.Post(() => target.MouseUp(point, mapped, raw));
+        UiDispatcher.Post(() => next.Target.MouseUp(next.Point, mapped, raw));
     }
 
     private void OnMouseScrolled(Vector2 delta)
     {
-        if (!InputEnabled || Target is not { } target || _pointer(_window.Mouse.Position) is not { } point)
+        if (!InputEnabled || Pick(_window.Mouse.Position) is not { } hit)
             return;
         Vector scroll = new(delta.X, delta.Y);
         AvaloniaRawInputModifiers mapped = ToModifiers(_window.Keyboard.Modifiers);
-        UiDispatcher.Post(() => target.MouseWheel(point, scroll, mapped));
+        UiDispatcher.Post(() => hit.Target.MouseWheel(hit.Point, scroll, mapped));
     }
 
     private void OnKeyPressed(KeyCode key, KeyModifiers modifiers)
     {
-        if (!InputEnabled || Target is not { } target || ToKey(key) is not { } mapped || mapped == AvaloniaKey.None)
+        if (!InputEnabled || (_keyboardTarget ?? Target) is not { } target || ToKey(key) is not { } mapped || mapped == AvaloniaKey.None)
             return;
         AvaloniaRawInputModifiers raw = ToModifiers(modifiers);
         UiDispatcher.Post(() => target.KeyPress(mapped, raw, Avalonia.Input.PhysicalKey.None, null));
@@ -77,7 +122,7 @@ internal sealed class AvaloniaInputRouter : IDisposable
 
     private void OnKeyReleased(KeyCode key, KeyModifiers modifiers)
     {
-        if (!InputEnabled || Target is not { } target || ToKey(key) is not { } mapped || mapped == AvaloniaKey.None)
+        if (!InputEnabled || (_keyboardTarget ?? Target) is not { } target || ToKey(key) is not { } mapped || mapped == AvaloniaKey.None)
             return;
         AvaloniaRawInputModifiers raw = ToModifiers(modifiers);
         UiDispatcher.Post(() => target.KeyRelease(mapped, raw, Avalonia.Input.PhysicalKey.None, null));
@@ -85,7 +130,7 @@ internal sealed class AvaloniaInputRouter : IDisposable
 
     private void OnTextInput(string text)
     {
-        if (!InputEnabled || Target is not { } target || string.IsNullOrEmpty(text))
+        if (!InputEnabled || (_keyboardTarget ?? Target) is not { } target || string.IsNullOrEmpty(text))
             return;
         string value = text;
         UiDispatcher.Post(() => target.KeyTextInput(value));

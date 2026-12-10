@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\Engine\Engine.Editor\Engine.Editor.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\Billboard.cs" Link="Vehicle\Billboard.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\CarController.cs" Link="Vehicle\CarController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\ChaseCamera.cs" Link="Vehicle\ChaseCamera.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\RadioController.cs" Link="Vehicle\RadioController.cs" />

@@ -496,6 +496,19 @@ public static class SceneSerializer
                 return null;
             return Activator.CreateInstance(targetType);
         }
+        Type enumType = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        if (enumType.IsEnum)
+        {
+            string? text = element.ValueKind switch
+            {
+                JsonValueKind.String => element.GetString(),
+                JsonValueKind.Number => element.GetRawText(),
+                _ => null,
+            };
+            if (text is not null && Enum.TryParse(enumType, text, ignoreCase: true, out object? value))
+                return value;
+            throw new JsonException($"'{element.GetRawText()}' is not a valid {enumType.Name} value.");
+        }
         return JsonSerializer.Deserialize(element.GetRawText(), targetType, JsonOptions);
     }
 }

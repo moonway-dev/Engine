@@ -14,6 +14,8 @@ public interface ISwapchain : IDisposable
 
     bool IsSuspended => false;
 
+    ImageLayout PresentLayout => ImageLayout.PresentSrcKhr;
+
     ITexture GetRenderTarget(uint imageIndex);
 
     void Resize(Size2D newExtent);

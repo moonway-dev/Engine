@@ -311,6 +311,7 @@ internal unsafe sealed class VulkanStagingUploader : IDisposable
             PCommandBuffers = &commandBufferCopy,
         };
         Result submitResult;
+        lock (_device.PresentationLock)
         lock (_device.QueueLock)
             submitResult = _vk.QueueSubmit(_queue, 1, &submitInfo, _fence);
         VulkanHelpers.Throw(submitResult, "vkQueueSubmit (upload)");

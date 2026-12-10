@@ -28,7 +28,8 @@ internal unsafe sealed class VulkanInstance : IDisposable
         _log = log;
     }
 
-    public static VulkanInstance Create(Vk vk, RHIConfiguration configuration, IReadOnlyList<string>? surfaceExtensions, ILogger log)
+    public static VulkanInstance Create(Vk vk, RHIConfiguration configuration, IReadOnlyList<string>? surfaceExtensions, ILogger log,
+        TemporalNativeSession? temporal = null)
     {
         string appName = configuration.ApplicationName;
         List<string> extensions = [];
@@ -39,9 +40,33 @@ internal unsafe sealed class VulkanInstance : IDisposable
         if (configuration.EnableValidation && !validation)
             log.Warning($"Validation layer '{VulkanHelpers.LayerKhronosValidation}' is not available, validation disabled");
         if (validation && IsInstanceExtensionAvailable(vk, VulkanHelpers.ExtensionDebugUtils))
-            extensions.Add(VulkanHelpers.ExtensionDebugUtils);
+        {
+            if (!extensions.Contains(VulkanHelpers.ExtensionDebugUtils))
+                extensions.Add(VulkanHelpers.ExtensionDebugUtils);
+        }
         else if (validation)
             log.Warning("VK_EXT_debug_utils is not available, debug messenger disabled");
+
+        string[] baseExtensions = extensions.ToArray();
+        List<TemporalFeature> extraExtensionFeatures = [];
+        if (temporal is not null)
+        {
+            foreach (TemporalFeature feature in Enum.GetValues<TemporalFeature>())
+            {
+                IReadOnlyList<string> required = temporal.GetVulkanRequirements(feature, TemporalNativeSession.VulkanRequirement.InstanceExtension);
+                string? missing = required.FirstOrDefault(extension => !extensions.Contains(extension) && !IsInstanceExtensionAvailable(vk, extension));
+                if (missing is not null)
+                {
+                    temporal.DisableFeature(feature, $"Required Vulkan instance extension {missing} is not available.");
+                    continue;
+                }
+                if (required.Any(extension => !baseExtensions.Contains(extension)))
+                    extraExtensionFeatures.Add(feature);
+                foreach (string extension in required)
+                    if (!extensions.Contains(extension))
+                        extensions.Add(extension);
+            }
+        }
 
         ApplicationInfo applicationInfo = new()
         {
@@ -74,8 +99,20 @@ internal unsafe sealed class VulkanInstance : IDisposable
 
         try
         {
-            vk.CreateInstance(&createInfo, null, out Instance instance)
-                .ThrowIfNotSuccess(log, "vkCreateInstance");
+            Result createResult = vk.CreateInstance(&createInfo, null, out Instance instance);
+            if (createResult != Result.Success && extraExtensionFeatures.Count > 0)
+            {
+                log.Warning($"Vulkan instance creation with temporal extensions failed ({createResult}); retrying without those extensions.");
+                foreach (TemporalFeature feature in extraExtensionFeatures)
+                    temporal!.DisableFeature(feature, "Vulkan instance creation with the required temporal extensions failed.");
+                VulkanHelpers.FreeUtf8Array(extensionPointers, (int)extensionCount);
+                extensionPointers = null;
+                extensionPointers = VulkanHelpers.AllocUtf8Array(baseExtensions, out extensionCount);
+                createInfo.EnabledExtensionCount = extensionCount;
+                createInfo.PpEnabledExtensionNames = extensionPointers;
+                createResult = vk.CreateInstance(&createInfo, null, out instance);
+            }
+            createResult.ThrowIfNotSuccess(log, "vkCreateInstance");
             VulkanInstance result = new(vk, instance, validation, log);
             if (validation)
                 result.AttachDebugMessenger();

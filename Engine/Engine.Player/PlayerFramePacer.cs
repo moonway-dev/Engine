@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Engine.RHI;
 
 namespace Engine.Player;
 
@@ -7,6 +8,16 @@ internal sealed class PlayerFramePacer
     private long? _lastPresentedStart;
     private long _attemptStart;
     private bool _focused;
+
+    public static bool UsesSdkPacing(ITemporalGraphics? temporal, FrameGenerationMode startupMode, FrameGenerationMode mode)
+    {
+        if (temporal is null || startupMode == FrameGenerationMode.Off || mode == FrameGenerationMode.Off ||
+            (startupMode == FrameGenerationMode.Fsr) != (mode == FrameGenerationMode.Fsr))
+            return false;
+        TemporalFeature feature = mode == FrameGenerationMode.Fsr
+            ? TemporalFeature.FsrFrameGeneration : TemporalFeature.DlssFrameGeneration;
+        return temporal.GetSupport(feature, mode).Supported;
+    }
 
     public bool ShouldAttempt(long now, bool visible, bool focused)
     {

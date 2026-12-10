@@ -1,0 +1,26 @@
+<Grid x:Name="UsernameTagRoot"
+      Background="Transparent"
+      xmlns="https://github.com/avaloniaui"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border x:Name="UsernameTag"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            MinWidth="40"
+            Padding="10,4"
+            CornerRadius="6"
+            Background="#D90A101A"
+            BorderBrush="#806BA8E8"
+            BorderThickness="1">
+
+        <TextBlock x:Name="UsernameText"
+                   Text="Hello from world space billboard!"
+                   FontFamily="avares://Engine.UI/Fonts#Roboto"
+                   FontSize="14"
+                   FontWeight="SemiBold"
+                   Foreground="#FFF3F7FC"
+                   TextAlignment="Center"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   TextWrapping="NoWrap"/>
+    </Border>
+</Grid>

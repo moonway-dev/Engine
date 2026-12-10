@@ -55,6 +55,9 @@ public sealed class UIDocument : Component
     [InspectorAssetDrop("Xaml")]
     public string XamlSource { get; set; } = "Ui/HUD.xaml";
 
+    [InspectorAssetDrop("PanelSettings")]
+    public AssetReference PanelSettings { get; set; }
+
     [InspectorTooltip("Draw order between multiple UI documents. Higher values draw on top.")]
     [InspectorRange(0, 100)]
     public int SortOrder { get; set; }

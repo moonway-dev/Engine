@@ -36,7 +36,7 @@ public sealed class BuildRunner
             string keyHex = ResolvePackKey();
             byte[] packKey = PackCrypto.ParseKeyHex(keyHex);
             (int entryCount, int chunkCount, long packedBytes) = WritePacks(outputRoot, entries, packKey);
-            string executable = PublishStep(enginePlayerCsproj, outputRoot, keyHex);
+            string executable = PublishStep(enginePlayerCsproj, outputRoot, keyHex, entries);
             if (_errors.Count > 0)
                 return Finish(total, outputRoot, string.Empty, success: false);
             CopyPlugins(outputRoot);
@@ -284,7 +284,7 @@ public sealed class BuildRunner
         return (result.EntryCount, result.ChunkCount, result.TotalBytes);
     }
 
-    private string PublishStep(string enginePlayerCsproj, string outputRoot, string keyHex)
+    private string PublishStep(string enginePlayerCsproj, string outputRoot, string keyHex, IReadOnlyDictionary<string, byte[]> entries)
     {
         Stopwatch step = Stopwatch.StartNew();
         string publishDirectory = Path.Combine(
@@ -319,7 +319,6 @@ public sealed class BuildRunner
             if (aot)
             {
                 arguments.Add("-p:PublishAot=true");
-                arguments.Add("-p:IlcGenerateCompleteTypeMetadata=true");
                 arguments.Add("-p:InvariantGlobalization=true");
                 string scriptsRoot = Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Scripts");
                 List<string> classNames = AssetBundler.ListScriptClassNames(scriptsRoot);
@@ -331,10 +330,13 @@ public sealed class BuildRunner
                 {
                     if (Directory.Exists(scriptsRoot))
                         arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
+                    int uiCount = NativeAotUiDocuments.Generate(entries, generatedRoot);
+                    if (uiCount > 0)
+                        Log($"aot: {uiCount} UI document(s) compiled into the native executable");
+                    arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
                     if (classNames.Count > 0)
                     {
                         File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(classNames));
-                        arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
                         Log($"aot: {classNames.Count} script class(es) compiled into the native executable");
                     }
                     if (plugins.Length > 0)
@@ -351,7 +353,7 @@ public sealed class BuildRunner
                         new System.Xml.Linq.XElement("Project", items).Save(project);
                         arguments.Add($"-p:GamePluginReferences={project}");
                     }
-                    RunDotNet(arguments, "publish (Native AOT)");
+                    RunDotNet(arguments, "publish (Native AOT)", nativeAot: true);
                 }
                 finally
                 {
@@ -447,6 +449,7 @@ public sealed class BuildRunner
     internal static string Organize(string publishDirectory, string outputRoot, string assemblyName)
     {
         string? executable = null;
+        string temporalPrefix = "Data" + Path.DirectorySeparatorChar + "ThirdParty" + Path.DirectorySeparatorChar;
         foreach (string file in Directory.GetFiles(publishDirectory, "*", SearchOption.AllDirectories))
         {
             string relative = Path.GetRelativePath(publishDirectory, file);
@@ -457,7 +460,7 @@ public sealed class BuildRunner
                 || (versionStart >= 0 && name[(versionStart + 4)..].Split('.').All(part => part.Length > 0 && part.All(char.IsAsciiDigit)));
             bool isExecutable = relative.Equals($"{assemblyName}.exe", StringComparison.OrdinalIgnoreCase)
                 || relative.Equals(assemblyName, StringComparison.OrdinalIgnoreCase);
-            if (!isLibrary && !isExecutable)
+            if (!isLibrary && !isExecutable && !relative.StartsWith(temporalPrefix, StringComparison.OrdinalIgnoreCase))
                 continue;
             string destination = Path.Combine(outputRoot, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
@@ -471,7 +474,7 @@ public sealed class BuildRunner
         return executable;
     }
 
-    private void RunDotNet(List<string> arguments, string stepName)
+    private void RunDotNet(List<string> arguments, string stepName, bool nativeAot = false)
     {
         Log($"dotnet {stepName}…");
         ProcessStartInfo startInfo = new()
@@ -485,15 +488,19 @@ public sealed class BuildRunner
         };
         foreach (string argument in arguments)
             startInfo.ArgumentList.Add(argument);
+        if (nativeAot)
+            NativeAotBuildTools.TryConfigure(startInfo, _request.Profile.Platform);
         using Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start the dotnet CLI. Is the .NET SDK installed?");
-        string output = process.StandardOutput.ReadToEndAsync().GetAwaiter().GetResult();
-        string error = process.StandardError.ReadToEndAsync().GetAwaiter().GetResult();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(1_800_000))
         {
             process.Kill(entireProcessTree: true);
             throw new InvalidOperationException($"{stepName} timed out after 30 minutes.");
         }
+        string output = stdout.GetAwaiter().GetResult();
+        string error = stderr.GetAwaiter().GetResult();
         foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (line.Contains("warning", StringComparison.OrdinalIgnoreCase) || line.Contains("error", StringComparison.OrdinalIgnoreCase))
@@ -505,17 +512,10 @@ public sealed class BuildRunner
             string tail = string.Join(Environment.NewLine, combined
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .TakeLast(30));
-            if (combined.Contains("Platform linker not found", StringComparison.OrdinalIgnoreCase))
-            {
-                _errors.Add("Native AOT requires the MSVC linker: install Visual Studio Build Tools with the 'Desktop development with C++' workload, or switch the build mode to Managed.");
-                Log("error: Native AOT requires the MSVC linker (Visual Studio 'Desktop development with C++' workload). Managed mode works without it.");
-            }
-            else
-            {
-                _errors.Add($"{stepName} failed with exit code {process.ExitCode}.");
-            }
             Log(tail);
-            Log($"{stepName} failed with exit code {process.ExitCode}.");
+            if (combined.Contains("Platform linker not found", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Native AOT requires the MSVC linker. Install Visual Studio Build Tools with the Desktop development with C++ workload.");
+            throw new InvalidOperationException($"{stepName} failed with exit code {process.ExitCode}.");
         }
     }
 

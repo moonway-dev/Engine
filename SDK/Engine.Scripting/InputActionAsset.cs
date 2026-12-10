@@ -1,10 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Engine.Core;
 using Engine.Platform;
 
 namespace Engine.Scripting;
 
-public sealed class InputActionAsset
+public sealed partial class InputActionAsset
 {
     private enum Source { Key, MouseButton, MouseX, MouseY, ScrollX, ScrollY }
 
@@ -37,6 +38,10 @@ public sealed class InputActionAsset
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+
+    [JsonSerializable(typeof(Dictionary<string, string[]>))]
+    [JsonSerializable(typeof(Dictionary<string, Dictionary<int, string>>))]
+    private sealed partial class InputActionJsonContext : JsonSerializerContext;
     private readonly Dictionary<string, Binding[]> _defaults;
     private readonly Dictionary<string, Binding[]> _bindings;
 
@@ -127,12 +132,12 @@ public sealed class InputActionAsset
                 controls[index] = bindings[index].Name;
             }
         }
-        return JsonSerializer.Serialize(overrides, JsonOptions);
+        return JsonSerializer.Serialize(overrides, InputActionJsonContext.Default.DictionaryStringDictionaryInt32String);
     }
 
     public void ApplyOverrides(string json)
     {
-        var overrides = JsonSerializer.Deserialize<Dictionary<string, Dictionary<int, string>?>>(json)
+        var overrides = JsonSerializer.Deserialize(json, InputActionJsonContext.Default.DictionaryStringDictionaryInt32String)
             ?? throw new JsonException("Invalid input binding overrides.");
         ResetBindings();
         foreach (var (name, controls) in overrides)
@@ -148,7 +153,7 @@ public sealed class InputActionAsset
     }
 
     public static string Serialize(Dictionary<string, string[]> actions) =>
-        JsonSerializer.Serialize(actions, JsonOptions);
+        JsonSerializer.Serialize(actions, InputActionJsonContext.Default.DictionaryStringStringArray);
 
     public static bool IsValidControl(string control) => TryParseBinding(control, out _);
 
@@ -164,7 +169,8 @@ public sealed class InputActionAsset
     }
 
     private static Dictionary<string, string[]> ReadJson(string json) =>
-        JsonSerializer.Deserialize<Dictionary<string, string[]>>(json) ?? throw new JsonException("Invalid input actions.");
+        JsonSerializer.Deserialize(json, InputActionJsonContext.Default.DictionaryStringStringArray)
+            ?? throw new JsonException("Invalid input actions.");
 
     private static Binding ParseBinding(string control) => TryParseBinding(control, out Binding binding)
         ? binding : throw new JsonException($"Unknown input control '{control}'.");

@@ -34,6 +34,7 @@ public enum ResourceUsageKind
     ColorResolveWrite = 11,
     DepthResolveWrite = 12,
     SampledDepthAttachmentRead = 13,
+    StorageAndTransferWrite = 14,
 }
 
 public readonly record struct RenderGraphResourceState(

@@ -12,6 +12,7 @@ public static class RhiBootstrap
             VSync = request.VSync,
             HeadlessExtent = request.HeadlessExtent,
             RayTracing = request.RayTracing,
+            Temporal = request.Temporal.Normalized(),
             FramesInFlight = request.FramesInFlight,
         };
         return new RhiModule(Select(requestedBackend), configuration);

@@ -36,7 +36,8 @@ public sealed class PauseMenu : ScriptBehaviour
         _settings ??= Owner.GetComponent<SettingsMenu>();
         if (_settings?.IsOpen == true)
             return;
-        if (Actions.IsPressed("Menu.Toggle"))
+        bool settled = _progress is 0f or 1f;
+        if (settled && Actions.IsPressed("Menu.Toggle"))
             SetOpen(!_open);
         Animate(document);
         if (!_open || _progress < 1f)

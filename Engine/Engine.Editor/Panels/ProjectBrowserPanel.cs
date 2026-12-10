@@ -1,3 +1,4 @@
+using Engine.Assets;
 using Engine.Editor.Commands;
 using Engine.Editor.Documents;
 using Engine.Editor.DragDrop;
@@ -515,6 +516,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
                 _context.SelectLibrary(entry.RelativePath);
             else if (entry.Kind == AssetKind.InputActions)
                 _context.SelectInputActions(entry.RelativePath);
+            else if (entry.Kind == AssetKind.PanelSettings)
+                _context.SelectPanelSettings(new AssetReference(entry.RelativePath));
             else if (_context.SelectedEditorObject is not null)
                 _context.SelectScene();
         }
@@ -535,7 +538,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
         AssetKind.AnimationLibrary => "ios-layers",
         AssetKind.Shader => "shader",
         AssetKind.Script => "ios-script",
-        AssetKind.Xaml => "ios-ui",
+        AssetKind.Xaml or AssetKind.PanelSettings => "ios-ui",
         AssetKind.Audio => "ios-audio",
         AssetKind.InputActions => "ios-script",
         _ => "document",
@@ -567,6 +570,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
                 case AssetKind.AnimationClip: _context.SelectClip(entry.RelativePath); break;
                 case AssetKind.AnimationLibrary: _context.SelectLibrary(entry.RelativePath); break;
                 case AssetKind.InputActions: _context.SelectInputActions(entry.RelativePath); break;
+                case AssetKind.PanelSettings: _context.SelectPanelSettings(new AssetReference(entry.RelativePath)); break;
                 case AssetKind.Scene:
                     _context.Document.Open(entry.FullPath);
                     _context.SelectScene();
@@ -587,6 +591,8 @@ public sealed class ProjectBrowserPanel : EditorPanel
             RequestCreate(AssetKind.Scene, directory, "NewScene.scene");
         if (ImGui.MenuItem("Input Actions"))
             RequestCreate(AssetKind.InputActions, directory, "NewInput.actions");
+        if (ImGui.MenuItem("Panel Settings"))
+            RequestCreate(AssetKind.PanelSettings, directory, "NewPanel.panel");
         if (ImGui.MenuItem("Material"))
             RequestCreate(AssetKind.Material, directory, "NewMaterial.mat");
         if (ImGui.MenuItem("Folder"))
@@ -612,7 +618,12 @@ public sealed class ProjectBrowserPanel : EditorPanel
         bool open = true;
         if (!ImGui.BeginPopupModal("Create Asset", ref open, ImGuiWindowFlags.AlwaysAutoResize))
             return;
-        ImGui.TextUnformatted(_createKind == AssetKind.InputActions ? "Input Actions" : _createKind.ToString());
+        ImGui.TextUnformatted(_createKind switch
+        {
+            AssetKind.InputActions => "Input Actions",
+            AssetKind.PanelSettings => "Panel Settings",
+            _ => _createKind.ToString(),
+        });
         ImGui.TextUnformatted("Path relative to project");
         ImGui.SetNextItemWidth(280f);
         ImGui.InputText("##AssetPath", ref _createPath, 1024);
@@ -653,6 +664,7 @@ public sealed class ProjectBrowserPanel : EditorPanel
         {
             AssetKind.Scene => ".scene",
             AssetKind.InputActions => ".actions",
+            AssetKind.PanelSettings => UiPanelSettings.Extension,
             _ => ".mat",
         };
         if (!Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))
@@ -661,6 +673,13 @@ public sealed class ProjectBrowserPanel : EditorPanel
         {
             AssetReference parent = _createParent.IsEmpty ? default : _context.Materials.GetReference(_createParent.Key);
             _context.CreateMaterial(_createPath, parent);
+        }
+        else if (_createKind == AssetKind.PanelSettings)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            using (FileStream stream = File.Open(path, FileMode.CreateNew, FileAccess.Write))
+                UiPanelSettings.Default.Write(stream);
+            _context.SelectPanelSettings(_context.Materials.GetReference(path));
         }
         else
         {

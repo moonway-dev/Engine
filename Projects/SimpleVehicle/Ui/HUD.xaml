@@ -10,6 +10,8 @@
                     <Ellipse Width="6" Height="6" Fill="#4D8DFF" VerticalAlignment="Center"/>
                     <TextBlock x:Name="FpsValue" Text="60" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF"/>
                     <TextBlock Text="FPS" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="10" FontWeight="SemiBold" Foreground="#8E8E98" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="FpsTotalValue" Text="60" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="12" FontWeight="Bold" Foreground="#8CE39B" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="FpsTotalLabel" Text="FG" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="10" FontWeight="SemiBold" Foreground="#8E8E98" VerticalAlignment="Center"/>
                 </StackPanel>
             </Border>
         </StackPanel>

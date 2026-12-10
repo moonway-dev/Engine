@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Platform;
@@ -14,7 +15,8 @@ using VkImageLayout = Silk.NET.Vulkan.ImageLayout;
 internal unsafe sealed class VulkanRHI : IRHI
 {
     private readonly ILogger _log;
-    private readonly Vk _vk = Vk.GetApi();
+    private Vk _vk = null!;
+    private TemporalNativeSession? _temporal;
     private VulkanInstance? _instance;
     private VulkanPhysicalDevice? _physical;
     private VulkanDevice? _device;
@@ -25,6 +27,7 @@ internal unsafe sealed class VulkanRHI : IRHI
     private VulkanDescriptorAllocator? _descriptorAllocator;
     private KhrSurface? _khrSurface;
     private SurfaceKHR _surface;
+    private nuint _destroyTemporalSurface;
     private List<Frame> _frames = [];
     private readonly List<VkSemaphore> _renderFinishedSemaphores = [];
     private uint _frameIndex;
@@ -48,6 +51,8 @@ internal unsafe sealed class VulkanRHI : IRHI
 
     public ISwapchain Swapchain => _swapchain ?? throw new InvalidOperationException("Vulkan RHI is not initialized.");
 
+    public ITemporalGraphics? Temporal => _temporal;
+
     public uint CurrentImageIndex => _currentImageIndex;
 
     public uint CurrentFrameSlot => _frameIndex;
@@ -65,23 +70,42 @@ internal unsafe sealed class VulkanRHI : IRHI
 
     public void Initialize(RHIConfiguration configuration, NativeWindowDescription? window)
     {
-        if (window?.VulkanSurface is not { } surfaceSource)
+        if (window is not { VulkanSurface: { } surfaceSource } description)
             throw new VulkanException(Result.ErrorInitializationFailed, "Vulkan backend requires a window that provides a Vulkan surface; use the Null backend for headless mode");
 
-        _instance = VulkanInstance.Create(_vk, configuration, surfaceSource.RequiredInstanceExtensions, _log);
+        FrameGenerationMode startupMode = configuration.Temporal.Normalized().FrameGeneration;
+        _temporal = TemporalNativeSession.TryCreate(Backend, startupMode, configuration.VSync, _log,
+            GetTemporalCommand, GetTemporalTexture, static command => ((VulkanCommandBuffer)command).RestoreAfterTemporal());
+        try
+        {
+            InitializeGraphics(configuration, surfaceSource, description.Handle.Win32Hwnd, startupMode);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
 
-        ulong surfaceHandle = surfaceSource.CreateSurface(_instance.Handle.Handle);
-        _surface = new SurfaceKHR(surfaceHandle);
+    private void InitializeGraphics(RHIConfiguration configuration, VulkanSurfaceSource surfaceSource, nint hwnd,
+        FrameGenerationMode startupMode)
+    {
+        _vk = Vk.GetApi();
+        _instance = VulkanInstance.Create(_vk, configuration, surfaceSource.RequiredInstanceExtensions, _log, _temporal);
 
         if (!_vk.TryGetInstanceExtension(_instance.Handle, out _khrSurface))
             throw new VulkanException(Result.ErrorExtensionNotPresent, "Loading VK_KHR_surface");
+        ulong surfaceHandle = surfaceSource.CreateSurface(_instance.Handle.Handle);
+        _surface = new SurfaceKHR(surfaceHandle);
 
         _physical = VulkanPhysicalDevice.Select(
             _vk, _instance.Handle, _khrSurface, _surface, configuration.PreferredDeviceIndex, configuration.RayTracing, _log);
-        _device = new VulkanDevice(_vk, _instance.Handle, _physical, configuration.RayTracing, _log);
+        _device = new VulkanDevice(_vk, _instance.Handle, _physical, configuration.RayTracing, _log, _khrSurface!, _surface, _temporal);
+        RegisterTemporalSurface(surfaceSource, hwnd, startupMode);
         _memory = new VulkanMemoryManager(_vk, _device, _physical, _log);
         _descriptorAllocator = new VulkanDescriptorAllocator(_vk, _device, _log);
-        _swapchain = new VulkanSwapchain(_vk, _device, _khrSurface!, _surface, configuration.VSync, configuration.HeadlessExtent, _log);
+        _swapchain = new VulkanSwapchain(_vk, _device, _khrSurface!, _surface, configuration.VSync, configuration.HeadlessExtent, _log,
+            _temporal, startupMode, _destroyTemporalSurface != 0, WaitIdle);
         _readback = new VulkanReadback(_vk, _device, _memory);
         _uploader = new VulkanStagingUploader(_vk, _device, _memory, _log);
 
@@ -94,6 +118,56 @@ internal unsafe sealed class VulkanRHI : IRHI
         _deviceAdapter = new VulkanDeviceAdapter(_vk, _device, _physical, _memory, _uploader, _descriptorAllocator, features);
         _initialized = true;
     }
+
+    private void RegisterTemporalSurface(VulkanSurfaceSource surfaceSource, nint hwnd, FrameGenerationMode startupMode)
+    {
+        if (_temporal is null || startupMode is FrameGenerationMode.Off or FrameGenerationMode.Fsr)
+            return;
+
+        nuint create = _temporal.GetVulkanFunction(TemporalNativeSession.VulkanFunction.CreateWin32Surface);
+        nuint destroy = _temporal.GetVulkanFunction(TemporalNativeSession.VulkanFunction.DestroySurface);
+        if (hwnd == 0 || create == 0 || destroy == 0)
+        {
+            _temporal.DisableFeature(TemporalFeature.DlssFrameGeneration, "The Streamline Vulkan Win32 surface hooks are unavailable.");
+            return;
+        }
+
+        const int WindowInstance = -6;
+        nint hinstance = GetWindowLongPtrW(hwnd, WindowInstance);
+        if (hinstance == 0)
+            hinstance = GetModuleHandleW(0);
+        Instance instance = _instance!.Handle;
+        _khrSurface!.DestroySurface(instance, _surface, null);
+        _surface = default;
+        Win32SurfaceCreateInfoKHR createInfo = new()
+        {
+            SType = StructureType.Win32SurfaceCreateInfoKhr,
+            Hinstance = hinstance,
+            Hwnd = hwnd,
+        };
+        SurfaceKHR surface = default;
+        Result result = ((delegate* unmanaged[Stdcall]<Instance, Win32SurfaceCreateInfoKHR*, AllocationCallbacks*, SurfaceKHR*, Result>)create)(
+            instance, &createInfo, null, &surface);
+        if (result == Result.Success && surface.Handle != 0 &&
+            _khrSurface.GetPhysicalDeviceSurfaceSupport(_physical!.Handle, _physical.PresentFamilyIndex, surface, out Bool32 present) == Result.Success && present)
+        {
+            _surface = surface;
+            _destroyTemporalSurface = destroy;
+            return;
+        }
+
+        if (surface.Handle != 0)
+            ((delegate* unmanaged[Stdcall]<Instance, SurfaceKHR, AllocationCallbacks*, void>)destroy)(instance, surface, null);
+        _temporal.DisableFeature(TemporalFeature.DlssFrameGeneration, "Streamline could not register a Vulkan Win32 presentation surface.");
+        _log.Warning($"Streamline Vulkan surface registration failed ({result}); recreating a stock Win32 surface.");
+        _surface = new SurfaceKHR(surfaceSource.CreateSurface(instance.Handle));
+    }
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern nint GetWindowLongPtrW(nint hwnd, int index);
+
+    [DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nint GetModuleHandleW(nint moduleName);
 
     private Frame CreateFrame()
     {
@@ -139,18 +213,13 @@ internal unsafe sealed class VulkanRHI : IRHI
     {
         if (_renderFinishedSemaphores.Count == _swapchain!.ImageCount && _swapchainGeneration == _swapchain.Generation)
             return;
-        VulkanHelpers.Throw(_device!.WaitIdle(), "vkDeviceWaitIdle (swapchain semaphore refresh)");
-        RetireAfterConfirmedDeviceIdle("readback retirement after swapchain semaphore idle");
-        _deviceAdapter?.RetireAfterDeviceIdle();
-        foreach (Frame frame in _frames)
-            frame.RetireAfterDeviceIdle();
         foreach (VkSemaphore semaphore in _renderFinishedSemaphores)
-            _vk.DestroySemaphore(_device.Handle, semaphore, null);
+            _vk.DestroySemaphore(_device!.Handle, semaphore, null);
         _renderFinishedSemaphores.Clear();
         SemaphoreCreateInfo semaphoreInfo = new() { SType = StructureType.SemaphoreCreateInfo };
         for (uint i = 0; i < _swapchain.ImageCount; i++)
         {
-            VulkanHelpers.Throw(_vk.CreateSemaphore(_device.Handle, &semaphoreInfo, null, out VkSemaphore renderFinished), "vkCreateSemaphore (renderFinished)");
+            VulkanHelpers.Throw(_vk.CreateSemaphore(_device!.Handle, &semaphoreInfo, null, out VkSemaphore renderFinished), "vkCreateSemaphore (renderFinished)");
             _renderFinishedSemaphores.Add(renderFinished);
         }
         _swapchainGeneration = _swapchain.Generation;
@@ -236,6 +305,9 @@ internal unsafe sealed class VulkanRHI : IRHI
                 throw new VulkanException(waitResult, "vkWaitForFences (frame)");
             }
         }
+        lock (_device!.PresentationLock)
+        lock (_device.QueueLock)
+            _temporal?.DrainThrough(frame.TemporalPresentation);
         frame.EnsureCommandBuffer(_vk, _device!, frame.QueryPool, _physical!.GraphicsTimestampValidBits)
             .ReleaseResourcesAfterFence(frame.SubmissionAccepted);
         frame.SubmissionAccepted = false;
@@ -263,7 +335,23 @@ internal unsafe sealed class VulkanRHI : IRHI
         _currentFrame = frame;
         _frameCommandBuffer = frame.EnsureCommandBuffer(_vk, _device, frame.QueryPool, _physical!.GraphicsTimestampValidBits);
         _frameCommandBuffer.ResetState();
+        _temporal?.BeginFrame();
         return FrameStatus.Ready;
+    }
+
+    private nuint GetTemporalCommand(ICommandBuffer commandBuffer) =>
+        commandBuffer is VulkanCommandBuffer { CanRecordTemporal: true } command && ReferenceEquals(command, _frameCommandBuffer)
+            ? (nuint)command.Handle.Handle : 0;
+
+    private TemporalNativeSession.Texture GetTemporalTexture(ICommandBuffer commandBuffer, ITexture texture, bool output)
+    {
+        if (texture is not VulkanTexture vkTexture || !vkTexture.BelongsTo(_device!))
+            return default;
+        ((VulkanCommandBuffer)commandBuffer).RetainTemporalTexture(vkTexture);
+        VkImageLayout layout = output ? VkImageLayout.General : vkTexture.Format.IsDepth()
+            ? VkImageLayout.DepthStencilReadOnlyOptimal : VkImageLayout.ShaderReadOnlyOptimal;
+        return new((nuint)vkTexture.Handle.Handle, (nuint)vkTexture.View.Handle, (uint)VulkanHelpers.ToVulkanFormat(vkTexture.Format),
+            vkTexture.Width, vkTexture.Height, (uint)vkTexture.NativeUsage, (uint)layout);
     }
 
     public void ClearFramebuffer(ICommandBuffer commandBuffer, in Vector4 color)
@@ -316,13 +404,15 @@ internal unsafe sealed class VulkanRHI : IRHI
         _vk.CmdClearColorImage(vkCommandBuffer.Handle, ((IVulkanTexture)renderTarget).Handle, VkImageLayout.General, &clearValue, 1, &clearRange);
         vkCommandBuffer.MarkRecorded();
 
+        VkImageLayout presentLayout = VulkanHelpers.ToVulkanLayout(_swapchain.PresentLayout);
+        bool copyForPresent = presentLayout == VkImageLayout.TransferSrcOptimal;
         ImageMemoryBarrier barrier = new()
         {
             SType = StructureType.ImageMemoryBarrier,
             SrcAccessMask = AccessFlags.TransferWriteBit,
-            DstAccessMask = 0,
+            DstAccessMask = copyForPresent ? AccessFlags.TransferReadBit : 0,
             OldLayout = VkImageLayout.General,
-            NewLayout = VkImageLayout.ColorAttachmentOptimal,
+            NewLayout = presentLayout,
             SrcQueueFamilyIndex = uint.MaxValue,
             DstQueueFamilyIndex = uint.MaxValue,
             Image = ((IVulkanTexture)renderTarget).Handle,
@@ -338,7 +428,7 @@ internal unsafe sealed class VulkanRHI : IRHI
         _vk.CmdPipelineBarrier(
             vkCommandBuffer.Handle,
             PipelineStageFlags.TransferBit,
-            PipelineStageFlags.BottomOfPipeBit,
+            copyForPresent ? PipelineStageFlags.TransferBit : PipelineStageFlags.BottomOfPipeBit,
             DependencyFlags.None,
             0, null, 0, null, 1, &barrier);
     }
@@ -358,18 +448,21 @@ internal unsafe sealed class VulkanRHI : IRHI
             if (!vkCommandBuffer.IsRecording)
                 vkCommandBuffer.Begin();
             ITexture renderTarget = _swapchain!.GetRenderTarget(_currentImageIndex);
+            VkImageLayout presentLayout = VulkanHelpers.ToVulkanLayout(_swapchain.PresentLayout);
+            bool copyForPresent = presentLayout == VkImageLayout.TransferSrcOptimal;
             ImageMemoryBarrier toPresent = new()
             {
                 SType = StructureType.ImageMemoryBarrier,
+                DstAccessMask = copyForPresent ? AccessFlags.TransferReadBit : 0,
                 OldLayout = VkImageLayout.Undefined,
-                NewLayout = VkImageLayout.PresentSrcKhr,
+                NewLayout = presentLayout,
                 SrcQueueFamilyIndex = uint.MaxValue,
                 DstQueueFamilyIndex = uint.MaxValue,
                 Image = ((IVulkanTexture)renderTarget).Handle,
                 SubresourceRange = new ImageSubresourceRange(ImageAspectFlags.ColorBit, 0, 1, 0, 1),
             };
             _vk.CmdPipelineBarrier(vkCommandBuffer.Handle,
-                PipelineStageFlags.TopOfPipeBit, PipelineStageFlags.BottomOfPipeBit,
+                PipelineStageFlags.TopOfPipeBit, copyForPresent ? PipelineStageFlags.TransferBit : PipelineStageFlags.BottomOfPipeBit,
                 DependencyFlags.None, 0, null, 0, null, 1, &toPresent);
             vkCommandBuffer.MarkRecorded();
         }
@@ -406,7 +499,12 @@ internal unsafe sealed class VulkanRHI : IRHI
                 throw new VulkanException(resetResult, "vkResetFences (frame)");
             }
             Result submitResult;
-            lock (_device!.QueueLock)
+            frame.TemporalPresentation = _temporal?.CurrentPresentation ?? 0;
+            if (commandBuffer is null)
+                _temporal?.PausePresentation();
+            _temporal?.BeginSubmit();
+            lock (_device!.PresentationLock)
+            lock (_device.QueueLock)
                 submitResult = _vk.QueueSubmit(_device.GraphicsQueue, 1, &submitInfo, frame.InFlight);
             if (submitResult != Result.Success)
             {
@@ -434,20 +532,30 @@ internal unsafe sealed class VulkanRHI : IRHI
             frame.TimestampNames.Clear();
             frame.TimestampNames.AddRange(vkCommandBuffer.TimestampNames);
             frame.TimingOverflow = vkCommandBuffer.TimestampOverflow;
-            try
+            lock (_device.PresentationLock)
             {
-                lock (_device.QueueLock)
-                    LastFramePresented = _swapchain!.Present(_device.PresentQueue, renderFinished, _currentImageIndex)
-                        is Result.Success or Result.SuboptimalKhr;
-            }
-            catch
-            {
-                // The graphics submission remains tracked by the frame fence and will retire on reuse.
-                _unusable = true;
-                _currentFrame = null;
-                _frameCommandBuffer = null;
-                _frameIndex = (_frameIndex + 1) % (uint)_frames.Count;
-                throw;
+                _temporal?.EndSubmit();
+                _temporal?.BeginPresent();
+                LastFramePresented = false;
+                try
+                {
+                    lock (_device.QueueLock)
+                        LastFramePresented = _swapchain!.Present(_device.PresentQueue, renderFinished, _currentImageIndex)
+                            is Result.Success or Result.SuboptimalKhr;
+                }
+                catch
+                {
+                    // The graphics submission remains tracked by the frame fence and will retire on reuse.
+                    _unusable = true;
+                    _currentFrame = null;
+                    _frameCommandBuffer = null;
+                    _frameIndex = (_frameIndex + 1) % (uint)_frames.Count;
+                    throw;
+                }
+                finally
+                {
+                    _temporal?.EndPresent(LastFramePresented == true);
+                }
             }
         }
 
@@ -572,37 +680,48 @@ internal unsafe sealed class VulkanRHI : IRHI
 
     public void Dispose()
     {
-        if (!_initialized)
-            return;
-        VulkanDevice device = _device!;
-        VulkanHelpers.Throw(device.WaitIdle(), "vkDeviceWaitIdle (RHI shutdown)");
-        RetireAfterConfirmedDeviceIdle("readback retirement after RHI shutdown idle");
-        _deviceAdapter?.RetireAfterDeviceIdle();
-        foreach (Frame frame in _frames)
-            frame.RetireAfterDeviceIdle();
+        if (_device is { } device)
+        {
+            _temporal?.PausePresentation();
+            VulkanHelpers.Throw(device.WaitIdle(), "vkDeviceWaitIdle (RHI shutdown)");
+            RetireAfterConfirmedDeviceIdle("readback retirement after RHI shutdown idle");
+            _deviceAdapter?.RetireAfterDeviceIdle();
+            foreach (Frame frame in _frames)
+                frame.RetireAfterDeviceIdle();
 
-        _initialized = false;
-        _currentFrame = null;
-        _frameCommandBuffer = null;
-        _deviceAdapter?.Dispose();
-        _deviceAdapter = null;
-        foreach (Frame frame in _frames)
-            frame.Dispose(_vk, device);
-        _frames.Clear();
-        foreach (VkSemaphore semaphore in _renderFinishedSemaphores)
-            _vk.DestroySemaphore(device.Handle, semaphore, null);
-        _renderFinishedSemaphores.Clear();
+            _initialized = false;
+            _currentFrame = null;
+            _frameCommandBuffer = null;
+            _deviceAdapter?.Dispose();
+            _deviceAdapter = null;
+            foreach (Frame frame in _frames)
+                frame.Dispose(_vk, device);
+            _frames.Clear();
+            foreach (VkSemaphore semaphore in _renderFinishedSemaphores)
+                _vk.DestroySemaphore(device.Handle, semaphore, null);
+            _renderFinishedSemaphores.Clear();
 
-        _readback?.Dispose();
-        _uploader?.Dispose();
-        _descriptorAllocator?.Dispose();
-        _swapchain?.Dispose();
-        _swapchain = null;
-        _memory?.Dispose();
-        device.Dispose();
+            _readback?.Dispose();
+            _uploader?.Dispose();
+            _descriptorAllocator?.Dispose();
+            _swapchain?.Dispose();
+            _swapchain = null;
+            _memory?.Dispose();
+        }
+        if (_instance is { } instance && _surface.Handle != 0)
+        {
+            if (_destroyTemporalSurface != 0)
+                ((delegate* unmanaged[Stdcall]<Instance, SurfaceKHR, AllocationCallbacks*, void>)_destroyTemporalSurface)(instance.Handle, _surface, null);
+            else
+                _khrSurface?.DestroySurface(instance.Handle, _surface, null);
+            _surface = default;
+            _destroyTemporalSurface = 0;
+        }
+        _temporal?.Dispose();
+        _temporal = null;
+        _device?.Dispose();
         _device = null;
-        _khrSurface!.DestroySurface(_instance!.Handle, _surface, null);
-        _instance.Dispose();
+        _instance?.Dispose();
         _instance = null;
         _physical = null;
     }
@@ -620,6 +739,7 @@ internal unsafe sealed class VulkanRHI : IRHI
         public QueryPool QueryPool = queryPool;
         public bool Recorded;
         public bool SubmissionAccepted;
+        public ulong TemporalPresentation;
         public long SubmittedFrameNumber = -1;
         public uint TimestampCount;
         public bool TimingOverflow;

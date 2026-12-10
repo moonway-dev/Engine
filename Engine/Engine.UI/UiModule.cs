@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using Avalonia;
+using Engine.Assets;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Platform;
@@ -9,7 +10,7 @@ using Engine.Scene;
 
 namespace Engine.UI;
 
-public sealed class UiModule : IUpdatableModule, IDisposable
+public sealed partial class UiModule : IUpdatableModule, IDisposable
 {
     private readonly RhiModule _rhi;
     private readonly RendererModule _renderer;
@@ -112,6 +113,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                 for (int index = _oldDocuments.Length - 1; index >= 0; index--)
                     _oldDocuments[index].View.Detach();
                 _owner._documents.Clear();
+                _owner.InvalidatePanels();
                 _owner._projectRoot = _newRoot;
                 _owner._system?.SetProjectRoot(_newRoot);
                 foreach (UiOverlayDocument overlay in _owner._overlays)
@@ -137,6 +139,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                 foreach (DocumentEntry entry in _owner._documents.ToArray())
                     if (!_oldDocuments.Contains(entry))
                         _owner.DestroyEntry(entry);
+                _owner.InvalidatePanels();
                 _owner._projectRoot = _oldRoot;
                 _owner._system?.SetProjectRoot(_oldRoot);
                 foreach (var (overlay, backend) in _oldOverlays)
@@ -174,7 +177,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                 {
                     if (ReferenceEquals(entry.Document.Backend, entry.Backend))
                         entry.Document.Backend = null;
-                    entry.View.Dispose();
+                    entry.Dispose();
                 }
             }
             finally
@@ -295,6 +298,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         SyncDocuments();
         ProcessReloads();
+        UpdateWorldPanels(frameTime.UnscaledDeltaTime);
         if (_captureCooldown > 0f)
             _captureCooldown -= MathF.Max(frameTime.UnscaledDeltaTime, 0f);
         (uint width, uint height) = _layer.CurrentSize;
@@ -310,6 +314,8 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         bool anyVisible = false;
         foreach (DocumentEntry entry in _documents)
         {
+            if (entry.Surface is not null)
+                continue;
             bool active = entry.Document.IsActiveInHierarchy;
             if (entry.View.Visible != active)
                 _needsCapture = true;
@@ -332,14 +338,14 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         bool dirty = _needsCapture || _layer.NeedsFrame;
         foreach (DocumentEntry entry in _documents)
-            dirty |= entry.Backend.Dirty;
+            dirty |= entry.Surface is null && entry.Backend.Dirty;
         foreach (UiOverlayDocument overlay in _overlays)
             dirty |= overlay.Backend.Dirty;
         if (!dirty)
             return;
         bool smooth = false;
         foreach (DocumentEntry entry in _documents)
-            smooth |= entry.Backend.SmoothFramesRequested;
+            smooth |= entry.Surface is null && entry.Backend.SmoothFramesRequested;
         foreach (UiOverlayDocument overlay in _overlays)
             smooth |= overlay.Backend.SmoothFramesRequested;
         if (_captureCooldown > 0f && !_needsCapture && !smooth)
@@ -348,7 +354,8 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         _system.RequestFrame();
         foreach (DocumentEntry entry in _documents)
-            entry.Backend.Dirty = false;
+            if (entry.Surface is null)
+                entry.Backend.Dirty = false;
         foreach (UiOverlayDocument overlay in _overlays)
             overlay.Backend.Dirty = false;
         _needsCapture = false;
@@ -367,8 +374,9 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             _system = new AvaloniaUiSystem(_projectRoot, _log);
             _layer = new UiCompositeLayer(rhi.Device, (int)rhi.FramesInFlight);
             _renderer.GameUi = _layer;
+            _renderer.WorldUiPanels = _worldPanels;
             if (_window is not null)
-                _input = new AvaloniaInputRouter(_window, MapPointer);
+                _input = new AvaloniaInputRouter(_window, MapPointer) { AlternatePointer = MapWorldPointer };
             StartWatcher();
         }
         catch (Exception exception)
@@ -410,12 +418,15 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         try
         {
-            _watcher = new FileSystemWatcher(_projectRoot, "*.xaml")
+            _watcher = new FileSystemWatcher(_projectRoot)
             {
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
             };
+            _watcher.Filters.Add("*.xaml");
+            _watcher.Filters.Add("*.panel");
             _watcher.Changed += OnXamlFileChanged;
+            _watcher.Deleted += OnXamlFileChanged;
             _watcher.Created += OnXamlFileChanged;
             _watcher.Renamed += OnXamlFileRenamed;
             _watcher.EnableRaisingEvents = true;
@@ -435,12 +446,16 @@ public sealed class UiModule : IUpdatableModule, IDisposable
     private void OnXamlFileRenamed(object? sender, RenamedEventArgs args)
     {
         if (ReferenceEquals(sender, _watcher))
+        {
             QueueReload(args.FullPath);
+            if (args.OldFullPath.EndsWith(UiPanelSettings.Extension, StringComparison.OrdinalIgnoreCase))
+                QueueReload(args.OldFullPath);
+        }
     }
 
     private void QueueReload(string path)
     {
-        if (!path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase))
+        if (!path.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase) && !path.EndsWith(UiPanelSettings.Extension, StringComparison.OrdinalIgnoreCase))
             return;
         if (System.IO.Path.GetFullPath(path).StartsWith(System.IO.Path.Combine(_projectRoot, "Cache"), StringComparison.OrdinalIgnoreCase))
             return;
@@ -453,15 +468,20 @@ public sealed class UiModule : IUpdatableModule, IDisposable
             return;
         for (int attempts = 0; attempts < 32 && _reloadQueue.TryDequeue(out string? path); attempts++)
         {
-            if (!File.Exists(path) || (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalMilliseconds < 200)
+            bool panel = path.EndsWith(UiPanelSettings.Extension, StringComparison.OrdinalIgnoreCase);
+            if (File.Exists(path) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalMilliseconds < 200)
             {
                 _reloadQueue.Enqueue(path);
                 continue;
             }
-            foreach (DocumentEntry entry in _documents.ToArray())
+            if (panel)
             {
-                ReloadEntry(entry);
+                InvalidatePanels();
+                continue;
             }
+            if (File.Exists(path))
+                foreach (DocumentEntry entry in _documents.ToArray())
+                    ReloadEntry(entry);
         }
     }
 
@@ -488,7 +508,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         entry.Document.Backend = entry.Backend;
         replacement.Visible = entry.Document.IsActiveInHierarchy;
         previous.Dispose();
-        _system.InsertView(replacement, index);
+        AttachView(entry, index);
         _needsCapture = true;
     }
 
@@ -520,14 +540,15 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         {
             string source = document.XamlSource;
             DocumentEntry? entry = _documents.FirstOrDefault(candidate => ReferenceEquals(candidate.Document, document));
-            if (entry is not null && entry.Source != source)
+            UiPanelSettings settings = ResolvePanelSettings(document.PanelSettings);
+            if (entry is not null && (entry.Source != source || entry.Settings != settings))
             {
                 DestroyEntry(entry);
                 entry = null;
             }
             if (entry is null)
             {
-                entry = CreateEntry(document);
+                entry = CreateEntry(document, settings);
                 if (entry is null)
                     continue;
                 int position = _documents.Count;
@@ -540,24 +561,29 @@ public sealed class UiModule : IUpdatableModule, IDisposable
                     }
                 }
                 _documents.Insert(position, entry);
-                _system?.InsertView(entry.View, position);
+                AttachView(entry, position);
             }
         }
     }
 
-    private DocumentEntry? CreateEntry(UIDocument document)
+    private DocumentEntry? CreateEntry(UIDocument document, UiPanelSettings settings)
     {
         if (_system is null)
             return null;
         string source = document.XamlSource;
+        DocumentEntry entry = new(document, source, settings);
         try
         {
             AvaloniaUiView view = _system.CreateView(source);
-            DocumentEntry entry = new(document, source)
+            entry.View = view;
+            entry.Backend = new AvaloniaDocumentBackend(view.Root, _projectRoot);
+            if (settings.Space == UiPanelSpace.WorldSpace && _rhi.Instance is { } rhi)
             {
-                View = view,
-                Backend = new AvaloniaDocumentBackend(view.Root, _projectRoot),
-            };
+                entry.Surface = new AvaloniaUiSystem(_projectRoot, _log);
+                entry.Surface.SetSize((uint)settings.Width, (uint)settings.Height);
+                entry.Layer = new UiCompositeLayer(rhi.Device, (int)rhi.FramesInFlight);
+                entry.Layer.Resize((uint)settings.Width, (uint)settings.Height);
+            }
             view.Visible = document.IsActiveInHierarchy;
             document.Backend = entry.Backend;
             _needsCapture = true;
@@ -565,6 +591,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         }
         catch (Exception exception)
         {
+            entry.Dispose();
             _log?.Warning($"UI document '{source}' failed to load: {exception.Message}");
             return null;
         }
@@ -572,9 +599,10 @@ public sealed class UiModule : IUpdatableModule, IDisposable
 
     private void DestroyEntry(DocumentEntry entry)
     {
+        _input?.ReleaseTarget(entry.Surface?.Target);
         entry.Document.Backend = null;
         _documents.Remove(entry);
-        entry.View.Dispose();
+        entry.Dispose();
         _needsCapture = true;
     }
 
@@ -586,6 +614,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         {
             _watcher.EnableRaisingEvents = false;
             _watcher.Changed -= OnXamlFileChanged;
+            _watcher.Deleted -= OnXamlFileChanged;
             _watcher.Created -= OnXamlFileChanged;
             _watcher.Renamed -= OnXamlFileRenamed;
             _watcher.Dispose();
@@ -600,7 +629,7 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         foreach (DocumentEntry entry in _documents.ToArray())
         {
             entry.Document.Backend = null;
-            entry.View.Dispose();
+            entry.Dispose();
         }
         _documents.Clear();
         foreach (UiOverlayDocument overlay in _overlays.ToArray())
@@ -613,6 +642,8 @@ public sealed class UiModule : IUpdatableModule, IDisposable
         _layer = null;
         _system?.Dispose();
         _system = null;
+        InvalidatePanels();
+        _renderer.WorldUiPanels = null;
         _renderer.GameUi = null;
         _initialized = false;
     }
@@ -624,12 +655,24 @@ public sealed class UiModule : IUpdatableModule, IDisposable
     }
 }
 
-internal sealed class DocumentEntry(UIDocument document, string source)
+internal sealed class DocumentEntry(UIDocument document, string source, UiPanelSettings settings) : IDisposable
 {
     public UIDocument Document { get; } = document;
     public string Source { get; } = source;
+    public UiPanelSettings Settings { get; } = settings;
     public AvaloniaUiView View { get; set; } = null!;
     public AvaloniaDocumentBackend Backend { get; set; } = null!;
+    public AvaloniaUiSystem? Surface { get; set; }
+    public UiCompositeLayer? Layer { get; set; }
+    public bool NeedsCapture { get; set; }
+    public float Cooldown { get; set; }
+
+    public void Dispose()
+    {
+        View?.Dispose();
+        Surface?.Dispose();
+        Layer?.Dispose();
+    }
 }
 
 public sealed class UiOverlayDocument : IDisposable

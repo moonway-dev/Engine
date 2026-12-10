@@ -56,7 +56,7 @@ public static class TextureUploadValidation
         TextureFormat.R8G8B8A8UNorm or TextureFormat.R8G8B8A8Srgb or TextureFormat.B8G8R8A8UNorm or TextureFormat.B8G8R8A8Srgb => 4,
         TextureFormat.R16G16B16A16Float => 8,
         TextureFormat.R32G32B32A32Float => 16,
-        TextureFormat.R11G11B10Float => 4,
+        TextureFormat.R11G11B10Float or TextureFormat.R16G16Float or TextureFormat.R32Float => 4,
         TextureFormat.D16Unorm => 2,
         TextureFormat.D32Float or TextureFormat.D24UnormS8Uint => 4,
         TextureFormat.D32FloatS8Uint => 8,

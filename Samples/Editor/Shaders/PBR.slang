@@ -229,9 +229,12 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     output.motion = float4((currentNdc - previousNdc) * 0.5, previousDepth, linearDepth);
 #endif
 #if defined(SPECULAR_MRT) && SPECULAR_MRT && !defined(TRANSPARENT_PASS)
-    output.specular = float4(specularIndirect, linearDepth);
+    output.specular = float4(specularIndirect, ambientOcclusion);
     output.specularResponse = float4(fresnelBase * brdf.x + brdf.y, baseAlpha);
-    output.diffuseResponse = float4(albedo * (1.0 - metallic) * ambientOcclusion, ambientShadowFactor);
+    float3 diffuseAlbedo = albedo * (1.0 - metallic);
+    output.diffuseResponse = ambientOcclusion > 0.0
+        ? float4(diffuseAlbedo * ambientOcclusion, ambientShadowFactor)
+        : float4(diffuseAlbedo, -1.0);
 #endif
     return output;
 }

@@ -44,10 +44,14 @@ float4 psMain(FullscreenVertexOutput input) : SV_Target
     uint width;
     uint height;
     sceneColor.GetDimensions(width, height);
-
-    int2 extent = int2(max(width, 1u), max(height, 1u));
-    int2 pixel = clamp(int2(input.position.xy), int2(0, 0), extent - 1);
+    float2 extent = float2(max(width, 1u), max(height, 1u));
+    sceneMotion.GetDimensions(width, height);
+    int2 motionExtent = int2(max(width, 1u), max(height, 1u));
+    sceneDepth.GetDimensions(width, height);
+    int2 depthExtent = int2(max(width, 1u), max(height, 1u));
     float2 uv = input.uv;
+    float2 bufferUv = input.position.xy / extent;
+    float2 uvOrientation = float2(ddx(uv.x) < 0.0 ? -1.0 : 1.0, ddy(uv.y) < 0.0 ? -1.0 : 1.0);
 
     float3 centerColor = sceneColor.SampleLevel(linearSampler, uv, 0).rgb;
     float strength = saturate(fx.Values[0].x);
@@ -63,13 +67,15 @@ float4 psMain(FullscreenVertexOutput input) : SV_Target
     // xy = (current NDC - previous NDC) * 0.5 (UV-space displacement)
     // z  = previous-frame depth
     // w  = linear camera-to-surface distance
-    float4 centerMotion = sceneMotion.Load(int3(pixel, 0));
-    float centerDepth = sceneDepth.Load(int3(pixel, 0));
+    int2 motionPixel = clamp(int2(bufferUv * float2(motionExtent)), int2(0, 0), motionExtent - 1);
+    int2 depthPixel = clamp(int2(bufferUv * float2(depthExtent)), int2(0, 0), depthExtent - 1);
+    float4 centerMotion = sceneMotion.Load(int3(motionPixel, 0));
+    float centerDepth = sceneDepth.Load(int3(depthPixel, 0));
 
     if (!all(isfinite(centerMotion)) || !isfinite(centerDepth) || centerMotion.w <= 1e-4)
         return float4(centerColor, 1.0);
 
-    float2 motionPixels = centerMotion.xy * float2(extent) * strength * shutter;
+    float2 motionPixels = centerMotion.xy * extent * strength * shutter;
     float motionLength = length(motionPixels);
 
     if (!isfinite(motionLength) || motionLength < 0.5)
@@ -87,7 +93,7 @@ float4 psMain(FullscreenVertexOutput input) : SV_Target
     if ((tapCount & 1) == 0)
         tapCount = min(tapCount + 1, MAX_TAPS);
 
-    float2 trailUv = motionPixels / float2(extent);
+    float2 trailUv = motionPixels / extent;
     bool centerIsBackground = centerDepth >= BACKGROUND_DEPTH;
     float centerLinearDepth = centerMotion.w;
 
@@ -108,9 +114,11 @@ float4 psMain(FullscreenVertexOutput input) : SV_Target
         if (any(sampleUv < 0.0) || any(sampleUv > 1.0))
             continue;
 
-        int2 samplePixel = clamp(int2(sampleUv * float2(extent)), int2(0, 0), extent - 1);
-        float4 sampleMotion = sceneMotion.Load(int3(samplePixel, 0));
-        float sampleDepth = sceneDepth.Load(int3(samplePixel, 0));
+        float2 sampleBufferUv = bufferUv + (sampleUv - uv) * uvOrientation;
+        int2 sampleMotionPixel = clamp(int2(sampleBufferUv * float2(motionExtent)), int2(0, 0), motionExtent - 1);
+        int2 sampleDepthPixel = clamp(int2(sampleBufferUv * float2(depthExtent)), int2(0, 0), depthExtent - 1);
+        float4 sampleMotion = sceneMotion.Load(int3(sampleMotionPixel, 0));
+        float sampleDepth = sceneDepth.Load(int3(sampleDepthPixel, 0));
 
         if (!all(isfinite(sampleMotion)) || !isfinite(sampleDepth) || sampleMotion.w <= 1e-4)
             continue;
@@ -131,7 +139,7 @@ float4 psMain(FullscreenVertexOutput input) : SV_Target
 
         // Reject unrelated motion at object boundaries even when the two
         // surfaces happen to have similar depth.
-        float2 sampleMotionPixels = sampleMotion.xy * float2(extent) * strength * shutter;
+        float2 sampleMotionPixels = sampleMotion.xy * extent * strength * shutter;
         float sampleMotionLength = length(sampleMotionPixels);
         if (sampleMotionLength > maxLength)
             sampleMotionPixels *= maxLength / sampleMotionLength;

@@ -10,6 +10,85 @@ namespace Engine.Tests.Scripting;
 public sealed class SettingsMenuTests
 {
     [Fact]
+    public void TemporalTabShowsOnlySupportedSettingsAndWritesQuality()
+    {
+        Engine.Scene.Scene scene = new("Temporal settings tests");
+        GameObject owner = scene.CreateObject("HUD");
+        UIDocument document = owner.AddComponent<UIDocument>();
+        document.Backend = DispatchProxy.Create<IUIDocumentBackend, DocumentProxy>();
+        DocumentProxy view = (DocumentProxy)document.Backend;
+        SettingsMenu menu = new() { Component = owner.AddComponent<Script>() };
+        IQualityBackend? previous = Quality.Backend;
+        QualityTests.FakeBackend quality = new()
+        {
+            TemporalSupport = new(true, string.Empty, "NVIDIA DLSS", false),
+        };
+        Quality.Backend = quality;
+        try
+        {
+            menu.OnStart();
+            typeof(SettingsMenu).GetMethod("SelectCategory", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(menu, [document, 3]);
+            Assert.Equal("Upscaling", view.Text["ActiveCategoryLabel"]);
+            Assert.Equal("Upscaler", view.Text["Label0"]);
+            Assert.Equal("Upscale preset", view.Text["Label1"]);
+            Assert.Equal("Frame Generation", view.Text["Label2"]);
+            Assert.False(view.Visible["Row3"]);
+
+            typeof(SettingsMenu).GetMethod("SetValue", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(menu, [0, 1f]);
+            Assert.Equal(QualityUpscaler.Dlss, quality.Temporal.Upscaler);
+            Assert.Equal("DLSS", view.Text["ChoiceValue0"]);
+            Assert.Equal("Ray Reconstruction", view.Text["Label3"]);
+
+            typeof(SettingsMenu).GetMethod("SelectRow", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(menu, [document, 2]);
+            Assert.Equal("Only rendered frames are presented.", view.Text["DetailText"]);
+        }
+        finally
+        {
+            Quality.Backend = previous;
+        }
+    }
+
+    [Fact]
+    public void TemporalTabHidesFrameGenerationWithoutDirect3D12Support()
+    {
+        Engine.Scene.Scene scene = new("Temporal settings tests");
+        GameObject owner = scene.CreateObject("HUD");
+        UIDocument document = owner.AddComponent<UIDocument>();
+        document.Backend = DispatchProxy.Create<IUIDocumentBackend, DocumentProxy>();
+        DocumentProxy view = (DocumentProxy)document.Backend;
+        SettingsMenu menu = new() { Component = owner.AddComponent<Script>() };
+        IQualityBackend? previous = Quality.Backend;
+        QualityTests.FakeBackend quality = new()
+        {
+            TemporalSupport = new(true, string.Empty, "NVIDIA DLSS", false),
+            SupportByFeature = new()
+            {
+                [QualityTemporalFeature.FsrFrameGeneration] = new(false, "Frame Generation requires the Direct3D 12 backend.", null),
+                [QualityTemporalFeature.DlssFrameGeneration] = new(false, "Frame Generation requires the Direct3D 12 backend.", null),
+            },
+        };
+        Quality.Backend = quality;
+        try
+        {
+            menu.OnStart();
+            typeof(SettingsMenu).GetMethod("SelectCategory", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(menu, [document, 3]);
+            Assert.Equal("Upscaler", view.Text["Label0"]);
+            Assert.Equal("Upscale preset", view.Text["Label1"]);
+            Assert.False(view.Visible["Row2"]);
+            Assert.DoesNotContain("Frame Generation", view.Text.Values);
+            Assert.Equal(QualityFrameGeneration.Off, quality.Temporal.FrameGeneration);
+        }
+        finally
+        {
+            Quality.Backend = previous;
+        }
+    }
+
+    [Fact]
     public void EscapeCrossfadesHudAndMenuAndReversesWithoutRecapturingCursor()
     {
         Engine.Scene.Scene scene = new("Settings menu tests");

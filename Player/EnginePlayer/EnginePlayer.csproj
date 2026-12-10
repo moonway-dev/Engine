@@ -2,8 +2,11 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName Condition="'$(GameAssemblyName)' != ''">$(GameAssemblyName)</AssemblyName>
-    <IlcGenerateCompleteTypeMetadata Condition="'$(PublishAot)' == 'true'">true</IlcGenerateCompleteTypeMetadata>
+    <JsonSerializerIsReflectionEnabledByDefault Condition="'$(PublishAot)' == 'true'">true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <TrimmerRootAssembly Include="$(AssemblyName);Engine.Scene;Engine.Physics;Engine.Animation;Engine.Audio;Engine.Assets;Engine.Scripting;BepuPhysics" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Engine\Engine.Player\Engine.Player.csproj" />
   </ItemGroup>
@@ -20,6 +23,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(GameGeneratedRoot)' != ''">
     <Compile Include="$(GameGeneratedRoot)**\*.cs" />
+    <AvaloniaXaml Include="$(GameGeneratedRoot)Ui\*.xaml" Link="GeneratedUi\%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup Condition="'$(GamePackKey)' != ''">
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadata">
@@ -31,7 +35,8 @@
   <Target Name="ExcludePackedUiAssets" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-        Condition="'%(ResolvedFileToPublish.Extension)' == '.slang' Or '%(ResolvedFileToPublish.Extension)' == '.spv' Or '%(ResolvedFileToPublish.Extension)' == '.ttf' Or '%(ResolvedFileToPublish.Extension)' == '.otf' Or '%(ResolvedFileToPublish.Extension)' == '.xaml'" />
+        Condition="!$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\', '/').StartsWith('Data/ThirdParty/'))
+          And ('%(ResolvedFileToPublish.Extension)' == '.slang' Or '%(ResolvedFileToPublish.Extension)' == '.spv' Or '%(ResolvedFileToPublish.Extension)' == '.ttf' Or '%(ResolvedFileToPublish.Extension)' == '.otf' Or '%(ResolvedFileToPublish.Extension)' == '.xaml')" />
     </ItemGroup>
   </Target>
 </Project>

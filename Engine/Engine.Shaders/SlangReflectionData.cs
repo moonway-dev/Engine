@@ -246,8 +246,11 @@ internal sealed class SlangReflectionData
         _ => "unknown",
     };
 
-    public string Serialize() => JsonSerializer.Serialize(this);
+    public string Serialize() => JsonSerializer.Serialize(this, SlangReflectionJsonContext.Default.SlangReflectionData);
 
     public static SlangReflectionData Deserialize(string json) =>
-        JsonSerializer.Deserialize<SlangReflectionData>(json) ?? new SlangReflectionData();
+        JsonSerializer.Deserialize(json, SlangReflectionJsonContext.Default.SlangReflectionData) ?? new SlangReflectionData();
 }
+
+[JsonSerializable(typeof(SlangReflectionData))]
+internal sealed partial class SlangReflectionJsonContext : JsonSerializerContext;

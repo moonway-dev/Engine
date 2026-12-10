@@ -96,7 +96,7 @@ internal interface IQualityBackend
     int StreamingPoolSizeMiB { get; set; }
 }
 
-public static class Quality
+public static partial class Quality
 {
     private const QualityShadowMode DefaultShadowMode = QualityShadowMode.Cascaded;
     private const QualityGiMode DefaultGiMode = QualityGiMode.ScreenSpace;

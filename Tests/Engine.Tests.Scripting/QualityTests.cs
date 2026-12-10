@@ -5,8 +5,23 @@ namespace Engine.Tests.Scripting;
 
 public sealed class QualityTests : IDisposable
 {
-    internal sealed class FakeBackend : IQualityBackend
+    internal sealed class FakeBackend : IQualityBackend, ITemporalQualityBackend
     {
+        public QualityTemporalOptions Temporal { get; set; }
+        public QualityUpscaler ActiveUpscaler { get; set; }
+        public QualityFrameGeneration ActiveFrameGeneration { get; set; }
+        public bool RayReconstructionActive { get; set; }
+        public QualityTemporalSupport TemporalSupport { get; set; }
+
+        public bool FrameGenerationProducing { get; set; }
+        public ulong GeneratedFrames { get; set; }
+        public ulong SubmittedFrames { get; set; }
+        public ulong PresentedFrames { get; set; }
+
+        public Dictionary<QualityTemporalFeature, QualityTemporalSupport>? SupportByFeature { get; set; }
+
+        public QualityTemporalSupport GetTemporalSupport(QualityTemporalFeature feature, QualityFrameGeneration mode) =>
+            SupportByFeature is { } map && map.TryGetValue(feature, out QualityTemporalSupport support) ? support : TemporalSupport;
         public bool IsRayTracingAvailable { get; set; } = true;
         public bool RayTracingEnabled { get; set; }
         public bool RayTracingReflectionsEnabled { get; set; }
@@ -42,6 +57,24 @@ public sealed class QualityTests : IDisposable
     public void Dispose()
     {
         Quality.Backend = null;
+    }
+
+    [Fact]
+    public void TemporalOptionsKeepRequestedAndActiveModesSeparate()
+    {
+        _backend.ActiveUpscaler = QualityUpscaler.Fsr;
+        _backend.TemporalSupport = new(false, "Restart required", null, RequiresRestart: true);
+        Quality.Upscaler = QualityUpscaler.Dlss;
+        Quality.UpscalePreset = QualityUpscalePreset.Performance;
+        Quality.FrameGeneration = QualityFrameGeneration.Dlss;
+        Quality.RayReconstructionEnabled = true;
+
+        Assert.Equal(new QualityTemporalOptions(QualityUpscaler.Dlss, QualityUpscalePreset.Performance,
+            QualityFrameGeneration.Dlss, true), _backend.Temporal);
+        Assert.Equal(QualityUpscaler.Fsr, Quality.ActiveUpscaler);
+        Assert.Equal(QualityFrameGeneration.Off, Quality.ActiveFrameGeneration);
+        Assert.False(Quality.RayReconstructionActive);
+        Assert.True(Quality.GetTemporalSupport(QualityTemporalFeature.DlssFrameGeneration, QualityFrameGeneration.Dlss).RequiresRestart);
     }
 
     [Fact]

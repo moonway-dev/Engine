@@ -52,6 +52,7 @@ internal unsafe sealed class VulkanReadback : IDisposable
     {
         ulong byteSize = byteSizeOverride ?? (ulong)(texture.Width * texture.Height * 4);
         Result presentIdle;
+        lock (_device.PresentationLock)
         lock (_device.QueueLock)
             presentIdle = _vk.QueueWaitIdle(_device.PresentQueue);
         VulkanHelpers.Throw(presentIdle, "vkQueueWaitIdle (readback presentation)");
@@ -144,6 +145,7 @@ internal unsafe sealed class VulkanReadback : IDisposable
                 PCommandBuffers = &handle,
             };
             Result submitResult;
+            lock (_device.PresentationLock)
             lock (_device.QueueLock)
                 submitResult = _vk.QueueSubmit(_device.GraphicsQueue, 1, &submitInfo, _fence);
             if (submitResult != Result.Success)

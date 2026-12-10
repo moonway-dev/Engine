@@ -28,28 +28,22 @@ internal static class Program
         SampleOptions options = SampleOptions.Parse(args);
         if (options.Build)
             return BuildGame(options);
+        string projectRoot;
+        TemporalSettings temporal;
         RhiModule rhiModule;
         try
         {
-            rhiModule = CreateRhiModule(options);
-        }
-        catch (InvalidOperationException exception)
-        {
-            Console.Error.WriteLine(exception.Message);
-            return 1;
-        }
-        RendererModule renderer = new(rhiModule, Path.Combine(AppContext.BaseDirectory, "Shaders"));
-        PhysicsModule physics = new();
-        string projectRoot;
-        try
-        {
             projectRoot = options.ProjectPath is not null ? ResolveExplicitProjectRoot(options.ProjectPath) : ResolveProjectRoot();
+            temporal = ProjectSettings.Load(ProjectFilePath.Resolve(projectRoot)).Temporal;
+            rhiModule = CreateRhiModule(options, temporal);
         }
-        catch (DirectoryNotFoundException exception)
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             Console.Error.WriteLine(exception.Message);
             return 1;
         }
+        RendererModule renderer = new(rhiModule, Path.Combine(AppContext.BaseDirectory, "Shaders")) { TemporalSettings = temporal };
+        PhysicsModule physics = new();
         ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
 {
     Physics = physics,
@@ -221,7 +215,7 @@ internal static class Program
         throw new DirectoryNotFoundException($"No .project file found at '{full}'.");
     }
 
-    private static RhiModule CreateRhiModule(SampleOptions options)
+    private static RhiModule CreateRhiModule(SampleOptions options, TemporalSettings temporal)
     {
         RhiBackendRegistry.RegisterAll(new VulkanRHIFactory(), new D3D12RHIFactory(), new D3D11RHIFactory(), new NullRHIFactory());
         return RhiBootstrap.Create(new RhiRequest
@@ -229,6 +223,7 @@ internal static class Program
             ApplicationName = "Editor",
             Validation = options.Validation,
             VSync = options.VSync,
+            Temporal = options.Editor ? temporal with { FrameGeneration = FrameGenerationMode.Off } : temporal,
         }, options.RequestedBackendName);
     }
 }

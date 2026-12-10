@@ -43,7 +43,12 @@ public sealed class HudController : ScriptBehaviour
     private Vector3 _previousCarPosition;
     private GameObject? _previousCar;
     private float _previousCarTime;
+    private const float PresentedSampleWindow = 0.25f;
+
     private float _fps = 60f;
+    private float _presentedFps = 60f;
+    private float _presentedTime;
+    private ulong _previousPresented;
     private float _nextScan;
     private float _nextText;
     private bool _expanded;
@@ -148,6 +153,30 @@ public sealed class HudController : ScriptBehaviour
         float instant = Time.UnscaledDeltaTime > 0.0001f ? 1f / Time.UnscaledDeltaTime : _fps;
         _fps = MathUtil.Lerp(_fps, instant, MathUtil.Clamp(Time.UnscaledDeltaTime * 8f, 0f, 1f));
         document.SetText("FpsValue", ((int)MathF.Round(_fps)).ToString());
+        UpdatePresentedFps(document);
+    }
+
+    private void UpdatePresentedFps(UIDocument document)
+    {
+        bool generating = Quality.ActiveFrameGeneration != QualityFrameGeneration.Off;
+        ulong presented = Quality.PresentedFrames;
+        float elapsed = Time.TotalTime - _presentedTime;
+        if (_presentedTime > 0f && elapsed >= PresentedSampleWindow)
+        {
+            float rate = (presented - _previousPresented) / elapsed;
+            _presentedFps = _presentedFps < 1f ? rate : MathUtil.Lerp(_presentedFps, rate, 0.4f);
+            _previousPresented = presented;
+            _presentedTime = Time.TotalTime;
+        }
+        else if (_presentedTime <= 0f)
+        {
+            _previousPresented = presented;
+            _presentedTime = Time.TotalTime;
+        }
+        document.SetVisible("FpsTotalLabel", generating);
+        document.SetVisible("FpsTotalValue", generating);
+        if (generating)
+            document.SetText("FpsTotalValue", ((int)MathF.Round(_presentedFps)).ToString());
     }
 
     private void UpdateExpand()

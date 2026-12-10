@@ -247,6 +247,7 @@ internal unsafe sealed class VulkanDeviceAdapter : IDevice
                 PCommandBuffers = &handle,
             };
             Result submitResult;
+            lock (_device.PresentationLock)
             lock (_device.QueueLock)
                 submitResult = _vk.QueueSubmit(_device.GraphicsQueue, 1, &submitInfo, _submitFence!.Value);
             if (submitResult != Result.Success)

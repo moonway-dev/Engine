@@ -33,6 +33,7 @@
                 <TextBlock Classes="tab" Text="Graphics" Canvas.Left="28" Canvas.Top="85"/>
                 <TextBlock Classes="tab" Text="Audio" Canvas.Left="144" Canvas.Top="85"/>
                 <TextBlock Classes="tab" Text="Input" Canvas.Left="260" Canvas.Top="85"/>
+                <TextBlock Classes="tab" Text="Upscaling" Canvas.Left="376" Canvas.Top="85"/>
                 <Border x:Name="ActiveCategory" Canvas.Left="28" Canvas.Top="78" Width="116" Height="34"
                         Background="#E5EFFA">
                     <TextBlock x:Name="ActiveCategoryLabel" Text="Graphics" Foreground="#162438"

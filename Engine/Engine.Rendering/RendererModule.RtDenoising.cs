@@ -5,8 +5,13 @@ namespace Engine.Rendering;
 
 public sealed partial class RendererModule
 {
-    private RenderGraphResource AddRtDenoiseChain(bool gameView, int effect, RenderGraphResource source, RenderGraphPass trace, RenderGraphPass before, out RenderGraphPass? temporalPass)
+    private RenderGraphResource AddRtDenoiseChain(bool gameView, int effect, RenderGraphResource source, RenderGraphPass trace, RenderGraphPass before,
+        out RenderGraphPass? temporalPass) => AddConditionalRtDenoiseChain(gameView, effect, source, trace, before, out temporalPass, null);
+
+    private RenderGraphResource AddConditionalRtDenoiseChain(bool gameView, int effect, RenderGraphResource source, RenderGraphPass trace, RenderGraphPass before,
+        out RenderGraphPass? temporalPass, Func<bool>? enabled)
     {
+        Func<bool>? shouldDenoise = enabled is null ? trace.ShouldExecute : () => (trace.ShouldExecute?.Invoke() ?? true) && enabled();
         string prefix = gameView ? "RtGame" : "RtScene";
         string name = effect == 0 ? "Shadow" : effect == 1 ? "Reflection" : "Gi";
         if (!_rtDenoisers.TryGetValue((gameView, effect), out RtDenoiserHistory? history))
@@ -83,7 +88,7 @@ public sealed partial class RendererModule
             _graph.WritesStorage(pass, output);
             _graph.WritesStorage(pass, momentsWrite);
             _graph.WritesStorage(pass, geometryWrite);
-            pass.ShouldExecute = trace.ShouldExecute;
+            pass.ShouldExecute = shouldDenoise;
             return pass;
         }
 
@@ -100,7 +105,7 @@ public sealed partial class RendererModule
             if (moments is not null)
                 _graph.ReadsSampled(filter, moments);
             _graph.WritesStorage(filter, output);
-            filter.ShouldExecute = trace.ShouldExecute;
+            filter.ShouldExecute = shouldDenoise;
         }
 
         if (effect == 0)

@@ -194,6 +194,8 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
 
     public ImageView View { get; }
 
+    public ImageUsageFlags NativeUsage { get; }
+
     public TextureFormat Format { get; }
 
     public uint Width { get; }
@@ -248,6 +250,7 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
             SharingMode = SharingMode.Exclusive,
             InitialLayout = VkImageLayout.Undefined,
         };
+        NativeUsage = createInfo.Usage;
         VulkanHelpers.Throw(
             vk.CreateImage(device.Handle, &createInfo, null, out Image image),
             "vkCreateImage");
@@ -775,6 +778,19 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
     }
 
     internal void MarkRecorded() => HasRecorded = true;
+
+    internal bool CanRecordTemporal => _recording && !_renderPassActive;
+
+    internal void RetainTemporalTexture(VulkanTexture texture) => _submission.Retain(texture, texture.Retain());
+
+    internal void RestoreAfterTemporal()
+    {
+        _boundLayout = default;
+        _boundBindPoint = PipelineBindPoint.Graphics;
+        _boundRayTracingPipeline = null;
+        _boundDescriptorSets.Clear();
+        HasRecorded = true;
+    }
 
     public void BeginTimestamp(string name)
     {
@@ -1503,7 +1519,7 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
         {
             SrcSubresource = new ImageSubresourceLayers
             {
-                AspectMask = ImageAspectFlags.ColorBit,
+                AspectMask = srcTexture.Format.IsDepth() ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit,
                 MipLevel = 0,
                 BaseArrayLayer = 0,
                 LayerCount = 1,
@@ -1511,7 +1527,7 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
             SrcOffset = new Offset3D(0, 0, 0),
             DstSubresource = new ImageSubresourceLayers
             {
-                AspectMask = ImageAspectFlags.ColorBit,
+                AspectMask = dstTexture.Format.IsDepth() ? ImageAspectFlags.DepthBit : ImageAspectFlags.ColorBit,
                 MipLevel = 0,
                 BaseArrayLayer = 0,
                 LayerCount = 1,

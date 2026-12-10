@@ -62,9 +62,8 @@ public sealed class AvaloniaUiSystem : IDisposable
         }
         else
         {
-            UiDispatcher.UiThreadId = Environment.CurrentManagedThreadId;
             Bootstrap();
-            CreateWindow();
+            UiDispatcher.Invoke(CreateWindow);
         }
     }
 
@@ -216,9 +215,10 @@ public sealed class AvaloniaUiSystem : IDisposable
     {
         UiDispatcher.Post(() =>
         {
-            if (view.Root.Parent is Panel parent)
-                parent.Children.Remove(view.Root);
-            _host.Children.Insert(Math.Clamp(index, 0, _host.Children.Count), view.Root);
+            Control root = view.PresentationRoot;
+            if (root.Parent is Panel parent)
+                parent.Children.Remove(root);
+            _host.Children.Insert(Math.Clamp(index, 0, _host.Children.Count), root);
         });
     }
 
@@ -248,8 +248,23 @@ public sealed class AvaloniaUiSystem : IDisposable
     {
         if (!_ownsThread)
         {
-            PumpCore();
-            PublishFrame();
+            if (Interlocked.Exchange(ref _frameRequests, 1) != 0)
+                return;
+            UiDispatcher.Post(() =>
+            {
+                try
+                {
+                    if (!_disposed)
+                    {
+                        PumpCore();
+                        PublishFrame();
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _frameRequests, 0);
+                }
+            });
             return;
         }
         Interlocked.Increment(ref _frameRequests);
@@ -354,6 +369,10 @@ public sealed class AvaloniaUiSystem : IDisposable
 
     private Control LoadDocument(string source)
     {
+        if (CompiledUiDocuments.TryCreate(source, out Control? control))
+            return control!;
+        if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
+            throw new InvalidOperationException($"UI document '{source}' was not compiled into the Player.");
         byte[]? bytes = ProjectPaths.ReadAllBytes(_projectRoot, source)
             ?? throw new InvalidOperationException($"UI document '{source}' was not found in '{_projectRoot}'.");
         string xaml = ExpandIncludes(Encoding.UTF8.GetString(bytes), new HashSet<string>(StringComparer.OrdinalIgnoreCase) { source });
@@ -382,6 +401,8 @@ public sealed class AvaloniaUiSystem : IDisposable
 
     private static Control LoadDocumentResource(string resourceName, string baseUri)
     {
+        if (resourceName == "Engine.UI.Splash.Splash.xaml")
+            return new SplashView();
         Assembly assembly = typeof(AvaloniaUiSystem).Assembly;
         using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException(
@@ -435,7 +456,7 @@ public sealed class AvaloniaUiSystem : IDisposable
         }
         else
         {
-            Teardown();
+            UiDispatcher.Invoke(Teardown);
         }
         _ready.Dispose();
         _wake.Dispose();
@@ -595,6 +616,7 @@ public sealed class AvaloniaUiView : IDisposable
     internal AvaloniaUiView(Control root, string xamlPath)
     {
         Root = root;
+        PresentationRoot = root;
         XamlPath = xamlPath;
     }
 
@@ -602,15 +624,32 @@ public sealed class AvaloniaUiView : IDisposable
 
     public string XamlPath { get; }
 
+    internal Control PresentationRoot { get; private set; }
+
+    internal void ConfigureLayout(float scale, int width = 0, int height = 0)
+    {
+        if (scale == 1f && (width <= 0 || height <= 0))
+            return;
+        UiDispatcher.Invoke(() =>
+        {
+            Control root = Root;
+            if (scale != 1f)
+                root = new LayoutTransformControl { Child = root, LayoutTransform = new ScaleTransform(scale, scale) };
+            if (width > 0 && height > 0)
+                root = new Viewbox { Stretch = Stretch.Uniform, Child = new Border { Width = width, Height = height, Child = root } };
+            PresentationRoot = root;
+        });
+    }
+
     internal void Detach()
     {
         UiDispatcher.Invoke(() =>
         {
-            if (Root.Parent is Panel parent)
+            if (PresentationRoot.Parent is Panel parent)
             {
                 _detachedParent = parent;
-                _detachedIndex = parent.Children.IndexOf(Root);
-                parent.Children.Remove(Root);
+                _detachedIndex = parent.Children.IndexOf(PresentationRoot);
+                parent.Children.Remove(PresentationRoot);
             }
         });
     }
@@ -619,19 +658,19 @@ public sealed class AvaloniaUiView : IDisposable
     {
         UiDispatcher.Invoke(() =>
         {
-            if (_detachedParent is { } parent && Root.Parent is null)
-                parent.Children.Insert(Math.Clamp(_detachedIndex, 0, parent.Children.Count), Root);
+            if (_detachedParent is { } parent && PresentationRoot.Parent is null)
+                parent.Children.Insert(Math.Clamp(_detachedIndex, 0, parent.Children.Count), PresentationRoot);
             _detachedParent = null;
         });
     }
 
     public bool Visible
     {
-        get => Root.IsVisible;
+        get => PresentationRoot.IsVisible;
         set
         {
             bool target = value;
-            UiDispatcher.Post(() => Root.IsVisible = target);
+            UiDispatcher.Post(() => PresentationRoot.IsVisible = target);
         }
     }
 
@@ -642,8 +681,8 @@ public sealed class AvaloniaUiView : IDisposable
         _disposed = true;
         UiDispatcher.Post(() =>
         {
-            if (Root.Parent is Panel panel)
-                panel.Children.Remove(Root);
+            if (PresentationRoot.Parent is Panel panel)
+                panel.Children.Remove(PresentationRoot);
             Root.DataContext = null;
         });
     }

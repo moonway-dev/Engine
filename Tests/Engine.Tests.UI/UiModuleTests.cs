@@ -17,7 +17,7 @@ public class UiModuleTests
         GameObject owner = oldScene.CreateObject();
         UIDocument document = owner.AddComponent<UIDocument>();
         AvaloniaUiView view = system.CreateView("Ui/Hud.xaml");
-        DocumentEntry entry = new(document, "Ui/Hud.xaml")
+        DocumentEntry entry = new(document, "Ui/Hud.xaml", Engine.Assets.UiPanelSettings.Default)
         {
             View = view,
             Backend = new AvaloniaDocumentBackend(view.Root, project.Root),

@@ -165,7 +165,7 @@ public sealed partial class RendererModule
             return;
         Camera sceneCamera = _editorMode ? EditorCamera : Camera;
         ParticleFrameData sceneData = BuildParticleFrameData(sceneCamera, _sceneCurrentViewProjection, _scenePreviousViewProjection, _lastTargetExtent);
-        ParticleFrameData gameData = BuildParticleFrameData(Camera, _gameCurrentViewProjection, _gamePreviousViewProjection, _gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent);
+        ParticleFrameData gameData = BuildParticleFrameData(Camera, _gameCurrentViewProjection, _gamePreviousViewProjection, _editorMode ? _gameRenderExtent : _lastTargetExtent);
         _particleSceneAllocation = _uniformRing.Allocate(ParticleFrameData.SizeInBytes);
         _uniformRing.Write(_particleSceneAllocation, StructuredSpan(in sceneData));
         _particleGameAllocation = _uniformRing.Allocate(ParticleFrameData.SizeInBytes);
@@ -614,7 +614,7 @@ public sealed partial class RendererModule
         FrameAllocation frameAllocation = gameView ? _particleGameAllocation : _particleSceneAllocation;
         RenderGraphResource depth = gameView ? _gameDepth! : _mainDepth!;
         ITexture depthTexture = graph.GetTexture(depth);
-        Size2D extent = gameView ? (_gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent) : _lastTargetExtent;
+        Size2D extent = gameView ? _gameRenderExtent : _lastTargetExtent;
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
         foreach (ParticleDraw draw in draws)
@@ -796,7 +796,7 @@ public sealed partial class RendererModule
         FrameAllocation frameAllocation = gameView ? _particleGameAllocation : _particleSceneAllocation;
         RenderGraphResource depth = gameView ? _gameDepth! : _mainDepth!;
         ITexture depthTexture = graph.GetTexture(depth);
-        Size2D extent = gameView ? (_gameRenderExtent.Width > 8 ? _gameRenderExtent : _lastTargetExtent) : _lastTargetExtent;
+        Size2D extent = gameView ? _gameRenderExtent : _lastTargetExtent;
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
         foreach (ParticleDraw draw in draws)

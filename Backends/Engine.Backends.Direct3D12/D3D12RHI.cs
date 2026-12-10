@@ -12,10 +12,11 @@ namespace Engine.Backends.Direct3D12;
 
 internal sealed unsafe class D3D12RHI : IRHI
 {
-    private static readonly D3D12 D3D12Api = D3D12.GetApi();
-    private static readonly DXGI DxgiApi = DXGI.GetApi(window: null);
+    private static readonly Lazy<D3D12> D3D12Api = new(D3D12.GetApi);
+    private static readonly Lazy<DXGI> DxgiApi = new(() => DXGI.GetApi(window: null));
 
     private readonly ILogger _log;
+    private TemporalNativeSession? _temporal;
     private D3D12Device? _device;
     private D3D12Swapchain? _swapchain;
     private ComPtr<ID3D12Device> _nativeDevice;
@@ -41,6 +42,10 @@ internal sealed unsafe class D3D12RHI : IRHI
 
     public ISwapchain Swapchain => _swapchain ?? throw new InvalidOperationException("D3D12 RHI is not initialized.");
 
+    public ITemporalGraphics? Temporal => _temporal;
+
+    public bool? LastFramePresented { get; private set; } = false;
+
     public uint CurrentImageIndex => _swapchain?.CurrentIndex ?? 0;
 
     public uint CurrentFrameSlot => (uint)_frameIndex;
@@ -59,7 +64,10 @@ internal sealed unsafe class D3D12RHI : IRHI
         set
         {
             if (_swapchain is not null)
+            {
+                _temporal?.SetVSync(value);
                 _swapchain.VSync = value;
+            }
         }
     }
 
@@ -68,29 +76,68 @@ internal sealed unsafe class D3D12RHI : IRHI
         if (window is not { Handle.Win32Hwnd: not 0 } description)
             throw new D3D12Exception("The Direct3D 12 backend requires a window with a Win32 handle; use the Null backend for headless mode.");
 
-        _extent = new Size2D(
-            Math.Max(1, configuration.HeadlessExtent.Width),
-            Math.Max(1, configuration.HeadlessExtent.Height));
+        _temporal = TemporalNativeSession.TryCreate(Backend, configuration.Temporal.Normalized().FrameGeneration, configuration.VSync,
+            _log, GetTemporalCommand, GetTemporalTexture, static command => ((D3D12CommandBuffer)command).RestoreAfterTemporal());
+        try
+        {
+            InitializeGraphics(configuration, description);
+            uint framesInFlight = Math.Max(1u, configuration.FramesInFlight);
+            for (uint index = 0; index < framesInFlight; index++)
+            {
+                D3D12CommandBuffer commandBuffer = (D3D12CommandBuffer)_device!.CreateCommandBuffer();
+                D3D12Map.Throw(_nativeDevice.CreateFence(0, FenceFlags.None, out ComPtr<ID3D12Fence> fence), "CreateFence");
+                _frames.Add(new Frame(commandBuffer, fence));
+                _presentCommands.Add((D3D12CommandBuffer)_device.CreateCommandBuffer());
+            }
+            _log.Information($"Direct3D 12 initialized: {_extent.Width}x{_extent.Height}, frames in flight {_frames.Count}");
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private void InitializeGraphics(RHIConfiguration configuration, NativeWindowDescription description)
+    {
         if (configuration.EnableValidation)
             D3D12Debug.Enable();
-        D3D12Map.Throw(DxgiApi.CreateDXGIFactory2(0, out ComPtr<IDXGIFactory2> factory), "CreateDXGIFactory2");
-        ComPtr<IDXGIAdapter1> adapter = SelectAdapter(factory);
+        D3D12Map.Throw(DxgiApi.Value.CreateDXGIFactory2(0, out ComPtr<IDXGIFactory2> factory), "CreateDXGIFactory2");
+        try
+        {
+            CreateDeviceAndSwapchain(configuration, description, ref factory);
+        }
+        finally
+        {
+            factory.Dispose();
+        }
+    }
+
+    private void CreateDeviceAndSwapchain(RHIConfiguration configuration, NativeWindowDescription description, ref ComPtr<IDXGIFactory2> factory)
+    {
+        using ComPtr<IDXGIAdapter1> adapter = SelectAdapter(factory);
         AdapterDesc1 adapterDescription = default;
         if (adapter.Handle is not null)
             D3D12Map.Throw(adapter.GetDesc1(&adapterDescription), "IDXGIAdapter1::GetDesc1");
         ComPtr<IUnknown> adapterUnknown = default;
         adapterUnknown.Handle = (IUnknown*)adapter.Handle;
-        D3D12Map.Throw(D3D12Api.CreateDevice(adapterUnknown, D3DFeatureLevel.Level120, out _nativeDevice), "CreateDevice");
-        adapter.Dispose();
+        D3D12Map.Throw(D3D12Api.Value.CreateDevice(adapterUnknown, D3DFeatureLevel.Level120, out _nativeDevice), "CreateDevice");
         if (configuration.EnableValidation)
             D3D12Debug.Attach((IntPtr)_nativeDevice.Handle);
+        Luid luid = _nativeDevice.GetAdapterLuid();
+        ulong adapterLuid = *(ulong*)&luid;
+        if (_temporal?.GetDxDeviceInterface((nuint)_nativeDevice.Handle) is { } deviceProxy && deviceProxy != 0)
+            _nativeDevice.Handle = (ID3D12Device*)deviceProxy;
         CommandQueueDesc queueDescription = new() { Type = CommandListType.Direct, Priority = 0 };
         D3D12Map.Throw(_nativeDevice.CreateCommandQueue(ref queueDescription, out _queue), "CreateCommandQueue");
+        _temporal?.SetDxDevice((nuint)_nativeDevice.Handle, (nuint)_queue.Handle, adapterLuid);
         RaytracingTier raytracingTier = QueryRayTracingTier(_nativeDevice);
         bool supportsRayTracing = raytracingTier is RaytracingTier.Tier10 or RaytracingTier.Tier11 or RaytracingTier.Tier12;
         (uint perStageSampledImages, uint descriptorSetSampledImages) = QuerySampledImageLimits(_nativeDevice);
         bool supportsVolumeTextures = QueryFormatSupport(_nativeDevice, Format.FormatR8Unorm, FormatSupport1.Texture3D);
         bool supportsFloatBlending = QueryFormatSupport(_nativeDevice, Format.FormatR16G16B16A16Float, FormatSupport1.Blendable);
+        using ComPtr<ID3D12Device10> indirectDevice = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_nativeDevice.Handle,
+            typeof(ID3D12Device10).GUID);
         FeatureInfo features = new()
         {
             DeviceName = ReadAdapterName(&adapterDescription),
@@ -104,8 +151,7 @@ internal sealed unsafe class D3D12RHI : IRHI
             MaxPerStageSampledImages = perStageSampledImages,
             MaxDescriptorSetSampledImages = descriptorSetSampledImages,
             SupportsMeshShaders = false,
-            SupportsIndirectDraw = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_nativeDevice.Handle,
-                typeof(ID3D12Device10).GUID).Handle is not null,
+            SupportsIndirectDraw = indirectDevice.Handle is not null,
             SupportsIndirectDrawCount = true,
             SupportsVolumeTextures = supportsVolumeTextures,
             SupportsFloatBlending = supportsFloatBlending,
@@ -116,10 +162,11 @@ internal sealed unsafe class D3D12RHI : IRHI
         };
         _device = new D3D12Device(_log, _nativeDevice, _queue, features);
 
+        bool allowTearing = SupportsTearing(factory);
         SwapChainDesc1 swapchainDescription = new()
         {
-            Width = (uint)description.ClientSize.Width,
-            Height = (uint)description.ClientSize.Height,
+            Width = (uint)Math.Max(1, description.ClientSize.Width),
+            Height = (uint)Math.Max(1, description.ClientSize.Height),
             Format = Silk.NET.DXGI.Format.FormatB8G8R8A8Unorm,
             Stereo = false,
             SampleDesc = new SampleDesc { Count = 1, Quality = 0 },
@@ -128,25 +175,71 @@ internal sealed unsafe class D3D12RHI : IRHI
             Scaling = Scaling.Stretch,
             SwapEffect = SwapEffect.FlipDiscard,
             AlphaMode = AlphaMode.Unspecified,
-            Flags = 0,
+            Flags = allowTearing ? (uint)SwapChainFlag.AllowTearing : 0,
         };
-        IDXGISwapChain1* swapchainPointer = null;
-        D3D12Map.Throw(factory.CreateSwapChainForHwnd((IUnknown*)_queue.Handle, description.Handle.Win32Hwnd,
-            &swapchainDescription, (SwapChainFullscreenDesc*)null, (IDXGIOutput*)null, &swapchainPointer), "CreateSwapChainForHwnd");
-        ComPtr<IDXGISwapChain1> swapchain = default;
-        swapchain.Handle = swapchainPointer;
-        _extent = new Size2D((int)swapchainDescription.Width, (int)swapchainDescription.Height);
-        _swapchain = new D3D12Swapchain(_device, swapchain, swapchainDescription.Format, _extent, configuration.VSync, ReleaseRecordedReferences);
-
-        uint framesInFlight = Math.Max(1u, configuration.FramesInFlight);
-        for (uint index = 0; index < framesInFlight; index++)
+        nint hwnd = description.Handle.Win32Hwnd;
+        nuint baseFactory = (nuint)factory.Handle;
+        nuint proxy = _temporal?.GetDxFactory(baseFactory) ?? 0;
+        bool usingProxy = proxy != 0 && proxy != baseFactory;
+        if (usingProxy)
+            factory.Handle = (IDXGIFactory2*)proxy;
+        nuint queue = (nuint)_queue.Handle;
+        if (_temporal?.GetDxQueueInterface(queue) is { } nativeQueue && nativeQueue != 0)
+            queue = nativeQueue;
+        int result = CreateSwapchain(factory, hwnd, usingProxy ? (nuint)_queue.Handle : queue, &swapchainDescription, out nuint swapchain);
+        if (result >= 0 && swapchain != 0)
+            _temporal?.SetDxSwapchain((nuint)factory.Handle, (nuint)hwnd, ref swapchain);
+        if ((result < 0 && usingProxy) || (result >= 0 && swapchain == 0))
         {
-            D3D12CommandBuffer commandBuffer = (D3D12CommandBuffer)_device.CreateCommandBuffer();
-            D3D12Map.Throw(_nativeDevice.CreateFence(0, FenceFlags.None, out ComPtr<ID3D12Fence> fence), "CreateFence");
-            _frames.Add(new Frame(commandBuffer, fence));
-            _presentCommands.Add((D3D12CommandBuffer)_device.CreateCommandBuffer());
+            if (swapchain != 0)
+                ((IDXGISwapChain1*)swapchain)->Release();
+            _log.Warning("Temporal swapchain initialization failed; creating a stock DXGI swapchain.");
+            _temporal?.DisableFeature(TemporalFeature.DlssFrameGeneration, "Could not create the DXGI frame generation swapchain.");
+            _temporal?.DisableFeature(TemporalFeature.FsrFrameGeneration, "Could not create the DXGI frame generation swapchain.");
+            factory.Dispose();
+            factory = default;
+            D3D12Map.Throw(DxgiApi.Value.CreateDXGIFactory2(0, out factory), "CreateDXGIFactory2 (fallback)");
+            result = CreateSwapchain(factory, hwnd, queue, &swapchainDescription, out swapchain);
         }
-        _log.Information($"Direct3D 12 initialized: {_extent.Width}x{_extent.Height}, frames in flight {_frames.Count}");
+        D3D12Map.Throw(result, "CreateSwapChainForHwnd");
+        if (swapchain == 0)
+            throw new D3D12Exception("CreateSwapChainForHwnd returned no swapchain.");
+        using ComPtr<IDXGISwapChain1> swapchain1 = new() { Handle = (IDXGISwapChain1*)swapchain };
+        ComPtr<IDXGISwapChain3> swapchain3 = D3D12RayTracingOperations.QueryInterface<IDXGISwapChain3>(swapchain1.Handle,
+            typeof(IDXGISwapChain3).GUID);
+        if (swapchain3.Handle is null)
+            throw new D3D12Exception("The DXGI swapchain does not provide IDXGISwapChain3.");
+        try
+        {
+            _extent = new Size2D((int)swapchainDescription.Width, (int)swapchainDescription.Height);
+            _swapchain = new D3D12Swapchain(_device, swapchain3, swapchainDescription.Format, _extent, configuration.VSync,
+                swapchainDescription.Flags, ReleaseRecordedReferences, _temporal);
+        }
+        catch
+        {
+            swapchain3.Dispose();
+            throw;
+        }
+    }
+
+    private static int CreateSwapchain(ComPtr<IDXGIFactory2> factory, nint hwnd, nuint queue, SwapChainDesc1* description, out nuint swapchain)
+    {
+        IDXGISwapChain1* pointer = null;
+        int result = factory.CreateSwapChainForHwnd((IUnknown*)queue, hwnd, description,
+            (SwapChainFullscreenDesc*)null, (IDXGIOutput*)null, &pointer);
+        swapchain = (nuint)pointer;
+        if (result >= 0)
+            factory.MakeWindowAssociation(hwnd, 2);
+        return result;
+    }
+
+    private static bool SupportsTearing(ComPtr<IDXGIFactory2> factory)
+    {
+        using ComPtr<IDXGIFactory5> factory5 = D3D12RayTracingOperations.QueryInterface<IDXGIFactory5>(factory.Handle,
+            typeof(IDXGIFactory5).GUID);
+        int supported = 0;
+        return factory5.Handle is not null && factory5.CheckFeatureSupport(Silk.NET.DXGI.Feature.PresentAllowTearing,
+            &supported, sizeof(int)) >= 0 && supported != 0;
     }
 
     private static ComPtr<IDXGIAdapter1> SelectAdapter(ComPtr<IDXGIFactory2> factory)
@@ -229,11 +322,23 @@ internal sealed unsafe class D3D12RHI : IRHI
                 throw new D3D12Exception("Timed out waiting for the frame fence.");
             Thread.Sleep(1);
         }
-        _device!.CollectReleases(_device.CompletedSubmissions);
+        _temporal?.DrainThrough(frame.TemporalPresentation);
+        device.CollectReleases(device.CompletedSubmissions);
         frame.CommandBuffer.ResetForFrame();
         _frameActive = true;
+        _temporal?.BeginFrame();
         return FrameStatus.Ready;
     }
+
+    private nuint GetTemporalCommand(ICommandBuffer commandBuffer) =>
+        _frameActive && commandBuffer is D3D12CommandBuffer { CanRecordTemporal: true } command &&
+        ReferenceEquals(_frames[_frameIndex].CommandBuffer, command) ? (nuint)command.List.Handle : 0;
+
+    private TemporalNativeSession.Texture GetTemporalTexture(ICommandBuffer commandBuffer, ITexture texture, bool output) =>
+        texture is D3D12Texture d3dTexture && d3dTexture.BelongsTo(_device)
+            ? new((nuint)d3dTexture.Resource.Handle, 0, (uint)D3D12Map.ResourceFormat(d3dTexture.Format),
+                d3dTexture.Width, d3dTexture.Height, 0, (uint)d3dTexture.State)
+            : default;
 
     public void ClearFramebuffer(ICommandBuffer commandBuffer, in Vector4 color)
     {
@@ -263,6 +368,10 @@ internal sealed unsafe class D3D12RHI : IRHI
             return;
         _frameActive = false;
         Frame frame = _frames[_frameIndex];
+        frame.TemporalPresentation = _temporal?.CurrentPresentation ?? 0;
+        if (commandBuffer is null)
+            _temporal?.PausePresentation();
+        _temporal?.BeginSubmit();
         if (commandBuffer is not null)
             _device!.Submit(commandBuffer);
         D3D12Texture backBuffer = (D3D12Texture)_swapchain!.GetRenderTarget(_swapchain.CurrentIndex);
@@ -286,7 +395,17 @@ internal sealed unsafe class D3D12RHI : IRHI
         _device!.Submit(presentCommands);
         frame.PendingValue++;
         D3D12Map.Throw(_queue.Signal(frame.Fence, frame.PendingValue), "Signal frame fence");
-        _swapchain.Present();
+        _temporal?.EndSubmit();
+        _temporal?.BeginPresent();
+        LastFramePresented = false;
+        try
+        {
+            LastFramePresented = _swapchain.Present();
+        }
+        finally
+        {
+            _temporal?.EndPresent(LastFramePresented == true);
+        }
         D3D12Debug.Dump();
         _frameIndex = (_frameIndex + 1) % _frames.Count;
     }
@@ -334,7 +453,11 @@ internal sealed unsafe class D3D12RHI : IRHI
             present.ReleaseRecordedReferences();
     }
 
-    public void WaitIdle() => _device?.WaitIdle();
+    public void WaitIdle()
+    {
+        _temporal?.Drain();
+        _device?.WaitIdle();
+    }
 
     public void Dispose()
     {
@@ -342,6 +465,7 @@ internal sealed unsafe class D3D12RHI : IRHI
             return;
         _disposed = true;
         D3D12Debug.Dump();
+        _temporal?.PausePresentation();
         _device?.WaitIdle();
         foreach (Frame frame in _frames)
         {
@@ -357,6 +481,8 @@ internal sealed unsafe class D3D12RHI : IRHI
         _device?.Dispose();
         _queue.Dispose();
         _nativeDevice.Dispose();
+        _temporal?.Dispose();
+        _temporal = null;
     }
 
     private sealed class Frame(D3D12CommandBuffer commandBuffer, ComPtr<ID3D12Fence> fence)
@@ -366,5 +492,7 @@ internal sealed unsafe class D3D12RHI : IRHI
         public ComPtr<ID3D12Fence> Fence { get; } = fence;
 
         public ulong PendingValue { get; set; }
+
+        public ulong TemporalPresentation { get; set; }
     }
 }

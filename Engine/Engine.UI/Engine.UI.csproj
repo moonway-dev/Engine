@@ -15,12 +15,13 @@
   </ItemGroup>
   <ItemGroup>
     <AvaloniaResource Include="Fonts\**\*.ttf" />
-    <EmbeddedResource Include="Splash\**\*.xaml" />
+    <AvaloniaXaml Include="Splash\**\*.xaml" />
   </ItemGroup>
   <ItemGroup Condition="'$(EnginePlayerPublish)' != 'true'">
     <Content Include="Shaders\**\*.slang" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Engine.Assets\Engine.Assets.csproj" />
     <ProjectReference Include="..\Engine.Core\Engine.Core.csproj" />
     <ProjectReference Include="..\Engine.Platform\Engine.Platform.csproj" />
     <ProjectReference Include="..\Engine.RHI\Engine.RHI.csproj" />

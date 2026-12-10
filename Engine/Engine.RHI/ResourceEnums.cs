@@ -121,6 +121,8 @@ public enum TextureFormat
     D32Float,
     D24UnormS8Uint,
     D32FloatS8Uint,
+    R16G16Float,
+    R32Float,
 }
 
 public static class TextureFormatExtensions

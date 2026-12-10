@@ -870,15 +870,31 @@ public static class ComponentPropertyInspector
             && Enum.TryParse(dropAttribute.Kind, ignoreCase: true, out AssetKind parsed)
                 ? parsed
                 : InferAssetKind(member.Name);
-        string display = ResolveDisplay(context, value, kind);
-        AssetDragPayload? drop = AssetDropField.Draw(member.Name, display, kind);
+        bool panel = kind == AssetKind.PanelSettings;
+        string display = panel && value.IsEmpty ? "None (Screen Space)" : ResolveDisplay(context, value, kind);
+        AssetDragPayload? drop = AssetDropField.Draw(panel ? "Panel Settings" : member.Name, display, kind);
         if (drop is { } payload)
-            Execute(context, component, member, read, write, new AssetReference(payload.RelativePath), false);
+        {
+            if (panel)
+                InspectorEditing.TryMaterialAction(context, () => Execute(context, component, member, read, write,
+                    context.Materials.GetReference(payload.RelativePath), false));
+            else
+                Execute(context, component, member, read, write, new AssetReference(payload.RelativePath), false);
+        }
         if (value.IsEmpty)
             return;
-        if (kind == AssetKind.Material && ImGui.SmallButton($"Open{id}"))
-            InspectorEditing.TryMaterialAction(context, () => context.SelectMaterial(value));
-        ImGui.SameLine();
+        if (kind == AssetKind.Material || panel)
+        {
+            if (ImGui.SmallButton($"Open{id}"))
+                InspectorEditing.TryMaterialAction(context, () =>
+                {
+                    if (panel)
+                        context.SelectPanelSettings(value);
+                    else
+                        context.SelectMaterial(value);
+                });
+            ImGui.SameLine();
+        }
         if (ImGui.SmallButton($"Clear{id}"))
             Execute(context, component, member, read, write, default(AssetReference), false);
     }

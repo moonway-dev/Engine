@@ -488,6 +488,9 @@ public sealed class RenderGraph : IDisposable
         PipelineStages stages) =>
         AddAccess(pass, resource, ResourceUsageKind.StorageWrite, stages);
 
+    internal void WritesStorageAndTransfer(RenderGraphPass pass, RenderGraphResource resource) =>
+        AddAccess(pass, resource, ResourceUsageKind.StorageAndTransferWrite);
+
     public void ReadsWritesStorage(RenderGraphPass pass, RenderGraphResource resource) =>
         AddAccess(pass, resource, ResourceUsageKind.StorageReadWrite);
 
@@ -1593,6 +1596,12 @@ public sealed class RenderGraph : IDisposable
         resource.CurrentState = state;
     }
 
+    internal void TrackImportedTextureState(RenderGraphResource resource, in RenderGraphResourceState state)
+    {
+        resource.CurrentState = state;
+        _executionTextureStates[resource.Texture!] = state;
+    }
+
     private static RenderGraphResourceState MergeTextureState(in RenderGraphResourceState source, in RenderGraphResourceState destination) =>
         source.Layout != destination.Layout || IsWriteAccess(source.Access) || IsWriteAccess(destination.Access)
             ? destination
@@ -1619,6 +1628,7 @@ public sealed class RenderGraph : IDisposable
             case ResourceUsageKind.ColorResolveWrite:
             case ResourceUsageKind.DepthResolveWrite:
             case ResourceUsageKind.StorageWrite:
+            case ResourceUsageKind.StorageAndTransferWrite:
             case ResourceUsageKind.TransferWrite:
                 reads = false;
                 writes = true;
@@ -1645,7 +1655,7 @@ public sealed class RenderGraph : IDisposable
             throw new RenderGraphValidationException($"Depth resource '{access.Resource.Name}' cannot be a color attachment.");
         if (!access.Resource.IsDepth && access.Usage is ResourceUsageKind.DepthAttachmentWrite or ResourceUsageKind.DepthAttachmentRead or ResourceUsageKind.SampledDepthAttachmentRead)
             throw new RenderGraphValidationException($"Color resource '{access.Resource.Name}' cannot be a depth attachment.");
-        if (access.Resource.IsDepth && access.Usage is ResourceUsageKind.StorageRead or ResourceUsageKind.StorageWrite or ResourceUsageKind.StorageReadWrite)
+        if (access.Resource.IsDepth && access.Usage is ResourceUsageKind.StorageRead or ResourceUsageKind.StorageWrite or ResourceUsageKind.StorageReadWrite or ResourceUsageKind.StorageAndTransferWrite)
             throw new RenderGraphValidationException($"Depth resource '{access.Resource.Name}' cannot be used as a storage texture.");
 
         return new CompiledDeclaration(access, reads, writes);
@@ -1684,6 +1694,8 @@ public sealed class RenderGraph : IDisposable
                 ImageLayout.General,
                 requestedStages == PipelineStages.None ? defaultShaderStages : requestedStages,
                 ResourceAccess.ShaderRead | ResourceAccess.ShaderWrite),
+            ResourceUsageKind.StorageAndTransferWrite => new(ImageLayout.General,
+                defaultShaderStages | PipelineStages.Transfer, ResourceAccess.ShaderWrite | ResourceAccess.TransferWrite),
             ResourceUsageKind.TransferRead => new(ImageLayout.TransferSrcOptimal, PipelineStages.Transfer, ResourceAccess.TransferRead),
             ResourceUsageKind.TransferWrite => new(ImageLayout.TransferDstOptimal, PipelineStages.Transfer, ResourceAccess.TransferWrite),
             ResourceUsageKind.Present => new(ImageLayout.PresentSrcKhr, PipelineStages.Bottom, ResourceAccess.None),
@@ -1722,6 +1734,7 @@ public sealed class RenderGraph : IDisposable
         ResourceUsageKind.SampledDepthAttachmentRead => TextureUsage.DepthAttachment | TextureUsage.Sampled,
         ResourceUsageKind.ShaderRead => TextureUsage.Sampled,
         ResourceUsageKind.StorageRead or ResourceUsageKind.StorageWrite or ResourceUsageKind.StorageReadWrite => TextureUsage.Storage,
+        ResourceUsageKind.StorageAndTransferWrite => TextureUsage.Storage | TextureUsage.TransferDestination,
         ResourceUsageKind.TransferRead => TextureUsage.TransferSource,
         ResourceUsageKind.TransferWrite => TextureUsage.TransferDestination,
         ResourceUsageKind.Present => TextureUsage.None,

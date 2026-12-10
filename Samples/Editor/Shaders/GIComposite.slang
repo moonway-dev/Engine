@@ -37,6 +37,11 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
             return;
         }
         float4 material = diffuseResponse.Load(int3(pixel, 0));
+        if (material.a < 0.0)
+        {
+            compositeOutput[pixel] = float4(max(color.rgb, 0.0), color.a);
+            return;
+        }
         float3 sky = irradianceMap.SampleLevel(iblSampler, normalize(normal), 0).rgb * (1.0 / 3.14159265);
         float3 skyContribution = min(max(color.rgb, 0.0), sky * material.rgb * material.a);
         float3 bounce = max(gi.rgb, 0.0) * material.rgb * max(constants.intensity, 0.0);

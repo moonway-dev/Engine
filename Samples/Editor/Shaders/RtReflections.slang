@@ -33,7 +33,7 @@ void rayGen()
     if (depth >= view.extentAndFrame.w || dot(surfaceNormal.xyz, surfaceNormal.xyz) < 1e-6 || replacement <= 0.0)
     {
         reflectionOutput[pixel] = float4(0.0);
-        validityOutput[pixel] = 1.0;
+        validityOutput[pixel] = float4(1.0, 0.0, 0.0, 0.0);
         return;
     }
     float3 position = rtWorldPosition(uv, depth, view);
@@ -45,6 +45,7 @@ void rayGen()
     uint sampleCount = rtSampleCount(view, 1u);
     uint maximumBounces = view.reflectionQuality.w >= 0.75 ? 2u : 1u;
     float3 radiance = float3(0.0);
+    float hitDistance = 0.0;
     for (uint sample = 0; sample < sampleCount; sample++)
     {
         RayDesc ray;
@@ -57,6 +58,8 @@ void rayGen()
         {
             RtHitPayload hit = (RtHitPayload)0;
             TraceRay(scene, RAY_FLAG_FORCE_OPAQUE, RtSurfaceRayMask, 0, 0, 0, ray, hit);
+            if (bounce == 0u)
+                hitDistance += hit.distance >= 0.0 ? hit.distance : ray.TMax;
             if (hit.distance < 0.0)
             {
                 radiance += throughput * prefilteredEnvironment.SampleLevel(iblSampler, ray.Direction, 0).rgb;
@@ -85,7 +88,7 @@ void rayGen()
         }
     }
     reflectionOutput[pixel] = float4(max(radiance / float(sampleCount), float3(0.0)) * response.rgb, replacement);
-    validityOutput[pixel] = 1.0;
+    validityOutput[pixel] = float4(1.0, min(hitDistance / float(sampleCount), 65504.0), 0.0, 0.0);
 }
 
 [shader("miss")]

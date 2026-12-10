@@ -4260,6 +4260,56 @@
         }
       ],
       "unknownComponents": []
+    },
+    {
+      "id": "1c825336-8098-471f-b42f-8dc44fe2513d",
+      "name": "Test World Space UI",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          -11.909471,
+          1.875582,
+          -9.102631
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "403fe348-d9a2-449b-9e77-3578f1131abb",
+          "type": "UI Document",
+          "enabled": true,
+          "properties": {
+            "PanelSettings": "guid:cabbe7a9b0dc4207a900305d5ea63336",
+            "SortOrder": 0,
+            "XamlSource": "Ui/UsernameTag.xaml"
+          }
+        },
+        {
+          "id": "4c937b7a-c138-45bd-ac3b-c42b670452ea",
+          "type": "Billboard",
+          "enabled": true,
+          "properties": {
+            "Script": "Billboard",
+            "Camera": "c3000000-0000-0000-0000-000000000020",
+            "Enabled": true
+          },
+          "referenceKinds": {
+            "Camera": "Entity"
+          }
+        }
+      ],
+      "unknownComponents": []
     }
   ]
 }

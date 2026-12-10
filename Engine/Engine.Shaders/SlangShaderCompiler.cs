@@ -163,6 +163,7 @@ public sealed class SlangShaderCompiler
         ShaderBytecodeKind kind = KindForTarget(request.Options.Target);
         string cachePath = Path.Combine(_cacheDirectory, ComputeCacheKey(request, sourceFullPath) + ExtensionFor(kind));
         string sidecarPath = Path.ChangeExtension(cachePath, ".reflect.json");
+        string? invalidCacheReason = null;
         using (Stream? cachedStream = VirtualFileSystem.TryOpenRead(cachePath))
         {
             if (cachedStream is not null)
@@ -181,9 +182,10 @@ public sealed class SlangShaderCompiler
                     }
                     return CreateResult(contents.ToArray(), request, fromCache: true, sidecar, null);
                 }
-                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
+                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException or System.Text.Json.JsonException)
                 {
-                    _log?.Debug($"Discarding invalid shader cache: {cachePath} ({exception.Message})");
+                    invalidCacheReason = exception.Message;
+                    _log?.Debug($"Discarding invalid shader cache: {cachePath} ({invalidCacheReason})");
                 }
             }
         }
@@ -192,8 +194,9 @@ public sealed class SlangShaderCompiler
         {
             string defines = string.Join(", ", request.Defines.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => pair.Value is null ? pair.Key : $"{pair.Key}={pair.Value}"));
+            string details = invalidCacheReason is null ? string.Empty : $" Cache error: {invalidCacheReason}";
             throw new ShaderCompilationException(
-                $"Packaged shader cache is missing or invalid for '{Path.GetFileName(sourceFullPath)}' [{request.Stage} {request.EntryPoint}{(defines.Length > 0 ? $"; {defines}" : string.Empty)}]. Rebuild the player to regenerate the shader pack.", string.Empty);
+                $"Packaged shader cache is missing or invalid for '{Path.GetFileName(sourceFullPath)}' [{request.Stage} {request.EntryPoint}{(defines.Length > 0 ? $"; {defines}" : string.Empty)}]. Rebuild the player to regenerate the shader pack.{details}", string.Empty);
         }
 
         (byte[] bytecode, string reflectionJson) = InvokeSlangc(request, sourceFullPath);

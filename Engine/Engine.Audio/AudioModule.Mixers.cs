@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Engine.Core;
 using Engine.Scripting;
 
@@ -57,7 +58,7 @@ public sealed partial class AudioModule
         JsonObject project = File.Exists(path)
             ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new JsonException("Invalid project settings.")
             : new JsonObject();
-        project[MixersProperty] = JsonSerializer.SerializeToNode(mixers);
+        project[MixersProperty] = JsonSerializer.SerializeToNode(mixers.ToArray(), AudioMixerJsonContext.Default.AudioMixerArray);
         string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -82,7 +83,7 @@ public sealed partial class AudioModule
             if (project.RootElement.ValueKind != JsonValueKind.Object
                 || !project.RootElement.TryGetProperty(MixersProperty, out JsonElement settings))
                 return;
-            AddMixers(settings.Deserialize<AudioMixer?[]>() ?? []);
+            AddMixers(settings.Deserialize(AudioMixerJsonContext.Default.AudioMixerArray) ?? []);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {

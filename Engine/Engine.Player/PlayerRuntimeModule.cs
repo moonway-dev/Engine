@@ -30,6 +30,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private readonly Engine.Audio.AudioModule _audio;
     private readonly Engine.UI.UiModule? _ui;
     private readonly string _projectRoot;
+    private readonly CancellationTokenSource _sceneLoadCancellation = new();
     private AssetDatabase? _assets;
     private SceneAssetSource? _assetSource;
     private Task<SceneModel>? _load;
@@ -40,6 +41,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private string? _scenePath;
     private IEngineContext? _context;
     private readonly PlayerFramePacer _framePacer = new();
+    private FrameGenerationMode _startupFrameGeneration;
+    private bool _sdkFramePacing;
     private IWindow? _window;
     private ILogger? _log;
     private string _lastStage = string.Empty;
@@ -90,11 +93,12 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _context = context;
         _log = context.Logging.CreateLogger(LogCategory);
         _window = context.Services.Resolve<IWindow>();
-        if (_rhiModule.Instance is { Backend: GraphicsBackend.Vulkan } vulkan && _options.Frames <= 0)
+        if (_rhiModule.Instance is { Backend: GraphicsBackend.Vulkan } && _options.Frames <= 0)
         {
-            vulkan.NonBlockingFrames = true;
+            _startupFrameGeneration = _renderer.TemporalSettings.FrameGeneration;
             _renderer.ShouldPresentFrame = ShouldPresent;
-            _renderer.FramePresented += _framePacer.OnPresented;
+            _renderer.FrameGenerationFocused = () => _window?.IsFocused == true;
+            _renderer.FramePresented += OnFramePresented;
         }
         _physics.MeasureNetworkingTime = _options.FrameStats;
         _scripting.AlwaysPlay = true;
@@ -105,19 +109,53 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Shutdown()
     {
-        _renderer.FramePresented -= _framePacer.OnPresented;
+        _sceneLoadCancellation.Cancel();
+        if (_scene is not null)
+            _scene.SceneLoader = null;
+        _renderer.FramePresented -= OnFramePresented;
         if (_renderer.ShouldPresentFrame == ShouldPresent)
             _renderer.ShouldPresentFrame = null;
         _physics.MeasureNetworkingTime = false;
     }
 
+    internal IEngineModule CreateAssetLifetime() => new AssetLifetime(this);
+
+    private sealed class AssetLifetime(PlayerRuntimeModule player) : IEngineModule
+    {
+        public string Name => "PlayerAssets";
+
+        public void Initialize(IEngineContext context) { }
+
+        public void Shutdown()
+        {
+            player._sceneLoadCancellation.Dispose();
+            player._assets?.Dispose();
+            player._assets = null;
+            player._assetSource = null;
+        }
+    }
+
     private bool ShouldPresent()
     {
         bool visible = _window is { IsVisible: true, IsMinimized: false };
+        if (visible && _rhiModule.Instance is { } vulkan)
+        {
+            _sdkFramePacing = PlayerFramePacer.UsesSdkPacing(vulkan.Temporal, _startupFrameGeneration,
+                _renderer.TemporalSettings.FrameGeneration);
+            vulkan.NonBlockingFrames = !_sdkFramePacing;
+            if (_sdkFramePacing)
+                return true;
+        }
         if (_framePacer.ShouldAttempt(Stopwatch.GetTimestamp(), visible, _window?.IsFocused == true))
             return true;
         Thread.Sleep(1);
         return false;
+    }
+
+    private void OnFramePresented()
+    {
+        if (!_sdkFramePacing)
+            _framePacer.OnPresented();
     }
 
     private void StartSceneLoad()
@@ -186,7 +224,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             _assetSource,
             _context!.Dispatcher,
             _log,
-            new ProgressRelay(OnLoadProgress));
+            new ProgressRelay(OnLoadProgress),
+            _sceneLoadCancellation.Token);
     }
 
     private string? ResolveScenePath()
@@ -269,7 +308,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             return false;
         }
         _transitionRequest = request;
-        _transition = SceneManager.LoadAsync(path, _assetSource, _context.Dispatcher, _log, new ProgressRelay(OnLoadProgress));
+        _transition = SceneManager.LoadAsync(path, _assetSource, _context.Dispatcher, _log,
+            new ProgressRelay(OnLoadProgress), _sceneLoadCancellation.Token);
         return true;
     }
 

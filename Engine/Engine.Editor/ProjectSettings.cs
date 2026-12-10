@@ -4,6 +4,7 @@ using Engine.Mathematics;
 using Engine.Rendering;
 using Engine.Editor.Build;
 using Engine.Physics;
+using Engine.RHI;
 using Engine.Scripting;
 
 namespace Engine.Editor;
@@ -16,6 +17,7 @@ public sealed class ProjectSettings
     public float Exposure = 1f;
     public AntialiasingMode Antialiasing = AntialiasingMode.Taa;
     public SmaaQuality SmaaQuality = SmaaQuality.High;
+    public TemporalSettings Temporal;
     public VirtualizedGeometrySettings VirtualizedGeometry = VirtualizedGeometrySettings.Default;
     public CascadedShadowSettings Shadows = new();
     public float ShadowIntensity = 1f;
@@ -81,6 +83,7 @@ public sealed class ProjectSettings
         ProjectSettings settings = JsonSerializer.Deserialize<ProjectSettings>(json, SerializerOptions)
             ?? throw new InvalidOperationException($"Project settings file '{path}' is empty or invalid.");
         settings.ApplyLegacyFields(json);
+        settings.Temporal = settings.Temporal.Normalized();
         settings.VirtualizedGeometry = settings.VirtualizedGeometry.Normalized();
         settings.Shadows.Validate();
         if (!Enum.IsDefined(settings.Antialiasing))
@@ -198,6 +201,7 @@ public sealed class ProjectSettings
         Exposure = source.Exposure;
         Antialiasing = source.Antialiasing;
         SmaaQuality = source.SmaaQuality;
+        Temporal = source.Temporal;
         VirtualizedGeometry = source.VirtualizedGeometry;
         Shadows = source.Shadows;
         ShadowIntensity = source.ShadowIntensity;
@@ -236,6 +240,7 @@ public sealed class ProjectSettings
         renderer.Exposure = Exposure;
         renderer.Antialiasing = Antialiasing;
         renderer.SmaaQuality = SmaaQuality;
+        renderer.TemporalSettings = Temporal.Normalized();
         renderer.VirtualizedGeometry = VirtualizedGeometry;
         if (assets is not null)
         {
@@ -271,6 +276,7 @@ public sealed class ProjectSettings
             Exposure = renderer.Exposure,
             Antialiasing = renderer.Antialiasing,
             SmaaQuality = renderer.SmaaQuality,
+            Temporal = renderer.TemporalSettings,
             VirtualizedGeometry = renderer.VirtualizedGeometry,
             Shadows = renderer.ShadowSettings,
             ShadowIntensity = renderer.ShadowIntensity,

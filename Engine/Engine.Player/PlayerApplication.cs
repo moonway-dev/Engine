@@ -28,6 +28,7 @@ public static class PlayerApplication
         string projectRoot = ResolveProjectRoot(options.ProjectPath);
         AssetPackSet? packs = MountPack(projectRoot);
         PlayerBuildInfo buildInfo = PlayerBuildInfo.Load(projectRoot);
+        PlayerTemporalPreferences graphicsPreferences = new(projectRoot, buildInfo.ProductName);
         if (options.ScenePath is null && buildInfo.StartupScene.Length > 0)
         {
             string startup = Path.Combine(projectRoot, buildInfo.StartupScene.Replace('/', Path.DirectorySeparatorChar));
@@ -36,20 +37,30 @@ public static class PlayerApplication
         }
 
         RhiModule rhiModule;
-        try
+        RendererModule renderer;
+        using (JsonDocument? document = PlayerSettingsApplier.Load(projectRoot))
         {
-            rhiModule = CreateRhiModule(options, PlayerSettingsApplier.ReadVSync(projectRoot), buildInfo.DefaultRhi);
+            JsonElement settings = document?.RootElement ?? default;
+            TemporalSettings temporal = graphicsPreferences.Load(PlayerSettingsApplier.ReadTemporal(settings));
+            try
+            {
+                rhiModule = CreateRhiModule(options, PlayerSettingsApplier.ReadVSync(settings), buildInfo.DefaultRhi,
+                    temporal);
+            }
+            catch (InvalidOperationException exception)
+            {
+                Console.Error.WriteLine(exception.Message);
+                return 1;
+            }
+            renderer = new(rhiModule, Path.Combine(projectRoot, "Shaders"))
+            {
+                ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders"),
+                ProjectRoot = projectRoot,
+                CloudsCacheDirectory = Path.Combine(projectRoot, "Cache", "Clouds"),
+            };
+            PlayerSettingsApplier.Apply(renderer, settings);
+            renderer.TemporalSettings = temporal;
         }
-        catch (InvalidOperationException exception)
-        {
-            Console.Error.WriteLine(exception.Message);
-            return 1;
-        }
-        RendererModule renderer = new(rhiModule, Path.Combine(projectRoot, "Shaders"));
-        renderer.ShaderCacheDirectory = Path.Combine(projectRoot, "Cache", "Shaders");
-        renderer.ProjectRoot = projectRoot;
-        renderer.CloudsCacheDirectory = Path.Combine(projectRoot, "Cache", "Clouds");
-        PlayerSettingsApplier.Apply(renderer, projectRoot);
         PhysicsModule physics = new();
         ApplyPhysicsLayerConfig(projectRoot, physics);
         ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
@@ -58,6 +69,7 @@ public static class PlayerApplication
             Renderer = renderer,
             AssetsRoot = projectRoot,
             PrecompiledScripts = buildInfo.PrecompiledScripts,
+            TemporalSettingsChanged = graphicsPreferences.Save,
         };
         LoadScriptAssembly(packs, buildInfo, scripting, projectRoot);
         SceneBehavioursModule behaviours = new();
@@ -81,6 +93,7 @@ public static class PlayerApplication
                 MonitorIndex = -1,
             }))
             .AddModule(rhiModule)
+            .AddModule(player.CreateAssetLifetime())
             .AddModule(scripting)
             .AddModule(physics)
             .AddModule(behaviours)
@@ -215,7 +228,7 @@ public static class PlayerApplication
             "No packaged build at '<exe>/Data' and no local Projects/Showcase found. Pass --project <path>.");
     }
 
-    private static RhiModule CreateRhiModule(PlayerOptions options, bool vsync, string defaultBackend)
+    private static RhiModule CreateRhiModule(PlayerOptions options, bool vsync, string defaultBackend, TemporalSettings temporal)
     {
         RhiBackendRegistry.RegisterAll(new VulkanRHIFactory(), new D3D12RHIFactory(), new D3D11RHIFactory(), new NullRHIFactory());
         bool fromArgument = !string.IsNullOrWhiteSpace(options.RequestedBackendName);
@@ -227,6 +240,7 @@ public static class PlayerApplication
             ApplicationName = "EnginePlayer",
             Validation = options.Validation,
             VSync = options.VSync && vsync,
+            Temporal = temporal,
         }, requested.Length > 0 ? requested : null);
     }
 }

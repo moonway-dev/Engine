@@ -3,6 +3,12 @@
   "Exposure": 1,
   "Antialiasing": 8,
   "SmaaQuality": 3,
+  "Temporal": {
+    "Upscaler": 0,
+    "Quality": 0,
+    "FrameGeneration": 0,
+    "RayReconstruction": false
+  },
   "VirtualizedGeometry": {
     "Enabled": true,
     "Preset": 3,
@@ -54,7 +60,7 @@
   "RayTracingReflectionQuality": 3,
   "RayTracingGiQuality": 3,
   "RayTracingAdaptiveQuality": true,
-  "LastScene": "Scenes/SimpleVehicle.scene",
+  "LastScene": "Scenes/Menu.scene",
   "VSync": false,
   "PhysicsLayers": [
     "Default",
@@ -94,7 +100,7 @@
     "OutputDirectory": "Builds",
     "ApplicationIcon": "Textures/logo.png",
     "PackKey": "727B2732565574D06F92591073FA86877F819E09BE3AD9DB43CE00B4F4B9E4CC",
-    "TargetRhi": "dx12",
+    "TargetRhi": "",
     "ShaderTargets": []
   }
 }

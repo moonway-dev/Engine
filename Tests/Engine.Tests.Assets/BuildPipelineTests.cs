@@ -3,6 +3,7 @@ using Engine.Core;
 using Engine.Editor;
 using Engine.Editor.Build;
 using Engine.Editor.Documents;
+using Engine.RHI;
 using Engine.Scripting;
 using Xunit;
 
@@ -173,6 +174,68 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(output, "content")));
         Assert.All(Directory.GetFiles(Path.Combine(output, "Data")), path =>
             Assert.True(Path.GetFileName(path) == "manifest.bin" || Path.GetExtension(path) == ".pack"));
+    }
+
+    [Fact]
+    public void PlayerOutput_RetainsStagedTemporalRuntimeTree()
+    {
+        WriteFile(".publish/TestGame.exe", [1]);
+        WriteFile(".publish/Data/ThirdParty/Engine.Temporal.Native.dll", [2]);
+        WriteFile(".publish/Data/ThirdParty/streamline/sl.interposer.dll", [3]);
+        WriteFile(".publish/Data/ThirdParty/streamline/configs/sl.json", "{}");
+        WriteFile(".publish/Data/ThirdParty/fidelityfx/LICENSE.txt", "License");
+        WriteFile(".publish/content/Data/ThirdParty/unrelated.json", "{}");
+        WriteFile(".publish/Data/ThirdParty-extras/unrelated.json", "{}");
+        string output = Path.Combine(_root, "Builds", "TestGame");
+
+        string executable = BuildRunner.Organize(Path.Combine(_root, ".publish"), output, "TestGame");
+
+        Assert.Equal(Path.Combine(output, "TestGame.exe"), executable);
+        Assert.True(File.Exists(Path.Combine(output, "Data", "ThirdParty", "Engine.Temporal.Native.dll")));
+        Assert.True(File.Exists(Path.Combine(output, "Data", "ThirdParty", "streamline", "sl.interposer.dll")));
+        Assert.Equal("{}", File.ReadAllText(Path.Combine(output, "Data", "ThirdParty", "streamline", "configs", "sl.json")));
+        Assert.Equal("License", File.ReadAllText(Path.Combine(output, "Data", "ThirdParty", "fidelityfx", "LICENSE.txt")));
+        Assert.False(Directory.Exists(Path.Combine(output, "content")));
+        Assert.False(Directory.Exists(Path.Combine(output, "Data", "ThirdParty-extras")));
+    }
+
+    [Theory]
+    [InlineData(ShaderBytecodeKind.SpirV)]
+    [InlineData(ShaderBytecodeKind.Dxil)]
+    [InlineData(ShaderBytecodeKind.Dxbc)]
+    public void ShaderWarmup_RequestsTemporalAndRayReconstructionCacheVariants(ShaderBytecodeKind target)
+    {
+        var requests = new List<(string Source, (ShaderStage Stage, string EntryPoint)[] Entries, IReadOnlyDictionary<string, string?>? Defines)>();
+        string shaders = Path.Combine(_root, "Shaders");
+        ShaderWarmup.CompileAll(target, shaders, shaders,
+            (source, entries, defines) => requests.Add((Path.GetFileName(source), entries, defines)));
+
+        var clusteredLighting = Assert.Single(requests, request => request.Source == "ClusteredLightCull.slang");
+        Assert.Equal((ShaderStage.Compute, "csMain"), Assert.Single(clusteredLighting.Entries));
+        var temporal = requests.Where(request => request.Source == "TemporalInputs.slang").ToArray();
+        if (target == ShaderBytecodeKind.Dxbc)
+        {
+            Assert.Empty(temporal);
+            return;
+        }
+
+        Assert.Equal(new[] { "motionMain", "rayGuidesMain", "reactiveMaskMain", "fallbackMain" }.Order(), temporal.Select(request =>
+        {
+            Assert.Null(request.Defines);
+            var entry = Assert.Single(request.Entries);
+            Assert.Equal(ShaderStage.Compute, entry.Stage);
+            return entry.EntryPoint;
+        }).Order());
+
+        Assert.Contains(requests, request => request.Source == "PBR.slang"
+            && request.Entries.SequenceEqual([(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")])
+            && request.Defines is { Count: 2 } defines
+            && defines.GetValueOrDefault("TEMPORAL_MRT") == "1" && defines.GetValueOrDefault("SPECULAR_MRT") == "1");
+        foreach (string source in new[] { "RtReflections.slang", "RtGi.slang" })
+        foreach (string capacity in new[] { "120", "1536" })
+            Assert.Contains(requests, request => request.Source == source
+                && request.Entries.SequenceEqual([(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")])
+                && request.Defines is { Count: 1 } defines && defines.GetValueOrDefault("RT_MATERIAL_TEXTURE_COUNT") == capacity);
     }
 
     [Fact]

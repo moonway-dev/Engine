@@ -34,6 +34,8 @@ internal static class D3D11Map
         TextureFormat.R16G16B16A16Float => Silk.NET.DXGI.Format.FormatR16G16B16A16Float,
         TextureFormat.R32G32B32A32Float => Silk.NET.DXGI.Format.FormatR32G32B32A32Float,
         TextureFormat.R11G11B10Float => Silk.NET.DXGI.Format.FormatR11G11B10Float,
+        TextureFormat.R16G16Float => Silk.NET.DXGI.Format.FormatR16G16Float,
+        TextureFormat.R32Float => Silk.NET.DXGI.Format.FormatR32Float,
         TextureFormat.D16Unorm => Silk.NET.DXGI.Format.FormatD16Unorm,
         TextureFormat.D32Float => Silk.NET.DXGI.Format.FormatD32Float,
         TextureFormat.D24UnormS8Uint => Silk.NET.DXGI.Format.FormatD24UnormS8Uint,
@@ -78,7 +80,7 @@ internal static class D3D11Map
             or TextureFormat.B8G8R8A8Srgb or TextureFormat.D32Float or TextureFormat.D24UnormS8Uint => 4u,
         TextureFormat.D32FloatS8Uint or TextureFormat.R16G16B16A16Float => 8u,
         TextureFormat.R32G32B32A32Float => 16u,
-        TextureFormat.R11G11B10Float => 4u,
+        TextureFormat.R11G11B10Float or TextureFormat.R16G16Float or TextureFormat.R32Float => 4u,
         TextureFormat.D16Unorm => 2u,
         _ => throw new D3D11Exception($"Unsupported texture format {format}."),
     };

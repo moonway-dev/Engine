@@ -74,7 +74,7 @@ internal sealed unsafe class D3D12Device : IDevice
     {
         if (signature.Handle is not null)
             return signature;
-        ComPtr<ID3D12Device10> device = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_device.Handle,
+        using ComPtr<ID3D12Device10> device = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_device.Handle,
             typeof(ID3D12Device10).GUID);
         if (device.Handle is null)
             throw new NotSupportedException("Indirect draws require the ID3D12Device10 interface.");
@@ -795,7 +795,11 @@ internal sealed unsafe class D3D12Device : IDevice
                 Descriptors.FreeDepthStencil(depthStencil);
         }
         _pendingReleases.Clear();
+        _drawSignature.Dispose();
+        _drawIndexedSignature.Dispose();
+        _dispatchSignature.Dispose();
         Descriptors.Dispose();
+        _device5.Dispose();
         _uploadFence.Dispose();
         _submitFence.Dispose();
         if (_uploadListCreated)

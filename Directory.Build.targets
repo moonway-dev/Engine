@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <EngineTemporalRuntimeDir Condition="'$(EngineTemporalRuntimeDir)' == '' And Exists('$(MSBuildThisFileDirectory)Cache/TemporalRuntime/temporal/Engine.Temporal.Native.dll')">$(MSBuildThisFileDirectory)Cache/TemporalRuntime</EngineTemporalRuntimeDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(EngineTemporalRuntimeDir)' != '' And ('$(MSBuildProjectName)' == 'Editor' Or '$(MSBuildProjectName)' == 'EnginePlayer') And ('$(RuntimeIdentifier)' == 'win-x64' Or ('$(RuntimeIdentifier)' == '' And '$(OS)' == 'Windows_NT'))">
+    <StageEngineTemporalRuntime>true</StageEngineTemporalRuntime>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StageEngineTemporalRuntime)' == 'true'">
+    <Content Include="$(EngineTemporalRuntimeDir)/temporal/**/*"
+      Link="Data/ThirdParty/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+      ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="ValidateEngineTemporalRuntime" BeforeTargets="PrepareForBuild" Condition="'$(StageEngineTemporalRuntime)' == 'true'">
+    <Error Condition="!Exists('$(EngineTemporalRuntimeDir)/temporal/Engine.Temporal.Native.dll')"
+      Text="EngineTemporalRuntimeDir does not contain temporal/Engine.Temporal.Native.dll. Install the Tools/TemporalNative build into this directory." />
+  </Target>
+</Project>

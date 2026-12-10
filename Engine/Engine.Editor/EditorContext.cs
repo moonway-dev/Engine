@@ -20,6 +20,7 @@ public sealed class EditorContext : IDisposable
     private readonly Dictionary<string, AnimationClipDocument> _clips = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AnimationLibraryDocument> _libraries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, InputActionsDocument> _inputActions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PanelSettingsDocument> _panels = new(StringComparer.OrdinalIgnoreCase);
 
     public MaterialAssetStore Materials { get; }
     public AnimationClipAssetStore Clips { get; }
@@ -103,6 +104,17 @@ public sealed class EditorContext : IDisposable
         {
             document = new InputActionsDocument(fullPath);
             _inputActions.Add(fullPath, document);
+        }
+        SelectEditorObject(document);
+    }
+
+    internal void SelectPanelSettings(AssetReference reference)
+    {
+        string path = Materials.ResolvePath(reference);
+        if (!_panels.TryGetValue(path, out PanelSettingsDocument? document))
+        {
+            document = new PanelSettingsDocument(path);
+            _panels.Add(path, document);
         }
         SelectEditorObject(document);
     }

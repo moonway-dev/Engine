@@ -7,7 +7,7 @@ namespace Engine.Editor.Build;
 
 public static class ShaderWarmup
 {
-    private static readonly int[] ReflectionCapacities = [18, 42, 84, 153, 306, 612, 1536];
+    private static readonly int[] ReflectionCapacities = [18, 42, 84, 120, 153, 306, 612, 1536];
 
     public sealed record WarmupResult(int Compiled, int Failed, List<string> Failures);
 
@@ -57,7 +57,12 @@ public static class ShaderWarmup
         return new WarmupResult(compiled, failed, failures);
     }
 
-    public static WarmupResult CompileAll(SlangShaderCompiler compiler, string shaderDirectory, string uiShaderDirectory, Action<string>? log = null)
+    public static WarmupResult CompileAll(SlangShaderCompiler compiler, string shaderDirectory, string uiShaderDirectory, Action<string>? log = null) =>
+        CompileAll(compiler.Target.BytecodeKind, shaderDirectory, uiShaderDirectory,
+            (source, entries, defines) => compiler.CompileProgram(source, entries, defines), log);
+
+    internal static WarmupResult CompileAll(ShaderBytecodeKind target, string shaderDirectory, string uiShaderDirectory,
+        Action<string, (ShaderStage Stage, string EntryPoint)[], IReadOnlyDictionary<string, string?>?> compileProgram, Action<string>? log = null)
     {
         int compiled = 0;
         int failed = 0;
@@ -67,7 +72,7 @@ public static class ShaderWarmup
         {
             try
             {
-                compiler.CompileProgram(Path.Combine(directory ?? shaderDirectory, source), entries, defines);
+                compileProgram(Path.Combine(directory ?? shaderDirectory, source), entries, defines);
                 compiled++;
             }
             catch (Exception exception) when (exception is ShaderCompilationException or FileNotFoundException or NotSupportedException or InvalidOperationException)
@@ -98,8 +103,7 @@ public static class ShaderWarmup
         {
             Compile("PBR.slang", vsPs, defines);
             Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(defines) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
-            defines["TRANSPARENT_PASS"] = "1";
-            Compile("PBR.slang", vsPs, defines);
+            Compile("PBR.slang", vsPs, new Dictionary<string, string?>(defines) { ["TRANSPARENT_PASS"] = "1" });
         }
 
         log?.Invoke("shaders: compiling pipeline variants…");
@@ -114,6 +118,7 @@ public static class ShaderWarmup
                 Compile("Antialiasing.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, entry)], defines, required: true);
         }
         Compile("DebugLines.slang", vsPs);
+        Compile("WorldUi.slang", vsPs);
         Compile("Sky.slang", vsPs);
         Compile("ParticleBillboard.slang", vsPs, required: true);
         Compile("ParticleTrail.slang", vsPs, required: true);
@@ -127,6 +132,7 @@ public static class ShaderWarmup
         Compile("Clouds.slang", [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "compositeMain")], required: true);
         Compile("Bloom.slang", cs);
         Compile("IBLBake.slang", cs);
+        Compile("ClusteredLightCull.slang", cs, required: true);
         Compile("TemporalResolve.slang", cs);
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_GI_DENOISE"] = "1" });
         Compile("SSGI.slang", cs);
@@ -142,8 +148,10 @@ public static class ShaderWarmup
             }
         }
 
-        if (compiler.Target.BytecodeKind != ShaderBytecodeKind.Dxbc)
+        if (target != ShaderBytecodeKind.Dxbc)
         {
+            foreach (string entry in new[] { "motionMain", "rayGuidesMain", "reactiveMaskMain", "fallbackMain" })
+                Compile("TemporalInputs.slang", [(ShaderStage.Compute, entry)], required: true);
             Compile("RtShadingVertices.slang", [(ShaderStage.Compute, "csMain")], required: true);
             Compile("RtPrepass.slang", vsPs);
             Compile("RtPrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);

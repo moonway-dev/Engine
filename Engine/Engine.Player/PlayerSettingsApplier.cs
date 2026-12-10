@@ -1,25 +1,33 @@
 using System.Text.Json;
 using Engine.Core;
 using Engine.Rendering;
+using Engine.RHI;
 
 namespace Engine.Player;
 
 internal static class PlayerSettingsApplier
 {
-    public static bool ReadVSync(string projectRoot)
+    public static bool ReadVSync(JsonElement root) =>
+        root.ValueKind != JsonValueKind.Object || GetBool(root, "VSync", false);
+
+    public static TemporalSettings ReadTemporal(JsonElement root)
     {
-        using JsonDocument? document = TryLoad(ProjectFilePath.Resolve(projectRoot));
-        if (document is null)
-            return true;
-        return document.RootElement.TryGetProperty("VSync", out JsonElement value) && value.ValueKind == JsonValueKind.True;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("Temporal", out JsonElement temporal) || temporal.ValueKind != JsonValueKind.Object)
+            return default;
+
+        return new TemporalSettings(
+            (TemporalUpscaler)GetInt(temporal, "Upscaler", (int)TemporalUpscaler.Native),
+            (TemporalQuality)GetInt(temporal, "Quality", (int)TemporalQuality.Quality),
+            (FrameGenerationMode)GetInt(temporal, "FrameGeneration", (int)FrameGenerationMode.Off),
+            GetBool(temporal, "RayReconstruction", false)).Normalized();
     }
 
-    public static void Apply(RendererModule renderer, string projectRoot)
+    public static void Apply(RendererModule renderer, JsonElement root)
     {
-        using JsonDocument? document = TryLoad(ProjectFilePath.Resolve(projectRoot));
-        if (document is null)
+        renderer.TemporalSettings = ReadTemporal(root);
+        if (root.ValueKind != JsonValueKind.Object)
             return;
-        JsonElement root = document.RootElement;
 
         renderer.Exposure = GetFloat(root, "Exposure", renderer.Exposure);
         if (TryGetInt(root, "Antialiasing", out int antialiasing))
@@ -104,9 +112,9 @@ internal static class PlayerSettingsApplier
         }
     }
 
-    private static JsonDocument? TryLoad(string path)
+    public static JsonDocument? Load(string projectRoot)
     {
-        string? json = VirtualFileSystem.TryReadAllText(path);
+        string? json = VirtualFileSystem.TryReadAllText(ProjectFilePath.Resolve(projectRoot));
         if (json is null)
             return null;
         try

@@ -386,6 +386,31 @@ public sealed class ProjectSettingsPanel : EditorPanel
         (AntialiasingMode.Msaa8x, "MSAA 8x"),
         (AntialiasingMode.Msaa16x, "MSAA 16x"),
     ];
+    private static readonly (TemporalUpscaler Mode, string Label)[] TemporalUpscalers =
+    [
+        (TemporalUpscaler.Native, "Native"),
+        (TemporalUpscaler.Dlss, "DLSS Super Resolution"),
+        (TemporalUpscaler.Fsr, "FSR Upscaling"),
+    ];
+    private static readonly (TemporalQuality Mode, string Label)[] TemporalQualities =
+    [
+        (TemporalQuality.Quality, "Quality"),
+        (TemporalQuality.Balanced, "Balanced"),
+        (TemporalQuality.Performance, "Performance"),
+        (TemporalQuality.UltraPerformance, "Ultra Performance"),
+        (TemporalQuality.NativeAA, "Native AA"),
+    ];
+    private static readonly (FrameGenerationMode Mode, string Label)[] FrameGenerationModes =
+    [
+        (FrameGenerationMode.Off, "Off"),
+        (FrameGenerationMode.Dlss, "DLSS Frame Generation (2x)"),
+        (FrameGenerationMode.Fsr, "FSR Frame Generation (2x)"),
+        (FrameGenerationMode.Dlss3X, "DLSS Multi Frame Generation (3x)"),
+        (FrameGenerationMode.Dlss4X, "DLSS Multi Frame Generation (4x)"),
+        (FrameGenerationMode.DlssDynamic, "DLSS Dynamic Multi Frame Generation"),
+        (FrameGenerationMode.Dlss5X, "DLSS Multi Frame Generation (5x)"),
+        (FrameGenerationMode.Dlss6X, "DLSS Multi Frame Generation (6x)"),
+    ];
 
     private readonly ProjectSettings _settings;
     private readonly PlayModeController? _playMode;
@@ -469,10 +494,130 @@ public sealed class ProjectSettingsPanel : EditorPanel
             }
             ImGui.EndTabItem();
         }
+        if (ImGui.BeginTabItem("Other"))
+        {
+            DrawTemporalSettings();
+            ImGui.EndTabItem();
+        }
         ImGui.EndTabBar();
         ImGui.PopStyleColor();
         Save();
         ImGui.End();
+    }
+
+    private void DrawTemporalSettings()
+    {
+        ImGui.TextUnformatted("Temporal rendering");
+        ImGui.TextWrapped("Project requests are saved for Player builds, even when this device cannot run them. The offscreen editor preview does not generate frames.");
+        ImGui.Separator();
+
+        TemporalSettings requested = _active.Temporal;
+        bool rayReconstruction = requested.RayReconstruction;
+        TemporalUpscaler upscaler = DrawTemporalChoice("Requested upscaler", requested.Upscaler, TemporalUpscalers);
+        TemporalQuality quality = DrawTemporalChoice("Requested quality", requested.Quality, TemporalQualities);
+        FrameGenerationMode frameGeneration = DrawTemporalChoice("Requested frame generation", requested.FrameGeneration, FrameGenerationModes);
+        ImGui.Checkbox("Request DLSS Ray Reconstruction", ref rayReconstruction);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Ray Reconstruction requires DLSS and a compatible ray-traced reflections configuration.");
+        TemporalSettings updated = new(upscaler, quality, frameGeneration, rayReconstruction);
+        if (updated != requested)
+        {
+            _active.Temporal = updated;
+            _renderer.TemporalSettings = updated;
+            _dirty = true;
+        }
+        if (_playing)
+            ImGui.TextDisabled("Changes during play mode are temporary.");
+
+        ImGui.SeparatorText("Editor preview");
+        ImGui.TextUnformatted(TemporalLabel(_renderer.ActiveUpscaler, TemporalUpscalers));
+        ImGui.SameLine();
+        ImGui.TextDisabled(_renderer.RayReconstructionActive ? "Ray Reconstruction active" : "Ray Reconstruction off");
+        ImGui.TextDisabled("Frame Generation runs in a separate Player window, not in this preview.");
+
+        ImGui.SeparatorText("Adapter capabilities");
+        if (_renderer.GraphicsAdapter is not { } adapter)
+        {
+            ImGui.TextDisabled("No graphics adapter is initialized.");
+            return;
+        }
+        string api = adapter.Backend switch
+        {
+            GraphicsBackend.DirectX12 => "DX12",
+            GraphicsBackend.DirectX11 => "DX11",
+            _ => adapter.Backend.ToString(),
+        };
+        ImGui.TextColored(EditorTheme.MutedText, api);
+        DrawTemporalCapabilities("dlss_capabilities", "DLSS Super Resolution", TemporalFeature.DlssSuperResolution,
+            TemporalFeature.DlssFrameGeneration, rayReconstruction: true);
+        DrawTemporalCapabilities("fsr_capabilities", "AMD FSR Upscaling", TemporalFeature.FsrUpscaling,
+            TemporalFeature.FsrFrameGeneration, rayReconstruction: false);
+    }
+
+    private void DrawTemporalCapabilities(string table, string upscaleLabel, TemporalFeature upscale, TemporalFeature generation, bool rayReconstruction)
+    {
+        bool fsr = generation == TemporalFeature.FsrFrameGeneration;
+        if (!ImGui.BeginTable(table, 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            return;
+        ImGui.TableSetupColumn("Feature", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, ImGui.CalcTextSize("Check in Player").X + 24f);
+        DrawTemporalSupport(upscaleLabel, _renderer.GetTemporalSupport(upscale));
+        if (rayReconstruction)
+            DrawTemporalSupport("DLSS Ray Reconstruction", _renderer.GetTemporalSupport(TemporalFeature.DlssRayReconstruction));
+        foreach (var (mode, label) in FrameGenerationModes)
+        {
+            if (mode == FrameGenerationMode.Off || (mode == FrameGenerationMode.Fsr) != fsr)
+                continue;
+            DrawTemporalSupport(fsr ? "AMD " + label : label, _renderer.GetTemporalSupport(generation, mode), playerCheck: true);
+        }
+        ImGui.EndTable();
+    }
+
+    private static T DrawTemporalChoice<T>(string label, T value, (T Mode, string Label)[] options) where T : struct, Enum
+    {
+        if (!ImGui.BeginCombo(label, TemporalLabel(value, options)))
+            return value;
+        T result = value;
+        foreach (var (mode, name) in options)
+        {
+            bool selected = EqualityComparer<T>.Default.Equals(value, mode);
+            if (ImGui.Selectable(name, selected))
+                result = mode;
+            if (selected)
+                ImGui.SetItemDefaultFocus();
+        }
+        ImGui.EndCombo();
+        return result;
+    }
+
+    private static string TemporalLabel<T>(T value, (T Mode, string Label)[] options) where T : struct, Enum
+    {
+        foreach (var (mode, label) in options)
+        {
+            if (EqualityComparer<T>.Default.Equals(value, mode))
+                return label;
+        }
+        return value.ToString();
+    }
+
+    private static void DrawTemporalSupport(string label, TemporalFeatureSupport support, bool playerCheck = false)
+    {
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        ImGui.TextUnformatted(label);
+        if (support.Supported && !string.IsNullOrWhiteSpace(support.Implementation))
+            ImGui.TextDisabled(support.Implementation);
+        ImGui.TableNextColumn();
+        string status = !support.Supported ? "Unavailable" : playerCheck ? "Check in Player" : "Available";
+        ImGui.TextColored(!support.Supported ? EditorTheme.MutedText : playerCheck ? EditorTheme.Warning : EditorTheme.Success, status);
+        if (!string.IsNullOrWhiteSpace(support.Reason) && ImGui.IsItemHovered())
+        {
+            ImGui.BeginTooltip();
+            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 32f);
+            ImGui.TextUnformatted(support.Reason);
+            ImGui.PopTextWrapPos();
+            ImGui.EndTooltip();
+        }
     }
 
     private void UpdatePlayModeState()

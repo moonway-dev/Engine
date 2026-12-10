@@ -115,6 +115,7 @@
           "type": "UI Document",
           "enabled": true,
           "properties": {
+            "PanelSettings": null,
             "SortOrder": 0,
             "XamlSource": "Ui/Menu.xaml"
           }

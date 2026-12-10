@@ -150,6 +150,8 @@ internal sealed unsafe class D3D12Texture : ITexture
 
     public ResourceStates State { get; set; }
 
+    internal bool BelongsTo(D3D12Device? owner) => !_disposed && ReferenceEquals(_owner, owner);
+
     public uint Subresources => MipLevels * ArrayLayers;
 
     public void Dispose()

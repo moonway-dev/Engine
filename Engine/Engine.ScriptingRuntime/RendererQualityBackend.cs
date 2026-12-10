@@ -1,4 +1,5 @@
 using Engine.Rendering;
+using Engine.RHI;
 using RenderAntialiasingMode = Engine.Rendering.AntialiasingMode;
 using RenderGiMode = Engine.Rendering.GlobalIlluminationMode;
 using RenderQualityPreset = Engine.Rendering.RayTracingQualityPreset;
@@ -7,8 +8,49 @@ using RenderSmaaQuality = Engine.Rendering.SmaaQuality;
 
 namespace Engine.Scripting;
 
-internal sealed class RendererQualityBackend(RendererModule renderer, Action<VirtualizedGeometrySettings>? geometryChanged = null) : IQualityBackend, IAdvancedQualityBackend
+internal sealed class RendererQualityBackend(RendererModule renderer, Action<VirtualizedGeometrySettings>? geometryChanged = null,
+    Action<TemporalSettings>? temporalChanged = null) : IQualityBackend, IAdvancedQualityBackend, ITemporalQualityBackend
 {
+    public QualityTemporalOptions Temporal
+    {
+        get
+        {
+            TemporalSettings settings = renderer.TemporalSettings;
+            return new((QualityUpscaler)settings.Upscaler, (QualityUpscalePreset)settings.Quality,
+                (QualityFrameGeneration)settings.FrameGeneration, settings.RayReconstruction);
+        }
+        set
+        {
+            TemporalSettings next = new TemporalSettings((TemporalUpscaler)value.Upscaler, (TemporalQuality)value.Preset,
+                (FrameGenerationMode)value.FrameGeneration, value.RayReconstruction).Normalized();
+            if (renderer.TemporalSettings == next)
+                return;
+            renderer.TemporalSettings = next;
+            temporalChanged?.Invoke(next);
+        }
+    }
+
+    public QualityUpscaler ActiveUpscaler => (QualityUpscaler)renderer.ActiveUpscaler;
+    public QualityFrameGeneration ActiveFrameGeneration => (QualityFrameGeneration)renderer.ActiveFrameGeneration;
+    public bool RayReconstructionActive => renderer.RayReconstructionActive;
+
+    public bool FrameGenerationProducing => renderer.FrameGenerationProducing;
+
+    public ulong GeneratedFrames => renderer.GeneratedFrameCount;
+
+    public ulong SubmittedFrames => renderer.SubmittedFrameCount;
+
+    public ulong PresentedFrames => renderer.PresentedFrameCount;
+
+    public QualityTemporalSupport GetTemporalSupport(QualityTemporalFeature feature, QualityFrameGeneration mode)
+    {
+        FrameGenerationMode generation = (FrameGenerationMode)mode;
+        TemporalFeatureSupport support = renderer.GetTemporalSupport((TemporalFeature)feature, generation);
+        bool restart = !support.Supported && feature is (QualityTemporalFeature.DlssFrameGeneration or QualityTemporalFeature.FsrFrameGeneration)
+            && renderer.FrameGenerationRequiresRestart(generation);
+        return new(support.Supported, support.Reason, support.Implementation, restart);
+    }
+
     public bool IsRayTracingAvailable => renderer.RayTracingAvailable;
 
     public bool RayTracingEnabled

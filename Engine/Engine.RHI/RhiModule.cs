@@ -26,6 +26,8 @@ public sealed class RhiModule : IEngineModule, IUpdatableModule
 
     public RayTracingMode RayTracingMode => _configuration.RayTracing;
 
+    public TemporalSettings StartupTemporal => _configuration.Temporal;
+
     public RhiModule(IRhiFactory factory, RHIConfiguration? configuration = null, Action<RhiModule, IDevice>? deviceConfigured = null)
     {
         _factory = factory;

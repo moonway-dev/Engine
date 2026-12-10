@@ -117,9 +117,7 @@ public sealed class SceneSnapshot
             }
         }
 
-        SceneSnapshotDocument document = JsonSerializer.Deserialize<SceneSnapshotDocument>(
-            migrated.GetRawText(),
-            SceneSerializer.JsonOptions)
+        SceneSnapshotDocument document = migrated.Deserialize(SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument)
             ?? throw new InvalidOperationException("Scene data is invalid.");
         document.Version = SceneSerializer.CurrentVersion;
         NormalizeDocument(document, migrationDiagnostics);
@@ -128,7 +126,7 @@ public sealed class SceneSnapshot
         return new SceneSnapshot(document);
     }
 
-    public string ToJson() => JsonSerializer.Serialize(_document, SceneSerializer.JsonOptions);
+    public string ToJson() => JsonSerializer.Serialize(_document, SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument);
 
     public SceneSnapshotRestoreResult Restore(
         CloneIdPolicy idPolicy = CloneIdPolicy.PreserveIds,
@@ -320,8 +318,8 @@ public sealed class SceneSnapshot
 
     internal SceneSnapshotDocument ToDocument()
     {
-        string json = JsonSerializer.Serialize(_document, SceneSerializer.JsonOptions);
-        return JsonSerializer.Deserialize<SceneSnapshotDocument>(json, SceneSerializer.JsonOptions)!;
+        string json = JsonSerializer.Serialize(_document, SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument);
+        return JsonSerializer.Deserialize(json, SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument)!;
     }
 
     private static SceneSnapshot CaptureObjects(
@@ -894,7 +892,7 @@ internal static class SceneSnapshotMigration
         diagnostics.Add(new SceneDiagnostic(
             SceneDiagnosticCode.Migrated,
             "Scene data was migrated from schema v1 to v2."));
-        return JsonSerializer.SerializeToElement(migrated, SceneSerializer.JsonOptions);
+        return JsonSerializer.SerializeToElement(migrated, SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument);
     }
 
     private static TransformSnapshot ReadTransform(JsonElement gameObject)

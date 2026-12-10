@@ -65,6 +65,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     public Action<Engine.Rendering.VirtualizedGeometrySettings>? GeometrySettingsChanged { get; set; }
 
+    public Action<Engine.RHI.TemporalSettings>? TemporalSettingsChanged { get; set; }
+
     public string? AssetsRoot { get; set; }
 
     public bool PrecompiledScripts { get; set; }
@@ -520,7 +522,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             _qualityBackend = null;
             return;
         }
-        _qualityBackend = new RendererQualityBackend(_renderer, settings => GeometrySettingsChanged?.Invoke(settings));
+        _qualityBackend = new RendererQualityBackend(_renderer, settings => GeometrySettingsChanged?.Invoke(settings),
+            settings => TemporalSettingsChanged?.Invoke(settings));
         Quality.Backend = _qualityBackend;
     }
 

@@ -43,7 +43,19 @@ public sealed class SettingsMenu : ScriptBehaviour
         ["Off", "TAA", "FXAA", "SMAA", "MSAA 4×", "MSAA 2×", "MSAA 8×", "MSAA 16×", "SMAA T2x"];
     private static readonly int[] ShadowResolutions = [512, 1024, 2048, 4096];
 
-    private static readonly string[] TabNames = ["Graphics", "Audio", "Input"];
+    private static readonly string[] TabNames = ["Graphics", "Audio", "Input", "Upscaling"];
+    private static readonly string[] UpscalePresets = ["Quality", "Balanced", "Performance", "Ultra Performance", "Native AA"];
+    private static readonly (QualityFrameGeneration Mode, string Label)[] FrameGenerationLabels =
+    [
+        (QualityFrameGeneration.Off, "Off"),
+        (QualityFrameGeneration.Dlss, "DLSS 2×"),
+        (QualityFrameGeneration.Fsr, "FSR 2×"),
+        (QualityFrameGeneration.Dlss3X, "DLSS 3×"),
+        (QualityFrameGeneration.Dlss4X, "DLSS 4×"),
+        (QualityFrameGeneration.DlssDynamic, "DLSS Dynamic"),
+        (QualityFrameGeneration.Dlss5X, "DLSS 5×"),
+        (QualityFrameGeneration.Dlss6X, "DLSS 6×"),
+    ];
 
     private static readonly Dictionary<string, string> Descriptions = new()
     {
@@ -77,6 +89,9 @@ public sealed class SettingsMenu : ScriptBehaviour
 
     private UIDocument? _document;
     private Setting[][] _graphics = [];
+    private Setting[] _temporal = [];
+    private string _temporalSignature = string.Empty;
+    private QualityAntialiasing[] _antialiasingOptions = [];
     private Setting[][] _audio = [];
     private InputPage[] _input = [];
     private Setting[] _rows = [];
@@ -93,6 +108,7 @@ public sealed class SettingsMenu : ScriptBehaviour
     private int _scrollOffset;
     private int _selectedRow;
     private int _preset = -1;
+    private (QualityUpscaler Upscaler, QualityFrameGeneration Generation, bool Reconstruction) _lastTemporalActivity;
 
     private static bool RayTracingActive => Quality.IsRayTracingAvailable && Quality.RayTracingEnabled;
 
@@ -115,7 +131,9 @@ public sealed class SettingsMenu : ScriptBehaviour
     public override void OnStart()
     {
         _document = Owner.GetComponent<UIDocument>() ?? Find("HUD")?.GetComponent<UIDocument>();
+        _antialiasingOptions = BuildAntialiasingOptions();
         _graphics = BuildGraphics();
+        EnsureTemporalRows();
     }
 
     public override void OnUpdate()
@@ -127,11 +145,21 @@ public sealed class SettingsMenu : ScriptBehaviour
             UpdateCapture(document);
             return;
         }
-        if (Actions.IsPressed("Menu.Toggle") && (_shown || (ToggleWithMenuAction && document.HasElement(SettingsLayer))))
+        bool settled = _progress is 0f or 1f;
+        if (settled && Actions.IsPressed("Menu.Toggle") && (_shown || (ToggleWithMenuAction && document.HasElement(SettingsLayer))))
             SetOpen(!_open);
         if (!_shown)
             return;
         Animate(document);
+        if (_category == 3)
+        {
+            var active = (Quality.ActiveUpscaler, Quality.ActiveFrameGeneration, Quality.RayReconstructionActive);
+            if (_lastTemporalActivity != active)
+            {
+                _lastTemporalActivity = active;
+                RefreshDetail(document);
+            }
+        }
         if (_open && _progress >= 0.5f)
         {
             UpdateKeyboard(document);
@@ -273,7 +301,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         document.SetText("DetailTitle", row.Label);
         string detail = row.Kind == ControlKind.Binding
             ? _inputError ?? (_capture is not null ? "Press a key or mouse button. Press the menu key to cancel." : "Click the binding or press Enter to change it.")
-            : _category == 1 ? "Adjust the volume from 0% to 100%." : Descriptions.GetValueOrDefault(row.Label, string.Empty);
+            : _category == 1 ? "Adjust the volume from 0% to 100%." : _category == 3 ? DescribeTemporal(row) : Descriptions.GetValueOrDefault(row.Label, string.Empty);
         document.SetText("DetailText", detail);
         document.SetText("RowCounter", $"{_selectedRow + 1} / {_rows.Length}");
     }
@@ -400,16 +428,24 @@ public sealed class SettingsMenu : ScriptBehaviour
             if (_scrollOffset == 0)
                 ShowValue(_document!, 0, _rows[0]);
         }
+        if (_category == 3)
+        {
+            PopulateCategory(_document!, row);
+            return;
+        }
         ShowValue(_document!, slot - _scrollOffset, row);
         RefreshDetail(_document!);
     }
 
     private void PopulateCategory(UIDocument document, Setting? selected = null)
     {
+        if (_category == 3)
+            EnsureTemporalRows();
         _rows = _category switch
         {
             0 => _graphics.SelectMany(rows => rows).Where(IsVisible).ToArray(),
             1 => _audio.SelectMany(rows => rows).ToArray(),
+            3 => _temporal,
             _ => _input.SelectMany(page => page.Rows).ToArray(),
         };
         int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);
@@ -554,6 +590,106 @@ public sealed class SettingsMenu : ScriptBehaviour
                 BindingIndex = index,
             }));
 
+    private static QualityAntialiasing[] BuildAntialiasingOptions()
+    {
+        List<QualityAntialiasing> options = [];
+        foreach (QualityAntialiasing mode in Enum.GetValues<QualityAntialiasing>())
+            if (Quality.SupportsAntialiasing(mode))
+                options.Add(mode);
+        return options.Count > 0 ? [.. options] : [QualityAntialiasing.Off];
+    }
+
+    private static string AntialiasingName(QualityAntialiasing mode) => AntialiasingModes[Math.Clamp((int)mode, 0, AntialiasingModes.Length - 1)];
+
+    private void EnsureTemporalRows()
+    {
+        bool dlss = Quality.GetTemporalSupport(QualityTemporalFeature.DlssSuperResolution).Supported;
+        bool fsr = Quality.GetTemporalSupport(QualityTemporalFeature.FsrUpscaling).Supported;
+        bool reconstruction = Quality.GetTemporalSupport(QualityTemporalFeature.DlssRayReconstruction).Supported;
+        List<QualityUpscaler> upscalers = [QualityUpscaler.Native];
+        if (dlss)
+            upscalers.Add(QualityUpscaler.Dlss);
+        if (fsr)
+            upscalers.Add(QualityUpscaler.Fsr);
+        List<QualityFrameGeneration> generation = [QualityFrameGeneration.Off];
+        foreach (var (mode, _) in FrameGenerationLabels)
+            if (mode != QualityFrameGeneration.Off && IsFrameGenerationSupported(mode))
+                generation.Add(mode);
+        if (!upscalers.Contains(Quality.Upscaler))
+            Quality.Upscaler = QualityUpscaler.Native;
+        if (!generation.Contains(Quality.FrameGeneration))
+            Quality.FrameGeneration = QualityFrameGeneration.Off;
+        string signature = $"{string.Join(',', upscalers)}|{string.Join(',', generation)}|{reconstruction}|{Quality.Upscaler}";
+        if (signature == _temporalSignature)
+            return;
+        _temporalSignature = signature;
+        List<Setting> rows = [];
+        if (upscalers.Count > 1)
+        {
+            QualityUpscaler[] choices = [.. upscalers];
+            rows.Add(new Setting("Upscaler", ControlKind.Choice, () => Array.IndexOf(choices, Quality.Upscaler),
+                value => Quality.Upscaler = choices[Math.Clamp((int)value, 0, choices.Length - 1)],
+                value => UpscalerName(choices[Math.Clamp((int)value, 0, choices.Length - 1)]), 0f, choices.Length - 1));
+            rows.Add(Choice("Upscale preset", UpscalePresets, () => (int)Quality.UpscalePreset,
+                value => Quality.UpscalePreset = (QualityUpscalePreset)value));
+        }
+        if (generation.Count > 1)
+        {
+            QualityFrameGeneration[] choices = [.. generation];
+            rows.Add(new Setting("Frame Generation", ControlKind.Choice, () => Array.IndexOf(choices, Quality.FrameGeneration),
+                value => Quality.FrameGeneration = choices[Math.Clamp((int)value, 0, choices.Length - 1)],
+                value => FrameGenerationLabel(choices[Math.Clamp((int)value, 0, choices.Length - 1)]), 0f, choices.Length - 1));
+        }
+        if (reconstruction && Quality.Upscaler == QualityUpscaler.Dlss)
+            rows.Add(Toggle("Ray Reconstruction", () => Quality.RayReconstructionEnabled, value => Quality.RayReconstructionEnabled = value));
+        _temporal = [.. rows];
+    }
+
+    private static bool IsFrameGenerationSupported(QualityFrameGeneration mode) => (mode == QualityFrameGeneration.Fsr
+        ? Quality.GetTemporalSupport(QualityTemporalFeature.FsrFrameGeneration, mode)
+        : Quality.GetTemporalSupport(QualityTemporalFeature.DlssFrameGeneration, mode)).Supported;
+
+    private static string UpscalerName(QualityUpscaler upscaler) => upscaler switch
+    {
+        QualityUpscaler.Dlss => "DLSS",
+        QualityUpscaler.Fsr => "FSR",
+        _ => "Native",
+    };
+
+    private static string FrameGenerationLabel(QualityFrameGeneration mode)
+    {
+        foreach (var (candidate, label) in FrameGenerationLabels)
+            if (candidate == mode)
+                return label;
+        return "Off";
+    }
+
+    private static string DescribeTemporal(Setting setting)
+    {
+        switch (setting.Label)
+        {
+            case "Upscaler":
+                if (Quality.Upscaler == QualityUpscaler.Native)
+                    return "Renders at the output resolution without a vendor upscaler.";
+                var upscaler = Quality.GetTemporalSupport(Quality.Upscaler == QualityUpscaler.Dlss
+                    ? QualityTemporalFeature.DlssSuperResolution : QualityTemporalFeature.FsrUpscaling);
+                return upscaler.Supported ? "Renders at a lower internal resolution and upscales to the output." : upscaler.Reason;
+            case "Upscale preset":
+                return "Balance between image quality and performance by changing the internal render resolution.";
+            case "Frame Generation":
+                if (Quality.FrameGeneration == QualityFrameGeneration.Off)
+                    return "Only rendered frames are presented.";
+                var support = Quality.GetTemporalSupport(Quality.FrameGeneration == QualityFrameGeneration.Fsr
+                    ? QualityTemporalFeature.FsrFrameGeneration : QualityTemporalFeature.DlssFrameGeneration, Quality.FrameGeneration);
+                if (support.RequiresRestart)
+                    return "Restart the Player to apply this mode.";
+                return support.Supported ? "Generated frames raise the presented frame rate." : support.Reason;
+            default:
+                return Quality.RayReconstructionActive ? "DLSS reconstructs ray-traced reflections."
+                    : "Reconstruct ray-traced reflections with DLSS instead of the engine denoiser.";
+        }
+    }
+
     private Setting[][] BuildGraphics() =>
     [
         [
@@ -593,7 +729,10 @@ public sealed class SettingsMenu : ScriptBehaviour
             Range("SSGI radius", 0.5f, 5f, 0.1f, () => Quality.ScreenSpaceGIRadius, value => Quality.ScreenSpaceGIRadius = value, "0.0' m'"),
         ],
         [
-            Choice("Antialiasing", AntialiasingModes, () => (int)Quality.Antialiasing, value => Quality.Antialiasing = (QualityAntialiasing)value),
+            new Setting("Antialiasing", ControlKind.Choice, () => Array.IndexOf(_antialiasingOptions, Quality.Antialiasing),
+                value => Quality.Antialiasing = _antialiasingOptions[Math.Clamp((int)value, 0, _antialiasingOptions.Length - 1)],
+                value => AntialiasingName(_antialiasingOptions[Math.Clamp((int)value, 0, _antialiasingOptions.Length - 1)]),
+                0f, Math.Max(0, _antialiasingOptions.Length - 1)),
             Choice("SMAA quality", PresetNames, () => (int)Quality.SmaaQuality, value => Quality.SmaaQuality = (QualitySmaaQuality)value),
         ],
         [

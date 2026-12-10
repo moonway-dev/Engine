@@ -51,7 +51,7 @@ public sealed class ImGuiBackend : IDisposable
         _window.TextInput += OnTextInput;
         ImGuiIOPtr io = ImGui.GetIO();
         io.BackendFlags |= ImGuiBackendFlags.RendererHasVtxOffset;
-        io.ConfigFlags |= ImGuiConfigFlags.DockingEnable | ImGuiConfigFlags.NavEnableKeyboard;
+        io.ConfigFlags |= ImGuiConfigFlags.DockingEnable | ImGuiConfigFlags.NavEnableKeyboard | ImGuiConfigFlags.ViewportsEnable;
         ConfigureIniFile(io, iniPath);
         CreateDeviceObjects(shaderDirectory, overlayFormat, shaderCacheDirectory);
         for (int i = 0; i < FrameBufferCount; i++)

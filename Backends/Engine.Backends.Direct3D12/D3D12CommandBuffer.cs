@@ -39,11 +39,24 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
     private ulong _pushOffset;
     private bool _heapsSet;
     private bool _open;
+    private bool _rendering;
     private const ulong PushCapacity = 256 * 1024;
+
+    internal bool CanRecordTemporal => _open && !_rendering;
+
+    internal void RestoreAfterTemporal()
+    {
+        _graphicsPipeline = null;
+        _computePipeline = null;
+        _rayTracingPipeline = null;
+        _heapsSet = false;
+        EnsureDescriptorHeaps();
+    }
 
     internal void Reset()
     {
         _pushOffset = 0;
+        _rendering = false;
         _heapsSet = false;
         _vertexBuffers.Clear();
         _graphicsPipeline = null;
@@ -206,10 +219,12 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
         }
         if (info.DepthAttachment is { ResolveTexture: D3D12Texture resolvedDepth, Texture: D3D12Texture depthSource })
             _pendingResolves.Add((depthSource, resolvedDepth));
+        _rendering = true;
     }
 
     public void EndRendering()
     {
+        _rendering = false;
         foreach ((D3D12Texture source, D3D12Texture destination) in _pendingResolves)
         {
             Transition(source, ResourceStates.ResolveSource);
