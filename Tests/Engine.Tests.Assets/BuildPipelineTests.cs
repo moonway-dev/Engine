@@ -397,6 +397,30 @@ public sealed class BuildPipelineTests : IDisposable
         Assert.Equal(File.ReadAllText(file), VirtualFileSystem.ReadAllText(file));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VirtualFileSystem_PackStampDoesNotReadPayload(bool encrypted)
+    {
+        byte[] payload = [1, 2, 3, 4, 5];
+        byte[]? key = encrypted ? System.Security.Cryptography.RandomNumberGenerator.GetBytes(PackCrypto.KeySizeBytes) : null;
+        Dictionary<string, byte[]> entries = new(StringComparer.Ordinal) { ["Textures/t.png"] = payload };
+        AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(_root, "data"), entries, key);
+        using AssetPackSet pack = AssetPackSet.Load(packed.ManifestPath, key);
+        string chunkPath = Assert.Single(pack.Chunks).Path;
+        using FileStream locked = new(chunkPath, FileMode.Open, FileAccess.Read, FileShare.None);
+        try
+        {
+            VirtualFileSystem.Mount(_root, pack);
+            Assert.Equal(((long)payload.Length, 0L), VirtualFileSystem.TryGetStamp(Path.Combine(_root, "Textures", "t.png")));
+            Assert.Null(VirtualFileSystem.TryGetStamp(Path.Combine(_root, "Textures", "missing.png")));
+        }
+        finally
+        {
+            VirtualFileSystem.UnmountAll();
+        }
+    }
+
     [Fact]
     public void VirtualFileSystem_PackMounted_HidesUnlistedFiles()
     {

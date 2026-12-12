@@ -6,6 +6,14 @@ public interface IVirtualFileSource
 
     Stream OpenRead(string key);
 
+    long? TryGetLength(string key)
+    {
+        if (!Exists(key))
+            return null;
+        using Stream stream = OpenRead(key);
+        return stream.Length;
+    }
+
     IReadOnlyList<string> ListFiles();
 }
 
@@ -55,10 +63,7 @@ public static class VirtualFileSystem
     {
         if (TryMap(path, out IVirtualFileSource? source, out string key))
         {
-            if (!source.Exists(key))
-                return null;
-            using Stream stream = source.OpenRead(key);
-            return (stream.Length, 0);
+            return source.TryGetLength(key) is long length ? (length, 0) : null;
         }
         if (IsMounted)
             return null;
@@ -258,6 +263,16 @@ public sealed class AssetPackSet : IVirtualFileSource, IDisposable
     public string ManifestPath { get; private set; } = string.Empty;
 
     public bool Exists(string key) => _entries.ContainsKey(key);
+
+    public long? TryGetLength(string key)
+    {
+        if (!_entries.TryGetValue(key, out var entry))
+            return null;
+        int overhead = Encrypted ? PackCrypto.TagSizeBytes : 0;
+        if (entry.Length < overhead)
+            throw new InvalidDataException("Pack entry payload is truncated.");
+        return entry.Length - overhead;
+    }
 
     public Stream OpenRead(string key)
     {

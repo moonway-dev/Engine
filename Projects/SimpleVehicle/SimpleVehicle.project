@@ -100,7 +100,7 @@
     "OutputDirectory": "Builds",
     "ApplicationIcon": "Textures/logo.png",
     "PackKey": "727B2732565574D06F92591073FA86877F819E09BE3AD9DB43CE00B4F4B9E4CC",
-    "TargetRhi": "",
+    "TargetRhi": "dx12",
     "ShaderTargets": []
   }
 }

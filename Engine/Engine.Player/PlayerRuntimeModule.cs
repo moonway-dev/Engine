@@ -233,6 +233,12 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         string? scenePath = _options.ScenePath;
         if (scenePath is not null && VirtualFileSystem.Exists(scenePath))
             return scenePath;
+        if (scenePath is not null && !Path.IsPathRooted(scenePath))
+        {
+            string projectScenePath = Path.Combine(_projectRoot, scenePath);
+            if (VirtualFileSystem.Exists(projectScenePath))
+                return projectScenePath;
+        }
         return ReadLastScene(_projectRoot) ?? FindFirstScene(_projectRoot);
     }
 
