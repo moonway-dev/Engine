@@ -33,6 +33,33 @@ public sealed class VehicleScriptTests : IDisposable
         typeof(Time).GetProperty(nameof(Time.FixedDeltaTime))!.SetValue(null, fixedDelta);
     }
 
+    [Fact]
+    public void UsernameDisplayAppliesExistingPlayerNameWhenDocumentBecomesReady()
+    {
+        var manager = _scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Client;
+        manager.LocalPlayerId = 2;
+        GameObject car = _scene.CreateObject("Existing player");
+        var identity = car.AddComponent<NetworkIdentity>();
+        identity.OwnerId = 1;
+        identity.SetState(new VehicleState("moonway", 0f, []));
+        GameObject tag = _scene.CreateObject("Username", car);
+        UIDocument document = tag.AddComponent<UIDocument>();
+        UsernameDisplay display = Attach<UsernameDisplay>(tag);
+
+        display.OnStart();
+        document.Backend = DispatchProxy.Create<IUIDocumentBackend, SettingsMenuTests.DocumentProxy>();
+        var view = (SettingsMenuTests.DocumentProxy)document.Backend;
+        display.OnUpdate();
+
+        Assert.Equal("moonway", view.Text["UsernameText"]);
+        Assert.True(view.Visible["UsernameTagRoot"]);
+        document.Backend = DispatchProxy.Create<IUIDocumentBackend, SettingsMenuTests.DocumentProxy>();
+        var reloaded = (SettingsMenuTests.DocumentProxy)document.Backend;
+        display.OnUpdate();
+        Assert.Equal("moonway", reloaded.Text["UsernameText"]);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -567,7 +594,8 @@ public sealed class VehicleScriptTests : IDisposable
         controller.OnFixedUpdate();
 
         Assert.Same(identity, sentIdentity);
-        Assert.Equal(new byte[] { 0x09 }, Assert.Single(sent));
+        Assert.True(NetworkData.TryDeserialize(Assert.Single(sent), out VehicleCommand? sentCommand));
+        Assert.Equal((byte)0x09, sentCommand!.Flags);
         Assert.Equal(1f, (float)typeof(CarController).GetField("_throttle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!);
         Assert.Equal(1f, (float)typeof(CarController).GetField("_steeringInput", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!);
         controller.OnDisable();
@@ -853,7 +881,8 @@ public sealed class VehicleScriptTests : IDisposable
             {
                 if (!ReferenceEquals(identity, hostIdentity))
                     return;
-                receivedInput = input.Span[0];
+                if (!NetworkData.TryDeserialize(input, out VehicleCommand? receivedCommand)) return;
+                receivedInput = receivedCommand!.Flags;
                 throttleWhenReceived = (float)typeof(CarController).GetField("_throttle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!;
             };
 
@@ -882,7 +911,8 @@ public sealed class VehicleScriptTests : IDisposable
             NetworkInputCommand command = Assert.Single(frameWithInput.Commands);
             Assert.Equal(1, command.PlayerId);
             Assert.Equal(42, command.EntityId);
-            Assert.Equal(new byte[] { 0x09 }, command.Input.ToArray());
+            Assert.True(NetworkData.TryDeserialize(command.Input, out VehicleCommand? replicatedCommand));
+            Assert.Equal((byte)0x09, replicatedCommand!.Flags);
             Assert.True(clientStatistics.SnapshotsReceived > 0);
         }
         finally

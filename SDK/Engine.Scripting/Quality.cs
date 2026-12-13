@@ -433,4 +433,81 @@ public static partial class Quality
             _ => 2048,
         };
     }
-}
+
+    public static void LoadPreferences()
+    {
+        if (Preferences.HasKey("Quality.RayTracingEnabled")) RayTracingEnabled = Preferences.GetBool("Quality.RayTracingEnabled");
+        if (Preferences.HasKey("Quality.RayTracingReflectionsEnabled")) RayTracingReflectionsEnabled = Preferences.GetBool("Quality.RayTracingReflectionsEnabled");
+        if (Preferences.HasKey("Quality.RayTracingAdaptiveQualityEnabled")) RayTracingAdaptiveQualityEnabled = Preferences.GetBool("Quality.RayTracingAdaptiveQualityEnabled");
+        if (Preferences.HasKey("Quality.ShadowMode")) ShadowMode = ReadEnum("Quality.ShadowMode", ShadowMode);
+        if (Preferences.HasKey("Quality.GiMode")) GiMode = ReadEnum("Quality.GiMode", GiMode);
+        if (Preferences.HasKey("Quality.Antialiasing")) Antialiasing = ReadEnum("Quality.Antialiasing", Antialiasing);
+        if (Preferences.HasKey("Quality.SmaaQuality")) SmaaQuality = ReadEnum("Quality.SmaaQuality", SmaaQuality);
+        if (Preferences.HasKey("Quality.RayTracingShadowQuality")) RayTracingShadowQuality = ReadEnum("Quality.RayTracingShadowQuality", RayTracingShadowQuality);
+        if (Preferences.HasKey("Quality.RayTracingReflectionQuality")) RayTracingReflectionQuality = ReadEnum("Quality.RayTracingReflectionQuality", RayTracingReflectionQuality);
+        if (Preferences.HasKey("Quality.RayTracingGiQuality")) RayTracingGiQuality = ReadEnum("Quality.RayTracingGiQuality", RayTracingGiQuality);
+        if (Preferences.HasKey("Quality.RayTracingReflectionStrength")) RayTracingReflectionStrength = Preferences.GetFloat("Quality.RayTracingReflectionStrength");
+        if (Preferences.HasKey("Quality.RayTracingSamples")) RayTracingSamples = Preferences.GetInt("Quality.RayTracingSamples");
+        if (Preferences.HasKey("Quality.RayTracingResolutionScale")) RayTracingResolutionScale = Preferences.GetFloat("Quality.RayTracingResolutionScale");
+        if (Preferences.HasKey("Quality.ShadowIntensity")) ShadowIntensity = Preferences.GetFloat("Quality.ShadowIntensity");
+        if (Preferences.HasKey("Quality.ShadowResolution")) ShadowResolution = Preferences.GetInt("Quality.ShadowResolution");
+        if (Preferences.HasKey("Quality.ShadowDistance")) ShadowDistance = Preferences.GetFloat("Quality.ShadowDistance");
+        if (Preferences.HasKey("Quality.ScreenSpaceGIIntensity")) ScreenSpaceGIIntensity = Preferences.GetFloat("Quality.ScreenSpaceGIIntensity");
+        if (Preferences.HasKey("Quality.ScreenSpaceGIRadius")) ScreenSpaceGIRadius = Preferences.GetFloat("Quality.ScreenSpaceGIRadius");
+        if (Preferences.HasKey("Quality.Exposure")) Exposure = Preferences.GetFloat("Quality.Exposure");
+        if (Preferences.HasKey("Quality.VirtualizedGeometryEnabled")) VirtualizedGeometryEnabled = Preferences.GetBool("Quality.VirtualizedGeometryEnabled");
+        if (Preferences.HasKey("Quality.MaxPixelsPerEdge")) MaxPixelsPerEdge = Preferences.GetFloat("Quality.MaxPixelsPerEdge");
+        if (Preferences.HasKey("Quality.Geometry"))
+        {
+            VirtualizedGeometryOptions current = VirtualizedGeometry;
+            VirtualizedGeometry = current with
+            {
+                FullDetailDistance = Preferences.GetFloat("Quality.FullDetailDistance", current.FullDetailDistance),
+                Tessellation = Preferences.GetBool("Quality.Tessellation", current.Tessellation),
+                DicingRate = Preferences.GetFloat("Quality.DicingRate", current.DicingRate),
+            };
+        }
+        if (Preferences.HasKey("Quality.Upscaler")) Upscaler = ReadEnum("Quality.Upscaler", Upscaler);
+        if (Preferences.HasKey("Quality.UpscalePreset")) UpscalePreset = ReadEnum("Quality.UpscalePreset", UpscalePreset);
+        if (Preferences.HasKey("Quality.FrameGeneration")) FrameGeneration = ReadEnum("Quality.FrameGeneration", FrameGeneration);
+        if (Preferences.HasKey("Quality.RayReconstructionEnabled")) RayReconstructionEnabled = Preferences.GetBool("Quality.RayReconstructionEnabled");
+    }
+
+    public static void SavePreferences()
+    {
+        Preferences.SetBool("Quality.RayTracingEnabled", RayTracingEnabled);
+        Preferences.SetBool("Quality.RayTracingReflectionsEnabled", RayTracingReflectionsEnabled);
+        Preferences.SetBool("Quality.RayTracingAdaptiveQualityEnabled", RayTracingAdaptiveQualityEnabled);
+        Preferences.SetInt("Quality.ShadowMode", (int)ShadowMode);
+        Preferences.SetInt("Quality.GiMode", (int)GiMode);
+        Preferences.SetInt("Quality.Antialiasing", (int)Antialiasing);
+        Preferences.SetInt("Quality.SmaaQuality", (int)SmaaQuality);
+        Preferences.SetInt("Quality.RayTracingShadowQuality", (int)RayTracingShadowQuality);
+        Preferences.SetInt("Quality.RayTracingReflectionQuality", (int)RayTracingReflectionQuality);
+        Preferences.SetInt("Quality.RayTracingGiQuality", (int)RayTracingGiQuality);
+        Preferences.SetFloat("Quality.RayTracingReflectionStrength", RayTracingReflectionStrength);
+        Preferences.SetInt("Quality.RayTracingSamples", RayTracingSamples);
+        Preferences.SetFloat("Quality.RayTracingResolutionScale", RayTracingResolutionScale);
+        Preferences.SetFloat("Quality.ShadowIntensity", ShadowIntensity);
+        Preferences.SetInt("Quality.ShadowResolution", ShadowResolution);
+        Preferences.SetFloat("Quality.ShadowDistance", ShadowDistance);
+        Preferences.SetFloat("Quality.ScreenSpaceGIIntensity", ScreenSpaceGIIntensity);
+        Preferences.SetFloat("Quality.ScreenSpaceGIRadius", ScreenSpaceGIRadius);
+        Preferences.SetFloat("Quality.Exposure", Exposure);
+        Preferences.SetBool("Quality.VirtualizedGeometryEnabled", VirtualizedGeometryEnabled);
+        Preferences.SetFloat("Quality.MaxPixelsPerEdge", MaxPixelsPerEdge);
+        Preferences.SetBool("Quality.Geometry", true);
+        Preferences.SetFloat("Quality.FullDetailDistance", VirtualizedGeometry.FullDetailDistance);
+        Preferences.SetBool("Quality.Tessellation", VirtualizedGeometry.Tessellation);
+        Preferences.SetFloat("Quality.DicingRate", VirtualizedGeometry.DicingRate);
+        Preferences.SetInt("Quality.Upscaler", (int)Upscaler);
+        Preferences.SetInt("Quality.UpscalePreset", (int)UpscalePreset);
+        Preferences.SetInt("Quality.FrameGeneration", (int)FrameGeneration);
+        Preferences.SetBool("Quality.RayReconstructionEnabled", RayReconstructionEnabled);
+    }
+
+    private static T ReadEnum<T>(string key, T fallback) where T : struct, Enum
+    {
+        int value = Preferences.GetInt(key, Convert.ToInt32(fallback, System.Globalization.CultureInfo.InvariantCulture));
+        return Enum.IsDefined(typeof(T), value) ? (T)Enum.ToObject(typeof(T), value) : fallback;
+    }}

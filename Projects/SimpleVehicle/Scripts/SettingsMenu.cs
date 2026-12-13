@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using Engine.Platform;
+using System.Collections.Generic;
 using Engine.Scene;
 using Engine.Scripting;
 
@@ -10,7 +11,7 @@ public sealed class SettingsMenu : ScriptBehaviour
     public AssetReference InputActions;
     public bool ToggleWithMenuAction = true;
 
-    private enum ControlKind { Choice, Toggle, Range, Binding }
+    private enum ControlKind { Choice, Toggle, Range, Binding, Text }
 
     private sealed record Setting(string Label, ControlKind Kind, Func<float> Read, Action<float> Write,
         Func<float, string> Format, float Minimum, float Maximum, float Step = 1f)
@@ -42,8 +43,10 @@ public sealed class SettingsMenu : ScriptBehaviour
     private static readonly string[] AntialiasingModes =
         ["Off", "TAA", "FXAA", "SMAA", "MSAA 4×", "MSAA 2×", "MSAA 8×", "MSAA 16×", "SMAA T2x"];
     private static readonly int[] ShadowResolutions = [512, 1024, 2048, 4096];
+    private string _username = Preferences.GetString("Username", "Player");
+    private readonly HashSet<KeyCode> _previousKeys = [];
 
-    private static readonly string[] TabNames = ["Graphics", "Audio", "Input", "Upscaling"];
+    private static readonly string[] TabNames = ["Graphics", "Audio", "Input", "Upscaling", "Online"];
     private static readonly string[] UpscalePresets = ["Quality", "Balanced", "Performance", "Ultra Performance", "Native AA"];
     private static readonly (QualityFrameGeneration Mode, string Label)[] FrameGenerationLabels =
     [
@@ -134,6 +137,7 @@ public sealed class SettingsMenu : ScriptBehaviour
         _antialiasingOptions = BuildAntialiasingOptions();
         _graphics = BuildGraphics();
         EnsureTemporalRows();
+        LoadAudioPreferences();
     }
 
     public override void OnUpdate()
@@ -194,6 +198,12 @@ public sealed class SettingsMenu : ScriptBehaviour
         if (open && !_shown)
         {
             _shown = true;
+            _username = Preferences.GetString("Username", "Player");
+            Quality.LoadPreferences();
+            LoadAudioPreferences();
+            _graphics = BuildGraphics();
+            _temporalSignature = string.Empty;
+            EnsureTemporalRows();
             _previousCursorMode = Input.CursorMode;
             _previousCursorCaptureSuppressed = Input.CursorCaptureSuppressed;
             Input.CursorCaptureSuppressed = true;
@@ -239,6 +249,11 @@ public sealed class SettingsMenu : ScriptBehaviour
             SelectRow(document, Math.Max(0, _selectedRow - RowSlots));
         else if (actions.IsPressed("Menu.NextPage"))
             SelectRow(document, Math.Min(_rows.Length - 1, _selectedRow + RowSlots));
+        if (_category == 4)
+        {
+            UpdateUsername(document);
+            return;
+        }
         if (_rows.Length == 0)
             return;
         int rowDirection = actions.IsPressed("Menu.Up") ? -1 : actions.IsPressed("Menu.Down") ? 1 : 0;
@@ -304,7 +319,6 @@ public sealed class SettingsMenu : ScriptBehaviour
         document.SetText("DetailText", detail);
         document.SetText("RowCounter", $"{_selectedRow + 1} / {_rows.Length}");
     }
-
     private void UpdatePointer(UIDocument document)
     {
         float scroll = Input.ScrollDelta.Y;
@@ -415,6 +429,8 @@ public sealed class SettingsMenu : ScriptBehaviour
         if (MathF.Abs(previous - value) < 1e-5f)
             return;
         row.Write(value);
+        Quality.SavePreferences();
+        SaveAudioPreferences();
         if (_category == 0)
         {
             if (row.Label != "Quality preset" && MathF.Abs(previous - row.Read()) >= 1e-5f)
@@ -445,6 +461,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             0 => _graphics.SelectMany(rows => rows).Where(IsVisible).ToArray(),
             1 => _audio.SelectMany(rows => rows).ToArray(),
             3 => _temporal,
+            4 => [new Setting("Username", ControlKind.Text, () => 0f, _ => { }, _ => _username, 0f, 0f)],
             _ => _input.SelectMany(page => page.Rows).ToArray(),
         };
         int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);
@@ -466,11 +483,22 @@ public sealed class SettingsMenu : ScriptBehaviour
             document.SetVisible($"Choice{slot}", row.Kind == ControlKind.Choice);
             document.SetVisible($"Toggle{slot}", row.Kind == ControlKind.Toggle);
             document.SetVisible($"Range{slot}", row.Kind == ControlKind.Range);
+            document.SetVisible($"TextInput{slot}", row.Kind == ControlKind.Text);
             ShowValue(document, slot, row);
         }
-        RefreshDetail(document);
+        if (_category == 4)
+        {
+            document.SetText("TextValue0", _username);
+        if (Input.IsKeyPressed(KeyCode.Enter))
+            SaveUsername();
+            document.SetText("DetailTitle", "Username");
+            document.SetText("DetailText", "Type a name and press Enter to save.");
+        }
+        else
+        {
+            RefreshDetail(document);
+        }
     }
-
     private static void ShowValue(UIDocument document, int slot, Setting row)
     {
         float value = row.Read();
@@ -555,6 +583,33 @@ public sealed class SettingsMenu : ScriptBehaviour
         }
     }
 
+    private void SaveCurrentPreferences()
+    {
+        if (_category == 1)
+            SaveAudioPreferences();
+        else
+            Quality.SavePreferences();
+    }
+
+    private static void LoadAudioPreferences()
+    {
+        if (Preferences.HasKey("Audio.MasterVolume"))
+            Audio.MasterVolume = Preferences.GetFloat("Audio.MasterVolume", Audio.MasterVolume);
+        foreach (AudioMixer mixer in Audio.Mixers)
+        {
+            string key = $"Audio.Mixer.{mixer.Id:N}";
+            if (Preferences.HasKey(key))
+                mixer.Volume = Preferences.GetFloat(key, mixer.Volume);
+        }
+    }
+
+    private static void SaveAudioPreferences()
+    {
+        Preferences.SetFloat("Audio.MasterVolume", Audio.MasterVolume);
+        foreach (AudioMixer mixer in Audio.Mixers)
+            Preferences.SetFloat($"Audio.Mixer.{mixer.Id:N}", mixer.Volume);
+    }
+
     private static Setting[][] BuildAudio()
     {
         List<Setting> rows =
@@ -589,6 +644,63 @@ public sealed class SettingsMenu : ScriptBehaviour
                 BindingIndex = index,
             }));
 
+
+    private void UpdateUsername(UIDocument document)
+    {
+        HashSet<KeyCode> current = [.. Input.DownKeys];
+        foreach (KeyCode key in current)
+        {
+            if (_previousKeys.Contains(key))
+                continue;
+            if (key == KeyCode.Enter)
+            {
+                SaveUsername();
+                continue;
+            }
+            if (key == KeyCode.Backspace)
+            {
+                if (_username.Length > 0)
+                    _username = _username[..^1];
+                continue;
+            }
+            char character = KeyToCharacter(key, Input.Modifiers.HasFlag(KeyModifiers.Shift));
+            if (character != '\0' && _username.Length < 20)
+                _username += character;
+        }
+        _previousKeys.Clear();
+        _previousKeys.UnionWith(current);
+        document.SetText("TextValue0", _username);
+        if (Input.IsKeyPressed(KeyCode.Enter))
+            SaveUsername();
+    }
+
+    private void SaveUsername()
+    {
+        try
+        {
+            Preferences.SetString("Username", _username);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _inputError = $"Could not save username. {exception.Message}";
+        }
+    }
+
+    private static char KeyToCharacter(KeyCode key, bool shift)
+    {
+        if (key is >= KeyCode.A and <= KeyCode.Z)
+            return (char)((int)key + (shift ? 0 : 32));
+        if (key is >= KeyCode.D0 and <= KeyCode.D9)
+            return (char)key;
+        return key switch
+        {
+            KeyCode.Space => ' ',
+            KeyCode.Minus => '-',
+            KeyCode.Period => '.',
+            KeyCode.Slash => '/',
+            _ => '\0',
+        };
+    }
     private static QualityAntialiasing[] BuildAntialiasingOptions()
     {
         List<QualityAntialiasing> options = [];

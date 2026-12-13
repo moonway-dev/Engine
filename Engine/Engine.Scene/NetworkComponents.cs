@@ -9,10 +9,31 @@ public sealed class NetworkIdentity : Component
     public int NetworkId { get; set; }
     public int OwnerId { get; set; }
 
+    private NetworkManager? _manager;
+
+    [SceneIgnore, InspectorHidden]
+    public bool IsLocalPlayer
+    {
+        get
+        {
+            if (Owner is null) return false;
+            if (_manager is null || _manager.Owner is null || _manager.Scene != Scene
+                || !_manager.Owner.Components.Contains(_manager) || !_manager.IsActiveInHierarchy || !_manager.IsNetworked)
+                _manager = Scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>())
+                    .FirstOrDefault(manager => manager.IsActiveInHierarchy && manager.IsNetworked)
+                    ?? Scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).FirstOrDefault();
+            return _manager is { IsClient: true, LocalPlayerId: > 0 } && OwnerId == _manager.LocalPlayerId;
+        }
+    }
+
     public const int MaxPresentationStateBytes = 1024;
 
     [SceneIgnore, InspectorHidden]
     public ReadOnlyMemory<byte> PresentationState { get; private set; }
+
+    public void SetState<T>(T state) => SetPresentationState(NetworkData.Serialize(state));
+
+    public bool TryGetState<T>(out T state) => NetworkData.TryDeserialize(PresentationState, out state);
 
     public void SetPresentationState(ReadOnlySpan<byte> state)
     {
@@ -93,6 +114,13 @@ public sealed class TcpTransport : NetworkTransportComponent
 public sealed class NetworkManager : Component, ISceneRuntimeComponent
 {
     public NetworkMode Mode { get; set; }
+    [SceneIgnore, InspectorHidden] public bool IsOffline => Mode == NetworkMode.Offline;
+    [SceneIgnore, InspectorHidden] public bool IsNetworked => Mode != NetworkMode.Offline;
+    [SceneIgnore, InspectorHidden] public bool IsClient => Mode is NetworkMode.Client or NetworkMode.Host;
+    [SceneIgnore, InspectorHidden] public bool IsClientOnly => Mode == NetworkMode.Client;
+    [SceneIgnore, InspectorHidden] public bool IsServer => Mode is NetworkMode.Server or NetworkMode.Host;
+    [SceneIgnore, InspectorHidden] public bool IsServerOnly => Mode == NetworkMode.Server;
+    [SceneIgnore, InspectorHidden] public bool IsHost => Mode == NetworkMode.Host;
     public string Address { get; set; } = "127.0.0.1";
     public ComponentReference Transport { get; set; }
     [InspectorHidden]
@@ -134,6 +162,27 @@ public sealed class NetworkManager : Component, ISceneRuntimeComponent
     {
         if (Owner.Parent is null)
             Owner.DontDestroyOnLoad();
+    }
+
+    public bool SendCommand<T>(NetworkIdentity identity, T input) => SendInput(identity, (ReadOnlyMemory<byte>)NetworkData.Serialize(input));
+
+    public bool SendCommandAtTick<T>(NetworkIdentity identity, long tick, T input) => SendInputAtTick(identity, tick, (ReadOnlyMemory<byte>)NetworkData.Serialize(input));
+
+    public IDisposable SubscribeInput<T>(Action<NetworkIdentity, T> handler)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        void Receive(NetworkIdentity identity, ReadOnlyMemory<byte> data)
+        {
+            if (NetworkData.TryDeserialize(data, out T input)) handler(identity, input);
+        }
+        InputReceived += Receive;
+        return new InputSubscription(() => InputReceived -= Receive);
+    }
+
+    private sealed class InputSubscription(Action unsubscribe) : IDisposable
+    {
+        private Action? _unsubscribe = unsubscribe;
+        public void Dispose() => Interlocked.Exchange(ref _unsubscribe, null)?.Invoke();
     }
 
     public void BindInputSender(Func<NetworkIdentity, ReadOnlyMemory<byte>, bool>? sender) => _inputSender = sender;

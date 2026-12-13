@@ -11,7 +11,7 @@ public sealed class LocalPlayerHud : ScriptBehaviour
     public override void OnUpdate()
     {
         NetworkManager? manager = Scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>())
-            .OrderByDescending(candidate => candidate.IsActiveInHierarchy && candidate.Mode != NetworkMode.Offline)
+            .OrderByDescending(candidate => candidate.IsActiveInHierarchy && candidate.IsNetworked)
             .FirstOrDefault();
         bool selected = false;
         foreach (GameObject gameObject in Scene.EnumerateHierarchy())
@@ -19,10 +19,9 @@ public sealed class LocalPlayerHud : ScriptBehaviour
             if (gameObject.GetComponent<LocalPlayerHud>() is not { } controller || controller.Hud.Resolve(Scene) is not { } hud)
                 continue;
             NetworkIdentity? identity = gameObject.GetComponent<NetworkIdentity>();
-            bool eligible = controller.IsActive && (manager is null || manager.Mode == NetworkMode.Offline
+            bool eligible = controller.IsActive && (manager is null || manager.IsOffline
                 ? identity is null || identity.OwnerId == 0
-                : manager.IsActiveInHierarchy && manager.Mode is NetworkMode.Host or NetworkMode.Client &&
-                    manager.LocalPlayerId > 0 && identity?.OwnerId == manager.LocalPlayerId);
+                : manager.IsActiveInHierarchy && identity?.IsLocalPlayer == true);
             bool visible = eligible && !selected;
             hud.Active = visible;
             selected |= visible;

@@ -34,6 +34,7 @@
                 <TextBlock Classes="tab" Text="Audio" Canvas.Left="144" Canvas.Top="85"/>
                 <TextBlock Classes="tab" Text="Input" Canvas.Left="260" Canvas.Top="85"/>
                 <TextBlock Classes="tab" Text="Upscaling" Canvas.Left="376" Canvas.Top="85"/>
+                <TextBlock Classes="tab" Text="Online" Canvas.Left="492" Canvas.Top="85"/>
                 <Border x:Name="ActiveCategory" Canvas.Left="28" Canvas.Top="78" Width="116" Height="34"
                         Background="#E5EFFA">
                     <TextBlock x:Name="ActiveCategoryLabel" Text="Graphics" Foreground="#162438"
@@ -79,6 +80,11 @@
                 <Canvas x:Name="Row0" Width="610" Height="33" Canvas.Top="145">
                     <Border Canvas.Left="28" Canvas.Top="32" Width="582" Height="1" Background="#41607C"/>
                     <TextBlock x:Name="Label0" Canvas.Left="43" Canvas.Top="6"/>
+
+                    <Canvas x:Name="TextInput0" Width="610" Height="33">
+                        <Border Canvas.Left="375" Canvas.Top="3" Width="225" Height="27" CornerRadius="4" Background="#243B55" BorderBrush="#69829D" BorderThickness="1"/>
+                        <TextBlock x:Name="TextValue0" Canvas.Left="385" Canvas.Top="6" Width="205" TextAlignment="Right" Foreground="#A9D0FF"/>
+                    </Canvas>
                     <Canvas x:Name="Choice0" Width="610" Height="33">
                         <TextBlock Classes="arrow" Text="&#8249;" Canvas.Left="394" Canvas.Top="2"/>
                         <TextBlock x:Name="ChoiceValue0" Canvas.Left="425" Canvas.Top="6" Width="142" TextAlignment="Center"/>
@@ -289,4 +295,5 @@
             </Canvas>
         </Viewbox>
     </Grid>
+
 

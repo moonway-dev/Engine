@@ -56,7 +56,7 @@
             "MaxStateBytes": 1048576,
             "Mode": "Offline",
             "OfflineScene": "Scenes/Menu.scene",
-            "PlayerPrefab": "Prefabs/Car.prefab",
+            "PlayerPrefab": "Prefabs/Mercedes.prefab",
             "PredictionLeadTicks": 2,
             "TickRate": 60,
             "Transport": "d9f919cf-0c88-4d44-a94c-8deedc31a11a",

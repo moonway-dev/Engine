@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Linq;
 using Engine.Audio;
 using Engine.Mathematics;
@@ -94,8 +93,10 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
 
     private NetworkManager? _network;
     private NetworkIdentity? _identity;
+    private string _username = "Player";
+    private string _inputUsername = string.Empty;
     [RollbackState] private float _remoteAge;
-    private readonly byte[] _driveInput = new byte[1];
+    private IDisposable? _inputSubscription;
     private byte _driveFlags;
     private WheelCollider[] _wheels = [];
     private Rigidbody? _rigidbody;
@@ -187,7 +188,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
     {
         _network = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
         _identity = Owner.GetComponent<NetworkIdentity>();
-        if (_network is not null) { _network.InputReceived -= ReceiveNetworkInput; _network.InputReceived += ReceiveNetworkInput; }
+        SubscribeInput();
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
         _rigidbody = GetComponent<Rigidbody>();
         if (_rigidbody is not null)
@@ -228,11 +229,20 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _smokeApplied = -1f;
     }
 
-    private void ReceiveNetworkInput(NetworkIdentity identity, ReadOnlyMemory<byte> data)
+    private void SubscribeInput()
     {
-        if (_network is null || _network.Mode == NetworkMode.Offline || identity != _identity || data.Length != 1)
+        _inputSubscription?.Dispose();
+        _inputSubscription = _network?.SubscribeInput<VehicleCommand>(ReceiveNetworkInput);
+    }
+
+    private void ReceiveNetworkInput(NetworkIdentity identity, VehicleCommand input)
+    {
+        if (_network is null || _network.IsOffline || identity != _identity)
             return;
-        ApplyDriveFlags(data.Span[0]);
+        string username = (input.Username ?? string.Empty).Trim();
+        if (username.Length > 32) username = username[..32];
+        if (username.Length > 0) _username = username;
+        ApplyDriveFlags(input.Flags);
         _remoteAge = 0f;
     }
 
@@ -247,62 +257,57 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     private void PublishPresentation()
     {
-        if (_identity is null || _wheels.Length > 84) return;
-        byte[] data = new byte[8 + _wheels.Length * 12];
-        BinaryPrimitives.WriteInt32LittleEndian(data, _wheels.Length);
-        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(4), _smokeIntensity);
+        if (_identity is null) return;
+        var wheels = new VehicleWheelPresentation[_wheels.Length];
         for (int i = 0; i < _wheels.Length; i++)
         {
             if (!_wheels[i].TryGetNetworkVisualState(out WheelVisualState state)) return;
             if (!float.IsFinite(state.Travel) || !float.IsFinite(state.Roll) || !float.IsFinite(state.SteeringDegrees)) return;
-            int offset = 8 + i * 12;
-            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset), state.Travel);
-            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset + 4), state.Roll);
-            BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(offset + 8), state.SteeringDegrees);
+            wheels[i] = new(state.Travel, state.Roll, state.SteeringDegrees);
         }
-        if (float.IsFinite(_smokeIntensity)) _identity.SetPresentationState(data);
+        if (float.IsFinite(_smokeIntensity))
+            _identity.SetState(new VehicleState(_username, _smokeIntensity, wheels));
     }
 
     private void ApplyPresentation()
     {
-        if (_identity is null) return;
-        ReadOnlySpan<byte> data = _identity.PresentationState.Span;
-        if (data.Length < 8 || data.Length > 1024) return;
-        int count = BinaryPrimitives.ReadInt32LittleEndian(data);
-        if (count != _wheels.Length || count > 84 || data.Length != 8 + count * 12) return;
-        float smoke = BinaryPrimitives.ReadSingleLittleEndian(data[4..]);
-        if (!float.IsFinite(smoke) || smoke < 0f || smoke > 1f) return;
-        var states = new WheelVisualState[count];
-        for (int i = 0; i < count; i++)
+        if (_identity is null || !_identity.TryGetState(out VehicleState? state) || state?.Wheels is null
+            || state.Wheels.Length != _wheels.Length || !float.IsFinite(state.Smoke) || state.Smoke < 0f || state.Smoke > 1f)
+            return;
+        foreach (VehicleWheelPresentation wheel in state.Wheels)
+            if (!float.IsFinite(wheel.Travel) || !float.IsFinite(wheel.Roll) || !float.IsFinite(wheel.Steering)) return;
+        for (int i = 0; i < _wheels.Length; i++)
         {
-            int offset = 8 + i * 12;
-            float travel = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
-            float roll = BinaryPrimitives.ReadSingleLittleEndian(data[(offset + 4)..]);
-            float steering = BinaryPrimitives.ReadSingleLittleEndian(data[(offset + 8)..]);
-            if (!float.IsFinite(travel) || !float.IsFinite(roll) || !float.IsFinite(steering)) return;
-            states[i] = new WheelVisualState(travel, roll, steering);
+            VehicleWheelPresentation wheel = state.Wheels[i];
+            _wheels[i].ApplyNetworkVisualState(new WheelVisualState(wheel.Travel, wheel.Roll, wheel.Steering));
         }
-        for (int i = 0; i < count; i++) _wheels[i].ApplyNetworkVisualState(states[i]);
-        _smokeIntensity = smoke;
+        _smokeIntensity = state.Smoke;
         UpdateTireSmoke();
     }
 
     public override void OnUpdate()
     {
         bool ownerPhysics = Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true;
-        bool localOwner = _network is not null && _identity is not null && _network.Mode is NetworkMode.Host or NetworkMode.Client
-            && _network.LocalPlayerId > 0 && _identity.OwnerId == _network.LocalPlayerId;
-        if (ownerPhysics && _network?.Mode != NetworkMode.Offline)
+        bool localOwner = _network is not null && _identity?.IsLocalPlayer == true;
+        if (localOwner)
+        {
+            string username = Preferences.GetString("Username", "Player").Trim();
+            if (string.IsNullOrWhiteSpace(username)) username = "Player";
+            if (username.Length > 32) username = username[..32];
+            if (_network!.IsHost || ownerPhysics) _username = username;
+            _inputUsername = username;
+        }
+        if (ownerPhysics && _network?.IsNetworked == true)
         {
             if (localOwner) PublishPresentation();
             else ApplyPresentation();
         }
-        else if (_network?.Mode is NetworkMode.Server or NetworkMode.Host) PublishPresentation();
-        else if (_network?.Mode == NetworkMode.Client && !(localOwner && _network.ClientPrediction)) ApplyPresentation();
-        if (_network is not null && _network.Mode != NetworkMode.Offline && _identity is not null)
+        else if (_network?.IsServer == true) PublishPresentation();
+        else if (_network?.IsClientOnly == true && !(localOwner && _network.ClientPrediction)) ApplyPresentation();
+        if (_network is not null && _network.IsNetworked && _identity is not null)
         {
             if (!localOwner) return;
-            if (_network.Mode is NetworkMode.Client or NetworkMode.Host)
+            if (_network.IsClient)
             {
                 var networkActions = Actions;
                 byte flags = 0;
@@ -371,12 +376,13 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnEnable()
     {
-        if (_network is not null) { _network.InputReceived -= ReceiveNetworkInput; _network.InputReceived += ReceiveNetworkInput; }
+        SubscribeInput();
     }
 
     public override void OnDisable()
     {
-        if (_network is not null) _network.InputReceived -= ReceiveNetworkInput;
+        _inputSubscription?.Dispose();
+        _inputSubscription = null;
         if (_rigidbody is not null)
         {
             _rigidbody.LinearDamping = _restLinearDamping;
@@ -418,30 +424,30 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnFixedUpdate()
     {
-        _driveInput[0] = _driveFlags;
-        if (_network is not null && _network.Mode != NetworkMode.Offline && _identity is not null)
+        var driveInput = new VehicleCommand(_driveFlags, _inputUsername);
+        if (_network is not null && _network.IsNetworked && _identity is not null)
         {
-            if (!Time.IsReplaying && _network.Mode == NetworkMode.Host && _network.LocalPlayerId > 0 && _identity.OwnerId == _network.LocalPlayerId)
-                _network.SendInput(_identity, _driveInput);
+            if (!Time.IsReplaying && _network.IsHost && _identity.IsLocalPlayer)
+                _network.SendCommand(_identity, driveInput);
             if (Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true)
             {
-                if (_network.Mode is not (NetworkMode.Host or NetworkMode.Client) || _network.LocalPlayerId <= 0 || _identity.OwnerId != _network.LocalPlayerId) return;
-                if (!Time.IsReplaying && _network.Mode == NetworkMode.Client)
+                if (!_identity.IsLocalPlayer) return;
+                if (!Time.IsReplaying && _network.IsClientOnly)
                 {
                     ApplyDriveFlags(_driveFlags);
-                    _network.SendInput(_identity, _driveInput);
+                    _network.SendCommand(_identity, driveInput);
                 }
             }
-            else if (_network.Mode == NetworkMode.Client)
+            else if (_network.IsClientOnly)
             {
                 if (!Time.IsReplaying)
                 {
-                    if (_network.LocalPlayerId > 0 && _identity.OwnerId == _network.LocalPlayerId)
-                        _network.SendInput(_identity, _driveInput);
+                    if (_identity.IsLocalPlayer)
+                        _network.SendCommand(_identity, driveInput);
                 }
                 if (!_network.ClientPrediction && !Time.IsReplaying)
                     return;
-                if (_identity.OwnerId != _network.LocalPlayerId)
+                if (!_identity.IsLocalPlayer)
                 {
                     _remoteAge += Time.FixedDeltaTime;
                     if (_remoteAge > 0.5f)
@@ -451,7 +457,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
                     }
                 }
             }
-            else if (_network.Mode == NetworkMode.Server || _identity.OwnerId != _network.LocalPlayerId)
+            else if (!_identity.IsLocalPlayer)
             {
                 _remoteAge += Time.FixedDeltaTime;
                 if (_remoteAge > 0.5f)

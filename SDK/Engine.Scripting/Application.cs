@@ -5,6 +5,12 @@ public static class Application
     internal static Func<bool>? Playing { get; set; }
     internal static Func<bool>? Editor { get; set; }
     internal static Func<string?>? ProjectPath { get; set; }
+    private static string? _gameName;
+    public static string GameName
+    {
+        get => string.IsNullOrWhiteSpace(_gameName) ? Path.GetFileName(Path.TrimEndingDirectorySeparator(DataPath)) : _gameName;
+        set => _gameName = value;
+    }
     internal static Action<int>? QuitRequested { get; set; }
 
     public static bool IsPlaying => Playing?.Invoke() ?? false;

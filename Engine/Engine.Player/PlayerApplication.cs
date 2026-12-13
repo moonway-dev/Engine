@@ -28,6 +28,8 @@ public static class PlayerApplication
         string projectRoot = ResolveProjectRoot(options.ProjectPath);
         AssetPackSet? packs = MountPack(projectRoot);
         PlayerBuildInfo buildInfo = PlayerBuildInfo.Load(projectRoot);
+        Engine.Scripting.Application.GameName = string.IsNullOrWhiteSpace(buildInfo.ProductName)
+            ? Path.GetFileName(Path.TrimEndingDirectorySeparator(projectRoot)) : buildInfo.ProductName;
         PlayerTemporalPreferences graphicsPreferences = new(projectRoot, buildInfo.ProductName);
         if (options.ScenePath is null && buildInfo.StartupScene.Length > 0)
         {

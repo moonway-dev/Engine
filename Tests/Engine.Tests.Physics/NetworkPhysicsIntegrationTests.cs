@@ -12,6 +12,8 @@ namespace Engine.Tests.Physics;
 
 public sealed class NetworkPhysicsIntegrationTests
 {
+    private sealed record PlayerNameCommand(string Username);
+    private sealed record PlayerNameState(string Username);
     [Fact]
     public void HostUsesTransportComponentAndReportsInvalidReference()
     {
@@ -1143,6 +1145,20 @@ public sealed class NetworkPhysicsIntegrationTests
                 await Task.Delay(10);
             }
             Assert.Equal(new byte[] { 11 }, received);
+            using var typed = managers[0].SubscribeInput<PlayerNameCommand>((identity, input) =>
+                identity.SetState(new PlayerNameState(input.Username)));
+            Assert.True(managers[1].SendCommand(local, new PlayerNameCommand("moonway")));
+            var remote = scenes[2].EnumerateHierarchy().Select(o => o.GetComponent<NetworkIdentity>())
+                .Single(identity => identity?.NetworkId == local.NetworkId)!;
+            PlayerNameState? replicated = null;
+            for (int i = 0; i < 300 && !remote.TryGetState(out replicated); i++)
+            {
+                foreach (var module in modules) module.PrepareFixedStep(frame);
+                modules[0].FixedUpdate(frame);
+                foreach (var module in modules) module.Update(frame);
+                await Task.Delay(10);
+            }
+            Assert.Equal("moonway", replicated?.Username);
             modules[1].Shutdown();
             modules.RemoveAt(1);
             for (int i = 0; i < 300 && scenes[0].EnumerateHierarchy().Count(o => o.GetComponent<NetworkIdentity>() is not null) != 4; i++)
@@ -1607,6 +1623,8 @@ public sealed class NetworkPhysicsIntegrationTests
         NetworkIdentity predictedOnlyIdentity = AddNetworkInputEntity(clientScene, "Predicted only", 43);
         predictedOnlyIdentity.OwnerId = 2;
         List<(int EntityId, byte Value, long Tick, bool Replaying)> inputs = [];
+        List<(string Username, bool Replaying)> typedInputs = [];
+        using var typedSubscription = clientManager.SubscribeInput<PlayerNameCommand>((_, input) => typedInputs.Add((input.Username, clientManager.IsReplaying)));
         clientManager.InputReceived += (identity, input) =>
         {
             if (identity == predictedOnlyIdentity && input.Span[0] == 23)
@@ -1638,11 +1656,13 @@ public sealed class NetworkPhysicsIntegrationTests
             Assert.True(clientManager.SendInput(predictedOnlyIdentity, new byte[] { 23 }));
             Assert.False(clientManager.SendInputAtTick(predictedOnlyIdentity, targetTick, new byte[] { 25 }));
             Assert.True(clientManager.SendInputAtTick(predictedOnlyIdentity, targetTick + 2, new byte[] { 29 }));
-            while (clientManager.SimulationTick < targetTick + 3)
+            Assert.True(clientManager.SendCommandAtTick(predictedOnlyIdentity, targetTick + 4, new PlayerNameCommand("moonway")));
+            while (clientManager.SimulationTick < targetTick + 5)
                 AdvanceClient();
 
             Assert.Contains((43, (byte)23, targetTick, false), inputs);
             Assert.Contains((43, (byte)29, targetTick + 2, false), inputs);
+            Assert.Contains(("moonway", false), typedInputs);
             Assert.True(clientIdentity.Transform.Position.X < 0);
             while (serverManager.SimulationTick < targetTick)
                 AdvanceServer();
@@ -1654,6 +1674,7 @@ public sealed class NetworkPhysicsIntegrationTests
 
             Assert.Contains((42, (byte)17, targetTick, true), inputs);
             Assert.Contains((43, (byte)29, targetTick + 2, true), inputs);
+            Assert.Contains(("moonway", true), typedInputs);
             Assert.True(clientIdentity.Transform.Position.X > 0);
             Assert.False(clientManager.IsReplaying);
             Assert.True(client.TryGetBodyHandle(clientIdentity.Owner, out var handle));

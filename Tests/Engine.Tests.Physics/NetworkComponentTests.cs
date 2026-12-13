@@ -7,6 +7,83 @@ namespace Engine.Tests.Physics;
 
 public sealed class NetworkComponentTests
 {
+    private sealed record TestCommand(int Direction, string Username);
+    private sealed record OtherCommand(int Direction, string Username);
+    private sealed record TestState(string Username, float Speed);
+
+    [Theory]
+    [InlineData(NetworkMode.Offline, false, false, false, false)]
+    [InlineData(NetworkMode.Server, false, true, false, false)]
+    [InlineData(NetworkMode.Client, true, false, false, true)]
+    [InlineData(NetworkMode.Host, true, true, true, true)]
+    public void NetworkRolesAndLocalOwnershipReflectCurrentMode(NetworkMode mode, bool client, bool server, bool host, bool local)
+    {
+        var scene = new Scene.Scene();
+        var identity = scene.CreateObject("Player").AddComponent<NetworkIdentity>();
+        identity.OwnerId = 7;
+        Assert.False(identity.IsLocalPlayer);
+        var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = mode;
+        manager.LocalPlayerId = 7;
+        Assert.Equal(client, manager.IsClient);
+        Assert.Equal(server, manager.IsServer);
+        Assert.Equal(host, manager.IsHost);
+        Assert.Equal(mode == NetworkMode.Client, manager.IsClientOnly);
+        Assert.Equal(mode == NetworkMode.Server, manager.IsServerOnly);
+        Assert.Equal(mode == NetworkMode.Offline, manager.IsOffline);
+        Assert.Equal(local, identity.IsLocalPlayer);
+        manager.LocalPlayerId = 0;
+        Assert.False(identity.IsLocalPlayer);
+        manager.LocalPlayerId = 8;
+        Assert.False(identity.IsLocalPlayer);
+        manager.LocalPlayerId = 7;
+        manager.Mode = NetworkMode.Offline;
+        Assert.False(identity.IsLocalPlayer);
+    }
+
+    [Fact]
+    public void TypedCommandsDispatchOnlyMatchingTypesAndRespectReplayAndDisposal()
+    {
+        var scene = new Scene.Scene();
+        var manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        var identity = scene.CreateObject("Player").AddComponent<NetworkIdentity>();
+        manager.BindInputSender((target, payload) => { manager.DispatchInput(target, payload); return true; });
+        TestCommand? received = null;
+        int otherCalls = 0;
+        using var subscription = manager.SubscribeInput<TestCommand>((target, command) =>
+        {
+            Assert.Same(identity, target);
+            received = command;
+        });
+        using var other = manager.SubscribeInput<OtherCommand>((_, _) => otherCalls++);
+        Assert.True(manager.SendCommand(identity, new TestCommand(1, "moonway")));
+        Assert.Equal(new TestCommand(1, "moonway"), received);
+        Assert.Equal(0, otherCalls);
+        received = null;
+        manager.IsReplaying = true;
+        Assert.False(manager.SendCommand(identity, new TestCommand(2, "ignored")));
+        Assert.Null(received);
+        manager.IsReplaying = false;
+        subscription.Dispose();
+        Assert.True(manager.SendCommand(identity, new TestCommand(3, "ignored")));
+        Assert.Null(received);
+        manager.DispatchInput(identity, new byte[] { 1, 2, 3 });
+        Assert.Equal(0, otherCalls);
+    }
+
+    [Fact]
+    public void TypedStateRoundTripsAndRejectsWrongTypeAndOversizedState()
+    {
+        var identity = new Scene.Scene().CreateObject("Player").AddComponent<NetworkIdentity>();
+        identity.SetState(new TestState("moonway", 42f));
+        Assert.True(identity.TryGetState(out TestState? state));
+        Assert.Equal(new TestState("moonway", 42f), state);
+        Assert.False(identity.TryGetState(out TestCommand? _));
+        Assert.Throws<ArgumentOutOfRangeException>(() => identity.SetState(new TestState(new string('x', 2048), 0)));
+        Assert.True(identity.TryGetState(out state));
+        Assert.Equal("moonway", state!.Username);
+    }
+
     [Fact]
     public void MovingManagerPreservesInstancesAndComponentReferences()
     {

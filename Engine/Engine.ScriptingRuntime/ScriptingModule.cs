@@ -118,6 +118,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         Application.Playing = () => _playingScenes.Count > 0;
         Application.Editor = () => !AlwaysPlay;
         Application.ProjectPath = () => AssetsRoot;
+        if (string.IsNullOrWhiteSpace(Application.GameName) && !string.IsNullOrWhiteSpace(AssetsRoot))
+            Application.GameName = Path.GetFileName(Path.TrimEndingDirectorySeparator(AssetsRoot));
         Application.QuitRequested = code => context.Dispatcher.Post(() =>
         {
             if (ScriptQuitRequested is { } quit)
@@ -154,6 +156,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         ScriptHost.ScriptsProvider = ListScripts;
         ConfigureScriptPhysics();
         ConfigureScriptQuality();
+        Quality.LoadPreferences();
         Recompile();
         StartWatcher();
     }

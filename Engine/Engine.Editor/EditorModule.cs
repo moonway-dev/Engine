@@ -244,6 +244,9 @@ public sealed class EditorModule : IUpdatableModule
             }
         });
 
+        Engine.Scripting.Application.GameName = string.IsNullOrWhiteSpace(project.Settings.Build.ProductName)
+            ? Path.GetFileName(Path.TrimEndingDirectorySeparator(project.Root)) : project.Settings.Build.ProductName;
+        Engine.Scripting.Quality.LoadPreferences();
         CompleteProjectSwitch("releasing the previous workspace", () => ReleaseWorkspace(oldOverlay, oldAdapter, oldPlayMode, oldPreviews));
         CompleteProjectSwitch("attaching the renderer", () => _renderer.AttachScene(project.Scene));
         CompleteProjectSwitch("attaching audio", () => Audio?.AttachProject(project.Scene, project.Root, project.Settings.AudioMixers));
