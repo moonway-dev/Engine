@@ -24,6 +24,7 @@ public sealed class GameClock
     public float TotalTime { get; private set; }
     public float UnscaledTotalTime { get; private set; }
     public ulong FrameIndex { get; private set; }
+    public ulong FixedTick { get; private set; }
     public float AverageFps { get; private set; }
     public int FixedStepsPending => _fixedStepsPending;
     public int FixedStepsTakenThisFrame => _fixedStepsTaken;
@@ -80,9 +81,10 @@ public sealed class GameClock
 
     public bool ConsumeFixedStep()
     {
-        if (IsPaused || FixedDeltaTime <= 0f || _fixedStepsTaken >= MaxFixedStepsPerFrame || _fixedAccumulator < FixedDeltaTime)
+        if (IsPaused || !float.IsFinite(FixedDeltaTime) || FixedDeltaTime <= 0f || _fixedStepsTaken >= MaxFixedStepsPerFrame || _fixedAccumulator < FixedDeltaTime)
             return false;
         _fixedAccumulator -= FixedDeltaTime;
+        FixedTick = checked(FixedTick + 1);
         _fixedStepsTaken++;
         _fixedStepsPending = Math.Max(0, _fixedStepsPending - 1);
         if (_fixedStepsTaken >= Math.Max(0, MaxFixedStepsPerFrame) && FixedDeltaTime > 0f && _fixedAccumulator >= FixedDeltaTime)
@@ -104,6 +106,7 @@ public sealed class GameClock
         TotalTime = 0f;
         UnscaledTotalTime = 0f;
         FrameIndex = 0;
+        FixedTick = 0;
         AverageFps = 0f;
         _fixedAccumulator = 0;
         _fixedStepsTaken = 0;

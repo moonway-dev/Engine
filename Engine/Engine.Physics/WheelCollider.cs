@@ -1,4 +1,3 @@
-using BepuPhysics;
 using Engine.Mathematics;
 using Engine.Scene;
 
@@ -12,6 +11,44 @@ internal enum SuspensionProbeState
 }
 
 public readonly record struct WheelVisualState(float Travel, float Roll, float SteeringDegrees);
+
+internal readonly record struct WheelColliderRollbackState(
+    Vector3 LocalAnchor,
+    float Radius,
+    float Width,
+    int PhysicsLayer,
+    float SuspensionDistance,
+    float VisualCompressionLimit,
+    float Frequency,
+    float DampingRatio,
+    float LateralGrip,
+    float ForwardGrip,
+    float MaxSuspensionForce,
+    float MaxLateralAcceleration,
+    float FrictionCoefficient,
+    float AntiRollStiffness,
+    float Load,
+    float SlipFraction,
+    float MotorTorque,
+    float SteerAngle,
+    float BrakeTorque,
+    bool SpinInPlace,
+    bool IsGrounded,
+    Vector3 ContactPoint,
+    float Compression,
+    float RollAngle,
+    float SpinAngularVelocity,
+    float SmoothedCompression,
+    Vector3 SmoothedNormal,
+    float LastTravel,
+    float LastRoll,
+    float PreviousTravel,
+    float PreviousRoll,
+    float PreviousSteer,
+    float LastSteer,
+    float GizmoGravityMagnitude,
+    float RenderInterpolationAlpha,
+    bool HasVisual);
 
 [InspectorTooltip("Sphere-cast suspension wheel. Place on a child object of the vehicle, one per wheel; drives the wheel mesh rotation and travel.")]
 public sealed class WheelCollider : Component
@@ -100,6 +137,84 @@ public sealed class WheelCollider : Component
     internal float RenderInterpolationAlpha { get; set; } = 1f;
     internal bool HasVisual { get; set; }
     internal float SpinAngularVelocity => _spinAngularVelocity;
+
+    internal WheelColliderRollbackState CaptureRollbackState() => new(
+        LocalAnchor,
+        Radius,
+        Width,
+        PhysicsLayer,
+        SuspensionDistance,
+        VisualCompressionLimit,
+        Frequency,
+        DampingRatio,
+        LateralGrip,
+        ForwardGrip,
+        MaxSuspensionForce,
+        MaxLateralAcceleration,
+        FrictionCoefficient,
+        AntiRollStiffness,
+        Load,
+        SlipFraction,
+        MotorTorque,
+        SteerAngle,
+        BrakeTorque,
+        SpinInPlace,
+        IsGrounded,
+        ContactPoint,
+        Compression,
+        _rollAngle,
+        _spinAngularVelocity,
+        _smoothedCompression,
+        _smoothedNormal,
+        LastTravel,
+        LastRoll,
+        PreviousTravel,
+        PreviousRoll,
+        PreviousSteer,
+        LastSteer,
+        GizmoGravityMagnitude,
+        RenderInterpolationAlpha,
+        HasVisual);
+
+    internal void RestoreRollbackState(WheelColliderRollbackState state)
+    {
+        LocalAnchor = state.LocalAnchor;
+        Radius = state.Radius;
+        Width = state.Width;
+        PhysicsLayer = state.PhysicsLayer;
+        SuspensionDistance = state.SuspensionDistance;
+        VisualCompressionLimit = state.VisualCompressionLimit;
+        Frequency = state.Frequency;
+        DampingRatio = state.DampingRatio;
+        LateralGrip = state.LateralGrip;
+        ForwardGrip = state.ForwardGrip;
+        MaxSuspensionForce = state.MaxSuspensionForce;
+        MaxLateralAcceleration = state.MaxLateralAcceleration;
+        FrictionCoefficient = state.FrictionCoefficient;
+        AntiRollStiffness = state.AntiRollStiffness;
+        Load = state.Load;
+        SlipFraction = state.SlipFraction;
+        MotorTorque = state.MotorTorque;
+        SteerAngle = state.SteerAngle;
+        BrakeTorque = state.BrakeTorque;
+        SpinInPlace = state.SpinInPlace;
+        IsGrounded = state.IsGrounded;
+        ContactPoint = state.ContactPoint;
+        Compression = state.Compression;
+        _rollAngle = state.RollAngle;
+        _spinAngularVelocity = state.SpinAngularVelocity;
+        _smoothedCompression = state.SmoothedCompression;
+        _smoothedNormal = state.SmoothedNormal;
+        LastTravel = state.LastTravel;
+        LastRoll = state.LastRoll;
+        PreviousTravel = state.PreviousTravel;
+        PreviousRoll = state.PreviousRoll;
+        PreviousSteer = state.PreviousSteer;
+        LastSteer = state.LastSteer;
+        GizmoGravityMagnitude = state.GizmoGravityMagnitude;
+        RenderInterpolationAlpha = state.RenderInterpolationAlpha;
+        HasVisual = state.HasVisual;
+    }
 
     public bool TryGetNetworkVisualState(out WheelVisualState state)
     {
@@ -455,6 +570,6 @@ public sealed class WheelCollider : Component
             wheelTransform.Position = position;
             wheelTransform.Rotation = rotation;
         }
-        wheelTransform.SetRenderPose(position, rotation, overridesCurrent: true);
+        wheelTransform.SetRelativeRenderPose(position, rotation);
     }
 }

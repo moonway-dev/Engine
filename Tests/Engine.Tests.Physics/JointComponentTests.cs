@@ -1,4 +1,5 @@
-using BepuPhysics;
+using BodyHandle = RecursiveAI.OnePhysics.Physics3D.Body;
+using StaticHandle = RecursiveAI.OnePhysics.Physics3D.Body;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Physics;
@@ -170,11 +171,11 @@ public sealed class JointComponentTests : IDisposable
         joint.LocalAnchor = new Vector3(0.5f, 0f, 0f);
         joint.ConnectedLocalAnchor = new Vector3(-0.5f, 0f, 0f);
         Step(5);
-        int constraintsBefore = _physics.World.Simulation.Solver.CountConstraints();
+        int constraintsBefore = _physics.World.Simulation.JointCount;
         Assert.True(constraintsBefore > 0);
         joint.ConnectedBody = EntityReference.Empty;
         Step(2);
-        int constraintsAfter = _physics.World.Simulation.Solver.CountConstraints();
+        int constraintsAfter = _physics.World.Simulation.JointCount;
         Assert.True(constraintsAfter < constraintsBefore, $"joint was not removed: {constraintsBefore} -> {constraintsAfter}");
     }
 

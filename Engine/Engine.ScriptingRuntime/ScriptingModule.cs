@@ -2,7 +2,8 @@ namespace Engine.Scripting;
 
 using System.Reflection;
 using System.Text.Json;
-using BepuPhysics;
+using BodyHandle = RecursiveAI.OnePhysics.Physics3D.Body;
+using ConstraintHandle = RecursiveAI.OnePhysics.Physics3D.Joint;
 using Engine.Mathematics;
 using Engine.Core;
 using Engine.Platform;
@@ -42,11 +43,21 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     private Engine.Physics.PhysicsModule? _physics;
     private Engine.Rendering.RendererModule? _renderer;
     private RendererQualityBackend? _qualityBackend;
+    private bool _initialized;
 
     public Engine.Physics.PhysicsModule? Physics
     {
         get => _physics;
-        set => _physics = value;
+        set
+        {
+            if (ReferenceEquals(_physics, value))
+                return;
+            if (_physics is not null && _physics.ReplayScripts == ReplayFixedUpdate)
+                _physics.ReplayScripts = null;
+            _physics = value;
+            if (_initialized && _physics is not null)
+                _physics.ReplayScripts = ReplayFixedUpdate;
+        }
     }
 
     public Engine.Rendering.RendererModule? Renderer
@@ -98,6 +109,9 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     {
         _log = context.Logging.CreateLogger(LogCategory);
         Time.Clock = context.Clock;
+        _initialized = true;
+        if (_physics is not null)
+            _physics.ReplayScripts = ReplayFixedUpdate;
         Screen.RenderSizeProvider = () => _renderer is { } renderer
             ? AlwaysPlay ? renderer.RenderExtent : renderer.GameRenderExtent
             : default;
@@ -755,7 +769,6 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     {
         if (_paused)
             return;
-        Time.FixedDeltaTime = frameTime.FixedDeltaTime;
         RunFixedTick(frameTime);
     }
 
@@ -777,9 +790,24 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         ProcessDestroyed();
     }
 
+    private static int _fixedOperation;
+
+    private readonly struct FixedOperation : IDisposable
+    {
+        public FixedOperation()
+        {
+            if (Interlocked.CompareExchange(ref _fixedOperation, 1, 0) != 0)
+                throw new InvalidOperationException("Concurrent or nested script steps are not supported.");
+        }
+
+        public void Dispose() => Volatile.Write(ref _fixedOperation, 0);
+    }
+
     private void RunFixedTick(in FrameTime frameTime)
     {
+        using var operation = new FixedOperation();
         ActivateNewInstances();
+        Time.FixedTick = _physics?.PredictedTick ?? frameTime.FixedTick;
         Time.DeltaTime = frameTime.FixedDeltaTime;
         Time.FixedDeltaTime = frameTime.FixedDeltaTime;
         Time.UnscaledDeltaTime = frameTime.FixedDeltaTime;
@@ -794,6 +822,60 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             SafeRun(component, behaviour, behaviour.OnFixedUpdate);
         }
         ProcessDestroyed();
+    }
+
+    private void ReplayFixedUpdate(SceneModel scene, FrameTime frameTime, Action? applyInputs)
+    {
+        using var operation = new FixedOperation();
+        if (Time.IsReplaying)
+            throw new InvalidOperationException("Nested script replay is not supported.");
+        if (!_playingScenes.Contains(scene) || _newInstances.Any(component => ReferenceEquals(component.Owner?.Scene, scene)))
+            throw new InvalidOperationException("The scene is not ready for fixed-step replay.");
+        var scripts = _activeInstances.Where(entry => ReferenceEquals(entry.Component.Owner?.Scene, scene) && entry.Behaviour.IsActive).ToArray();
+        var components = ScriptSet().ToArray();
+        IEnumerable<(Script, object?, bool)> ScriptSet() => scene.AllComponents.OfType<Script>()
+            .Select(script => (script, script.Instance, script.IsActiveInHierarchy));
+        foreach (var (component, behaviour) in scripts)
+        {
+            var method = behaviour.GetType().GetMethod(nameof(ScriptBehaviour.OnFixedUpdate));
+            if (method?.DeclaringType != typeof(ScriptBehaviour) && behaviour is not IReplayableFixedScript)
+                throw new InvalidOperationException($"Script '{behaviour.GetType().Name}' does not support fixed-step replay.");
+            if (behaviour is IReplayableFixedScript && !_started.Contains(behaviour))
+                throw new InvalidOperationException($"Script '{behaviour.GetType().Name}' has not started.");
+        }
+
+        float delta = Time.DeltaTime;
+        float unscaled = Time.UnscaledDeltaTime;
+        float total = Time.TotalTime;
+        float fixedDelta = Time.FixedDeltaTime;
+        ulong fixedTick = Time.FixedTick;
+        try
+        {
+            Time.IsReplaying = true;
+            Time.DeltaTime = frameTime.FixedDeltaTime;
+            Time.UnscaledDeltaTime = frameTime.FixedDeltaTime;
+            Time.TotalTime = frameTime.TotalTime;
+            Time.FixedDeltaTime = frameTime.FixedDeltaTime;
+            Time.FixedTick = frameTime.FixedTick;
+            applyInputs?.Invoke();
+            if (!ScriptSet().SequenceEqual(components) || !_playingScenes.Contains(scene)
+                || _newInstances.Any(component => ReferenceEquals(component.Owner?.Scene, scene)) ||
+                !_activeInstances.Where(entry => ReferenceEquals(entry.Component.Owner?.Scene, scene) && entry.Behaviour.IsActive)
+                    .SequenceEqual(scripts))
+                throw new InvalidOperationException("The active script set changed during replay input application.");
+            foreach (var (_, behaviour) in scripts)
+                if (behaviour is IReplayableFixedScript replayable)
+                    replayable.OnReplayFixedUpdate();
+        }
+        finally
+        {
+            Time.IsReplaying = false;
+            Time.DeltaTime = delta;
+            Time.UnscaledDeltaTime = unscaled;
+            Time.TotalTime = total;
+            Time.FixedDeltaTime = fixedDelta;
+            Time.FixedTick = fixedTick;
+        }
     }
 
     private void SyncAlwaysPlayScenes()
@@ -882,6 +964,9 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     public void Shutdown()
     {
+        _initialized = false;
+        if (_physics is not null && _physics.ReplayScripts == ReplayFixedUpdate)
+            _physics.ReplayScripts = null;
         foreach (SceneModel scene in _playingScenes.ToArray())
             EndPlay(scene);
         if (_watcher is not null)

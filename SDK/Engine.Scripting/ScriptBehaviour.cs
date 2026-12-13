@@ -3,6 +3,11 @@ namespace Engine.Scripting;
 using Engine.Mathematics;
 using Engine.Scene;
 
+public interface IReplayableFixedScript
+{
+    void OnReplayFixedUpdate();
+}
+
 public abstract class ScriptBehaviour : IAudioFilterRead
 {
     public Script Component { get; internal set; } = null!;

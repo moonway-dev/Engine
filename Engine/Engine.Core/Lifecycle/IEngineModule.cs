@@ -23,3 +23,8 @@ public interface IFixedUpdateModule : IEngineModule
 {
     void FixedUpdate(in FrameTime frameTime);
 }
+
+public interface IFixedPreparationModule : IEngineModule
+{
+    void PrepareFixedStep(in FrameTime frameTime);
+}

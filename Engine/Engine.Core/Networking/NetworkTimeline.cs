@@ -5,47 +5,82 @@ namespace Engine.Core.Networking;
 public sealed class NetworkTimeline
 {
     private readonly INetworkSimulation _simulation;
+    private readonly INetworkLocalStateStore? _localState;
     private readonly SortedDictionary<long, NetworkFrame> _predictions = new();
     private readonly SortedDictionary<long, NetworkFrame> _authoritative = new();
-    private readonly SortedDictionary<long, byte[]> _states = new();
+    private readonly SortedDictionary<long, object> _states = new();
     private double _accumulatedSeconds;
+    private int _operation;
 
-    public NetworkTimeline(INetworkSimulation simulation, NetworkSettings? settings = null)
+    private readonly struct Operation(NetworkTimeline owner) : IDisposable
+    {
+        public void Dispose() => Volatile.Write(ref owner._operation, 0);
+    }
+
+    private Operation EnterOperation()
+    {
+        if (Interlocked.CompareExchange(ref _operation, 1, 0) != 0)
+            throw new InvalidOperationException("Concurrent or nested network timeline operations are not supported.");
+        return new Operation(this);
+    }
+
+    public NetworkTimeline(INetworkSimulation simulation, NetworkSettings? settings = null, INetworkLocalStateStore? localState = null)
     {
         _simulation = simulation ?? throw new ArgumentNullException(nameof(simulation));
+        _localState = localState;
         Settings = settings ?? new NetworkSettings();
         Settings.Validate();
-        _states.Add(0, SaveState());
+        _states.Add(0, CaptureLocalState());
     }
 
     public NetworkSettings Settings { get; }
     public long Tick { get; private set; }
+    public bool IsReplaying { get; private set; }
     public long InputTick => checked(Tick + Settings.InputDelay + 1);
 
     public int Advance(TimeSpan elapsed, Func<long, NetworkFrame> predict, int maxTicks = 8)
     {
+        using var operation = EnterOperation();
+        ThrowIfReplaying();
         ArgumentNullException.ThrowIfNull(predict);
         ArgumentOutOfRangeException.ThrowIfLessThan(elapsed, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxTicks);
         var interval = 1.0 / Settings.TickRate;
         _accumulatedSeconds = Math.Min(_accumulatedSeconds + elapsed.TotalSeconds, interval * Settings.HistoryTicks);
         var count = 0;
-        while (count < maxTicks && _accumulatedSeconds >= interval)
+        while (count < maxTicks && _accumulatedSeconds + 1e-12 >= interval)
         {
             var next = checked(Tick + 1);
-            var frame = CopyFrame(predict(next), next);
-            Run(_authoritative.GetValueOrDefault(next) ?? frame);
-            _predictions.Add(next, frame);
-            _accumulatedSeconds -= interval;
+            AdvanceOne(predict(next));
+            _accumulatedSeconds = Math.Max(0, _accumulatedSeconds - interval);
             count++;
-            Prune();
         }
 
         return count;
     }
 
+    public void AdvanceFixed(NetworkFrame prediction)
+    {
+        using var operation = EnterOperation();
+        ThrowIfReplaying();
+        AdvanceOne(prediction);
+        _accumulatedSeconds = 0;
+    }
+
+    private void AdvanceOne(NetworkFrame prediction)
+    {
+        ArgumentNullException.ThrowIfNull(prediction);
+        long next = checked(Tick + 1);
+        NetworkFrame frame = CopyFrame(prediction, next);
+        Run(_authoritative.GetValueOrDefault(next) ?? frame);
+        _predictions.Add(next, frame);
+        Prune();
+    }
+
     public bool ApplyAuthoritativeFrame(NetworkFrame frame)
     {
+        using var operation = EnterOperation();
+        ThrowIfReplaying();
         ArgumentNullException.ThrowIfNull(frame);
         if (frame.Tick <= _states.First().Key || frame.Tick - Tick > Settings.HistoryTicks)
             return false;
@@ -71,10 +106,17 @@ public sealed class NetworkTimeline
         return true;
     }
 
-    public NetworkSnapshot CaptureSnapshot() => new(Tick, _states[Tick].ToArray());
+    public NetworkSnapshot CaptureSnapshot()
+    {
+        using var operation = EnterOperation();
+        ThrowIfReplaying();
+        return new NetworkSnapshot(Tick, _localState is null ? ((byte[])_states[Tick]).ToArray() : SaveState());
+    }
 
     public void ApplySnapshot(NetworkSnapshot snapshot)
     {
+        using var operation = EnterOperation();
+        ThrowIfReplaying();
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentOutOfRangeException.ThrowIfNegative(snapshot.Tick);
         if (snapshot.State.Length > Settings.MaxStateBytes)
@@ -82,29 +124,53 @@ public sealed class NetworkTimeline
         if (snapshot.Tick < _states.First().Key)
             return;
 
-        Replay(snapshot.Tick, snapshot.State.ToArray());
+        if (_localState is null)
+            Replay(snapshot.Tick, snapshot.State.ToArray());
+        else
+        {
+            object previous = _states[Tick];
+            try
+            {
+                if (snapshot.Tick <= Tick)
+                    RestoreLocalState(_states[snapshot.Tick]);
+                _simulation.LoadState(snapshot.State.Span);
+                Replay(snapshot.Tick, CaptureLocalState());
+            }
+            catch
+            {
+                RestoreLocalState(previous);
+                throw;
+            }
+        }
         Prune();
     }
 
-    private void Replay(long tick, byte[] state)
+    private void Replay(long tick, object state)
     {
+        if (IsReplaying)
+            throw new InvalidOperationException("Nested network replay is not supported.");
         var target = Tick;
-        var replayed = new List<byte[]> { state };
+        var replayed = new List<object> { state };
+        IsReplaying = true;
         try
         {
-            _simulation.LoadState(state);
+            RestoreLocalState(state);
             for (var next = tick; next < target;)
             {
                 next++;
                 var frame = _authoritative.GetValueOrDefault(next) ?? _predictions[next];
                 _simulation.Step(next, frame.Inputs);
-                replayed.Add(SaveState());
+                replayed.Add(CaptureLocalState());
             }
         }
         catch
         {
-            _simulation.LoadState(_states[target]);
+            RestoreLocalState(_states[target]);
             throw;
+        }
+        finally
+        {
+            IsReplaying = false;
         }
 
         if (tick > target)
@@ -122,12 +188,12 @@ public sealed class NetworkTimeline
         try
         {
             _simulation.Step(frame.Tick, frame.Inputs);
-            _states[frame.Tick] = SaveState();
+            _states[frame.Tick] = CaptureLocalState();
             Tick = frame.Tick;
         }
         catch
         {
-            _simulation.LoadState(_states[Tick]);
+            RestoreLocalState(_states[Tick]);
             throw;
         }
     }
@@ -138,6 +204,23 @@ public sealed class NetworkTimeline
         if (state.Length > Settings.MaxStateBytes)
             throw new InvalidOperationException("Simulation state exceeds the configured size limit.");
         return state.ToArray();
+    }
+
+    private object CaptureLocalState() => _localState?.Capture() ?? (_localState is null
+        ? SaveState() : throw new InvalidOperationException("Local state capture returned null."));
+
+    private void RestoreLocalState(object state)
+    {
+        if (_localState is null)
+            _simulation.LoadState((byte[])state);
+        else
+            _localState.Restore(state);
+    }
+
+    private void ThrowIfReplaying()
+    {
+        if (IsReplaying)
+            throw new InvalidOperationException("Network timeline cannot be advanced while replaying.");
     }
 
     private NetworkFrame CopyFrame(NetworkFrame frame, long expectedTick)

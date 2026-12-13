@@ -1,21 +1,87 @@
-using BepuPhysics;
 using System.Globalization;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Engine.Core;
+using Engine.Core.Networking;
 using Engine.Mathematics;
 using Engine.Scene;
 using Engine.Physics.Networking;
 
 namespace Engine.Physics;
 
-public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFramePreparationModule
+internal sealed record PhysicsRollbackBodyBinding(GameObject Owner, object Registration, long Generation, bool HasBody, string ConfigKey, Rigidbody? Rigidbody, RigidBodyKind Kind, float Mass, Vector3 Position, Quaternion Rotation);
+internal readonly record struct PhysicsRollbackBodyCandidate(GameObject Owner, Rigidbody? Rigidbody, RigidBodyKind Kind, string ConfigKey);
+internal readonly record struct PhysicsRollbackRigidbodyState(Rigidbody Rigidbody, RigidbodySettings Settings, float Mass);
+internal sealed record PhysicsRollbackJointState(PhysicsJoint Joint, string Signature, bool Active, ConstraintHandle[]? Handles, bool UseMotor, float TargetVelocity, float MotorStrength);
+internal readonly record struct PhysicsRollbackForceState(ConstantForce Component, Vector3 Force, Vector3 Torque, BehaviourSpace Space, bool Enabled);
+
+internal readonly record struct PhysicsRollbackScriptField(Script Script, object Instance, FieldInfo Field, object? Value);
+internal readonly record struct PhysicsRollbackScriptParticipant(Script Script, IRollbackParticipant Instance, byte[] State);
+
+public sealed class PhysicsRollbackSnapshot
+{
+    internal PhysicsModule Module { get; }
+    internal Scene.Scene Scene { get; }
+    internal PhysicsWorld.LocalState World { get; }
+    internal Dictionary<WheelCollider, WheelColliderRollbackState> Wheels { get; }
+    internal Dictionary<Component, byte[]> Components { get; }
+    internal PhysicsRollbackScriptField[] ScriptFields { get; }
+    internal PhysicsRollbackScriptParticipant[] ScriptParticipants { get; }
+    internal PhysicsRollbackBodyBinding[] Bodies { get; }
+    internal PhysicsRollbackRigidbodyState[] Rigidbodies { get; }
+    internal Vector3 Gravity { get; }
+    internal long[] LayerMasks { get; }
+    internal PhysicsRollbackJointState[] Joints { get; }
+    internal PhysicsRollbackForceState[] Forces { get; }
+    internal Dictionary<CharacterController, CharacterControllerRollbackState> Characters { get; }
+
+    internal PhysicsRollbackSnapshot(
+        PhysicsModule module,
+        Scene.Scene scene,
+        PhysicsWorld.LocalState world,
+        Dictionary<WheelCollider, WheelColliderRollbackState> wheels,
+        Dictionary<Component, byte[]> components,
+        PhysicsRollbackScriptField[] scriptFields,
+        PhysicsRollbackScriptParticipant[] scriptParticipants,
+        PhysicsRollbackBodyBinding[] bodies,
+        PhysicsRollbackRigidbodyState[] rigidbodies,
+        Vector3 gravity,
+        long[] layerMasks,
+        PhysicsRollbackJointState[] joints,
+        PhysicsRollbackForceState[] forces,
+        Dictionary<CharacterController, CharacterControllerRollbackState> characters)
+    {
+        Module = module;
+        Scene = scene;
+        World = world;
+        Wheels = wheels;
+        Components = components;
+        ScriptFields = scriptFields;
+        ScriptParticipants = scriptParticipants;
+        Bodies = bodies;
+        Rigidbodies = rigidbodies;
+        Gravity = gravity;
+        LayerMasks = layerMasks.ToArray();
+        Joints = joints;
+        Forces = forces;
+        Characters = characters;
+    }
+}
+
+public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFramePreparationModule, IFixedPreparationModule, INetworkLocalStateStore
 {
     public const string LogCategory = "Physics";
+    private static readonly ConditionalWeakTable<Type, FieldInfo[]> RollbackFields = new();
 
     private readonly Dictionary<GameObject, Registration> _bodies = [];
     private readonly HashSet<(Guid ObjectId, string Message)> _warnedBodies = [];
     private readonly Dictionary<Component, List<ConstraintHandle>> _joints = [];
     private readonly Dictionary<Component, string> _jointSignatures = [];
     private readonly List<WheelCollider> _groundedWheels = [];
+    private readonly Action<float> _applyWheelColliders;
+
+    public PhysicsModule() => _applyWheelColliders = ApplyWheelColliders;
+
     private PhysicsWorld? _world;
     private ILogger? _log;
     private Scene.Scene? _attachedScene;
@@ -51,9 +117,28 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     public bool SimulationActive { get; set; } = true;
     public bool MeasureNetworkingTime { get; set; }
     public TimeSpan NetworkingUpdateTime { get; private set; }
+    public ulong? PredictedTick => _networkSession is { Mode: NetworkMode.Client, Manager: { ClientPrediction: true, SimulationTick: > 0 } manager }
+        ? (ulong)manager.SimulationTick : null;
     public int RemoteNetworkPeerCount => _networkSession?.RemotePeerCount ?? 0;
+    private readonly long[] _layerMasks = Enumerable.Repeat(-1L, PhysicsLayers.MaxLayers).ToArray();
+    public Func<GameObject, bool>? MeshLoadPending { get; set; }
     public Func<GameObject, PhysicsMeshData?>? MeshDataResolver { get; set; }
     public Func<AssetReference, PrefabAsset>? PlayerPrefabResolver { get; set; }
+    public Action<Scene.Scene, FrameTime, Action?>? ReplayScripts { get; set; }
+    private int _fixedStepOperation;
+    private ulong _lastReplayTick;
+
+    private readonly struct FixedStepOperation(PhysicsModule owner) : IDisposable
+    {
+        public void Dispose() => Volatile.Write(ref owner._fixedStepOperation, 0);
+    }
+
+    private FixedStepOperation EnterFixedStep()
+    {
+        if (Interlocked.CompareExchange(ref _fixedStepOperation, 1, 0) != 0)
+            throw new InvalidOperationException("Concurrent or nested physics steps are not supported.");
+        return new FixedStepOperation(this);
+    }
     [System.Text.Json.Serialization.JsonIgnore]
     public int? NetworkPortOverride { get; set; }
     public float RenderInterpolationAlpha { get; private set; } = 1f;
@@ -61,11 +146,261 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
 
     public PhysicsWorld World => _world ?? throw new InvalidOperationException("Physics module is not initialized.");
 
+    object INetworkLocalStateStore.Capture() => CaptureRollbackState();
+
+    void INetworkLocalStateStore.Restore(object state) => RestoreRollbackState(state as PhysicsRollbackSnapshot
+        ?? throw new ArgumentException("Invalid physics rollback state.", nameof(state)));
+
+    public PhysicsRollbackSnapshot CaptureRollbackState()
+    {
+        if (_attachedScene is null)
+            throw new InvalidOperationException("No physics scene is attached.");
+        Synchronize();
+        var wheels = _attachedScene.EnumerateHierarchy()
+            .SelectMany(gameObject => gameObject.Components.OfType<WheelCollider>())
+            .ToDictionary(wheel => wheel, wheel => wheel.CaptureRollbackState());
+        var components = _attachedScene.AllComponents.OfType<IRollbackParticipant>()
+            .ToDictionary(component => (Component)component, component => (component.CaptureRollbackState()
+                ?? throw new InvalidOperationException($"Rollback participant '{component.GetType().FullName}' returned a null state.")).ToArray());
+        PhysicsRollbackScriptField[] scriptFields = CaptureScriptRollbackFields(_attachedScene);
+        PhysicsRollbackScriptParticipant[] scriptParticipants = _attachedScene.AllComponents.OfType<Script>()
+            .Where(script => script.Instance is IRollbackParticipant)
+            .Select(script => new PhysicsRollbackScriptParticipant(script, (IRollbackParticipant)script.Instance!,
+                (((IRollbackParticipant)script.Instance!).CaptureRollbackState()
+                    ?? throw new InvalidOperationException("A script rollback participant returned a null state.")).ToArray())).ToArray();
+        PhysicsRollbackBodyBinding[] bodies = _bodies
+            .Select(entry => new PhysicsRollbackBodyBinding(entry.Key, entry.Value, entry.Value.Generation, entry.Value.HasBody,
+                entry.Value.Configuration.ConfigKey, entry.Value.RigidBody, entry.Value.Configuration.Kind, entry.Value.Mass,
+                entry.Key.Transform.Position, entry.Key.Transform.Rotation))
+            .ToArray();
+        PhysicsRollbackRigidbodyState[] rigidbodies = _attachedScene.AllComponents.OfType<Rigidbody>()
+            .Select(rigidbody => new PhysicsRollbackRigidbodyState(rigidbody, rigidbody.Settings, rigidbody.Mass))
+            .ToArray();
+        PhysicsRollbackJointState[] joints = _attachedScene.AllComponents.OfType<PhysicsJoint>()
+            .Select(joint => new PhysicsRollbackJointState(joint, joint.BuildSignature(), joint.IsActiveInHierarchy,
+                _joints.TryGetValue(joint, out var handles) ? handles.ToArray() : null,
+                joint is HingeJoint { UseMotor: true }, joint is HingeJoint hinge ? hinge.TargetVelocityDegreesPerSecond : 0f,
+                joint is HingeJoint motor ? motor.MotorStrength : 0f)).ToArray();
+        PhysicsRollbackForceState[] forces = _attachedScene.AllComponents.OfType<ConstantForce>()
+            .Select(force => new PhysicsRollbackForceState(force, force.Force, force.Torque, force.Space, force.Enabled)).ToArray();
+        var characters = _attachedScene.AllComponents.OfType<CharacterController>()
+            .ToDictionary(character => character, character => character.CaptureRollbackState());
+        return new PhysicsRollbackSnapshot(this, _attachedScene, World.CaptureLocal(), wheels, components, scriptFields, scriptParticipants, bodies, rigidbodies, Gravity, _layerMasks, joints, forces, characters);
+    }
+
+    public void RestoreRollbackState(PhysicsRollbackSnapshot state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (_attachedScene is null || !ReferenceEquals(state.Module, this) || !ReferenceEquals(state.Scene, _attachedScene))
+            throw new InvalidOperationException("Rollback snapshot belongs to a different physics module or scene.");
+
+        var scene = _attachedScene;
+        AssertSameReferences(scene.AllComponents.OfType<WheelCollider>(), state.Wheels.Keys, "wheel components");
+        AssertSameReferences(scene.AllComponents.OfType<IRollbackParticipant>().Cast<Component>(), state.Components.Keys, "rollback participants");
+        AssertSameReferences(scene.AllComponents.OfType<Rigidbody>(), state.Rigidbodies.Select(binding => binding.Rigidbody), "rigidbody components");
+        AssertSameReferences(scene.AllComponents.OfType<PhysicsJoint>(), state.Joints.Select(binding => binding.Joint), "joint components");
+        AssertSameReferences(scene.AllComponents.OfType<ConstantForce>(), state.Forces.Select(binding => binding.Component), "constant force components");
+        AssertSameReferences(scene.AllComponents.OfType<CharacterController>(), state.Characters.Keys, "character controller components");
+        foreach (PhysicsRollbackJointState joint in state.Joints)
+        {
+            bool hasHandles = _joints.TryGetValue(joint.Joint, out var handles);
+            if (joint.Active != joint.Joint.IsActiveInHierarchy || joint.Signature != joint.Joint.BuildSignature()
+                || hasHandles != (joint.Handles is not null)
+                || hasHandles && !handles!.SequenceEqual(joint.Handles!))
+                throw new InvalidOperationException("Physics joint topology changed after the rollback snapshot was captured.");
+        }
+        PhysicsRollbackScriptField[] currentScriptFields = CaptureScriptRollbackFields(scene);
+        AssertSameScriptFields(currentScriptFields, state.ScriptFields);
+        var currentScriptParticipants = scene.AllComponents.OfType<Script>().Where(script => script.Instance is IRollbackParticipant).ToArray();
+        if (currentScriptParticipants.Length != state.ScriptParticipants.Length || state.ScriptParticipants.Any(saved =>
+            !currentScriptParticipants.Any(script => ReferenceEquals(script, saved.Script) && ReferenceEquals(script.Instance, saved.Instance))))
+            throw new InvalidOperationException("The set of script rollback participants changed after the snapshot was captured.");
+
+        PhysicsRollbackBodyCandidate[] currentBodies = CaptureSceneBodyTopology(scene);
+        if (state.Bodies.Length != currentBodies.Length || state.Bodies.Any(binding => !currentBodies.Any(candidate =>
+                ReferenceEquals(binding.Owner, candidate.Owner)
+                && ReferenceEquals(binding.Rigidbody, candidate.Rigidbody)
+                && binding.Kind == candidate.Kind
+                && StringComparer.Ordinal.Equals(binding.ConfigKey, candidate.ConfigKey)))
+            || state.Bodies.Length != _bodies.Count || state.Bodies.Any(binding =>
+            !_bodies.TryGetValue(binding.Owner, out Registration? registration)
+            || !ReferenceEquals(binding.Registration, registration)
+            || binding.Generation != registration.Generation
+            || binding.HasBody != registration.HasBody
+            || binding.Kind != registration.Configuration.Kind
+            || !StringComparer.Ordinal.Equals(binding.ConfigKey, registration.Configuration.ConfigKey)))
+            throw new InvalidOperationException("Physics world topology changed after the rollback snapshot was captured.");
+
+        World.RestoreLocal(state.World);
+        _lastReplayTick = 0;
+        Gravity = state.Gravity;
+        World.Gravity = state.Gravity;
+        for (int i = 0; i < _layerMasks.Length; i++)
+        {
+            _layerMasks[i] = state.LayerMasks[i];
+            World.SetLayerMask(i, state.LayerMasks[i]);
+        }
+        foreach (PhysicsRollbackBodyBinding binding in state.Bodies)
+            if (_bodies.TryGetValue(binding.Owner, out Registration? registration))
+            {
+                registration.Mass = binding.Mass;
+                if (registration.Configuration.Kind == RigidBodyKind.Static)
+                {
+                    binding.Owner.Transform.Position = binding.Position;
+                    binding.Owner.Transform.Rotation = binding.Rotation;
+                    binding.Owner.Transform.ClearRenderPose();
+                    registration.Position = binding.Position;
+                    registration.Rotation = binding.Rotation;
+                }
+            }
+        foreach (PhysicsRollbackRigidbodyState binding in state.Rigidbodies)
+        {
+            Rigidbody body = binding.Rigidbody;
+            RigidbodySettings settings = binding.Settings;
+            body.Mass = binding.Mass;
+            body.LinearDamping = settings.LinearDamping;
+            body.AngularDamping = settings.AngularDamping;
+            body.UseGravity = settings.UseGravity;
+            body.DetectCollisions = settings.DetectCollisions;
+            body.Constraints = settings.Constraints;
+            body.CollisionDetection = settings.CollisionDetection;
+            if (!_bodies.TryGetValue(body.Owner, out Registration? registration) || !registration.HasBody)
+                continue;
+            if (registration.Configuration.Kind == RigidBodyKind.Static)
+                World.SetStaticCollisionEnabled(registration.Static, settings.DetectCollisions);
+            else
+                World.ConfigureBody(registration.Body, settings, force: true);
+        }
+        foreach (var (wheel, snapshot) in state.Wheels)
+            wheel.RestoreRollbackState(snapshot);
+        foreach (PhysicsRollbackJointState joint in state.Joints)
+            if (joint.Joint is HingeJoint hinge)
+            {
+                hinge.UseMotor = joint.UseMotor;
+                hinge.TargetVelocityDegreesPerSecond = joint.TargetVelocity;
+                hinge.MotorStrength = joint.MotorStrength;
+            }
+        foreach (PhysicsRollbackForceState force in state.Forces)
+        {
+            force.Component.Force = force.Force;
+            force.Component.Torque = force.Torque;
+            force.Component.Space = force.Space;
+            force.Component.Enabled = force.Enabled;
+        }
+        foreach (var (character, snapshot) in state.Characters)
+            character.RestoreRollbackState(snapshot);
+        foreach (var (component, snapshot) in state.Components)
+            ((IRollbackParticipant)component).RestoreRollbackState(snapshot);
+        foreach (PhysicsRollbackScriptParticipant participant in state.ScriptParticipants)
+            participant.Instance.RestoreRollbackState(participant.State);
+        foreach (PhysicsRollbackScriptField field in state.ScriptFields)
+            field.Field.SetValue(field.Instance, field.Value);
+        ReadBackTransforms();
+        foreach (var (gameObject, registration) in _bodies)
+            SetPreviousPose(gameObject, registration);
+    }
+
+    private static void AssertSameReferences<T>(IEnumerable<T> current, IEnumerable<T> captured, string name) where T : class
+    {
+        var currentSet = new HashSet<T>(current, ReferenceEqualityComparer.Instance);
+        var capturedSet = new HashSet<T>(captured, ReferenceEqualityComparer.Instance);
+        if (!currentSet.SetEquals(capturedSet))
+            throw new InvalidOperationException($"The set of {name} changed after the rollback snapshot was captured.");
+    }
+
+    private static void AssertSameScriptFields(PhysicsRollbackScriptField[] current, PhysicsRollbackScriptField[] captured)
+    {
+        if (current.Length != captured.Length || current.Any(field => !captured.Any(saved =>
+            ReferenceEquals(field.Script, saved.Script)
+            && ReferenceEquals(field.Instance, saved.Instance)
+            && field.Field.Equals(saved.Field))))
+            throw new InvalidOperationException("The set of rollback fields on script instances changed after the snapshot was captured.");
+    }
+
+    private static PhysicsRollbackScriptField[] CaptureScriptRollbackFields(Scene.Scene scene)
+    {
+        List<PhysicsRollbackScriptField> snapshots = [];
+        foreach (Script script in scene.AllComponents.OfType<Script>())
+        {
+            if (script.Instance is not { } instance)
+                continue;
+            foreach (FieldInfo field in RollbackFields.GetValue(instance.GetType(), FindRollbackFields))
+                snapshots.Add(new PhysicsRollbackScriptField(script, instance, field, field.GetValue(instance)));
+        }
+        return snapshots.ToArray();
+    }
+
+    private static FieldInfo[] FindRollbackFields(Type instanceType)
+    {
+        List<FieldInfo> fields = [];
+        for (Type? type = instanceType; type is not null && type != typeof(object); type = type.BaseType)
+            foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            {
+                if (!field.IsDefined(typeof(RollbackStateAttribute), inherit: false))
+                    continue;
+                ValidateRollbackField(field);
+                fields.Add(field);
+            }
+        return fields.ToArray();
+    }
+
+    private static void ValidateRollbackField(FieldInfo field)
+    {
+        if (field.IsStatic || field.IsLiteral || field.IsInitOnly)
+            throw new InvalidOperationException($"Rollback field '{field.DeclaringType?.FullName}.{field.Name}' must be a writable instance field.");
+        if (!IsRollbackFieldType(field.FieldType))
+            throw new InvalidOperationException($"Rollback field '{field.DeclaringType?.FullName}.{field.Name}' must be a value type without references or a string.");
+    }
+
+    private static bool IsRollbackFieldType(Type type) => type == typeof(string) || IsRollbackValueType(type);
+
+    private static bool IsRollbackValueType(Type type)
+    {
+        if (!type.IsValueType)
+            return false;
+        if (type.IsPrimitive || type.IsEnum || type == typeof(IntPtr) || type == typeof(UIntPtr))
+            return true;
+        return type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .All(field => IsRollbackValueType(field.FieldType));
+    }
+
+    private PhysicsRollbackBodyCandidate[] CaptureSceneBodyTopology(Scene.Scene scene)
+    {
+        var network = _networkSession?.Manager;
+        if (network is null && SimulationActive)
+            network = _networkManagers.FirstOrDefault(manager => manager.Owner is not null
+                && manager.IsActiveInHierarchy && manager.Mode != NetworkMode.Offline);
+        List<PhysicsRollbackBodyCandidate> bodies = [];
+        foreach (GameObject gameObject in scene.EnumerateHierarchy())
+        {
+            if (!gameObject.IsActiveInHierarchy || network is not null && UsesRemotePhysics(gameObject, network))
+                continue;
+            Rigidbody? rigidBody = gameObject.GetComponent<Rigidbody>();
+            if (rigidBody is { Enabled: false })
+                continue;
+            bool hasCollider = gameObject.Components.OfType<Collider>().Any(collider => collider.IsActiveInHierarchy);
+            bool foldedIntoAncestor = hasCollider && rigidBody is null && HasRigidBodyAncestor(gameObject);
+            if ((rigidBody is null && !hasCollider) || foldedIntoAncestor)
+                continue;
+            RigidBodyKind kind = rigidBody?.Kind ?? RigidBodyKind.Static;
+            List<PhysicsColliderSpec> specs = CollectSpecs(gameObject, kind, out _);
+            if (specs.Count == 0)
+                continue;
+            bodies.Add(new PhysicsRollbackBodyCandidate(gameObject, rigidBody, kind, BuildConfigKey(kind, specs)));
+        }
+        return bodies.ToArray();
+    }
+
     public bool TryGetBodyHandle(GameObject gameObject, out BodyHandle body, bool synchronize = true)
     {
-        body = default;
         if (synchronize || !_bodies.ContainsKey(gameObject))
             Synchronize();
+        return TryGetRegisteredBody(gameObject, out body);
+    }
+
+    internal bool TryGetRegisteredBody(GameObject gameObject, out BodyHandle body)
+    {
+        body = default;
         if (_world is null || !_bodies.TryGetValue(gameObject, out Registration? registration))
             return false;
         if (!registration.HasBody || registration.Configuration.Kind == RigidBodyKind.Static || registration.RigidBody is { IsActiveInHierarchy: false })
@@ -130,11 +465,12 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         StopNetworking();
         RemoveOfflinePlayer();
         _attachedScene = scene;
+        _lastReplayTick = 0;
         _networkManagers = scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).ToArray();
         if (_world is not null)
         {
             _world.Dispose();
-            _world = new PhysicsWorld(Gravity);
+            _world = CreateWorld();
         }
     }
 
@@ -154,7 +490,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         ComponentRegistry.RegisterGlobal(() => new ConstantForce());
         ComponentRegistry.RegisterGlobal(() => new WheelCollider());
         ComponentRegistry.RegisterGlobal(() => new CharacterController());
-        _world = new PhysicsWorld(Gravity);
+        _world = CreateWorld();
         _log.Information($"Physics initialized (gravity {Gravity.Y} m/s^2)");
     }
 
@@ -201,9 +537,9 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             }
             else
             {
-                gameObject.Transform.SetRenderPose(registration.PreviousPosition, registration.PreviousRotation);
                 registration.RenderPosition = Vector3.Lerp(registration.PreviousPosition, gameObject.Transform.Position, RenderInterpolationAlpha);
                 registration.RenderRotation = Quaternion.Slerp(registration.PreviousRotation, gameObject.Transform.Rotation, RenderInterpolationAlpha);
+                gameObject.Transform.SetRenderPose(registration.RenderPosition, registration.RenderRotation, overridesCurrent: true);
             }
         }
         ApplyWheelVisuals();
@@ -248,7 +584,8 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         }
 
         NetworkManager current = active[0];
-        if (_networkSession is { } running && (!ReferenceEquals(running.Manager, current) || running.Mode != current.Mode))
+        if (_networkSession is { } running && (!ReferenceEquals(running.Manager, current) || running.Mode != current.Mode
+            || running.Predicting != (current.Mode == NetworkMode.Client && current.ClientPrediction)))
             StopNetworking();
         try
         {
@@ -324,8 +661,18 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         _networkAttemptedMode = NetworkMode.Offline;
     }
 
+    public void PrepareFixedStep(in FrameTime frameTime)
+    {
+        if (SimulationActive && _networkSession is { } session)
+        {
+            using var operation = EnterFixedStep();
+            session.PrepareFixedStep(frameTime);
+        }
+    }
+
     public void FixedUpdate(in FrameTime frameTime)
     {
+        using var operation = EnterFixedStep();
         if (_world is null || _attachedScene is null)
             return;
         SyncBodies();
@@ -335,24 +682,132 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
 
     public void SimulateOnce(in FrameTime frameTime)
     {
+        using var operation = EnterFixedStep();
         if (_world is null || _attachedScene is null)
             return;
         SyncBodies();
         DoFixedUpdate(frameTime);
     }
 
-    private void DoFixedUpdate(in FrameTime frameTime)
+    public void ReplayFixedUpdate(in FrameTime frameTime, NetworkInputFrame? inputs = null)
     {
+        using var operation = EnterFixedStep();
+        if (_world is null || _attachedScene is null)
+            throw new InvalidOperationException("No physics scene is attached.");
+        if (inputs is not null)
+            ValidateReplayTick(frameTime, inputs);
+        if (frameTime.FixedTick != 0 && frameTime.FixedTick <= _lastReplayTick)
+            throw new InvalidOperationException("Restore a checkpoint before replaying an earlier or repeated tick.");
+        if (inputs is null)
+            ReplayStep(frameTime, null, false);
+        else
+            ReplayFrame(frameTime, inputs, _attachedScene);
+        _lastReplayTick = frameTime.FixedTick;
+    }
 
+    private void ReplayFrame(FrameTime frameTime, NetworkInputFrame inputs, Scene.Scene scene)
+    {
+        var manager = scene.AllComponents.OfType<NetworkManager>().Single(m => m.IsActiveInHierarchy);
+        var identities = scene.AllComponents.OfType<NetworkIdentity>().Where(identity => identity.IsActiveInHierarchy)
+            .ToDictionary(SceneNetworkSession.GetNetworkId);
+        var commands = inputs.Commands.OrderBy(command => command.PlayerId).ThenBy(command => command.EntityId)
+            .Select(command => command with { Input = command.Input.ToArray() }).ToArray();
+        var seen = new HashSet<int>();
+        foreach (var command in commands)
+            if (command.PlayerId <= 0 || command.EntityId <= 0 || !seen.Add(command.EntityId)
+                || !identities.TryGetValue(command.EntityId, out var identity) || identity.OwnerId != command.PlayerId)
+                throw new InvalidOperationException("Replay input has an invalid owner or entity.");
+        ReplayStep(frameTime, () =>
+        {
+            foreach (var command in commands)
+                manager.DispatchInput(identities[command.EntityId], command.Input);
+        }, true);
+    }
+
+    internal void ReplayNetworkStep(FrameTime time, NetworkInputFrame frame, Action<NetworkInputFrame> dispatch)
+    {
+        ValidateReplayTick(time, frame);
+        ReplayStep(time, () => dispatch(frame), true);
+    }
+
+    private static void ValidateReplayTick(FrameTime time, NetworkInputFrame frame)
+    {
+        if (frame.Tick <= 0 || (ulong)frame.Tick != time.FixedTick)
+            throw new InvalidOperationException("Replay input does not match the simulation tick.");
+    }
+
+    private void ReplayStep(FrameTime frameTime, Action? applyInputs, bool allowPhysicsOnly)
+    {
+        if (_attachedScene is null)
+            throw new InvalidOperationException("No physics scene is attached.");
+        var runner = ReplayScripts;
+        if (runner is null && (!allowPhysicsOnly || _attachedScene.AllComponents.OfType<Script>().Any(script => script.IsActiveInHierarchy)))
+            throw new InvalidOperationException("No replay script runner is attached.");
+        var managers = _attachedScene.AllComponents.OfType<NetworkManager>()
+            .Select(manager => (Manager: manager, WasReplaying: manager.IsReplaying, Tick: manager.SimulationTick)).ToArray();
+        try
+        {
+            foreach (var (manager, _, _) in managers)
+            {
+                manager.IsReplaying = true;
+                manager.SimulationTick = checked((long)frameTime.FixedTick);
+            }
+            if (runner is null)
+            {
+                applyInputs?.Invoke();
+                if (_attachedScene.AllComponents.OfType<Script>().Any(script => script.IsActiveInHierarchy))
+                    throw new InvalidOperationException("Scripts were added during physics-only replay.");
+            }
+            else if (applyInputs is null)
+                runner(_attachedScene, frameTime, null);
+            else
+            {
+                int thread = Environment.CurrentManagedThreadId;
+                bool pending = true;
+                try
+                {
+                    runner(_attachedScene, frameTime, () =>
+                    {
+                        if (thread != Environment.CurrentManagedThreadId || !pending)
+                            throw new InvalidOperationException("Replay input must run once on the simulation thread.");
+                        pending = false;
+                        applyInputs();
+                    });
+                    if (pending)
+                        throw new InvalidOperationException("The replay script runner skipped input application.");
+                }
+                finally
+                {
+                    pending = false;
+                }
+            }
+            SyncBodies();
+            DoFixedUpdate(frameTime, replaying: true);
+        }
+        finally
+        {
+            foreach (var (manager, wasReplaying, tick) in managers)
+            {
+                manager.IsReplaying = wasReplaying;
+                manager.SimulationTick = tick;
+            }
+        }
+    }
+
+    private void DoFixedUpdate(in FrameTime frameTime, bool replaying = false)
+    {
+        if (!replaying)
+            _networkSession?.ValidatePreparedStep();
         foreach ((GameObject gameObject, Registration registration) in _bodies)
             if (registration.Configuration.Kind == RigidBodyKind.Dynamic && registration.HasBody)
                 SetPreviousPose(gameObject, registration);
         float deltaTime = frameTime.FixedDeltaTime;
         ApplyConstantForces(deltaTime);
-        ApplyWheelColliders(deltaTime);
-        _world!.Step(deltaTime);
+        _world!.Step(deltaTime, _applyWheelColliders);
         ApplyJointMotors(deltaTime);
         ReadBackTransforms();
+        if (!replaying)
+            _networkSession?.CompleteFixedStep(deltaTime);
     }
 
     private void ApplyConstantForces(float deltaTime)
@@ -553,10 +1008,10 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
                     || !TryGetJointBody(gameObject, out BodyHandle bodyA)
                     || !TryGetJointBody(connected, out BodyHandle bodyB))
                     continue;
-                if (bodyA.Value == bodyB.Value)
+                if (bodyA == bodyB)
                     continue;
                 active.Add(component);
-                string signature = $"{joint.BuildSignature()}|B{bodyA.Value}|B{bodyB.Value}|G{_bodies[gameObject].Generation}|G{_bodies[connected].Generation}";
+                string signature = $"{joint.BuildSignature()}|B{bodyA}|B{bodyB}|G{_bodies[gameObject].Generation}|G{_bodies[connected].Generation}";
                 if (_joints.TryGetValue(component, out List<ConstraintHandle>? existing)
                     && _jointSignatures.TryGetValue(component, out string? current)
                     && current == signature)
@@ -634,15 +1089,15 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             Rigidbody? rigidBody = gameObject.GetComponent<Rigidbody>();
             RigidBodyKind kind = rigidBody?.Kind ?? RigidBodyKind.Static;
             float mass = rigidBody?.Mass ?? 1f;
-            List<PhysicsColliderSpec> specs = CollectSpecs(gameObject, kind);
-            if (!HasUsableCollider(specs))
+            List<PhysicsColliderSpec> specs = CollectSpecs(gameObject, kind, out bool meshPending);
+            if (specs.Count == 0)
             {
                 if (_bodies.TryGetValue(gameObject, out Registration? pending))
                 {
                     RemoveWorldBody(gameObject, pending);
                     _bodies.Remove(gameObject);
                 }
-                if (specs.Count == 0)
+                if (!meshPending)
                     WarnOnce(gameObject, $"{(rigidBody is null ? "Collider" : "RigidBody")} on '{gameObject.Name}' has no valid collider; object is not simulated.");
                 continue;
             }
@@ -702,18 +1157,27 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         SyncJoints();
     }
 
-    private static bool HasUsableCollider(List<PhysicsColliderSpec> specs)
+    private bool CanSimulate(PhysicsColliderSpec spec, GameObject owner, RigidBodyKind kind, ref bool meshPending)
     {
-        foreach (PhysicsColliderSpec spec in specs)
+        if (spec.Kind != PhysicsColliderKind.Mesh)
+            return true;
+        if (spec.Mesh is null || spec.Mesh.Indices.Length < 3)
         {
-            if (spec.Kind != PhysicsColliderKind.Mesh || (spec.Mesh is not null && spec.Mesh.Indices.Length >= 3))
-                return true;
+            if (MeshLoadPending?.Invoke(owner) == true)
+                meshPending = true;
+            else
+                WarnOnce(owner, $"MeshCollider on '{owner.Name}' has no usable mesh. Check its MeshRenderer and mesh asset.");
+            return false;
         }
+        if (kind != RigidBodyKind.Dynamic || spec.Convex)
+            return true;
+        WarnOnce(owner, $"RigidBody on '{owner.Name}' is dynamic but has a triangle MeshCollider; enable Convex on it or use another collider.");
         return false;
     }
 
-    private List<PhysicsColliderSpec> CollectSpecs(GameObject gameObject, RigidBodyKind kind)
+    private List<PhysicsColliderSpec> CollectSpecs(GameObject gameObject, RigidBodyKind kind, out bool meshPending)
     {
+        meshPending = false;
         Vector3 scale = gameObject.Transform.Scale;
         scale = new Vector3(MathF.Abs(scale.X), MathF.Abs(scale.Y), MathF.Abs(scale.Z));
         List<PhysicsColliderSpec> specs = [];
@@ -722,27 +1186,15 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             if (!collider.IsActiveInHierarchy)
                 continue;
             PhysicsColliderSpec spec = collider.CreateSpec(scale, MeshDataResolver);
-            if (spec.Kind == PhysicsColliderKind.Mesh)
-            {
-                if (spec.Mesh is null)
-                {
-                    WarnOnce(gameObject, $"MeshCollider on '{gameObject.Name}' has no mesh to simulate; add a MeshRenderer with a mesh to the object.");
-                    continue;
-                }
-                if (kind == RigidBodyKind.Dynamic && !spec.Convex)
-                {
-                    WarnOnce(gameObject, $"RigidBody on '{gameObject.Name}' is dynamic but has a triangle MeshCollider; enable Convex on it or use another collider.");
-                    continue;
-                }
-            }
-            specs.Add(spec);
+            if (CanSimulate(spec, gameObject, kind, ref meshPending))
+                specs.Add(spec with { Layer = Math.Clamp(collider.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1) });
         }
-        CollectDescendantColliders(gameObject, gameObject, specs);
+        CollectDescendantColliders(gameObject, gameObject, specs, kind, ref meshPending);
         CollectWheelSpecs(gameObject, specs);
         return specs;
     }
 
-    private void CollectDescendantColliders(GameObject node, GameObject root, List<PhysicsColliderSpec> specs)
+    private void CollectDescendantColliders(GameObject node, GameObject root, List<PhysicsColliderSpec> specs, RigidBodyKind kind, ref bool meshPending)
     {
         foreach (GameObject child in node.Children)
         {
@@ -759,6 +1211,8 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
                     MathF.Abs(child.Transform.Scale.Y),
                     MathF.Abs(child.Transform.Scale.Z));
                 PhysicsColliderSpec spec = collider.CreateSpec(childScale, MeshDataResolver);
+                if (!CanSimulate(spec, child, kind, ref meshPending))
+                    continue;
                 Matrix4x4 relative = RelativeMatrix(child, root);
                 relative.Decompose(out _, out Quaternion childRotation, out Vector3 childCenter);
                 Vector3 localCenter = childCenter + childRotation.Rotate(spec.Center);
@@ -768,7 +1222,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
                     spec.WeightScale, spec.Length, Math.Clamp(collider.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1),
                     spec.Convex));
             }
-            CollectDescendantColliders(child, root, specs);
+            CollectDescendantColliders(child, root, specs, kind, ref meshPending);
         }
     }
 
@@ -816,7 +1270,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
             var transform = current.GetComponent<NetworkTransform>();
             if (transform is { Enabled: true, OwnerSimulatesPhysics: true })
                 return identity.OwnerId == 0 ? manager.Mode == NetworkMode.Client : identity.OwnerId != manager.LocalPlayerId;
-            if (manager.Mode == NetworkMode.Client && (transform is { Enabled: true, ServerSimulatesPhysics: true }
+            if (manager.Mode == NetworkMode.Client && !manager.ClientPrediction && (transform is { Enabled: true, ServerSimulatesPhysics: true }
                 || current.GetComponent<NetworkRigidbody>() is { Enabled: true }))
                 return true;
         }
@@ -858,16 +1312,25 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         return 0;
     }
 
+    private PhysicsWorld CreateWorld()
+    {
+        var world = new PhysicsWorld(Gravity);
+        for (int i = 0; i < _layerMasks.Length; i++)
+            world.SetLayerMask(i, _layerMasks[i]);
+        return world;
+    }
+
     public void SetLayerMasks(IReadOnlyList<long> masks)
     {
-        if (_world is null || masks is null)
-            return;
-        for (int i = 0; i < masks.Count && i < PhysicsLayers.MaxLayers; i++)
-            _world.SetLayerMask(i, masks[i]);
+        for (int i = 0; i < _layerMasks.Length; i++)
+        {
+            _layerMasks[i] = i < masks.Count ? masks[i] : -1L;
+            _world?.SetLayerMask(i, _layerMasks[i]);
+        }
     }
 
     private static string BuildConfigKey(RigidBodyKind kind, IReadOnlyList<PhysicsColliderSpec> specs) =>
-        $"{kind}|{string.Join(";", specs.Select(spec => $"{spec.Kind}:{FormatVector(spec.Center)}:{FormatQuaternion(spec.Rotation)}:{FormatVector(spec.Size)}:{FormatFloat(spec.Radius)}:{spec.MeshKey}:{spec.Layer}"))}";
+        $"{kind}|{string.Join(";", specs.Select(spec => $"{spec.Kind}:{FormatVector(spec.Center)}:{FormatQuaternion(spec.Rotation)}:{FormatVector(spec.Size)}:{FormatFloat(spec.Radius)}:{FormatFloat(spec.Length)}:{FormatFloat(spec.WeightScale)}:{spec.Convex}:{spec.MeshKey}:{spec.Layer}"))}";
 
     private static string FormatFloat(float value) =>
         MathF.Round(value, 4).ToString("R", CultureInfo.InvariantCulture);

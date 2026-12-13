@@ -80,6 +80,16 @@ public sealed class WheelPresentationTests
         wheel.ApplyNetworkVisualState(new WheelVisualState(0.3f, 1f, 30f));
         wheelObject.Transform.RenderWorldMatrix.Decompose(out _, out Quaternion rotated, out Vector3 position);
         Assert.True(position.X > 4f);
+        chassis.Transform.SetRenderPose(new Vector3(8, 0, 0), Quaternion.Identity);
+        wheelObject.Transform.RenderWorldMatrix.Decompose(out _, out _, out Vector3 moved);
+        Assert.Equal(3f, moved.X - position.X, 4);
+        chassis.Transform.SetRenderPose(new Vector3(8, 3, 5), Quaternion.FromAxisAngle(Vector3.Up, 0.73f));
+        wheel.ApplyNetworkVisualState(new WheelVisualState(0.3f, 1f, 30f));
+        var matrix = wheelObject.Transform.RenderWorldMatrix;
+        Assert.Equal(0f, matrix.M41);
+        Assert.Equal(0f, matrix.M42);
+        Assert.Equal(0f, matrix.M43);
+        Assert.Equal(1f, matrix.M44);
         wheel.ApplyNetworkVisualState(new WheelVisualState(0.3f, 0f, 0f));
         wheelObject.Transform.RenderWorldMatrix.Decompose(out _, out Quaternion straight, out _);
         Assert.NotEqual(straight, rotated);

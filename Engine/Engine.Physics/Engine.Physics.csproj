@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>Engine.Physics</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
@@ -10,7 +9,6 @@
     <ProjectReference Include="..\..\SDK\Engine.Mathematics\Engine.Mathematics.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="BepuPhysics" />
-    <PackageReference Include="BepuUtilities" />
+    <PackageReference Include="RecursiveAI.OnePhysics" />
   </ItemGroup>
 </Project>

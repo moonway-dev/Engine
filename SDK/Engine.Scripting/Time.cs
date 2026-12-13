@@ -5,6 +5,8 @@ public static class Time
     internal static Engine.Core.GameClock? Clock { get; set; }
 
     public static ulong FrameCount => Clock?.FrameIndex ?? 0;
+    public static ulong FixedTick { get; internal set; }
+    public static bool IsReplaying { get; internal set; }
 
     public static float TimeScale
     {

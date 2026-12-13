@@ -4,7 +4,10 @@ using Engine.Scene;
 
 namespace Engine.Physics.Networking;
 
-internal sealed record SceneNetworkPose(Vector3 Position, Quaternion Rotation);
+internal sealed record SceneNetworkPose(Vector3 Position, Quaternion Rotation, Vector3 LinearVelocity = default, Vector3 AngularVelocity = default)
+{
+    public bool HasVelocity => LinearVelocity != Vector3.Zero || AngularVelocity != Vector3.Zero;
+}
 internal sealed record SceneNetworkEntityState(SceneNetworkPose? Pose, Vector3? Scale, bool? Active, SceneNetworkAnimation? Animation, ReadOnlyMemory<byte> PresentationState);
 
 internal sealed record SceneNetworkAnimation(string State, float Time, float Speed, bool Playing, bool Loop, Dictionary<string, float> Parameters)
@@ -57,7 +60,7 @@ internal sealed record SceneNetworkAnimation(string State, float Time, float Spe
 
 internal static class SceneNetworkSnapshot
 {
-    private const uint Version = 0x354E4353;
+    private const uint Version = 0x364E4353;
     private const int MinEntityBytes = sizeof(int) + sizeof(byte);
 
     public static byte[] Encode(Dictionary<int, SceneNetworkEntityState> states, IReadOnlyDictionary<int, int> players, int maxBytes)
@@ -66,16 +69,17 @@ internal static class SceneNetworkSnapshot
         using var writer = new BinaryWriter(buffer);
         writer.Write(Version);
         writer.Write((ushort)players.Count);
-        foreach (var (player, entity) in players)
+        foreach (var (player, entity) in players.OrderBy(entry => entry.Key))
         {
             writer.Write(player);
             writer.Write(entity);
         }
-        foreach (var (id, state) in states)
+        foreach (var (id, state) in states.OrderBy(entry => entry.Key))
         {
             writer.Write(id);
             writer.Write((byte)((state.Pose is null ? 0 : 1) | (state.Scale.HasValue ? 2 : 0)
-                | (state.Active.HasValue ? 4 : 0) | (state.Animation is null ? 0 : 8) | (state.PresentationState.IsEmpty ? 0 : 16)));
+                | (state.Active.HasValue ? 4 : 0) | (state.Animation is null ? 0 : 8) | (state.PresentationState.IsEmpty ? 0 : 16)
+                | (state.Pose?.HasVelocity == true ? 32 : 0)));
             if (state.Pose is { } pose)
             {
                 WriteVector(writer, pose.Position);
@@ -83,6 +87,11 @@ internal static class SceneNetworkSnapshot
                 writer.Write(pose.Rotation.Y);
                 writer.Write(pose.Rotation.Z);
                 writer.Write(pose.Rotation.W);
+                if (pose.HasVelocity)
+                {
+                    WriteVector(writer, pose.LinearVelocity);
+                    WriteVector(writer, pose.AngularVelocity);
+                }
             }
             if (state.Scale is { } scale)
                 WriteVector(writer, scale);
@@ -98,7 +107,7 @@ internal static class SceneNetworkSnapshot
                 if (animation.Parameters.Count > 256)
                     throw new InvalidDataException("A network animator supports up to 256 parameters.");
                 writer.Write((ushort)animation.Parameters.Count);
-                foreach (var (key, value) in animation.Parameters)
+                foreach (var (key, value) in animation.Parameters.OrderBy(entry => entry.Key, StringComparer.Ordinal))
                 {
                     WriteName(writer, key);
                     writer.Write(value);
@@ -140,10 +149,12 @@ internal static class SceneNetworkSnapshot
                 throw new InvalidDataException("Invalid scene entity record.");
             int id = reader.ReadInt32();
             byte flags = reader.ReadByte();
-            if (id <= 0 || flags is 0 or > 31)
+            if (id <= 0 || flags is 0 or > 63 || (flags & 33) == 32)
                 throw new InvalidDataException("Invalid scene entity ID or flags.");
             SceneNetworkPose? pose = (flags & 1) == 0 ? null : new(ReadVector(reader),
                 new Quaternion(ReadFloat(reader), ReadFloat(reader), ReadFloat(reader), ReadFloat(reader)));
+            if ((flags & 32) != 0)
+                pose = pose! with { LinearVelocity = ReadVector(reader), AngularVelocity = ReadVector(reader) };
             Vector3? scale = (flags & 2) != 0 ? ReadVector(reader) : null;
             bool? active = (flags & 4) != 0 ? reader.ReadBoolean() : null;
             SceneNetworkAnimation? animation = (flags & 8) != 0 ? ReadAnimation(reader) : null;

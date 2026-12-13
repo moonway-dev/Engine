@@ -12,6 +12,10 @@ public enum CharacterCollisionFlags
     Below = 4,
 }
 
+internal readonly record struct CharacterControllerRollbackState(Vector3 Position, Quaternion Rotation, float Radius, float Height,
+    Vector3 Center, float SlopeLimit, float StepOffset, float SkinWidth, float MinMoveDistance, int CollisionMask,
+    bool DetectCollisions, bool Enabled, bool IsGrounded, Vector3 GroundNormal, CharacterCollisionFlags CollisionFlags, Vector3 StepDirection);
+
 [InspectorTooltip("Swept capsule mover. Call Move from code each frame; resolves walls, steps, slopes and ceilings against the physics world.")]
 [InspectorCategory("Physics", Order = 40)]
 public sealed class CharacterController : Component
@@ -75,6 +79,30 @@ public sealed class CharacterController : Component
     internal PhysicsWorld? World { get; set; }
 
     private Vector3 _stepDirection;
+
+    internal CharacterControllerRollbackState CaptureRollbackState() => new(Transform.Position, Transform.Rotation, Radius, Height,
+        Center, SlopeLimit, StepOffset, SkinWidth, MinMoveDistance, CollisionMask, DetectCollisions, Enabled,
+        IsGrounded, GroundNormal, CollisionFlags, _stepDirection);
+
+    internal void RestoreRollbackState(CharacterControllerRollbackState state)
+    {
+        Transform.Position = state.Position;
+        Transform.Rotation = state.Rotation;
+        Radius = state.Radius;
+        Height = state.Height;
+        Center = state.Center;
+        SlopeLimit = state.SlopeLimit;
+        StepOffset = state.StepOffset;
+        SkinWidth = state.SkinWidth;
+        MinMoveDistance = state.MinMoveDistance;
+        CollisionMask = state.CollisionMask;
+        DetectCollisions = state.DetectCollisions;
+        Enabled = state.Enabled;
+        IsGrounded = state.IsGrounded;
+        GroundNormal = state.GroundNormal;
+        CollisionFlags = state.CollisionFlags;
+        _stepDirection = state.StepDirection;
+    }
 
     private float GroundCos => MathF.Cos(Math.Clamp(SlopeLimit, 0f, 89f) * MathUtil.DegToRad);
 

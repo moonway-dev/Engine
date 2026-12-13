@@ -176,6 +176,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _renderer.MeshImportFailedResolver = _assets.IsMeshImportFailed;
         _assets.Diagnostic += message => _log!.Warning(message);
         _physics.MeshDataResolver = _assets.RequestPhysicsMesh;
+        _physics.MeshLoadPending = _assets.IsPhysicsMeshPending;
         _physics.PlayerPrefabResolver = reference => PrefabAsset.Load(_assets.Catalog.ResolvePath(reference), reference.Key);
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);

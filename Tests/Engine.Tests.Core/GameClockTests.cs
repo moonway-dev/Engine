@@ -29,6 +29,69 @@ public class GameClockTests
     }
 
     [Fact]
+    public void FixedTickAdvancesOnlyWhenAQueuedStepIsConsumed()
+    {
+        GameClock clock = new();
+        clock.Tick(1.0 / 30.0);
+
+        Assert.Equal(0UL, clock.FixedTick);
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.Equal(1UL, clock.FixedTick);
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.Equal(2UL, clock.FixedTick);
+        Assert.False(clock.ConsumeFixedStep());
+        Assert.Equal(2UL, clock.FixedTick);
+    }
+
+    [Fact]
+    public void FixedTickIsUniqueAcrossAllStepsInOneFrame()
+    {
+        GameClock clock = new() { FixedDeltaTime = 0.01f, MaxFixedStepsPerFrame = 5 };
+        clock.Tick(0.045);
+        var ticks = new List<ulong>();
+        while (clock.ConsumeFixedStep())
+            ticks.Add(clock.FixedTick);
+
+        Assert.Equal(new ulong[] { 1, 2, 3, 4 }, ticks);
+        Assert.Equal(4UL, clock.FixedTick);
+    }
+
+    [Fact]
+    public void FixedTickResetClearsTickAndPendingSteps()
+    {
+        GameClock clock = new();
+        clock.Tick(1.0 / 30.0);
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.Equal(2UL, clock.FixedTick);
+
+        clock.Reset();
+
+        Assert.Equal(0UL, clock.FixedTick);
+        Assert.Equal(0, clock.FixedStepsPending);
+        Assert.False(clock.ConsumeFixedStep());
+        clock.Tick(1.0 / 60.0);
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.Equal(1UL, clock.FixedTick);
+    }
+
+    [Fact]
+    public void DroppedFixedTimeDoesNotAdvanceFixedTick()
+    {
+        GameClock clock = new() { MaxFixedStepsPerFrame = 2 };
+        clock.Tick(0.2);
+
+        Assert.True(clock.DroppedFixedTimeSeconds > 0f);
+        Assert.Equal(0UL, clock.FixedTick);
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.Equal(1UL, clock.FixedTick);
+        Assert.True(clock.ConsumeFixedStep());
+        Assert.Equal(2UL, clock.FixedTick);
+        Assert.False(clock.ConsumeFixedStep());
+        Assert.Equal(2UL, clock.FixedTick);
+    }
+
+    [Fact]
     public void MaxFixedSteps_LimitsSpiral()
     {
         GameClock clock = new() { MaxFixedStepsPerFrame = 2 };

@@ -9,4 +9,5 @@ public readonly record struct FrameTime(
     float FixedInterpolationAlpha = 0f,
     int FixedStepsThisFrame = 0,
     int FixedStepsPending = 0,
-    float DroppedFixedTimeSeconds = 0f);
+    float DroppedFixedTimeSeconds = 0f,
+    ulong FixedTick = 0);

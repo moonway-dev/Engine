@@ -40,9 +40,6 @@ public sealed class HudController : ScriptBehaviour
     private GameObject? _car;
     private GameObject? _parentCar;
     private GameObject? _camera;
-    private Vector3 _previousCarPosition;
-    private GameObject? _previousCar;
-    private float _previousCarTime;
     private const float PresentedSampleWindow = 0.25f;
 
     private float _fps = 60f;
@@ -136,17 +133,12 @@ public sealed class HudController : ScriptBehaviour
     private void UpdateSpeedAndGauge()
     {
         UIDocument document = _document!;
-        Vector3 velocity = _car is not null ? Physics.GetLinearVelocity(_car) : Vector3.Zero;
-        float speedKmh = velocity.Length * 3.6f;
         var manager = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
-        if (manager?.Mode == NetworkMode.Client && _car is not null && _car.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics != true)
-        {
-            float elapsed = Time.TotalTime - _previousCarTime;
-            speedKmh = _previousCar == _car && elapsed > 0.0001f ? Vector3.Distance(_car.Transform.Position, _previousCarPosition) / elapsed * 3.6f : 0f;
-            _previousCar = _car;
-            _previousCarPosition = _car.Transform.Position;
-            _previousCarTime = Time.TotalTime;
-        }
+        Vector3 velocity = _car is null ? Vector3.Zero
+            : manager?.Mode == NetworkMode.Client && _car.GetComponent<NetworkTransform>() is { OwnerSimulatesPhysics: false } remote
+                ? remote.LinearVelocity
+                : Physics.GetLinearVelocity(_car);
+        float speedKmh = velocity.Length * 3.6f;
         float displaySpeed = speedKmh < 0.5f ? 0f : speedKmh;
         document.SetText("SpeedValue", ((int)MathF.Round(displaySpeed)).ToString());
 

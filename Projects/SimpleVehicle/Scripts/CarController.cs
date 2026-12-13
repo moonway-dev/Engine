@@ -7,7 +7,7 @@ using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
 
-public sealed class CarController : ScriptBehaviour
+public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
 {
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
@@ -94,9 +94,9 @@ public sealed class CarController : ScriptBehaviour
 
     private NetworkManager? _network;
     private NetworkIdentity? _identity;
-    private float _remoteAge;
-    private float _sendInputAfter;
-    private byte _lastSentInput;
+    [RollbackState] private float _remoteAge;
+    private readonly byte[] _driveInput = new byte[1];
+    private byte _driveFlags;
     private WheelCollider[] _wheels = [];
     private Rigidbody? _rigidbody;
     private float _restLinearDamping;
@@ -105,16 +105,16 @@ public sealed class CarController : ScriptBehaviour
     private Quaternion _steeringWheelRestRotation = Quaternion.Identity;
     private AudioSource? _audioSource;
     private int _audioSampleRate = 44100;
-    private float _steer;
-    private volatile float _throttle;
-    private float _steeringInput;
-    private bool _handbrake;
-    private bool _burnoutInput;
-    private bool _stationaryBurnout;
-    private float _burnoutIntensity;
-    private float _burnoutSpin;
-    private float _launchBoostTimer;
-    private volatile float _engineRpm = 650f;
+    [RollbackState] private float _steer;
+    [RollbackState] private volatile float _throttle;
+    [RollbackState] private float _steeringInput;
+    [RollbackState] private bool _handbrake;
+    [RollbackState] private bool _burnoutInput;
+    [RollbackState] private bool _stationaryBurnout;
+    [RollbackState] private float _burnoutIntensity;
+    [RollbackState] private float _burnoutSpin;
+    [RollbackState] private float _launchBoostTimer;
+    [RollbackState] private volatile float _engineRpm = 650f;
     private ParticleSystem[] _tireSmoke = [];
     private float _smokeIntensity;
     private float _smokeApplied = -1f;
@@ -172,8 +172,8 @@ public sealed class CarController : ScriptBehaviour
     private static readonly float SinPulse3 = MathF.Sin(0.20f);
     private static readonly float CosPulse3 = MathF.Cos(0.20f);
 
-    private int _currentGear = 1;
-    private float _gearShiftTimer;
+    [RollbackState] private int _currentGear = 1;
+    [RollbackState] private float _gearShiftTimer;
 
     private static readonly float[] GearSpeedFractions = [0.23f, 0.43f, 0.68f, 1f];
     private static readonly float[] GearTorqueMultipliers = [1f, 0.90f, 0.82f, 0.75f];
@@ -230,15 +230,19 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     private void ReceiveNetworkInput(NetworkIdentity identity, ReadOnlyMemory<byte> data)
     {
-        if (_network is null || _network.Mode is not (NetworkMode.Server or NetworkMode.Host) || identity != _identity || data.Length != 1)
+        if (_network is null || _network.Mode == NetworkMode.Offline || identity != _identity || data.Length != 1)
             return;
-        byte flags = data.Span[0];
+        ApplyDriveFlags(data.Span[0]);
+        _remoteAge = 0f;
+    }
+
+    private void ApplyDriveFlags(byte flags)
+    {
         bool forward = (flags & 1) != 0, reverse = (flags & 2) != 0;
         _burnoutInput = forward && reverse;
         _throttle = _burnoutInput ? 1f : (forward ? 1f : 0f) - (reverse ? 1f : 0f);
         _steeringInput = ((flags & 8) != 0 ? 1f : 0f) - ((flags & 4) != 0 ? 1f : 0f);
         _handbrake = (flags & 16) != 0;
-        _remoteAge = 0f;
     }
 
     private void PublishPresentation()
@@ -294,18 +298,11 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             else ApplyPresentation();
         }
         else if (_network?.Mode is NetworkMode.Server or NetworkMode.Host) PublishPresentation();
-        else if (_network?.Mode == NetworkMode.Client) ApplyPresentation();
+        else if (_network?.Mode == NetworkMode.Client && !(localOwner && _network.ClientPrediction)) ApplyPresentation();
         if (_network is not null && _network.Mode != NetworkMode.Offline && _identity is not null)
         {
-            bool local = localOwner;
-            if (ownerPhysics && !local) return;
-            if (!local)
-            {
-                _remoteAge += Time.DeltaTime;
-                if (_remoteAge > 0.5f) { _throttle = 0; _steeringInput = 0; _handbrake = false; _burnoutInput = false; }
-                return;
-            }
-            if (_network.Mode == NetworkMode.Client && !ownerPhysics)
+            if (!localOwner) return;
+            if (_network.Mode is NetworkMode.Client or NetworkMode.Host)
             {
                 var networkActions = Actions;
                 byte flags = 0;
@@ -317,12 +314,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
                     if (networkActions.IsDown("Drive.Right")) flags |= 8;
                     if (networkActions.IsDown("Drive.Handbrake")) flags |= 16;
                 }
-                if ((flags != _lastSentInput || Time.TotalTime >= _sendInputAfter)
-                    && _network.SendInput(_identity, new byte[] { flags }))
-                {
-                    _lastSentInput = flags;
-                    _sendInputAfter = Time.TotalTime + 1f / 60f;
-                }
+                _driveFlags = flags;
                 return;
             }
         }
@@ -426,13 +418,48 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnFixedUpdate()
     {
+        _driveInput[0] = _driveFlags;
         if (_network is not null && _network.Mode != NetworkMode.Offline && _identity is not null)
         {
+            if (!Time.IsReplaying && _network.Mode == NetworkMode.Host && _network.LocalPlayerId > 0 && _identity.OwnerId == _network.LocalPlayerId)
+                _network.SendInput(_identity, _driveInput);
             if (Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true)
             {
                 if (_network.Mode is not (NetworkMode.Host or NetworkMode.Client) || _network.LocalPlayerId <= 0 || _identity.OwnerId != _network.LocalPlayerId) return;
+                if (!Time.IsReplaying && _network.Mode == NetworkMode.Client)
+                {
+                    ApplyDriveFlags(_driveFlags);
+                    _network.SendInput(_identity, _driveInput);
+                }
             }
-            else if (_network.Mode == NetworkMode.Client) return;
+            else if (_network.Mode == NetworkMode.Client)
+            {
+                if (!Time.IsReplaying)
+                {
+                    if (_network.LocalPlayerId > 0 && _identity.OwnerId == _network.LocalPlayerId)
+                        _network.SendInput(_identity, _driveInput);
+                }
+                if (!_network.ClientPrediction && !Time.IsReplaying)
+                    return;
+                if (_identity.OwnerId != _network.LocalPlayerId)
+                {
+                    _remoteAge += Time.FixedDeltaTime;
+                    if (_remoteAge > 0.5f)
+                    {
+                        _throttle = _steeringInput = 0f;
+                        _handbrake = _burnoutInput = false;
+                    }
+                }
+            }
+            else if (_network.Mode == NetworkMode.Server || _identity.OwnerId != _network.LocalPlayerId)
+            {
+                _remoteAge += Time.FixedDeltaTime;
+                if (_remoteAge > 0.5f)
+                {
+                    _throttle = _steeringInput = 0f;
+                    _handbrake = _burnoutInput = false;
+                }
+            }
         }
         if (_wheels.Length == 0 || !Physics.HasBody(Owner))
             return;
@@ -588,19 +615,21 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             }
         }
 
-        float lateralSpeed = MathF.Abs(Vector3.Dot(velocity, Transform.Right));
-        float driftSmoke = !airborne && speedKmh > 12f && lateralSpeed > 1.2f
-            ? MathUtil.Clamp((lateralSpeed - 1.2f) / 3.5f, 0f, 1f)
-            : 0f;
-        float handbrakeSmoke = !airborne && handbrake && speedKmh > 10f
-            ? MathUtil.Clamp(speedKmh / 70f, 0.35f, 1f)
-            : 0f;
-        float burnoutSmoke = burnout ? MathUtil.Clamp(_burnoutIntensity, 0f, 1f) : 0f;
-        float smokeTarget = MathF.Max(burnoutSmoke, MathF.Max(driftSmoke, handbrakeSmoke));
-        _smokeIntensity = MathUtil.MoveTowards(_smokeIntensity, smokeTarget, 3.5f * deltaTime);
-        UpdateTireSmoke();
-
-        UpdateSteeringWheel();
+        if (!Time.IsReplaying)
+        {
+            float lateralSpeed = MathF.Abs(Vector3.Dot(velocity, Transform.Right));
+            float driftSmoke = !airborne && speedKmh > 12f && lateralSpeed > 1.2f
+                ? MathUtil.Clamp((lateralSpeed - 1.2f) / 3.5f, 0f, 1f)
+                : 0f;
+            float handbrakeSmoke = !airborne && handbrake && speedKmh > 10f
+                ? MathUtil.Clamp(speedKmh / 70f, 0.35f, 1f)
+                : 0f;
+            float burnoutSmoke = burnout ? MathUtil.Clamp(_burnoutIntensity, 0f, 1f) : 0f;
+            float smokeTarget = MathF.Max(burnoutSmoke, MathF.Max(driftSmoke, handbrakeSmoke));
+            _smokeIntensity = MathUtil.MoveTowards(_smokeIntensity, smokeTarget, 3.5f * deltaTime);
+            UpdateTireSmoke();
+            UpdateSteeringWheel();
+        }
         HoldAtRest(throttle, steerInput, handbrake);
 
         float mass = Physics.GetMass(Owner);
@@ -638,6 +667,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         Physics.AddImpulse(Owner, extraForce * deltaTime);
 
     }
+
+    public void OnReplayFixedUpdate() => OnFixedUpdate();
 
     private void RestoreTireSmoke()
     {

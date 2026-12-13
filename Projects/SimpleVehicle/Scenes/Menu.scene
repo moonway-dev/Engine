@@ -49,12 +49,15 @@
           "enabled": false,
           "properties": {
             "Address": "127.0.0.1",
+            "ClientPrediction": true,
+            "InputHistoryTicks": 120,
             "LocalPlayerTag": "Player",
             "MaxPlayers": 8,
             "MaxStateBytes": 1048576,
             "Mode": "Offline",
             "OfflineScene": "Scenes/Menu.scene",
             "PlayerPrefab": "Prefabs/Car.prefab",
+            "PredictionLeadTicks": 2,
             "TickRate": 60,
             "Transport": "d9f919cf-0c88-4d44-a94c-8deedc31a11a",
             "TransportName": "Tcp"

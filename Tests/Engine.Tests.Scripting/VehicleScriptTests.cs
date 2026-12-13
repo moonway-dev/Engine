@@ -1,7 +1,11 @@
 using System.Reflection;
+using System.Net;
+using System.Net.Sockets;
 using Engine.Audio;
+using Engine.Core;
 using Engine.Mathematics;
 using Engine.Physics;
+using Engine.Rendering;
 using Engine.Scene;
 using Engine.Scripting;
 using Xunit;
@@ -421,9 +425,11 @@ public sealed class VehicleScriptTests : IDisposable
         camera.CollisionMargin = 0.1f;
         Engine.Scripting.Physics.InterpolatedPoseGetter = _ => (Vector3.Zero, Quaternion.Identity);
         bool queried = false;
+        Vector3 castOrigin = default;
         Engine.Scripting.Physics.SphereCaster = (origin, direction, distance, radius, ignore) =>
         {
             queried = true;
+            castOrigin = origin;
             Assert.Equal(camera.CollisionRadius, radius);
             Assert.Same(target, ignore);
             return new ScriptRayHit(origin + direction * 3f, -direction, 3f);
@@ -432,7 +438,7 @@ public sealed class VehicleScriptTests : IDisposable
         SetTime(1f / 60f);
         camera.OnUpdate();
         Assert.True(queried);
-        Assert.InRange(Vector3.Distance(owner.Transform.Position, camera.LookOffset), 2.8999f, 2.9001f);
+        Assert.InRange(Vector3.Distance(owner.Transform.Position, castOrigin), 2.8999f, 2.9001f);
     }
 
     [Fact]
@@ -444,6 +450,9 @@ public sealed class VehicleScriptTests : IDisposable
         WheelCollider wheel = child.AddComponent<WheelCollider>();
         wheel.LocalAnchor = new Vector3(0.7f, -0.2f, 1.5f);
         CarController controller = Attach<CarController>(owner);
+        controller.AllWheelDrive = true;
+        controller.Downforce = 2.2f;
+        controller.DragCoefficient = 0.65f;
         List<Vector3> impulses = [];
         Engine.Scripting.Physics.BodyChecker = _ => true;
         Engine.Scripting.Physics.LinearVelocityGetter = _ => new Vector3(20f, 0f, 0f);
@@ -462,6 +471,450 @@ public sealed class VehicleScriptTests : IDisposable
         controller.OnDisable();
         Assert.Equal(0f, wheel.MotorTorque);
     }
+
+    [Fact]
+    public void CarReplaySuppressesNetworkInputAndVisualEffects()
+    {
+        GameObject managerObject = _scene.CreateObject("Manager");
+        NetworkManager manager = managerObject.AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        manager.LocalPlayerId = 1;
+        GameObject owner = _scene.CreateObject("Car");
+        owner.AddComponent<Rigidbody>();
+        owner.AddComponent<BoxCollider>();
+        NetworkIdentity identity = owner.AddComponent<NetworkIdentity>();
+        identity.OwnerId = 1;
+        owner.AddComponent<NetworkTransform>();
+        GameObject wheelObject = _scene.CreateObject("Wheel");
+        wheelObject.SetParent(owner);
+        wheelObject.AddComponent<WheelCollider>();
+        ParticleSystem smoke = owner.AddComponent<ParticleSystem>();
+        smoke.Emission.RateOverTime = ParticleCurve.ConstantValue(42f);
+        CarController controller = Attach<CarController>(owner);
+        Script script = owner.Components.OfType<Script>().Single();
+        typeof(Script).GetProperty(nameof(Script.Instance))!.SetValue(script, controller);
+        List<Vector3> impulses = [];
+        int sendCalls = 0;
+        manager.BindInputSender((_, _) => { sendCalls++; return true; });
+        Engine.Scripting.Physics.BodyChecker = _ => true;
+        Engine.Scripting.Physics.LinearVelocityGetter = _ => Vector3.Zero;
+        Engine.Scripting.Physics.ImpulseApplier = (_, impulse) => impulses.Add(impulse);
+        controller.OnStart();
+        typeof(CarController).GetField("_driveFlags", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(controller, (byte)0x01);
+        typeof(CarController).GetField("_burnoutInput", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(controller, true);
+        ParticleCurve expectedRate = smoke.Emission.RateOverTime;
+        var physics = new PhysicsModule();
+        physics.Initialize(ApplicationBuilder.Create().Build().Context);
+        physics.AttachScene(_scene);
+        physics.ReplayScripts = (_, _, _) =>
+        {
+            typeof(Time).GetProperty(nameof(Time.IsReplaying))!.SetValue(null, true);
+            try
+            {
+                controller.OnReplayFixedUpdate();
+            }
+            finally
+            {
+                typeof(Time).GetProperty(nameof(Time.IsReplaying))!.SetValue(null, false);
+            }
+        };
+        try
+        {
+            physics.ReplayFixedUpdate(new FrameTime(1f / 60f, 1f / 60f, 1f, 1f / 60f, 1, FixedTick: 2));
+
+            Assert.Equal(0, sendCalls);
+            Assert.NotEmpty(impulses);
+            Assert.Equal(expectedRate, smoke.Emission.RateOverTime);
+            Assert.False(manager.IsReplaying);
+        }
+        finally
+        {
+            controller.OnDisable();
+            physics.Shutdown();
+        }
+    }
+
+    [Theory]
+    [InlineData(NetworkMode.Client, 2)]
+    [InlineData(NetworkMode.Host, 1)]
+    public void OwnerSimulatedCarInputIsSentByTheLocalClientAndHost(NetworkMode mode, int playerId)
+    {
+        NetworkManager manager = _scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = mode;
+        manager.LocalPlayerId = playerId;
+        GameObject owner = _scene.CreateObject("Car");
+        owner.AddComponent<Rigidbody>();
+        owner.AddComponent<BoxCollider>();
+        NetworkIdentity identity = owner.AddComponent<NetworkIdentity>();
+        identity.OwnerId = playerId;
+        owner.AddComponent<NetworkTransform>().OwnerSimulatesPhysics = true;
+        GameObject wheelObject = _scene.CreateObject("Wheel");
+        wheelObject.SetParent(owner);
+        wheelObject.AddComponent<WheelCollider>();
+        CarController controller = Attach<CarController>(owner);
+        var sent = new List<byte[]>();
+        NetworkIdentity? sentIdentity = null;
+        manager.BindInputSender((target, input) =>
+        {
+            sentIdentity = target;
+            sent.Add(input.ToArray());
+            manager.DispatchInput(target, input);
+            return true;
+        });
+        Engine.Scripting.Physics.BodyChecker = _ => true;
+        typeof(CarController).GetField("_driveFlags", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(controller, (byte)0x09);
+        controller.OnStart();
+        controller.OnFixedUpdate();
+
+        Assert.Same(identity, sentIdentity);
+        Assert.Equal(new byte[] { 0x09 }, Assert.Single(sent));
+        Assert.Equal(1f, (float)typeof(CarController).GetField("_throttle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!);
+        Assert.Equal(1f, (float)typeof(CarController).GetField("_steeringInput", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!);
+        controller.OnDisable();
+    }
+
+    [Fact]
+    public void PhysicsRollbackRestoresMarkedCarControllerFields()
+    {
+        GameObject owner = _scene.CreateObject("Car");
+        owner.AddComponent<Rigidbody>();
+        owner.AddComponent<BoxCollider>();
+        CarController controller = Attach<CarController>(owner);
+        Script script = owner.Components.OfType<Script>().Single();
+        typeof(Script).GetProperty(nameof(Script.Instance))!.SetValue(script, controller);
+        Set("_remoteAge", 0.35f);
+        Set("_steer", -0.2f);
+        Set("_throttle", 0.8f);
+        Set("_burnoutInput", true);
+        Set("_currentGear", 3);
+        Set("_gearShiftTimer", 0.12f);
+        Set("_audioLoad", 0.4f);
+
+        var physics = new PhysicsModule();
+        physics.Initialize(ApplicationBuilder.Create().Build().Context);
+        physics.AttachScene(_scene);
+        try
+        {
+            PhysicsRollbackSnapshot snapshot = physics.CaptureRollbackState();
+            Set("_remoteAge", 1.5f);
+            Set("_steer", 0.9f);
+            Set("_throttle", -0.5f);
+            Set("_burnoutInput", false);
+            Set("_currentGear", 1);
+            Set("_gearShiftTimer", 0.8f);
+            Set("_audioLoad", 0.95f);
+
+            physics.RestoreRollbackState(snapshot);
+
+            Assert.Equal(0.35f, Get<float>("_remoteAge"));
+            Assert.Equal(-0.2f, Get<float>("_steer"));
+            Assert.Equal(0.8f, Get<float>("_throttle"));
+            Assert.True(Get<bool>("_burnoutInput"));
+            Assert.Equal(3, controller.CurrentGear);
+            Assert.Equal(0.12f, Get<float>("_gearShiftTimer"));
+            Assert.Equal(0.95f, Get<float>("_audioLoad"));
+        }
+        finally
+        {
+            physics.Shutdown();
+        }
+
+        void Set(string name, object value) => typeof(CarController).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(controller, value);
+        T Get<T>(string name) => (T)typeof(CarController).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!;
+    }
+
+    [Fact]
+    public void SimpleVehiclePhysicsRollbackReplaysFixedCommandsDeterministically()
+    {
+        GameObject ground = _scene.CreateObject("Ground");
+        ground.Transform.Position = new Vector3(0f, -0.25f, 0f);
+        ground.AddComponent<Rigidbody>().Kind = RigidBodyKind.Static;
+        ground.AddComponent<BoxCollider>().Size = new Vector3(40f, 0.5f, 40f);
+
+        GameObject car = _scene.CreateObject("Car");
+        car.Transform.Position = new Vector3(0f, 0.95f, 0f);
+        Rigidbody rigidbody = car.AddComponent<Rigidbody>();
+        rigidbody.Mass = 1200f;
+        rigidbody.LinearDamping = 0.02f;
+        rigidbody.AngularDamping = 0.1f;
+        BoxCollider chassis = car.AddComponent<BoxCollider>();
+        chassis.Size = new Vector3(1.8f, 0.5f, 3.8f);
+        chassis.Center = new Vector3(0f, 0.25f, 0f);
+
+        WheelCollider[] wheels =
+        [
+            AddWheel("Front left", new Vector3(-0.75f, -0.15f, -1.35f)),
+            AddWheel("Front right", new Vector3(0.75f, -0.15f, -1.35f)),
+            AddWheel("Rear left", new Vector3(-0.75f, -0.15f, 1.35f)),
+            AddWheel("Rear right", new Vector3(0.75f, -0.15f, 1.35f)),
+        ];
+        CarController controller = Attach<CarController>(car);
+        Script script = car.Components.OfType<Script>().Single();
+        typeof(Script).GetProperty(nameof(Script.Instance))!.SetValue(script, controller);
+
+        var physics = new PhysicsModule { Gravity = new Vector3(0f, -9.81f, 0f) };
+        var frame = new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+        Func<GameObject, Vector3>? oldVelocityGetter = Engine.Scripting.Physics.LinearVelocityGetter;
+        Func<GameObject, Vector3>? oldAngularVelocityGetter = Engine.Scripting.Physics.AngularVelocityGetter;
+        Func<GameObject, float>? oldMassGetter = Engine.Scripting.Physics.MassGetter;
+        Func<GameObject, bool>? oldBodyChecker = Engine.Scripting.Physics.BodyChecker;
+        Action<GameObject>? oldWaker = Engine.Scripting.Physics.Waker;
+        Action<GameObject, Vector3>? oldImpulseApplier = Engine.Scripting.Physics.ImpulseApplier;
+        Action<GameObject, Vector3>? oldAngularImpulseApplier = Engine.Scripting.Physics.AngularImpulseApplier;
+        (float Throttle, float Steer, bool Handbrake, bool Burnout)[] commands =
+        [
+            (1f, 0.25f, false, false),
+            (0.8f, -0.2f, false, false),
+            (0.45f, 0.5f, true, false),
+            (1f, -0.3f, false, true),
+            (0f, 0f, false, false),
+        ];
+        physics.Initialize(ApplicationBuilder.Create().Build().Context);
+        physics.AttachScene(_scene);
+        Engine.Scripting.Physics.BodyChecker = obj => physics.TryGetBodyHandle(obj, out _);
+        Engine.Scripting.Physics.LinearVelocityGetter = obj => physics.TryGetBodyHandle(obj, out var body)
+            ? physics.World.GetBodyLinearVelocity(body)
+            : Vector3.Zero;
+        Engine.Scripting.Physics.AngularVelocityGetter = obj => physics.TryGetBodyHandle(obj, out var body)
+            ? physics.World.GetBodyAngularVelocity(body)
+            : Vector3.Zero;
+        Engine.Scripting.Physics.MassGetter = obj => physics.TryGetBodyHandle(obj, out var body)
+            ? physics.World.GetBodyMass(body)
+            : 0f;
+        Engine.Scripting.Physics.Waker = obj =>
+        {
+            if (physics.TryGetBodyHandle(obj, out var body))
+                physics.World.SetBodyAwake(body, true);
+        };
+        Engine.Scripting.Physics.ImpulseApplier = (obj, impulse) =>
+        {
+            if (physics.TryGetBodyHandle(obj, out var body))
+                physics.World.ApplyImpulse(body, impulse);
+        };
+        Engine.Scripting.Physics.AngularImpulseApplier = (obj, impulse) =>
+        {
+            if (physics.TryGetBodyHandle(obj, out var body))
+                physics.World.ApplyAngularImpulse(body, impulse);
+        };
+        try
+        {
+            controller.OnStart();
+            physics.PrepareFixedStep(frame);
+            physics.FixedUpdate(frame);
+            PhysicsRollbackSnapshot snapshot = physics.CaptureRollbackState();
+            RunCommands();
+            byte[] expectedWorld = physics.World.Simulation.Snapshot();
+            Vector3 expectedPosition = car.Transform.Position;
+            Vector3 expectedLinearVelocity = rigidbody.LinearVelocity;
+            Vector3 expectedAngularVelocity = rigidbody.AngularVelocity;
+            VehicleWheelState[] expectedWheels = wheels.Select(CaptureWheel).ToArray();
+            float expectedRpm = controller.RpmNormalized;
+            int expectedGear = controller.CurrentGear;
+
+            physics.RestoreRollbackState(snapshot);
+            RunCommands();
+
+            Assert.Equal(expectedWorld, physics.World.Simulation.Snapshot());
+            Assert.Equal(expectedPosition, car.Transform.Position);
+            Assert.Equal(expectedLinearVelocity, rigidbody.LinearVelocity);
+            Assert.Equal(expectedAngularVelocity, rigidbody.AngularVelocity);
+            Assert.Equal(expectedWheels, wheels.Select(CaptureWheel).ToArray());
+            Assert.Equal(expectedRpm, controller.RpmNormalized);
+            Assert.Equal(expectedGear, controller.CurrentGear);
+        }
+        finally
+        {
+            controller.OnDisable();
+            physics.Shutdown();
+            Engine.Scripting.Physics.LinearVelocityGetter = oldVelocityGetter;
+            Engine.Scripting.Physics.AngularVelocityGetter = oldAngularVelocityGetter;
+            Engine.Scripting.Physics.MassGetter = oldMassGetter;
+            Engine.Scripting.Physics.BodyChecker = oldBodyChecker;
+            Engine.Scripting.Physics.Waker = oldWaker;
+            Engine.Scripting.Physics.ImpulseApplier = oldImpulseApplier;
+            Engine.Scripting.Physics.AngularImpulseApplier = oldAngularImpulseApplier;
+        }
+
+        void RunCommands()
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            foreach (var command in commands)
+            {
+                typeof(CarController).GetField("_throttle", flags)!.SetValue(controller, command.Throttle);
+                typeof(CarController).GetField("_steeringInput", flags)!.SetValue(controller, command.Steer);
+                typeof(CarController).GetField("_handbrake", flags)!.SetValue(controller, command.Handbrake);
+                typeof(CarController).GetField("_burnoutInput", flags)!.SetValue(controller, command.Burnout);
+                SetTime(1f / 60f);
+                controller.OnFixedUpdate();
+                physics.PrepareFixedStep(frame);
+                physics.FixedUpdate(frame);
+            }
+        }
+
+        WheelCollider AddWheel(string name, Vector3 anchor)
+        {
+            GameObject wheelObject = _scene.CreateObject(name);
+            wheelObject.SetParent(car);
+            WheelCollider wheel = wheelObject.AddComponent<WheelCollider>();
+            wheel.LocalAnchor = anchor;
+            wheel.Radius = 0.45f;
+            wheel.Width = 0.28f;
+            wheel.SuspensionDistance = 0.3f;
+            wheel.Frequency = 2.2f;
+            wheel.DampingRatio = 0.75f;
+            return wheel;
+        }
+
+        static VehicleWheelState CaptureWheel(WheelCollider wheel) => new(
+            wheel.IsGrounded, wheel.Load, wheel.SlipFraction, wheel.Compression,
+            wheel.ContactPoint, wheel.MotorTorque, wheel.SteerAngle, wheel.BrakeTorque,
+            typeof(WheelCollider).GetProperty("SpinAngularVelocity", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(wheel) is float spin ? spin : 0f);
+    }
+
+    [Fact]
+    public async Task SimpleVehicleHostInputDispatchesBeforePhysicsAndAppearsInAuthoritativeFrame()
+    {
+        int port = GetAvailablePort();
+        var hostScene = new Engine.Scene.Scene("SimpleVehicle host");
+        var hostManager = hostScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        hostManager.Mode = NetworkMode.Host;
+        var hostTransport = hostManager.Owner.AddComponent<TcpTransport>();
+        hostTransport.Port = port;
+        hostManager.Transport = new ComponentReference(hostTransport.Id);
+        GameObject hostCar = hostScene.CreateObject("Car");
+        hostCar.AddComponent<Rigidbody>();
+        hostCar.AddComponent<BoxCollider>();
+        NetworkIdentity hostIdentity = hostCar.AddComponent<NetworkIdentity>();
+        hostIdentity.NetworkId = 42;
+        hostIdentity.OwnerId = 1;
+        hostCar.AddComponent<NetworkTransform>();
+        CarController controller = Attach<CarController>(hostCar);
+        Script hostScript = hostCar.Components.OfType<Script>().Single();
+        typeof(Script).GetProperty(nameof(Script.Instance))!.SetValue(hostScript, controller);
+
+        var clientScene = new Engine.Scene.Scene("SimpleVehicle client");
+        var clientManager = clientScene.CreateObject("Manager").AddComponent<NetworkManager>();
+        clientManager.Mode = NetworkMode.Client;
+        var clientTransport = clientManager.Owner.AddComponent<TcpTransport>();
+        clientTransport.Port = port;
+        clientManager.Transport = new ComponentReference(clientTransport.Id);
+        GameObject clientCar = clientScene.CreateObject("Car");
+        var clientIdentity = clientCar.AddComponent<NetworkIdentity>();
+        clientIdentity.NetworkId = 42;
+        clientIdentity.OwnerId = 1;
+        clientCar.AddComponent<NetworkTransform>();
+        NetworkStatistics clientStatistics = clientManager.Owner.AddComponent<NetworkStatistics>();
+        List<NetworkInputFrame> authoritativeFrames = [];
+        clientManager.AuthoritativeInputReceived += authoritativeFrames.Add;
+
+        var hostPhysics = new PhysicsModule();
+        var clientPhysics = new PhysicsModule();
+        hostPhysics.Initialize(ApplicationBuilder.Create().Build().Context);
+        clientPhysics.Initialize(ApplicationBuilder.Create().Build().Context);
+        hostPhysics.AttachScene(hostScene);
+        clientPhysics.AttachScene(clientScene);
+        float previousDeltaTime = Time.DeltaTime;
+        float previousUnscaledDeltaTime = Time.UnscaledDeltaTime;
+        float previousFixedDeltaTime = Time.FixedDeltaTime;
+        bool controllerStarted = false;
+        try
+        {
+            var frame = new FrameTime(1f / 60f, 1f / 60f, 0, 1f / 60f, 0);
+            hostPhysics.Update(frame);
+            clientPhysics.Update(frame);
+            for (int i = 0; i < 300 && (clientManager.LocalPlayerId == 0 || clientStatistics.SnapshotsReceived == 0 || authoritativeFrames.Count == 0); i++)
+            {
+                hostPhysics.Update(frame);
+                hostPhysics.PrepareFixedStep(frame);
+                hostPhysics.FixedUpdate(frame);
+                clientPhysics.Update(frame);
+                clientPhysics.PrepareFixedStep(frame);
+                await Task.Delay(5);
+            }
+            Assert.Equal(2, clientManager.LocalPlayerId);
+            Assert.True(clientStatistics.SnapshotsReceived > 0);
+            Assert.NotEmpty(authoritativeFrames);
+            for (int i = 0; i < 100 && authoritativeFrames[^1].Tick < hostManager.SimulationTick; i++)
+            {
+                clientPhysics.Update(frame);
+                clientPhysics.PrepareFixedStep(frame);
+                await Task.Delay(2);
+            }
+            Assert.Equal(hostManager.SimulationTick, authoritativeFrames[^1].Tick);
+            authoritativeFrames.Clear();
+
+            controller.OnStart();
+            controllerStarted = true;
+            SetTime(1f / 60f);
+            typeof(CarController).GetField("_driveFlags", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(controller, (byte)0x09);
+            byte? receivedInput = null;
+            float? throttleWhenReceived = null;
+            hostManager.InputReceived += (identity, input) =>
+            {
+                if (!ReferenceEquals(identity, hostIdentity))
+                    return;
+                receivedInput = input.Span[0];
+                throttleWhenReceived = (float)typeof(CarController).GetField("_throttle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!;
+            };
+
+            controller.OnFixedUpdate();
+            hostPhysics.PrepareFixedStep(frame);
+            Assert.Equal((byte)0x09, receivedInput);
+            Assert.Equal(1f, throttleWhenReceived);
+            Assert.Equal(1f, (float)typeof(CarController).GetField("_throttle", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(controller)!);
+            long inputTick = hostManager.SimulationTick;
+            hostPhysics.FixedUpdate(frame);
+
+            for (int i = 0; i < 100 && authoritativeFrames.Count == 0; i++)
+            {
+                hostPhysics.Update(frame);
+                clientPhysics.Update(frame);
+                await Task.Delay(2);
+            }
+            Assert.Empty(authoritativeFrames);
+            for (int i = 0; i < 100 && authoritativeFrames.Count == 0; i++)
+            {
+                clientPhysics.PrepareFixedStep(frame);
+                clientPhysics.Update(frame);
+                await Task.Delay(2);
+            }
+            NetworkInputFrame frameWithInput = Assert.Single(authoritativeFrames, inputFrame => inputFrame.Tick == inputTick);
+            NetworkInputCommand command = Assert.Single(frameWithInput.Commands);
+            Assert.Equal(1, command.PlayerId);
+            Assert.Equal(42, command.EntityId);
+            Assert.Equal(new byte[] { 0x09 }, command.Input.ToArray());
+            Assert.True(clientStatistics.SnapshotsReceived > 0);
+        }
+        finally
+        {
+            if (controllerStarted)
+                controller.OnDisable();
+            clientPhysics.Shutdown();
+            hostPhysics.Shutdown();
+            SetTime(previousDeltaTime, previousFixedDeltaTime);
+            typeof(Time).GetProperty(nameof(Time.UnscaledDeltaTime))!.SetValue(null, previousUnscaledDeltaTime);
+        }
+    }
+
+    private static int GetAvailablePort()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        int port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return port;
+    }
+
+    private readonly record struct VehicleWheelState(
+        bool IsGrounded,
+        float Load,
+        float SlipFraction,
+        float Compression,
+        Vector3 ContactPoint,
+        float MotorTorque,
+        float SteerAngle,
+        float BrakeTorque,
+        float SpinAngularVelocity);
 
     [Fact]
     public void RadioRoutesEachStationThroughMusicMixer()

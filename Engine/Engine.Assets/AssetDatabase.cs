@@ -777,6 +777,15 @@ public sealed class AssetDatabase : IDisposable
         return collision;
     }
 
+    public bool IsPhysicsMeshPending(GameObject gameObject)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(gameObject);
+        if (gameObject.GetComponent<MeshRenderer>() is not { } renderer || string.IsNullOrWhiteSpace(renderer.ResourceKey))
+            return false;
+        return _meshImports.ContainsKey(NormalizeMeshPath(renderer.ResourceKey));
+    }
+
     private static void Append(
         ReadOnlySpan<Vertex> source,
         ReadOnlySpan<uint> sourceIndices,

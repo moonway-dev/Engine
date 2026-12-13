@@ -1,5 +1,5 @@
-using BepuPhysics.Collidables;
-using BepuUtilities.Memory;
+﻿using RecursiveAI.OnePhysics;
+using RecursiveAI.OneMath;
 using Engine.Mathematics;
 using Engine.Scene;
 using NV = System.Numerics.Vector3;
@@ -68,42 +68,29 @@ internal static class ConvexHullPreview
         return buckets.Count >= points.Length ? points : [.. buckets.Values];
     }
 
+    internal static Vector3F[] HullPoints(PhysicsMeshData mesh, Vector3 scale)
+    {
+        var points = Array.ConvertAll(mesh.Vertices, v => new NV(v.X * scale.X, v.Y * scale.Y, v.Z * scale.Z));
+        return Array.ConvertAll(ReducePoints(points), p => new Vector3F(p.X, p.Y, p.Z));
+    }
+
     private static PreviewHull Build(PhysicsMeshData mesh, Vector3 scale)
     {
         try
         {
-            NV[] points = new NV[mesh.Vertices.Length];
-            for (int index = 0; index < points.Length; index++)
-                points[index] = new NV(
-                    mesh.Vertices[index].X * scale.X,
-                    mesh.Vertices[index].Y * scale.Y,
-                    mesh.Vertices[index].Z * scale.Z);
-            points = ReducePoints(points);
-            BufferPool pool = new();
-            try
+            var hull = ConvexHull3D.Build(HullPoints(mesh, scale));
+            var center = hull.MassProperties.Center;
+            List<Vector3> segments = [];
+            foreach (var edge in hull.Edges)
             {
-                ConvexHullHelper.CreateShape(points.AsSpan(), pool, out NV hullCenter, out ConvexHull hull);
-                List<Vector3> segments = [];
-                int faceCount = hull.FaceToVertexIndicesStart.Length;
-                for (int face = 0; face < faceCount; face++)
-                {
-                    hull.GetVertexIndicesForFace(face, out Buffer<HullVertexIndex> vertices);
-                    for (int index = 0; index < vertices.Length; index++)
-                    {
-                        hull.GetPoint(vertices[index], out NV start);
-                        hull.GetPoint(vertices[(index + 1) % vertices.Length], out NV end);
-                        segments.Add(new Vector3(start.X, start.Y, start.Z));
-                        segments.Add(new Vector3(end.X, end.Y, end.Z));
-                    }
-                }
-                return new PreviewHull(new Vector3(hullCenter.X, hullCenter.Y, hullCenter.Z), [.. segments]);
+                var start = hull.Vertices[edge.Origin];
+                var end = hull.Vertices[hull.Edges[edge.Next].Origin];
+                segments.Add(new Vector3(start.X - center.X, start.Y - center.Y, start.Z - center.Z));
+                segments.Add(new Vector3(end.X - center.X, end.Y - center.Y, end.Z - center.Z));
             }
-            finally
-            {
-                pool.Clear();
-            }
+            return new PreviewHull(new Vector3(center.X, center.Y, center.Z), [.. segments]);
         }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
+        catch (HullBuildException)
         {
             return new PreviewHull(Vector3.Zero, []);
         }

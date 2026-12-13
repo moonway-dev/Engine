@@ -1,4 +1,5 @@
-using BepuPhysics;
+using BodyHandle = RecursiveAI.OnePhysics.Physics3D.Body;
+using StaticHandle = RecursiveAI.OnePhysics.Physics3D.Body;
 using Engine.Mathematics;
 using Engine.Physics;
 using Engine.Scene;
@@ -8,6 +9,108 @@ namespace Engine.Tests.Physics;
 
 public class PhysicsWorldTests
 {
+    [Fact]
+    public void RestoredWorldReplaysContactsWithIdenticalHash()
+    {
+        using PhysicsWorld world = new(new Vector3(0f, -9.81f, 0f));
+        world.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, [BoxSpec(new Vector3(20f, 1f, 20f))]);
+        var body = world.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, [BoxSpec(Vector3.One)], 2f);
+        for (int i = 0; i < 30; i++) world.Step(1f / 60f);
+        byte[] snapshot = world.Simulation.Snapshot();
+        for (int i = 0; i < 120; i++) world.Step(1f / 60f);
+        ulong expected = world.Simulation.ComputeHash();
+        Vector3 position = world.GetBodyPosition(body);
+        world.Simulation.Restore(snapshot);
+        for (int i = 0; i < 120; i++) world.Step(1f / 60f);
+        Assert.Equal(expected, world.Simulation.ComputeHash());
+        Assert.Equal(position, world.GetBodyPosition(body));
+    }
+
+    [Fact]
+    public void PortableSnapshotRestoresEquivalentWorldAndKeepsExistingHandlesUsable()
+    {
+        using PhysicsWorld first = new(new Vector3(0f, -9.81f, 0f));
+        using PhysicsWorld second = new(new Vector3(0f, -9.81f, 0f));
+        var colliders = new[] { BoxSpec(Vector3.One) };
+        first.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, colliders);
+        second.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, colliders);
+        var firstBody = first.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, colliders, 2f);
+        var secondBody = second.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, colliders, 2f);
+        for (int i = 0; i < 30; i++)
+            first.Step(1f / 60f);
+        for (int i = 0; i < 9; i++)
+            second.Step(1f / 60f);
+        byte[] source = first.Simulation.Snapshot();
+
+        second.Simulation.Restore(source);
+
+        Assert.Equal(first.GetBodyPosition(firstBody), second.GetBodyPosition(secondBody));
+        Assert.Equal(first.GetBodyLinearVelocity(firstBody), second.GetBodyLinearVelocity(secondBody));
+        for (int i = 0; i < 45; i++)
+        {
+            first.Step(1f / 60f);
+            second.Step(1f / 60f);
+        }
+        Assert.Equal(first.Simulation.Snapshot(), second.Simulation.Snapshot());
+        Assert.Equal(first.GetBodyPosition(firstBody), second.GetBodyPosition(secondBody));
+    }
+
+    [Fact]
+    public void PortableSnapshotRejectsDifferentWorldTopology()
+    {
+        using PhysicsWorld first = new(new Vector3(0f, -9.81f, 0f));
+        using PhysicsWorld second = new(new Vector3(0f, -9.81f, 0f));
+        var colliders = new[] { BoxSpec(Vector3.One) };
+        first.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, colliders);
+        first.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, colliders, 2f);
+        var secondBody = second.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, colliders, 2f);
+        second.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, colliders);
+        second.AddDynamic(new Vector3(5f, 2f, 0f), Quaternion.Identity, colliders, 2f);
+        byte[] snapshot = first.Simulation.Snapshot();
+        Vector3 before = second.GetBodyPosition(secondBody);
+
+        Assert.Throws<System.IO.InvalidDataException>(() => second.Simulation.Restore(snapshot));
+
+        Assert.Equal(before, second.GetBodyPosition(secondBody));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PortableSnapshotRejectsSameCountWithDifferentShapeOrOrder(bool reverseOrder)
+    {
+        using PhysicsWorld source = new(new Vector3(0f, -9.81f, 0f));
+        using PhysicsWorld target = new(new Vector3(0f, -9.81f, 0f));
+        PhysicsColliderSpec box = BoxSpec(Vector3.One);
+        PhysicsColliderSpec sphere = SphereSpec(0.5f);
+        if (reverseOrder)
+        {
+            source.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, [box], 2f);
+            source.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, [box]);
+            target.AddStatic(new Vector3(0f, -0.5f, 0f), Quaternion.Identity, [box]);
+            BodyHandle preserved = target.AddDynamic(new Vector3(5f, 2f, 0f), Quaternion.Identity, [box], 2f);
+            byte[] snapshot = source.Simulation.Snapshot();
+            Vector3 position = target.GetBodyPosition(preserved);
+
+            Assert.Throws<System.IO.InvalidDataException>(() => target.Simulation.Restore(snapshot));
+            Assert.Equal(position, target.GetBodyPosition(preserved));
+            target.SetBodyVelocity(preserved, Vector3.Right);
+            Assert.Equal(Vector3.Right, target.GetBodyLinearVelocity(preserved));
+            return;
+        }
+
+        source.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, [box], 2f);
+        BodyHandle targetHandle = target.AddDynamic(new Vector3(5f, 2f, 0f), Quaternion.Identity, [sphere], 2f);
+        byte[] sourceSnapshot = source.Simulation.Snapshot();
+        Vector3 before = target.GetBodyPosition(targetHandle);
+
+        Assert.Throws<System.IO.InvalidDataException>(() => target.Simulation.Restore(sourceSnapshot));
+
+        Assert.Equal(before, target.GetBodyPosition(targetHandle));
+        target.SetBodyVelocity(targetHandle, Vector3.Right);
+        Assert.Equal(Vector3.Right, target.GetBodyLinearVelocity(targetHandle));
+    }
+
     private static PhysicsColliderSpec BoxSpec(Vector3 size) => new(
         PhysicsColliderKind.Box, Vector3.Zero, Quaternion.Identity, size, 0f, string.Empty, null);
 
@@ -151,6 +254,23 @@ public class PhysicsWorldTests
     }
 
     [Fact]
+    public void EquivalentWorldsHaveRepeatableHashes()
+    {
+        static ulong RunWorld()
+        {
+            using PhysicsWorld world = new(new Vector3(0f, -9.81f, 0f));
+            world.AddStatic(new Vector3(0f, 0f, 0f), Quaternion.Identity, [new PhysicsColliderSpec(
+                PhysicsColliderKind.Box, Vector3.Zero, Quaternion.Identity, new Vector3(10f, 0.5f, 10f), 0f, string.Empty, null)]);
+            world.AddDynamic(new Vector3(0f, 2f, 0f), Quaternion.Identity, [new PhysicsColliderSpec(
+                PhysicsColliderKind.Box, Vector3.Zero, Quaternion.Identity, Vector3.One, 0f, string.Empty, null)], 1f);
+            for (int i = 0; i < 120; i++)
+                world.Step(1f / 60f);
+            return world.Simulation.ComputeHash();
+        }
+
+        Assert.Equal(RunWorld(), RunWorld());
+    }
+    [Fact]
     public void CompoundBody_RestsOnGround()
     {
         using PhysicsWorld world = new(new Vector3(0f, -9.81f, 0f));
@@ -291,13 +411,17 @@ public sealed class PhysicsWorldRayCastTests
             UseGravity: true,
             Constraints: RigidbodyConstraints.FreezePositionX));
         world.SetBodyVelocity(handle, new Vector3(4f, 0f, 2f));
+        BodyHandle free = world.AddDynamic(new Vector3(12f, 5f, 3f), Quaternion.Identity, [BoxSpec(Vector3.One)], 1f);
+        world.ConfigureBody(free, new RigidbodySettings(LinearDamping: 0f, AngularDamping: 0f, UseGravity: true));
+        world.SetBodyVelocity(free, new Vector3(4f, 0f, 2f));
 
         for (int i = 0; i < 60; i++)
             world.Step(1f / 60f);
 
         Vector3 position = world.GetBodyPosition(handle);
         Assert.Equal(2f, position.X, 4);
-        Assert.InRange(position.Y, -0.02f, 0.02f);
+        Assert.Equal(world.GetBodyPosition(free).Y, position.Y, 4);
+        Assert.Equal(-9.81f, world.GetBodyLinearVelocity(handle).Y, 3);
         Assert.InRange(position.Z, 4.9f, 5.1f);
     }
 

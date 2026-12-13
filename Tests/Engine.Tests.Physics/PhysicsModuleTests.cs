@@ -1,4 +1,5 @@
-﻿using BepuPhysics;
+using BodyHandle = RecursiveAI.OnePhysics.Physics3D.Body;
+using StaticHandle = RecursiveAI.OnePhysics.Physics3D.Body;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.Physics;
@@ -89,10 +90,10 @@ public sealed class PhysicsModuleTests : IDisposable
         Quaternion rotation = Quaternion.FromAxisAngle(Vector3.UnitZ, 0.4f);
         ground.Transform.Rotation = rotation;
         _physics.Update(_time);
-        var pose = _physics.World.Simulation.Statics[new BepuPhysics.StaticHandle(0)].Pose;
-        Assert.InRange(pose.Orientation.Z, rotation.Z - 0.0001f, rotation.Z + 0.0001f);
-        Assert.InRange(pose.Position.X, ground.Transform.Position.X - 0.0001f, ground.Transform.Position.X + 0.0001f);
-        Assert.InRange(pose.Position.Y, ground.Transform.Position.Y - 0.0001f, ground.Transform.Position.Y + 0.0001f);
+        Assert.True(_physics.TryGetStaticHandle(ground, out StaticHandle staticHandle));
+        Assert.InRange(staticHandle.Rotation.Z, rotation.Z - 0.0001f, rotation.Z + 0.0001f);
+        Assert.InRange(staticHandle.Position.X, ground.Transform.Position.X - 0.0001f, ground.Transform.Position.X + 0.0001f);
+        Assert.InRange(staticHandle.Position.Y, ground.Transform.Position.Y - 0.0001f, ground.Transform.Position.Y + 0.0001f);
     }
 
     [Fact]
@@ -102,7 +103,7 @@ public sealed class PhysicsModuleTests : IDisposable
         for (int i = 0; i < 500; i++)
             _physics.Update(_time);
         Assert.Equal(4.5f, crate.Transform.Position.Y);
-        Assert.Equal(1, _physics.World.Simulation.Bodies.ActiveSet.Count);
+        Assert.Equal(1, _physics.World.BodyCount);
         Step(60);
         Assert.True(crate.Transform.Position.Y < 1f);
     }
@@ -123,15 +124,15 @@ public sealed class PhysicsModuleTests : IDisposable
     {
         GameObject crate = Crate();
         _physics.Update(_time);
-        BepuPhysics.BodyHandle handle = new(0);
-        _physics.World.Simulation.Bodies[handle].Velocity.Angular = new System.Numerics.Vector3(0f, 0f, 2f);
+        Assert.True(_physics.TryGetBodyHandle(crate, out BodyHandle handle));
+        _physics.World.SetBodyVelocity(handle, Vector3.Zero, new Vector3(0f, 0f, 2f));
         Quaternion rotation = Quaternion.FromAxisAngle(Vector3.UnitY, 0.5f);
         crate.Transform.Rotation = rotation;
 
         _physics.Update(_time);
 
-        System.Numerics.Vector3 angularVelocity = _physics.World.Simulation.Bodies[handle].Velocity.Angular;
-        Assert.InRange(angularVelocity.Length(), 1.99f, 2f);
+        Vector3 angularVelocity = _physics.World.GetBodyAngularVelocity(handle);
+        Assert.InRange(angularVelocity.Length, 1.99f, 2f);
         Assert.Equal(rotation, _physics.World.GetBodyRotation(handle));
     }
 
@@ -145,7 +146,7 @@ public sealed class PhysicsModuleTests : IDisposable
         Step(1);
 
         Assert.InRange(crate.Transform.Position.Y, 9.99f, 10f);
-        Assert.True(_physics.World.Simulation.Bodies.ActiveSet.Count > 0);
+        Assert.True(_physics.World.BodyCount > 0);
     }
 
     [Fact]
@@ -153,15 +154,15 @@ public sealed class PhysicsModuleTests : IDisposable
     {
         GameObject crate = Crate();
         _physics.Update(_time);
-        BepuPhysics.BodyHandle handle = new(0);
-        _physics.World.Simulation.Bodies[handle].Velocity.Linear = new System.Numerics.Vector3(1f, -3f, 2f);
-        _physics.World.Simulation.Bodies[handle].Velocity.Angular = new System.Numerics.Vector3(0f, 2f, 0f);
+        Assert.True(_physics.TryGetBodyHandle(crate, out BodyHandle handle));
+        _physics.World.SetBodyVelocity(handle, new Vector3(1f, -3f, 2f), new Vector3(0f, 2f, 0f));
         crate.GetComponent<BoxCollider>()!.Size = new Vector3(2f);
 
         _physics.Update(_time);
+        Assert.True(_physics.TryGetBodyHandle(crate, out handle));
 
-        System.Numerics.Vector3 linear = _physics.World.Simulation.Bodies[handle].Velocity.Linear;
-        System.Numerics.Vector3 angular = _physics.World.Simulation.Bodies[handle].Velocity.Angular;
+        Vector3 linear = _physics.World.GetBodyLinearVelocity(handle);
+        Vector3 angular = _physics.World.GetBodyAngularVelocity(handle);
         Assert.InRange(linear.X, 0.99f, 1.01f);
         Assert.InRange(linear.Y, -3.01f, -2.99f);
         Assert.InRange(linear.Z, 1.99f, 2.01f);
@@ -181,10 +182,10 @@ public sealed class PhysicsModuleTests : IDisposable
         Assert.InRange(crate.Transform.Position.Y, 0.23f, 0.27f);
         body.Kind = RigidBodyKind.Static;
         _physics.Update(_time);
-        Assert.Equal(2, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(2, _physics.World.StaticCount);
         body.Kind = RigidBodyKind.Dynamic;
         _physics.Update(_time);
-        Assert.Equal(1, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(1, _physics.World.StaticCount);
     }
 
     [Fact]
@@ -275,7 +276,7 @@ public sealed class PhysicsModuleTests : IDisposable
         floating.AddComponent<Rigidbody>();
         Step(60);
         Assert.Equal(5f, floating.Transform.Position.Y);
-        Assert.Equal(0, _physics.World.Simulation.Bodies.ActiveSet.Count);
+        Assert.Equal(0, _physics.World.BodyCount);
     }
 
     [Fact]
@@ -305,6 +306,39 @@ public sealed class PhysicsModuleTests : IDisposable
         Assert.InRange(crate.Transform.Position.X, 1.49f, 1.51f);
     }
 
+    [Fact]
+    public void PendingMeshImportDoesNotWarnAndRegistersWhenMeshBecomesAvailable()
+    {
+        MemoryLogSink sink = new();
+        PhysicsModule physics = new();
+        Scene.Scene scene = new("Pending mesh import");
+        GameObject meshObject = scene.CreateObject("Pending mesh");
+        meshObject.AddComponent<MeshCollider>();
+        PhysicsMeshData mesh = new(
+            [new Vector3(-1f, 0f, -1f), new Vector3(1f, 0f, -1f), new Vector3(0f, 0f, 1f)],
+            [0, 1, 2]);
+        physics.MeshLoadPending = _ => true;
+        physics.MeshDataResolver = _ => null;
+        physics.Initialize(ApplicationBuilder.Create().AddLoggerSink(sink).Build().Context);
+        physics.AttachScene(scene);
+        try
+        {
+            physics.Update(new FrameTime(1f / 60f, 1f / 60f, 0f, 1f / 60f, 0));
+
+            Assert.False(physics.TryGetStaticHandle(meshObject, out _));
+            Assert.DoesNotContain(sink.GetEntries(), entry => entry.Level == LogLevel.Warning);
+
+            physics.MeshLoadPending = _ => false;
+            physics.MeshDataResolver = _ => mesh;
+            physics.Update(new FrameTime(1f / 60f, 1f / 60f, 0f, 1f / 60f, 0));
+
+            Assert.True(physics.TryGetStaticHandle(meshObject, out _));
+        }
+        finally
+        {
+            physics.Shutdown();
+        }
+    }
     [Fact]
     public void ConvexMeshColliderSupportsDynamicBodies()
     {
@@ -419,10 +453,10 @@ public sealed class PhysicsModuleTests : IDisposable
 
         _physics.Update(_time);
         Assert.True(_physics.TryGetBodyHandle(car, out BodyHandle handle));
-        BodyInertia inertia = _physics.World.Simulation.Bodies[handle].LocalInertia;
+        var inertia = handle.Inertia;
 
-        float yaw = 1f / inertia.InverseInertiaTensor.YY;
-        float roll = 1f / inertia.InverseInertiaTensor.ZZ;
+        float yaw = inertia.M22;
+        float roll = inertia.M33;
         Assert.InRange(yaw, 900f, 1400f);
         Assert.InRange(roll, 90f, 200f);
     }
@@ -460,23 +494,23 @@ public sealed class PhysicsModuleTests : IDisposable
         Rigidbody body = crate.GetComponent<Rigidbody>()!;
         BoxCollider collider = crate.GetComponent<BoxCollider>()!;
         _physics.Update(_time);
-        Assert.Equal(1, _physics.World.Simulation.Bodies.ActiveSet.Count);
+        Assert.Equal(1, _physics.World.BodyCount);
         Assert.True(_physics.TryGetBodyHandle(crate, out _));
 
         _physics.SimulationActive = false;
         body.Enabled = false;
         _physics.Update(_time);
 
-        Assert.Equal(0, _physics.World.Simulation.Bodies.ActiveSet.Count);
-        Assert.Equal(0, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(0, _physics.World.BodyCount);
+        Assert.Equal(0, _physics.World.StaticCount);
         Assert.False(_physics.TryGetBodyHandle(crate, out _));
         Assert.False(_physics.TryGetStaticHandle(crate, out _));
 
         body.Enabled = true;
         _physics.Update(_time);
 
-        Assert.Equal(1, _physics.World.Simulation.Bodies.ActiveSet.Count);
-        Assert.Equal(0, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(1, _physics.World.BodyCount);
+        Assert.Equal(0, _physics.World.StaticCount);
         Assert.True(_physics.TryGetBodyHandle(crate, out _));
         Assert.True(collider.IsActiveInHierarchy);
     }
@@ -494,12 +528,12 @@ public sealed class PhysicsModuleTests : IDisposable
         _physics.SimulationActive = false;
         collider.Enabled = false;
         _physics.Update(_time);
-        Assert.Equal(0, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(0, _physics.World.StaticCount);
         Assert.False(_physics.World.RayCast(new Vector3(0f, 2f, 0f), Vector3.Down, 4f, out _));
 
         collider.Enabled = true;
         _physics.Update(_time);
-        Assert.Equal(1, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(1, _physics.World.StaticCount);
         Assert.True(_physics.World.RayCast(new Vector3(0f, 2f, 0f), Vector3.Down, 4f, out _));
     }
 
@@ -539,7 +573,7 @@ public sealed class PhysicsModuleTests : IDisposable
         parent.Active = false;
         _physics.Update(_time);
 
-        Assert.Equal(0, _physics.World.Simulation.Bodies.ActiveSet.Count);
+        Assert.Equal(0, _physics.World.BodyCount);
         Assert.False(_physics.TryGetBodyHandle(child, out _));
 
         parent.Active = true;
@@ -557,7 +591,7 @@ public sealed class PhysicsModuleTests : IDisposable
         body.LinearDamping = 0f;
         body.Constraints = RigidbodyConstraints.FreezePositionX | RigidbodyConstraints.FreezeRotation;
         _physics.Update(_time);
-        Assert.True(_physics.TryGetBodyHandle(crate, out BepuPhysics.BodyHandle handle));
+        Assert.True(_physics.TryGetBodyHandle(crate, out BodyHandle handle));
         System.Numerics.Vector3 velocity = new(3f, 4f, 5f);
         _physics.World.SetBodyVelocity(handle, new Vector3(velocity.X, velocity.Y, velocity.Z));
         _physics.Update(_time);
@@ -587,7 +621,7 @@ public sealed class PhysicsModuleTests : IDisposable
         Step(240);
 
         Assert.InRange(crate.Transform.Position.Y, 0.48f, 0.52f);
-        Assert.Equal(1, _physics.World.Simulation.Statics.Count);
+        Assert.Equal(1, _physics.World.StaticCount);
     }
 
     [Fact]
@@ -599,7 +633,8 @@ public sealed class PhysicsModuleTests : IDisposable
         crate.AddComponent<BoxCollider>().Center = new Vector3(1.5f, 0f, 0f);
         _physics.Update(_time);
 
-        Vector3 centerOfMass = _physics.World.GetBodyPosition(new BepuPhysics.BodyHandle(0));
+        Assert.True(_physics.TryGetBodyHandle(crate, out BodyHandle bodyHandle));
+        Vector3 centerOfMass = _physics.World.GetBodyPosition(bodyHandle);
         Assert.Equal(new Vector3(3.5f, 3f, 4f), centerOfMass);
         Assert.Equal(new Vector3(2f, 3f, 4f), crate.Transform.Position);
 
@@ -607,7 +642,7 @@ public sealed class PhysicsModuleTests : IDisposable
         crate.Transform.Rotation = rotation;
         _physics.Update(_time);
 
-        Vector3 rotatedCenterOfMass = _physics.World.GetBodyPosition(new BepuPhysics.BodyHandle(0));
+        Vector3 rotatedCenterOfMass = _physics.World.GetBodyPosition(bodyHandle);
         Vector3 expected = crate.Transform.Position + rotation.Rotate(new Vector3(1.5f, 0f, 0f));
         Assert.True((rotatedCenterOfMass - expected).Length < 0.0001f);
     }
@@ -683,8 +718,8 @@ public sealed class PhysicsModuleTests : IDisposable
         Step(1);
         _physics.AttachScene(new Scene.Scene("Empty"));
         Step(1);
-        Assert.Equal(0, _physics.World.Simulation.Statics.Count);
-        Assert.Equal(0, _physics.World.Simulation.Bodies.ActiveSet.Count);
+        Assert.Equal(0, _physics.World.StaticCount);
+        Assert.Equal(0, _physics.World.BodyCount);
     }
 
     [Fact]
@@ -707,7 +742,8 @@ public sealed class PhysicsModuleTests : IDisposable
         Quaternion rotation = Quaternion.FromAxisAngle(Vector3.UnitY, 0.7f);
         crate.Transform.Rotation = rotation;
         _physics.Update(_time);
-        Quaternion actual = _physics.World.GetBodyRotation(new BepuPhysics.BodyHandle(0));
+        Assert.True(_physics.TryGetBodyHandle(crate, out BodyHandle bodyHandle));
+        Quaternion actual = _physics.World.GetBodyRotation(bodyHandle);
         Assert.True((actual.Rotate(Vector3.UnitX) - rotation.Rotate(Vector3.UnitX)).Length < 0.0001f);
     }
 
@@ -757,6 +793,33 @@ public sealed class PhysicsModuleTests : IDisposable
         Assert.InRange(crate.Transform.Position.Y - 0.7f, -0.77f, -0.73f);
     }
 
+    [Fact]
+    public void LayerMasksSurviveSceneReattachmentAndFilterCompoundColliders()
+    {
+        GameObject ground = Ground();
+        ground.GetComponent<BoxCollider>()!.PhysicsLayer = 3;
+
+        GameObject car = _scene.CreateObject("Layered car");
+        car.Transform.Position = new Vector3(0f, 4f, 0f);
+        car.AddComponent<Rigidbody>();
+        BoxCollider raisedBox = car.AddComponent<BoxCollider>();
+        raisedBox.Size = Vector3.One;
+        raisedBox.Center = new Vector3(0f, 0.5f, 0f);
+        raisedBox.PhysicsLayer = 1;
+        GameObject lowCollider = _scene.CreateObject("Low child collider");
+        lowCollider.SetParent(car);
+        BoxCollider childBox = lowCollider.AddComponent<BoxCollider>();
+        childBox.Size = new Vector3(0.4f);
+        childBox.Center = new Vector3(0f, -0.7f, 0f);
+        childBox.PhysicsLayer = 2;
+
+        _physics.SetLayerMasks([-1, -5, -11, -9]);
+        _physics.AttachScene(_scene);
+        Step(300);
+
+        Assert.InRange(car.Transform.Position.Y, -0.82f, -0.68f);
+        Assert.False(_physics.TryGetStaticHandle(lowCollider, out _));
+    }
     [Fact]
     public void Layers_KeepDefaultCollisionWhenMasksAllowEverything()
     {

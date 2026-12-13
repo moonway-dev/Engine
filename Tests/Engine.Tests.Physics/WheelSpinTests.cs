@@ -1,4 +1,5 @@
-using BepuPhysics;
+using BodyHandle = RecursiveAI.OnePhysics.Physics3D.Body;
+using StaticHandle = RecursiveAI.OnePhysics.Physics3D.Body;
 using Engine.Mathematics;
 using Engine.Physics;
 using Engine.Scene;

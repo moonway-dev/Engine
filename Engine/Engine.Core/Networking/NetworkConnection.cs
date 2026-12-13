@@ -8,7 +8,10 @@ public enum NetworkPacketKind : byte
     Input,
     Frame,
     Snapshot,
-    OwnerState
+    OwnerState,
+    ScheduledInput,
+    SceneInputFrame,
+    SceneCapabilities
 }
 
 public readonly record struct NetworkPacket(NetworkPacketKind Kind, long Tick, ReadOnlyMemory<byte> Payload);

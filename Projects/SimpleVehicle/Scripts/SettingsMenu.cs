@@ -145,8 +145,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             UpdateCapture(document);
             return;
         }
-        bool settled = _progress is 0f or 1f;
-        if (settled && Actions.IsPressed("Menu.Toggle") && (_shown || (ToggleWithMenuAction && document.HasElement(SettingsLayer))))
+        if (Actions.IsPressed("Menu.Toggle") && (_shown || (ToggleWithMenuAction && document.HasElement(SettingsLayer))))
             SetOpen(!_open);
         if (!_shown)
             return;

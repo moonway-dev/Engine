@@ -12,6 +12,8 @@ public sealed class Transform
     private Vector3 _renderPosition;
     private Quaternion _renderRotation = Quaternion.Identity;
     private bool _hasRenderPose;
+    private bool _renderPoseRelative;
+    private Matrix4x4 _relativeRenderMatrix;
     private bool _renderPoseOverridesCurrent;
     private bool _localDirty = true;
     private bool _worldDirty = true;
@@ -184,6 +186,8 @@ public sealed class Transform
             UpdateWorld();
             if (_hasRenderPose)
             {
+                if (_renderPoseRelative && Parent is { } renderParent)
+                    return renderParent.RenderWorldMatrix * _relativeRenderMatrix;
                 _worldMatrix.Decompose(out Vector3 scale, out _, out _);
                 return Matrix4x4.CreateTRS(_renderPosition, _renderRotation, scale);
             }
@@ -214,6 +218,21 @@ public sealed class Transform
         _renderRotation = rotation;
         _renderPoseOverridesCurrent = overridesCurrent;
         _hasRenderPose = true;
+        _renderPoseRelative = false;
+    }
+
+    public void SetRelativeRenderPose(Vector3 position, Quaternion rotation)
+    {
+        SetRenderPose(position, rotation, overridesCurrent: true);
+        if (Parent is not { } parent)
+            return;
+        _worldMatrix.Decompose(out Vector3 scale, out _, out _);
+        _relativeRenderMatrix = parent.RenderWorldMatrix.Invert() * Matrix4x4.CreateTRS(position, rotation, scale);
+        _relativeRenderMatrix.M41 = 0f;
+        _relativeRenderMatrix.M42 = 0f;
+        _relativeRenderMatrix.M43 = 0f;
+        _relativeRenderMatrix.M44 = 1f;
+        _renderPoseRelative = true;
     }
 
     public void ClearRenderPose()

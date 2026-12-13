@@ -479,6 +479,7 @@ internal sealed class EditorAppModule(
         renderer.SkinnedModelPartRequestResolver = (key, part) => _assets!.RequestSkinnedMesh(key, part);
         renderer.ModelPartRequestResolver = (key, part) => _assets!.RequestMesh(key, part);
         physics.MeshDataResolver = gameObject => _assets!.RequestPhysicsMesh(gameObject);
+        physics.MeshLoadPending = gameObject => _assets!.IsPhysicsMeshPending(gameObject);
         physics.PlayerPrefabResolver = reference => PrefabAsset.Load(_assets!.Catalog.ResolvePath(reference), reference.Key);
         AnimationModelResolver.SkeletonResolver = key => _assets!.GetModelSkeleton(key);
         AnimationModelResolver.ClipResolver = (key, clip) => _assets!.GetClip(key, clip);

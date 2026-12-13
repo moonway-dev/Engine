@@ -152,13 +152,13 @@ public sealed class SettingsMenuTests
                 .Invoke(window.Mouse, [MouseButton.Left]);
             backend.PointerDown = true;
             Tick(0f);
-            Assert.Equal("Exposure", backend.Text["Label0"]);
-            Assert.True(backend.Visible["Range0"]);
-            Assert.False(backend.Visible["Choice0"]);
+            Assert.Equal("Quality preset", backend.Text["Label0"]);
+            Assert.False(backend.Visible["Range0"]);
+            Assert.True(backend.Visible["Choice0"]);
             Assert.True(backend.Visible["Row5"]);
-            Assert.False(backend.Visible["Row6"]);
-            Assert.Equal("Exposure", backend.Text["DetailTitle"]);
-            Assert.Contains("brightness", backend.Text["DetailText"]);
+            Assert.True(backend.Visible["Row6"]);
+            Assert.Equal("Quality preset", backend.Text["DetailTitle"]);
+            Assert.Contains("balance between detail and frame rate", backend.Text["DetailText"]);
             Assert.False(Input.IsCursorLocked);
             Assert.True(Input.CursorCaptureSuppressed);
             typeof(MouseState).GetMethod("SetUp", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -168,8 +168,8 @@ public sealed class SettingsMenuTests
             typeof(KeyboardState).GetMethod("SetDown", BindingFlags.Instance | BindingFlags.NonPublic)!
                 .Invoke(keyboard, [KeyCode.Down]);
             Tick(0f);
-            Assert.Equal("Virtualized geometry", backend.Text["DetailTitle"]);
-            Assert.Equal("2 / 6", backend.Text["RowCounter"]);
+            Assert.Equal("Ray tracing", backend.Text["DetailTitle"]);
+            Assert.Equal("2 / 21", backend.Text["RowCounter"]);
 
             Click(180f, 95f);
             Assert.Equal("Audio", backend.Text["ActiveCategoryLabel"]);
@@ -180,11 +180,20 @@ public sealed class SettingsMenuTests
             Assert.Equal(10, backend.BindingRows.Length);
             Assert.Equal("H", backend.BindingRows[9].Value);
             Assert.False(backend.Visible["Row0"]);
-            Click(173f, 125f);
-            Assert.Equal(new[] { "J", "K" }, backend.BindingRows.Select(row => row.Value));
-            Assert.Equal("1 / 2", backend.Text["RowCounter"]);
-            Click(43f, 125f);
-            Assert.Equal("W", backend.BindingRows[0].Value);
+            for (int i = 0; i < 9; i++)
+                Press(KeyCode.Down);
+            Assert.Equal("Handbrake (alternate)", backend.BindingRows[9].Label);
+            Assert.Equal("H", backend.BindingRows[9].Value);
+            Click(500f, 442f);
+            Assert.StartsWith("Press a control", backend.BindingRows[9].Value);
+            Press(KeyCode.J);
+            Assert.Equal("J", backend.BindingRows[9].Value);
+            Press(KeyCode.Down);
+            Press(KeyCode.Down);
+            Assert.Equal("J", backend.BindingRows[7].Value);
+            Assert.Equal("K", backend.BindingRows[9].Value);
+            Press(KeyCode.PageUp);
+            Press(KeyCode.Up);
             Click(500f, 150f);
             Assert.StartsWith("Press a control", backend.BindingRows[0].Value);
             Tick(0f, escape: true);
@@ -196,23 +205,35 @@ public sealed class SettingsMenuTests
             Assert.True(backend.Visible["Row2"]);
             Click(580f, 190f);
             Assert.False(Quality.RayTracingEnabled);
-            Assert.False(backend.Visible["Row2"]);
-            Click(173f, 125f);
-            Assert.Equal("Cascaded", backend.Text["ChoiceValue0"]);
-            Click(173f, 125f);
-            Assert.Equal("SSGI", backend.Text["ChoiceValue0"]);
-            Assert.True(backend.Visible["Row1"]);
-            Click(405f, 154f);
-            Assert.Equal("Off", backend.Text["ChoiceValue0"]);
-            Assert.False(backend.Visible["Row1"]);
-            Assert.False(backend.Visible["Row2"]);
-            Click(585f, 154f);
-            Assert.Equal("SSGI", backend.Text["ChoiceValue0"]);
+            Assert.True(backend.Visible["Row2"]);
+            Click(173f, 211f);
+            Assert.Equal("Shadow mode", backend.Text["DetailTitle"]);
+            Assert.Equal("Cascaded", backend.Text["ChoiceValue2"]);
+            Click(585f, 211f);
+            Assert.Equal("Off", backend.Text["ChoiceValue2"]);
+            int giSlot = Enumerable.Range(0, 10)
+                .First(slot => backend.Text.GetValueOrDefault($"Label{slot}") == "Global illumination");
+            float giRowY = 145f + giSlot * 33f;
+            Click(173f, giRowY);
+            Assert.Equal("Global illumination", backend.Text["DetailTitle"]);
+            if (backend.Text[$"ChoiceValue{giSlot}"] == "Off")
+            {
+                Click(585f, giRowY);
+                Assert.Equal("SSGI", backend.Text[$"ChoiceValue{giSlot}"]);
+            }
+            else
+            {
+                Assert.Equal("SSGI", backend.Text[$"ChoiceValue{giSlot}"]);
+            }
+            Click(405f, giRowY);
+            Assert.Equal("Off", backend.Text[$"ChoiceValue{giSlot}"]);
+            Click(585f, giRowY);
+            Assert.Equal("SSGI", backend.Text[$"ChoiceValue{giSlot}"]);
 
             ((QualityTests.FakeBackend)Quality.Backend!).IsRayTracingAvailable = false;
             Click(180f, 95f);
             Click(80f, 95f);
-            Assert.False(backend.Visible["Row1"]);
+            Assert.Equal("Shadow mode", backend.Text["Label1"]);
 
             void Click(float x, float y)
             {
@@ -225,6 +246,16 @@ public sealed class SettingsMenuTests
                 typeof(MouseState).GetMethod("SetUp", BindingFlags.Instance | BindingFlags.NonPublic)!
                     .Invoke(window.Mouse, [MouseButton.Left]);
                 backend.PointerDown = false;
+                Tick(0f);
+            }
+
+            void Press(KeyCode key)
+            {
+                typeof(KeyboardState).GetMethod("SetDown", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(keyboard, [key]);
+                Tick(0f);
+                typeof(KeyboardState).GetMethod("SetUp", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(keyboard, [key]);
                 Tick(0f);
             }
 

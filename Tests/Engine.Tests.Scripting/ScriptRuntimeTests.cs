@@ -1,6 +1,7 @@
 ﻿namespace Engine.Tests.Scripting;
 
 using Engine.Core;
+using Engine.Core.Networking;
 using Engine.Mathematics;
 using Engine.Scene;
 using SceneModel = Engine.Scene.Scene;
@@ -399,5 +400,252 @@ public sealed class ScriptRuntimeTests : IDisposable
         Assert.NotNull(script);
         ScriptBehaviour behaviour = Assert.IsAssignableFrom<ScriptBehaviour>(script.Instance);
         Assert.Equal(1, (int)behaviour.GetType().GetProperty("UpdateCount")!.GetValue(behaviour)!);
+    }
+
+    [Fact]
+    public void PhysicsReplayRunsHistoricalInputsScriptsThenPhysicsAndRestoresTime()
+    {
+        float previousDelta = Time.DeltaTime;
+        float previousUnscaledDelta = Time.UnscaledDeltaTime;
+        float previousTotal = Time.TotalTime;
+        float previousFixedDelta = Time.FixedDeltaTime;
+        ulong previousTick = Time.FixedTick;
+        bool previousReplaying = Time.IsReplaying;
+        File.WriteAllText(Path.Combine(_root, "ReplaySafeScript.cs"), """
+            using Engine.Mathematics;
+            using Engine.Scene;
+            using Engine.Scripting;
+
+            public sealed class ReplaySafeScript : ScriptBehaviour, IReplayableFixedScript
+            {
+                public int NormalFixedCalls;
+                public int InputValue;
+                public bool SawReplay;
+                public ulong SeenTick;
+                public float SeenDelta;
+                public float SeenTotal;
+                public float SeenFixedDelta;
+                public bool SendAccepted;
+                public bool ThrowOnReplay;
+                private NetworkManager _manager;
+                private NetworkIdentity _identity;
+
+                public override void OnStart()
+                {
+                    _manager = Scene.EnumerateHierarchy().SelectMany(item => item.Components).OfType<NetworkManager>().Single();
+                    _identity = Owner.GetComponent<NetworkIdentity>();
+                    _manager.InputReceived += ReceiveInput;
+                }
+
+                public override void OnFixedUpdate() => NormalFixedCalls++;
+
+                public void OnReplayFixedUpdate()
+                {
+                    SawReplay = Time.IsReplaying;
+                    SeenTick = Time.FixedTick;
+                    SeenDelta = Time.DeltaTime;
+                    SeenTotal = Time.TotalTime;
+                    SeenFixedDelta = Time.FixedDeltaTime;
+                    _manager.Status += "-script";
+                    SendAccepted = _manager.SendInput(_identity, new byte[] { 9 });
+                    Physics.AddImpulse(Owner, Vector3.Right);
+                    if (ThrowOnReplay)
+                        throw new InvalidOperationException();
+                }
+
+                private void ReceiveInput(NetworkIdentity identity, ReadOnlyMemory<byte> input)
+                {
+                    if (ReferenceEquals(identity, _identity))
+                        InputValue += input.Span[0];
+                }
+            }
+            """);
+
+        Engine.Physics.PhysicsModule physics = new();
+        physics.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+        using ScriptingModule scripting = new(_root) { Physics = physics };
+        scripting.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+        Assert.True(scripting.LastCompileSuccessful, string.Join(" | ", scripting.LastErrors));
+        var scene = new SceneModel("Replay");
+        NetworkManager manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        manager.LocalPlayerId = 1;
+        NetworkIdentity identity;
+        GameObject body = scene.CreateObject("Body");
+        body.AddComponent<Engine.Physics.Rigidbody>().Mass = 1f;
+        body.AddComponent<Engine.Physics.BoxCollider>();
+        identity = body.AddComponent<NetworkIdentity>();
+        identity.NetworkId = 123;
+        identity.OwnerId = 1;
+        Script script = Assert.IsAssignableFrom<Script>(body.AddComponent("ReplaySafeScript"));
+        int sendCalls = 0;
+        manager.BindInputSender((_, _) => { sendCalls++; return true; });
+        physics.AttachScene(scene);
+        scripting.AttachScene(scene);
+        scripting.BeginPlay(scene);
+        FrameTime normalTime = new(0.01f, 0.02f, 2f, 0.03f, 4, FixedTick: 5);
+        scripting.FixedUpdate(normalTime);
+        ScriptBehaviour behaviour = Assert.IsAssignableFrom<ScriptBehaviour>(script.Instance);
+        typeof(Engine.Scripting.Time).GetProperty(nameof(Engine.Scripting.Time.DeltaTime))!.SetValue(null, 0.7f);
+        typeof(Engine.Scripting.Time).GetProperty(nameof(Engine.Scripting.Time.UnscaledDeltaTime))!.SetValue(null, 0.8f);
+        typeof(Engine.Scripting.Time).GetProperty(nameof(Engine.Scripting.Time.TotalTime))!.SetValue(null, 9f);
+        typeof(Engine.Scripting.Time).GetProperty(nameof(Engine.Scripting.Time.FixedDeltaTime))!.SetValue(null, 0.9f);
+        typeof(Engine.Scripting.Time).GetProperty(nameof(Engine.Scripting.Time.FixedTick))!.SetValue(null, 17UL);
+        var replayTime = new FrameTime(0.1f, 0.2f, 12f, 0.025f, 8, FixedTick: 42);
+        var replayInputs = new NetworkInputFrame(42, [new NetworkInputCommand(1, 123, new byte[] { 3 })]);
+        manager.Status = "";
+
+        physics.ReplayFixedUpdate(replayTime, replayInputs);
+
+        Assert.Equal(3, (int)behaviour.GetType().GetField("InputValue")!.GetValue(behaviour)!);
+        Assert.True((bool)behaviour.GetType().GetField("SawReplay")!.GetValue(behaviour)!);
+        Assert.Equal(42UL, (ulong)behaviour.GetType().GetField("SeenTick")!.GetValue(behaviour)!);
+        Assert.Equal(0.025f, (float)behaviour.GetType().GetField("SeenDelta")!.GetValue(behaviour)!);
+        Assert.Equal(12f, (float)behaviour.GetType().GetField("SeenTotal")!.GetValue(behaviour)!);
+        Assert.Equal(0.025f, (float)behaviour.GetType().GetField("SeenFixedDelta")!.GetValue(behaviour)!);
+        Assert.Equal("-script", manager.Status);
+        Assert.False((bool)behaviour.GetType().GetField("SendAccepted")!.GetValue(behaviour)!);
+        Assert.Equal(0, sendCalls);
+        Assert.InRange(Physics.GetLinearVelocity(body).X, 0.99f, 1.01f);
+        Assert.False(Engine.Scripting.Time.IsReplaying);
+        Assert.Equal(17UL, Engine.Scripting.Time.FixedTick);
+        Assert.Equal(0.7f, Engine.Scripting.Time.DeltaTime);
+        Assert.Equal(0.8f, Engine.Scripting.Time.UnscaledDeltaTime);
+        Assert.Equal(9f, Engine.Scripting.Time.TotalTime);
+        Assert.Equal(0.9f, Engine.Scripting.Time.FixedDeltaTime);
+        Assert.Throws<InvalidOperationException>(() => physics.ReplayFixedUpdate(replayTime, replayInputs));
+        Assert.Throws<InvalidOperationException>(() => physics.ReplayFixedUpdate(replayTime with { FixedTick = 41 },
+            replayInputs));
+        behaviour.GetType().GetField("ThrowOnReplay")!.SetValue(behaviour, true);
+        Assert.Throws<InvalidOperationException>(() => physics.ReplayFixedUpdate(replayTime with { FixedTick = 43 },
+            new NetworkInputFrame(43, [])));
+        Assert.False(manager.IsReplaying);
+        Assert.False(Engine.Scripting.Time.IsReplaying);
+        Assert.Equal(17UL, Engine.Scripting.Time.FixedTick);
+        Assert.Equal(0.7f, Engine.Scripting.Time.DeltaTime);
+        Assert.Equal(0.8f, Engine.Scripting.Time.UnscaledDeltaTime);
+        Assert.Equal(9f, Engine.Scripting.Time.TotalTime);
+        Assert.Equal(0.9f, Engine.Scripting.Time.FixedDeltaTime);
+        physics.Shutdown();
+        Time.DeltaTime = previousDelta;
+        Time.UnscaledDeltaTime = previousUnscaledDelta;
+        Time.TotalTime = previousTotal;
+        Time.FixedDeltaTime = previousFixedDelta;
+        Time.FixedTick = previousTick;
+        Time.IsReplaying = previousReplaying;
+    }
+
+    [Fact]
+    public void PhysicsReplayRejectsScriptsAddedByInputCallbackBeforeRunningReplayScripts()
+    {
+        File.WriteAllText(Path.Combine(_root, "ReplayRosterScript.cs"), """
+            using Engine.Scripting;
+
+            public sealed class ReplayRosterScript : ScriptBehaviour, IReplayableFixedScript
+            {
+                public int ReplayCalls;
+                public void OnReplayFixedUpdate() => ReplayCalls++;
+            }
+
+            public sealed class AddedUnsafeScript : ScriptBehaviour
+            {
+                public int FixedCalls;
+                public override void OnFixedUpdate() => FixedCalls++;
+            }
+            """);
+        Engine.Physics.PhysicsModule physics = new();
+        physics.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+        using ScriptingModule scripting = new(_root) { Physics = physics };
+        scripting.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+        Assert.True(scripting.LastCompileSuccessful, string.Join(" | ", scripting.LastErrors));
+        var scene = new SceneModel("Replay roster mutation");
+        NetworkManager manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        manager.LocalPlayerId = 1;
+        GameObject owner = scene.CreateObject("Replay owner");
+        NetworkIdentity identity = owner.AddComponent<NetworkIdentity>();
+        identity.NetworkId = 123;
+        identity.OwnerId = 1;
+        Script replayScript = Assert.IsAssignableFrom<Script>(owner.AddComponent("ReplayRosterScript"));
+        physics.AttachScene(scene);
+        scripting.AttachScene(scene);
+        scripting.BeginPlay(scene);
+        scripting.FixedUpdate(new FrameTime(0.01f, 0.01f, 1f, 0.02f, 0, FixedTick: 1));
+        ScriptBehaviour replayBehaviour = Assert.IsAssignableFrom<ScriptBehaviour>(replayScript.Instance);
+        int replayInputCalls = 0;
+        manager.InputReceived += (_, _) =>
+        {
+            replayInputCalls++;
+            scene.CreateObject("Late script owner").AddComponent("AddedUnsafeScript");
+        };
+
+        Assert.Throws<InvalidOperationException>(() => physics.ReplayFixedUpdate(
+            new FrameTime(0.01f, 0.01f, 2f, 0.02f, 1, FixedTick: 2),
+            new NetworkInputFrame(2, [new NetworkInputCommand(1, 123, new byte[] { 3 })])));
+
+        Assert.Equal(1, replayInputCalls);
+        Assert.Equal(0, (int)replayBehaviour.GetType().GetField("ReplayCalls")!.GetValue(replayBehaviour)!);
+        Assert.False(Engine.Scripting.Time.IsReplaying);
+        physics.Shutdown();
+    }
+
+    [Fact]
+    public void PhysicsReplayRejectsScriptsWithoutReplayContractBeforeWorldChanges()
+    {
+        float previousDelta = Time.DeltaTime;
+        float previousUnscaledDelta = Time.UnscaledDeltaTime;
+        float previousTotal = Time.TotalTime;
+        float previousFixedDelta = Time.FixedDeltaTime;
+        ulong previousTick = Time.FixedTick;
+        bool previousReplaying = Time.IsReplaying;
+        File.WriteAllText(Path.Combine(_root, "UnsafeFixedScript.cs"), """
+            using Engine.Scripting;
+
+            public sealed class UnsafeFixedScript : ScriptBehaviour
+            {
+                public int FixedCalls;
+                public override void OnFixedUpdate() => FixedCalls++;
+            }
+            """);
+        Engine.Physics.PhysicsModule physics = new();
+        physics.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+        using ScriptingModule scripting = new(_root) { Physics = physics };
+        scripting.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+        Assert.True(scripting.LastCompileSuccessful, string.Join(" | ", scripting.LastErrors));
+        var scene = new SceneModel("Unsafe replay");
+        NetworkManager manager = scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Host;
+        manager.LocalPlayerId = 1;
+        GameObject body = scene.CreateObject("Body");
+        body.AddComponent<Engine.Physics.Rigidbody>().Mass = 1f;
+        body.AddComponent<Engine.Physics.BoxCollider>();
+        NetworkIdentity identity = body.AddComponent<NetworkIdentity>();
+        identity.NetworkId = 123;
+        identity.OwnerId = 1;
+        Script script = Assert.IsAssignableFrom<Script>(body.AddComponent("UnsafeFixedScript"));
+        physics.AttachScene(scene);
+        scripting.AttachScene(scene);
+        scripting.BeginPlay(scene);
+        scripting.FixedUpdate(new FrameTime(0.01f, 0.01f, 1f, 0.02f, 0, FixedTick: 1));
+        Vector3 position = body.Transform.Position;
+        Vector3 velocity = Physics.GetLinearVelocity(body);
+        int applyCalls = 0;
+        manager.InputReceived += (_, _) => applyCalls++;
+
+        Assert.Throws<InvalidOperationException>(() => physics.ReplayFixedUpdate(
+            new FrameTime(0.01f, 0.01f, 2f, 0.02f, 1, FixedTick: 2),
+            new NetworkInputFrame(2, [new NetworkInputCommand(1, 123, new byte[] { 3 })])));
+
+        Assert.Equal(0, applyCalls);
+        Assert.Equal(position, body.Transform.Position);
+        Assert.Equal(velocity, Physics.GetLinearVelocity(body));
+        Assert.False(Engine.Scripting.Time.IsReplaying);
+        physics.Shutdown();
+        Time.DeltaTime = previousDelta;
+        Time.UnscaledDeltaTime = previousUnscaledDelta;
+        Time.TotalTime = previousTotal;
+        Time.FixedDeltaTime = previousFixedDelta;
+        Time.FixedTick = previousTick;
+        Time.IsReplaying = previousReplaying;
     }
 }

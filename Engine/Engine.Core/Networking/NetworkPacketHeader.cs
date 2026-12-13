@@ -33,6 +33,9 @@ internal readonly record struct NetworkPacketHeader(NetworkPacketKind Kind, long
         {
             NetworkPacketKind.Welcome => sizeof(int),
             NetworkPacketKind.Input => settings.MaxInputBytes,
+            NetworkPacketKind.ScheduledInput => settings.MaxInputBytes,
+            NetworkPacketKind.SceneInputFrame => settings.MaxStateBytes,
+            NetworkPacketKind.SceneCapabilities => 0,
             NetworkPacketKind.Frame => settings.MaxPlayers * (2 * sizeof(int) + settings.MaxInputBytes),
             NetworkPacketKind.Snapshot => settings.MaxStateBytes,
             NetworkPacketKind.OwnerState => Math.Min(settings.MaxStateBytes, NetworkConnection.MaxOwnerStateBytes),

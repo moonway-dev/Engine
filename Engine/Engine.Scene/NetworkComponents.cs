@@ -30,6 +30,18 @@ public sealed class NetworkTransform : Component
     public bool ServerSimulatesPhysics { get; set; }
     public bool OwnerSimulatesPhysics { get; set; }
     public bool SynchronizeScale { get; set; } = true;
+
+    [SceneIgnore, InspectorHidden]
+    public Vector3 LinearVelocity { get; private set; }
+
+    [SceneIgnore, InspectorHidden]
+    public Vector3 AngularVelocity { get; private set; }
+
+    public void SetReplicatedVelocity(Vector3 linear, Vector3 angular)
+    {
+        LinearVelocity = linear;
+        AngularVelocity = angular;
+    }
 }
 
 [InspectorCategory("Networking")]
@@ -60,6 +72,10 @@ public enum NetworkMode
     Host
 }
 
+public readonly record struct NetworkInputCommand(int PlayerId, int EntityId, ReadOnlyMemory<byte> Input);
+
+public sealed record NetworkInputFrame(long Tick, IReadOnlyList<NetworkInputCommand> Commands);
+
 public abstract class NetworkTransportComponent : Component
 {
     public abstract INetworkTransport CreateTransport();
@@ -82,6 +98,11 @@ public sealed class NetworkManager : Component, ISceneRuntimeComponent
     [InspectorHidden]
     public string TransportName { get; set; } = "Tcp";
     public int TickRate { get; set; } = 60;
+    [InspectorTooltip("Predict server physics on the client and replay corrected ticks. Fixed scripts must support replay.")]
+    public bool ClientPrediction { get; set; }
+    [InspectorTooltip("Ticks ahead to schedule SendInput when client prediction is enabled.")]
+    public int PredictionLeadTicks { get; set; } = 2;
+    public int InputHistoryTicks { get; set; } = 120;
     public int MaxPlayers { get; set; } = 16;
     public int MaxStateBytes { get; set; } = 1024 * 1024;
 
@@ -101,7 +122,13 @@ public sealed class NetworkManager : Component, ISceneRuntimeComponent
 
     private bool _sceneTransitionPending;
     private Func<NetworkIdentity, ReadOnlyMemory<byte>, bool>? _inputSender;
+    private Func<NetworkIdentity, long, ReadOnlyMemory<byte>, bool>? _scheduledInputSender;
+    [System.Text.Json.Serialization.JsonIgnore, InspectorHidden]
+    public long SimulationTick { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore, InspectorHidden]
+    public bool IsReplaying { get; set; }
     public event Action<NetworkIdentity, ReadOnlyMemory<byte>>? InputReceived;
+    public event Action<NetworkInputFrame>? AuthoritativeInputReceived;
 
     public void OnPlayStart()
     {
@@ -110,8 +137,11 @@ public sealed class NetworkManager : Component, ISceneRuntimeComponent
     }
 
     public void BindInputSender(Func<NetworkIdentity, ReadOnlyMemory<byte>, bool>? sender) => _inputSender = sender;
-    public bool SendInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => _inputSender?.Invoke(identity, input) ?? false;
+    public bool SendInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => !IsReplaying && (_inputSender?.Invoke(identity, input) ?? false);
+    public void BindScheduledInputSender(Func<NetworkIdentity, long, ReadOnlyMemory<byte>, bool>? sender) => _scheduledInputSender = sender;
+    public bool SendInputAtTick(NetworkIdentity identity, long tick, ReadOnlyMemory<byte> input) => !IsReplaying && (_scheduledInputSender?.Invoke(identity, tick, input) ?? false);
     public void DispatchInput(NetworkIdentity identity, ReadOnlyMemory<byte> input) => InputReceived?.Invoke(identity, input);
+    public void DispatchAuthoritativeInput(NetworkInputFrame frame) => AuthoritativeInputReceived?.Invoke(frame);
     public bool StartHostAndLoadScene(string scenePath) => StartScene(scenePath, NetworkMode.Host);
     public bool StartClientAndLoadScene(string scenePath) => StartScene(scenePath, NetworkMode.Client);
     public bool LoadOfflineScene() => !OfflineScene.IsEmpty && StartScene(OfflineScene.Key, NetworkMode.Offline);

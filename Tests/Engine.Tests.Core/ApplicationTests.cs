@@ -146,6 +146,77 @@ public class ApplicationTests
         Assert.All(fixedSteps, step => Assert.Equal(1, step));
     }
 
+    [Fact]
+    public void FixedLoopProvidesOrderedPreparationAndUniqueTicksAcrossMultipleStepsInAFrame()
+    {
+        List<(string Phase, ulong Frame, ulong Tick)> events = [];
+        var application = ApplicationBuilder.Create()
+            .AddLoggerSink(new MemoryLogSink())
+            .AddModule(new FixedClockConfiguration())
+            .AddModule(new FixedStepProbe("prepare-a", events))
+            .AddModule(new FixedUpdateProbe("fixed-a", events))
+            .AddModule(new FixedStepProbe("prepare-b", events))
+            .AddModule(new FixedUpdateProbe("fixed-b", events))
+            .AddModule(new MultiStepExit())
+            .Build();
+
+        application.Run();
+
+        var fixedEvents = events.Where(item => item.Phase.StartsWith("fixed", StringComparison.Ordinal)).ToArray();
+        Assert.True(fixedEvents.Length >= 8);
+        Assert.Contains(fixedEvents.GroupBy(item => item.Frame), group => group.Count() >= 4);
+        Assert.Equal(Enumerable.Range(1, fixedEvents.Length / 2).SelectMany(tick => new[] { (ulong)tick, (ulong)tick }),
+            fixedEvents.Select(item => item.Tick));
+        foreach (var group in events.GroupBy(item => item.Tick))
+            Assert.Equal(new[] { "prepare-a", "prepare-b", "fixed-a", "fixed-b" }, group.Select(item => item.Phase));
+    }
+
+    private sealed class FixedClockConfiguration : IEngineModule
+    {
+        public string Name => "FixedClockConfiguration";
+        public void Initialize(IEngineContext context)
+        {
+            context.Clock.FixedDeltaTime = 0.005f;
+            context.Clock.MaxFixedStepsPerFrame = 32;
+        }
+        public void Shutdown() { }
+    }
+
+    private sealed class FixedStepProbe(string name, List<(string Phase, ulong Frame, ulong Tick)> events) : IFixedPreparationModule
+    {
+        public string Name { get; } = name;
+        public void Initialize(IEngineContext context) { }
+        public void PrepareFixedStep(in FrameTime frameTime) => events.Add((Name, frameTime.FrameIndex, frameTime.FixedTick));
+        public void Shutdown() { }
+    }
+
+    private sealed class FixedUpdateProbe(string name, List<(string Phase, ulong Frame, ulong Tick)> events) : IFixedUpdateModule
+    {
+        public string Name { get; } = name;
+        public void Initialize(IEngineContext context) { }
+        public void FixedUpdate(in FrameTime frameTime) => events.Add((Name, frameTime.FrameIndex, frameTime.FixedTick));
+        public void Shutdown() { }
+    }
+
+    private sealed class MultiStepExit : IUpdatableModule
+    {
+        private IEngineContext? _context;
+        private bool _delayed;
+        public string Name => "MultiStepExit";
+        public void Initialize(IEngineContext context) => _context = context;
+        public void Update(in FrameTime frameTime)
+        {
+            if (!_delayed)
+            {
+                _delayed = true;
+                Thread.Sleep(100);
+            }
+            if (_context!.Clock.FixedTick >= 8)
+                _context.RequestExit();
+        }
+        public void Shutdown() { }
+    }
+
     private sealed class FixedProbe(List<int> steps) : IFixedUpdateModule
     {
         public string Name => "FixedProbe";

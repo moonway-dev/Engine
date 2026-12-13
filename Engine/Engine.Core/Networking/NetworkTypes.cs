@@ -27,6 +27,12 @@ public interface INetworkSimulation
     void Step(long tick, IReadOnlyDictionary<int, ReadOnlyMemory<byte>> inputs);
 }
 
+public interface INetworkLocalStateStore
+{
+    object Capture();
+    void Restore(object state);
+}
+
 public record NetworkFrame(long Tick, IReadOnlyDictionary<int, ReadOnlyMemory<byte>> Inputs);
 
 public record NetworkSnapshot(long Tick, ReadOnlyMemory<byte> State);

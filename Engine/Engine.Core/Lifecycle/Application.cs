@@ -9,6 +9,7 @@ public sealed class Application
     private readonly IEngineModule[] _modules;
     private readonly List<IUpdatableModule> _updatableModules;
     private readonly List<IFixedUpdateModule> _fixedUpdateModules;
+    private readonly List<IFixedPreparationModule> _fixedPreparationModules;
     private readonly List<IFramePreparationModule> _framePreparationModules;
     private readonly Stopwatch _stopwatch = new();
     private Dictionary<string, double> _moduleUpdateMilliseconds = new(StringComparer.Ordinal);
@@ -26,6 +27,7 @@ public sealed class Application
         _modules = [.. modules];
         _updatableModules = [.. _modules.OfType<IUpdatableModule>()];
         _fixedUpdateModules = [.. _modules.OfType<IFixedUpdateModule>()];
+        _fixedPreparationModules = [.. _modules.OfType<IFixedPreparationModule>()];
         _framePreparationModules = [.. _modules.OfType<IFramePreparationModule>()];
     }
 
@@ -81,15 +83,18 @@ public sealed class Application
             _lastRawTime = rawTime;
             Context.Clock.Tick(rawDelta);
             Context.Dispatcher.Process();
-            FrameTime fixedFrameTime = new(
-                Context.Clock.DeltaTime,
-                Context.Clock.UnscaledDeltaTime,
-                Context.Clock.TotalTime,
-                Context.Clock.FixedDeltaTime,
-                Context.Clock.FrameIndex);
             _moduleUpdateMilliseconds.Clear();
             while (Context.Clock.ConsumeFixedStep())
             {
+                FrameTime fixedFrameTime = new(
+                    Context.Clock.DeltaTime,
+                    Context.Clock.UnscaledDeltaTime,
+                    Context.Clock.TotalTime,
+                    Context.Clock.FixedDeltaTime,
+                    Context.Clock.FrameIndex,
+                    FixedTick: Context.Clock.FixedTick);
+                foreach (IFixedPreparationModule module in _fixedPreparationModules)
+                    module.PrepareFixedStep(fixedFrameTime);
                 foreach (IFixedUpdateModule module in _fixedUpdateModules)
                 {
                     long start = Stopwatch.GetTimestamp();
@@ -107,7 +112,8 @@ public sealed class Application
                 Context.Clock.FixedInterpolationAlpha,
                 Context.Clock.FixedStepsTakenThisFrame,
                 Context.Clock.FixedStepsPending,
-                Context.Clock.DroppedFixedTimeSecondsThisFrame);
+                Context.Clock.DroppedFixedTimeSecondsThisFrame,
+                Context.Clock.FixedTick);
             foreach (IFramePreparationModule module in _framePreparationModules)
             {
                 long start = Stopwatch.GetTimestamp();

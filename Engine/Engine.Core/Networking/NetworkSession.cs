@@ -70,6 +70,8 @@ public sealed class NetworkServer
 public sealed class NetworkClient
 {
     private readonly SortedDictionary<long, ReadOnlyMemory<byte>> _inputs = new();
+    private long _joinTick;
+    private bool _ready;
 
     public NetworkClient(INetworkSimulation simulation, NetworkSettings? settings = null)
     {
@@ -78,11 +80,12 @@ public sealed class NetworkClient
 
     public NetworkTimeline Timeline { get; }
     public int PlayerId { get; private set; }
+    public bool IsReady => _ready;
 
     public NetworkPacket CreateInput(ReadOnlySpan<byte> input)
     {
-        if (PlayerId <= 0)
-            throw new InvalidOperationException("The client has not joined a session.");
+        if (PlayerId <= 0 || !_ready)
+            throw new InvalidOperationException("The client needs the initial session snapshot before sending input.");
         if (input.Length > Timeline.Settings.MaxInputBytes)
             throw new ArgumentException("Input exceeds the configured size limit.", nameof(input));
         long tick = Timeline.InputTick;
@@ -99,15 +102,20 @@ public sealed class NetworkClient
         {
             case NetworkPacketKind.Welcome when PlayerId == 0 && packet.Payload.Length == sizeof(int):
                 int playerId = BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.Span);
-                if (playerId <= 0)
+                if (playerId <= 0 || packet.Tick < 0)
                     throw new InvalidDataException("Invalid player ID.");
                 PlayerId = playerId;
+                _joinTick = packet.Tick;
+                _ready = packet.Tick == 0;
                 break;
-            case NetworkPacketKind.Frame when PlayerId > 0:
+            case NetworkPacketKind.Frame when PlayerId > 0 && _ready:
                 Timeline.ApplyAuthoritativeFrame(NetworkFrameCodec.Decode(packet, Timeline.Settings));
                 break;
             case NetworkPacketKind.Snapshot when PlayerId > 0:
+                if (!_ready && packet.Tick < _joinTick)
+                    throw new InvalidDataException("The initial snapshot predates the session welcome.");
                 Timeline.ApplySnapshot(new NetworkSnapshot(packet.Tick, packet.Payload));
+                _ready = true;
                 break;
             default:
                 throw new InvalidDataException("Unexpected network packet.");
@@ -116,6 +124,8 @@ public sealed class NetworkClient
 
     public int Advance(TimeSpan elapsed)
     {
+        if (PlayerId <= 0 || !_ready)
+            throw new InvalidOperationException("The client needs the initial session snapshot before advancing.");
         int count = Timeline.Advance(elapsed, tick =>
         {
             var inputs = new Dictionary<int, ReadOnlyMemory<byte>>();
