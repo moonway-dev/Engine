@@ -17,6 +17,8 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     public float ReverseTorque = 2300f;
     [InspectorRange(20f, 350f)]
     public float MaxSpeedKmh = 265f;
+    [InspectorRange(1f, 8f)]
+    public float SpeedLimiterExponent = 1f;
     [InspectorRange(100f, 25000f)]
     public float BrakeTorque = 7800f;
     [InspectorRange(0f, 1f)]
@@ -50,6 +52,12 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     public float EngineBrakingFraction = 0.025f;
 
     public bool AllWheelDrive;
+    [InspectorTooltip("Use the front axle when all-wheel drive is disabled.")]
+    public bool FrontWheelDrive;
+    [InspectorRange(0.1f, 2f)]
+    public float FrontLateralGrip = 1.05f;
+    [InspectorRange(0.1f, 2f)]
+    public float RearLateralGrip = 1f;
 
     [InspectorRange(500f, 3000f)]
     public float IdleRpm = 650f;
@@ -57,8 +65,18 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     public float MaxRpm = 6500f;
     [InspectorRange(0f, 1f)]
     public float EngineVolume = 0.5f;
+    [InspectorRange(0.7f, 1.3f)]
+    public float EngineSamplePitch = 1f;
     [InspectorRange(20f, 240f)]
     public float ExhaustResonance = 38f;
+    [InspectorRange(0f, 2f)]
+    public float ExhaustBass = 1f;
+    [InspectorRange(0f, 2f)]
+    public float ExhaustHarmonics = 1f;
+    [InspectorRange(0f, 2f)]
+    public float ExhaustPulse = 1f;
+    [InspectorRange(200f, 1600f)]
+    public float ExhaustFilterHz = 540f;
 
     [InspectorRange(0.5f, 6f)]
     public float BurnoutTorqueMultiplier = 1.35f;
@@ -104,6 +122,11 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     private float _restAngularDamping;
     private Transform? _steeringWheel;
     private Quaternion _steeringWheelRestRotation = Quaternion.Identity;
+    private readonly record struct EngineAudioLayer(AudioSource Source, float Rpm);
+    private EngineAudioLayer[] _engineLayers = [];
+    private EngineAudioLayer[] _intakeLayers = [];
+    private float _layerRpm;
+    private float _layerLoad;
     private AudioSource? _audioSource;
     private int _audioSampleRate = 44100;
     [RollbackState] private float _steer;
@@ -119,6 +142,8 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     private ParticleSystem[] _tireSmoke = [];
     private float _smokeIntensity;
     private float _smokeApplied = -1f;
+    private float _frontSmokeIntensity;
+    private float _frontSmokeApplied = -1f;
     private ParticleCurve? _smokeBaseRate;
     private ParticleCurve? _smokeBaseSpeed;
     private ParticleCurve? _smokeBaseSize;
@@ -134,6 +159,14 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     private float _rightLowPass;
     private float _leftMuffler;
     private float _rightMuffler;
+    private uint _exhaustNoiseSeed = 0x92D68CA2u;
+    private float _exhaustNoise;
+    private float _leftBurst, _rightBurst;
+    private readonly float[] _exhaustPipeLeft = new float[8192];
+    private readonly float[] _exhaustPipeRight = new float[8192];
+    private int _exhaustPipePosition;
+    private float _exhaustOutputLeft, _exhaustOutputRight;
+    private float _exhaustDcLeft, _exhaustDcRight;
     private float _pulseDecay;
     private float _pulseSin1, _pulseCos1;
     private float _pulseSin2, _pulseCos2;
@@ -199,6 +232,10 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _steeringWheel = SteeringWheel.Resolve(Scene)?.Transform;
         if (_steeringWheel is not null)
             _steeringWheelRestRotation = _steeringWheel.LocalRotation;
+        _engineLayers = FindEngineLayers("EngineRPM_");
+        _intakeLayers = FindEngineLayers("EngineIntake_");
+        _layerRpm = IdleRpm;
+        _layerLoad = 0f;
         _audioSource = GetComponent<AudioSource>();
         _audioSampleRate = Math.Max(1, _audioSource?.ProceduralSampleRate ?? 44100);
         InitializeAudioCoefficients();
@@ -227,6 +264,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         }
         _smokeIntensity = 0f;
         _smokeApplied = -1f;
+        _frontSmokeIntensity = 0f;
+        _frontSmokeApplied = -1f;
     }
 
     private void SubscribeInput()
@@ -266,13 +305,14 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             wheels[i] = new(state.Travel, state.Roll, state.SteeringDegrees);
         }
         if (float.IsFinite(_smokeIntensity))
-            _identity.SetState(new VehicleState(_username, _smokeIntensity, wheels));
+            _identity.SetState(new VehicleState(_username, _smokeIntensity, wheels, _engineRpm, _throttle, _frontSmokeIntensity));
     }
 
     private void ApplyPresentation()
     {
         if (_identity is null || !_identity.TryGetState(out VehicleState? state) || state?.Wheels is null
-            || state.Wheels.Length != _wheels.Length || !float.IsFinite(state.Smoke) || state.Smoke < 0f || state.Smoke > 1f)
+            || state.Wheels.Length != _wheels.Length || !float.IsFinite(state.Smoke) || state.Smoke < 0f || state.Smoke > 1f
+            || !float.IsFinite(state.FrontSmoke) || state.FrontSmoke < 0f || state.FrontSmoke > 1f)
             return;
         foreach (VehicleWheelPresentation wheel in state.Wheels)
             if (!float.IsFinite(wheel.Travel) || !float.IsFinite(wheel.Roll) || !float.IsFinite(wheel.Steering)) return;
@@ -282,6 +322,11 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             _wheels[i].ApplyNetworkVisualState(new WheelVisualState(wheel.Travel, wheel.Roll, wheel.Steering));
         }
         _smokeIntensity = state.Smoke;
+        _frontSmokeIntensity = state.FrontSmoke;
+        if (float.IsFinite(state.EngineRpm) && state.EngineRpm > 0f)
+            _engineRpm = Math.Clamp(state.EngineRpm, IdleRpm, MaxRpm);
+        if (float.IsFinite(state.Throttle))
+            _throttle = Math.Clamp(state.Throttle, -1f, 1f);
         UpdateTireSmoke();
     }
 
@@ -304,6 +349,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         }
         else if (_network?.IsServer == true) PublishPresentation();
         else if (_network?.IsClientOnly == true && !(localOwner && _network.ClientPrediction)) ApplyPresentation();
+        UpdateEngineLayers();
         if (_network is not null && _network.IsNetworked && _identity is not null)
         {
             if (!localOwner) return;
@@ -342,25 +388,71 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             (actions.IsDown(positive) ? 1f : 0f) - (actions.IsDown(negative) ? 1f : 0f);
     }
 
+    private EngineAudioLayer[] FindEngineLayers(string prefix) => Owner.GetComponentsInChildren<AudioSource>()
+        .Where(source => source.Owner.Name.StartsWith(prefix, StringComparison.Ordinal))
+        .Select(source => (Source: source, Valid: float.TryParse(source.Owner.Name.AsSpan(prefix.Length), out float rpm), Rpm: rpm))
+        .Where(layer => layer.Valid && layer.Rpm > 0f)
+        .Select(layer => new EngineAudioLayer(layer.Source, layer.Rpm))
+        .OrderBy(layer => layer.Rpm).ToArray();
+
+    private void UpdateEngineLayers()
+    {
+        if (_engineLayers.Length == 0 && _intakeLayers.Length == 0)
+            return;
+        float dt = Math.Clamp(Time.DeltaTime, 0f, 0.1f);
+        _layerRpm += (Math.Clamp(_engineRpm, IdleRpm, MaxRpm) - _layerRpm) * (1f - MathF.Exp(-dt / 0.025f));
+        _layerLoad += (Math.Clamp(MathF.Abs(_throttle), 0f, 1f) - _layerLoad) * (1f - MathF.Exp(-dt / 0.12f));
+        float volume = Math.Clamp(EngineVolume, 0f, 1f) * (0.65f + 0.35f * _layerLoad);
+        float loadBlend = 0.30f + 0.55f * _layerLoad;
+        SetEngineLayerVolumes(_engineLayers, volume * (_intakeLayers.Length == 0 ? 1f : loadBlend));
+        SetEngineLayerVolumes(_intakeLayers, volume * (_engineLayers.Length == 0 ? 1f : 1f - loadBlend));
+    }
+
+    private void SetEngineLayerVolumes(EngineAudioLayer[] layers, float volume)
+    {
+        if (layers.Length == 0)
+            return;
+        int upper = 0;
+        while (upper < layers.Length && layers[upper].Rpm < _layerRpm)
+            upper++;
+        int lower = Math.Clamp(upper - 1, 0, layers.Length - 1);
+        upper = Math.Clamp(upper, 0, layers.Length - 1);
+        float blend = lower == upper ? 0f : Math.Clamp((_layerRpm - layers[lower].Rpm)
+            / (layers[upper].Rpm - layers[lower].Rpm), 0f, 1f);
+        for (int i = 0; i < layers.Length; i++)
+        {
+            var layer = layers[i];
+            float weight = lower == upper ? (i == lower ? 1f : 0f)
+                : i == lower ? 1f - blend
+                : i == upper ? blend : 0f;
+            layer.Source.Volume = volume * weight;
+            layer.Source.Pitch = Math.Clamp(_layerRpm / (layer.Rpm * 0.92f) * EngineSamplePitch, 0.45f, 2f);
+        }
+    }
+
     private void UpdateTireSmoke()
     {
         if (_tireSmoke.Length == 0)
             return;
-        float intensity = _smokeIntensity;
-        if (MathF.Abs(intensity - _smokeApplied) < 0.05f)
+        if (MathF.Abs(_smokeIntensity - _smokeApplied) < 0.05f
+            && MathF.Abs(_frontSmokeIntensity - _frontSmokeApplied) < 0.05f
+            && (_smokeIntensity <= 0.01f) == (_smokeApplied <= 0.01f)
+            && (_frontSmokeIntensity <= 0.01f) == (_frontSmokeApplied <= 0.01f))
             return;
-        _smokeApplied = intensity;
-        float rate = intensity <= 0.01f ? 0f : MathUtil.Lerp(12f, 85f, intensity);
-        float speedMin = MathUtil.Lerp(0.4f, 0.9f, intensity);
-        float speedMax = MathUtil.Lerp(0.8f, 1.6f, intensity);
-        float sizeMin = MathUtil.Lerp(0.35f, 0.55f, intensity);
-        float sizeMax = MathUtil.Lerp(0.55f, 0.85f, intensity);
-        float lifeMin = MathUtil.Lerp(1.1f, 1.6f, intensity);
-        float lifeMax = MathUtil.Lerp(1.8f, 2.6f, intensity);
-        float alphaMin = MathUtil.Lerp(0.18f, 0.34f, intensity);
-        float alphaMax = MathUtil.Lerp(0.28f, 0.46f, intensity);
+        _smokeApplied = _smokeIntensity;
+        _frontSmokeApplied = _frontSmokeIntensity;
         foreach (ParticleSystem particles in _tireSmoke)
         {
+            float intensity = particles.Owner.Name.StartsWith("TireSmokeF", StringComparison.OrdinalIgnoreCase) ? _frontSmokeIntensity : _smokeIntensity;
+            float rate = intensity <= 0.01f ? 0f : MathUtil.Lerp(12f, 85f, intensity);
+            float speedMin = MathUtil.Lerp(0.4f, 0.9f, intensity);
+            float speedMax = MathUtil.Lerp(0.8f, 1.6f, intensity);
+            float sizeMin = MathUtil.Lerp(0.35f, 0.55f, intensity);
+            float sizeMax = MathUtil.Lerp(0.55f, 0.85f, intensity);
+            float lifeMin = MathUtil.Lerp(1.1f, 1.6f, intensity);
+            float lifeMax = MathUtil.Lerp(1.8f, 2.6f, intensity);
+            float alphaMin = MathUtil.Lerp(0.18f, 0.34f, intensity);
+            float alphaMax = MathUtil.Lerp(0.28f, 0.46f, intensity);
             particles.Emission.RateOverTime = ParticleCurve.ConstantValue(rate);
             particles.Main.StartSpeed = ParticleCurve.ConstantValue(speedMin, speedMax);
             particles.Main.StartSize = ParticleCurve.ConstantValue(sizeMin, sizeMax);
@@ -381,6 +473,10 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     public override void OnDisable()
     {
+        foreach (var layer in _engineLayers)
+            layer.Source.Volume = 0f;
+        foreach (var layer in _intakeLayers)
+            layer.Source.Volume = 0f;
         _inputSubscription?.Dispose();
         _inputSubscription = null;
         if (_rigidbody is not null)
@@ -533,7 +629,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         bool reversing = throttle < 0f && forwardSpeed < 1.5f;
         bool braking = (throttle < 0f && forwardSpeed >= 1.5f) ||
                        (throttle > 0f && forwardSpeed < -1.5f);
-        float speedLimit = MathUtil.Clamp(1f - speedKmh / MathF.Max(MaxSpeedKmh, 1f), 0f, 1f);
+        float speedFraction = MathUtil.Clamp(speedKmh / MathF.Max(MaxSpeedKmh, 1f), 0f, 1f);
+        float speedLimit = 1f - MathF.Pow(speedFraction, Math.Clamp(SpeedLimiterExponent, 1f, 8f));
         float launchTorqueScale = 1f + (PostBurnoutLaunchMultiplier - 1f) * launchFactor;
         float gearTorqueScale = reversing ? 1f : GearTorqueMultipliers[Math.Clamp(_currentGear - 1, 0, GearTorqueMultipliers.Length - 1)];
         float shiftTorqueScale = _gearShiftTimer > 0f ? 0.88f : 1f;
@@ -548,11 +645,11 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         {
             bool front = wheel.LocalAnchor.Z < 0f;
             wheel.SteerAngle = front ? _steer : 0f;
-            wheel.LateralGrip = front ? 1.05f : 1f;
+            wheel.LateralGrip = front ? FrontLateralGrip : RearLateralGrip;
             wheel.MotorTorque = 0f;
             wheel.BrakeTorque = 0f;
             wheel.SpinInPlace = false;
-            bool driven = AllWheelDrive || !front;
+            bool driven = AllWheelDrive || front == FrontWheelDrive;
 
             if (_burnoutInput && !burnout)
             {
@@ -562,14 +659,14 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
             if (burnout)
             {
-                if (front)
+                if (!driven)
                 {
                     wheel.BrakeTorque = BurnoutHoldBrakeTorque;
                     wheel.LateralGrip = BurnoutFrontLateralGrip;
                 }
                 else
                 {
-                    wheel.MotorTorque = driveTorque * BurnoutTorqueMultiplier * _burnoutSpin;
+                    wheel.MotorTorque = driveTorque * BurnoutTorqueMultiplier * _burnoutSpin * (AllWheelDrive ? 0.5f : 1f);
                     wheel.SpinInPlace = true;
                     wheel.LateralGrip = BurnoutRearGrip;
                 }
@@ -605,7 +702,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
                 wheel.MotorTorque = driveTorque;
                 wheel.SpinInPlace = !wheel.IsGrounded;
                 if (!front && launchFactor > 0f)
-                    wheel.LateralGrip = MathUtil.Lerp(1f, 1.35f, launchFactor);
+                    wheel.LateralGrip = MathUtil.Lerp(RearLateralGrip, RearLateralGrip * 1.35f, launchFactor);
             }
             else if (driven && MathF.Abs(driveTorque) > MathUtil.Epsilon)
             {
@@ -631,8 +728,10 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
                 ? MathUtil.Clamp(speedKmh / 70f, 0.35f, 1f)
                 : 0f;
             float burnoutSmoke = burnout ? MathUtil.Clamp(_burnoutIntensity, 0f, 1f) : 0f;
-            float smokeTarget = MathF.Max(burnoutSmoke, MathF.Max(driftSmoke, handbrakeSmoke));
+            float smokeTarget = MathF.Max(AllWheelDrive || !FrontWheelDrive ? burnoutSmoke : 0f, MathF.Max(driftSmoke, handbrakeSmoke));
             _smokeIntensity = MathUtil.MoveTowards(_smokeIntensity, smokeTarget, 3.5f * deltaTime);
+            float frontSmokeTarget = AllWheelDrive || FrontWheelDrive ? burnoutSmoke : 0f;
+            _frontSmokeIntensity = MathUtil.MoveTowards(_frontSmokeIntensity, frontSmokeTarget, 3.5f * deltaTime);
             UpdateTireSmoke();
             UpdateSteeringWheel();
         }
@@ -651,11 +750,13 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             float inertiaEstimate = mass * 2.1f;
             Vector3 up = Transform.Up;
             float currentYawRate = Vector3.Dot(Physics.GetAngularVelocity(Owner), up);
-            float targetYawRate = -steerInput * BurnoutMaxYawRate;
+            float targetYawRate = (FrontWheelDrive && !AllWheelDrive ? steerInput : -steerInput) * BurnoutMaxYawRate;
             float desiredYawAccel = MathUtil.Clamp((targetYawRate - currentYawRate) * BurnoutTurnTorque, -BurnoutTurnTorque * 2f, BurnoutTurnTorque * 2f);
             Physics.AddAngularImpulse(Owner, up * (desiredYawAccel * inertiaEstimate * deltaTime));
 
-            float pivotDistance = GetFrontAxleDistance() + BurnoutPivotForwardOffset;
+            float pivotDistance = AllWheelDrive ? 0f : FrontWheelDrive
+                ? -GetRearAxleDistance() - BurnoutPivotForwardOffset
+                : GetFrontAxleDistance() + BurnoutPivotForwardOffset;
             Vector3 pivotWorld = Transform.Position + Transform.Forward * pivotDistance;
             Vector3 offsetFromPivot = Transform.Position - pivotWorld;
             float controlledYawRate = currentYawRate + desiredYawAccel * deltaTime;
@@ -680,6 +781,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
     {
         _smokeIntensity = 0f;
         _smokeApplied = -1f;
+        _frontSmokeIntensity = 0f;
+        _frontSmokeApplied = -1f;
         if (_tireSmoke.Length == 0 || _smokeBaseRate is null)
             return;
         foreach (ParticleSystem particles in _tireSmoke)
@@ -716,8 +819,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _audioLoad = loadStart;
         float engineVolume = Math.Clamp(EngineVolume, 0f, 1f);
 
-        float firstStepRadians = rpmFirstSample * 4.68f / rate * (MathF.PI / 360f);
-        float lastStepRadians = rpmEnd * 4.68f / rate * (MathF.PI / 360f);
+        float firstStepRadians = rpmFirstSample * 6f / rate * (MathF.PI / 360f);
+        float lastStepRadians = rpmEnd * 6f / rate * (MathF.PI / 360f);
         float engineStepSin = MathF.Sin(firstStepRadians);
         float engineStepCos = MathF.Cos(firstStepRadians);
         float lastStepSin = MathF.Sin(lastStepRadians);
@@ -735,6 +838,15 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         float pulseCos3 = _pulseCos3;
         float lowPass = _lowPassCoefficient;
         float mufflerPass = _mufflerCoefficient;
+        float bass = Math.Clamp(ExhaustBass, 0f, 2f);
+        float harmonics = Math.Clamp(ExhaustHarmonics, 0f, 2f);
+        float pulse = Math.Clamp(ExhaustPulse, 0f, 2f);
+        float noiseFilter = 1f - MathF.Exp(-2f * MathF.PI * 650f / rate);
+        float burstDecay = MathF.Exp(-1f / (rate * 0.006f));
+        float exhaustFilter = 1f - MathF.Exp(-2f * MathF.PI * Math.Clamp(ExhaustFilterHz, 200f, 1600f) / rate);
+        float dcFilter = 1f - MathF.Exp(-2f * MathF.PI * 22f / rate);
+        int pipeDelay = Math.Clamp((int)(rate * 0.0037f), 1, _exhaustPipeLeft.Length - 1);
+        int reflectionDelay = Math.Clamp((int)(rate * 0.0083f), 1, _exhaustPipeLeft.Length - 1);
 
         float phaseRadians = _engineCyclePhase * (MathF.PI / 360f);
         _engineOscSin = MathF.Sin(phaseRadians);
@@ -743,7 +855,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         for (int i = 0; i < frames; i++)
         {
             _audioRpm = rpmTarget + (_audioRpm - rpmTarget) * rpmDecayPerSample;
-            float phaseStepDegrees = _audioRpm * 4.68f / rate;
+            float phaseStepDegrees = _audioRpm * 6f / rate;
 
             _audioLoad = targetLoad + (_audioLoad - targetLoad) * loadDecayPerSample;
             float sampleLoad = Math.Clamp(_audioLoad, 0f, 1f);
@@ -785,17 +897,26 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             float cos4 = cos2 * cos2 - sin2 * sin2;
             float sin8 = 2f * sin4 * cos4;
             float cos8 = cos4 * cos4 - sin4 * sin4;
-            float sin12 = sin8 * cos4 + cos8 * sin4;
-            float cos12 = cos8 * cos4 - sin8 * sin4;
+            float sin16 = 2f * sin8 * cos8;
+            float cos16 = cos8 * cos8 - sin8 * sin8;
+            float sin24 = sin16 * cos8 + cos16 * sin8;
+            float cos24 = cos16 * cos8 - sin16 * sin8;
 
             float subBass = baseSin * Cos08 + baseCos * Sin08;
-            float rumble = sin2 * Cos24 + cos2 * Sin24;
-            float firingFundamental = sin4;
-            float secondHarmonic = sin8 * Cos18 + cos8 * Sin18;
-            float thirdHarmonic = sin12 * Cos34 + cos12 * Sin34;
-            float engineBody = subBass * 0.30f + rumble * 0.42f +
-                               firingFundamental * 0.20f + secondHarmonic * 0.055f +
-                               thirdHarmonic * 0.008f;
+            float rumble = sin4 * Cos24 + cos4 * Sin24;
+            float firingFundamental = sin8;
+            float secondHarmonic = sin16 * Cos18 + cos16 * Sin18;
+            float thirdHarmonic = sin24 * Cos34 + cos24 * Sin34;
+            float engineBody = (subBass * 0.08f + rumble * 0.26f) * bass +
+                               (firingFundamental * 0.10f + secondHarmonic * (0.025f + sampleLoad * 0.02f) +
+                               thirdHarmonic * 0.006f) * harmonics;
+            _exhaustNoiseSeed ^= _exhaustNoiseSeed << 13;
+            _exhaustNoiseSeed ^= _exhaustNoiseSeed >> 17;
+            _exhaustNoiseSeed ^= _exhaustNoiseSeed << 5;
+            float noise = (_exhaustNoiseSeed & 0x00FFFFFFu) / 8388608f - 1f;
+            _exhaustNoise += (noise - _exhaustNoise) * noiseFilter;
+            _leftBurst *= burstDecay;
+            _rightBurst *= burstDecay;
 
             float leftAttack = 1f;
             if (_leftAttackTime < 0.0018f)
@@ -820,8 +941,22 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             _leftMuffler += (_leftLowPass - _leftMuffler) * mufflerPass;
             _rightMuffler += (_rightLowPass - _rightMuffler) * mufflerPass;
 
-            float rawL = (engineBody * 0.79f + _leftLowPass * 0.13f + _leftMuffler * 0.08f) * loadGain;
-            float rawR = (engineBody * 0.79f + _rightLowPass * 0.13f + _rightMuffler * 0.08f) * loadGain;
+            int near = (_exhaustPipePosition - pipeDelay + _exhaustPipeLeft.Length) % _exhaustPipeLeft.Length;
+            int far = (_exhaustPipePosition - reflectionDelay + _exhaustPipeLeft.Length) % _exhaustPipeLeft.Length;
+            float turbulence = 1f + _exhaustNoise * (0.25f + sampleLoad * 0.25f);
+            float sourceL = _leftBurst * turbulence;
+            float sourceR = _rightBurst * turbulence;
+            float pipeL = sourceL + _exhaustPipeLeft[near] * 0.45f - _exhaustPipeLeft[far] * 0.30f;
+            float pipeR = sourceR + _exhaustPipeRight[near] * 0.45f - _exhaustPipeRight[far] * 0.30f;
+            _exhaustPipeLeft[_exhaustPipePosition] = sourceL + _exhaustPipeLeft[far] * 0.2f;
+            _exhaustPipeRight[_exhaustPipePosition] = sourceR + _exhaustPipeRight[far] * 0.2f;
+            _exhaustPipePosition = (_exhaustPipePosition + 1) % _exhaustPipeLeft.Length;
+            _exhaustOutputLeft += (pipeL - _exhaustOutputLeft) * exhaustFilter;
+            _exhaustOutputRight += (pipeR - _exhaustOutputRight) * exhaustFilter;
+            _exhaustDcLeft += (_exhaustOutputLeft - _exhaustDcLeft) * dcFilter;
+            _exhaustDcRight += (_exhaustOutputRight - _exhaustDcRight) * dcFilter;
+            float rawL = (engineBody * 0.12f + (_exhaustOutputLeft - _exhaustDcLeft) * pulse * 0.9f + _leftMuffler * 0.08f) * loadGain;
+            float rawR = (engineBody * 0.12f + (_exhaustOutputRight - _exhaustDcRight) * pulse * 0.9f + _rightMuffler * 0.08f) * loadGain;
             float outL = rawL / (1f + MathF.Abs(rawL) * 0.28f);
             float outR = rawR / (1f + MathF.Abs(rawR) * 0.28f);
             outL = Math.Clamp(outL * volume, -1f, 1f);
@@ -891,7 +1026,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _pulseCos2 = MathF.Cos(step2);
         _pulseSin3 = MathF.Sin(step3);
         _pulseCos3 = MathF.Cos(step3);
-        _lowPassCoefficient = 1f - MathF.Exp(-2f * MathF.PI * 540f / rate);
+        _lowPassCoefficient = 1f - MathF.Exp(-2f * MathF.PI * Math.Clamp(ExhaustFilterHz, 200f, 1600f) / rate);
         _mufflerCoefficient = 1f - MathF.Exp(-2f * MathF.PI * 185f / rate);
     }
 
@@ -914,6 +1049,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _leftAttackRes3Sin = 0.035f * SinPulse3;
         _leftAttackRes3Cos = 0.035f * CosPulse3;
         _leftAttackTime = 0f;
+        _leftBurst = 1f;
     }
 
     private void TriggerRightExhaustPulse()
@@ -926,6 +1062,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _rightAttackRes3Sin = 0.035f * SinPulse3;
         _rightAttackRes3Cos = 0.035f * CosPulse3;
         _rightAttackTime = 0f;
+        _rightBurst = 1f;
     }
 
     private void MergeLeftAttackToTail()
@@ -958,6 +1095,11 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     private void ResetExhaustResonators()
     {
+        _exhaustNoise = _leftBurst = _rightBurst = 0f;
+        _exhaustOutputLeft = _exhaustOutputRight = _exhaustDcLeft = _exhaustDcRight = 0f;
+        _exhaustPipePosition = 0;
+        Array.Clear(_exhaustPipeLeft);
+        Array.Clear(_exhaustPipeRight);
         _leftRes1Sin = _leftRes1Cos = 0f;
         _leftRes2Sin = _leftRes2Cos = 0f;
         _leftRes3Sin = _leftRes3Cos = 0f;
@@ -1061,6 +1203,21 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             if (wheel.LocalAnchor.Z < 0f)
             {
                 sum += MathF.Abs(wheel.LocalAnchor.Z);
+                count++;
+            }
+        }
+        return count > 0 ? sum / count : 1.35f;
+    }
+
+    private float GetRearAxleDistance()
+    {
+        float sum = 0f;
+        int count = 0;
+        foreach (WheelCollider wheel in _wheels)
+        {
+            if (wheel.LocalAnchor.Z > 0f)
+            {
+                sum += wheel.LocalAnchor.Z;
                 count++;
             }
         }

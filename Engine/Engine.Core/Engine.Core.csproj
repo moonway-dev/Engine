@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="..\..\ThirdParty\kcp2k\kcp2k.csproj" />
+    <ProjectReference Include="..\..\ThirdParty\Steamworks\Steamworks.csproj" />
   </ItemGroup>
 </Project>

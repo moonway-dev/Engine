@@ -145,7 +145,7 @@ public sealed class PlayModeControllerTests : IDisposable
         Assert.True(manager.StartHostAndLoadScene("game.scene"));
         Assert.Equal("Loading scene", manager.Status);
         Assert.Same(menuPlayScene, _host.ActiveScene);
-        controller.AdvanceStartup();
+        CompleteTransition(controller);
 
         SceneModel gamePlayScene = _host.ActiveScene!;
         Assert.NotSame(menuPlayScene, gamePlayScene);
@@ -176,13 +176,13 @@ public sealed class PlayModeControllerTests : IDisposable
         root.DontDestroyOnLoad();
         Assert.Throws<InvalidOperationException>(() => child.DontDestroyOnLoad());
         Assert.True(initial.LoadScene("first.scene"));
-        controller.AdvanceStartup();
+        CompleteTransition(controller);
         SceneModel first = _host.ActiveScene!;
         Assert.Same(root, first.FindById(root.Id));
         Assert.Same(child, first.FindById(child.Id));
         Assert.Null(first.FindByName("Ground"));
         Assert.True(first.LoadScene("second.scene"));
-        controller.AdvanceStartup();
+        CompleteTransition(controller);
         Assert.Same(root, _host.ActiveScene!.FindById(root.Id));
         Assert.Same(child, _host.ActiveScene!.FindById(child.Id));
         root.Destroy();
@@ -203,12 +203,31 @@ public sealed class PlayModeControllerTests : IDisposable
         controller.EnterPlay();
         NetworkManager manager = Assert.Single(_host.ActiveScene!.AllComponents.OfType<NetworkManager>());
         Assert.True(manager.StartHostAndLoadScene("game.scene"));
-        controller.AdvanceStartup();
+        CompleteTransition(controller);
         Assert.True(manager.Owner.IsDontDestroyOnLoad);
         Assert.True(manager.LoadOfflineScene());
-        controller.AdvanceStartup();
+        CompleteTransition(controller);
         Assert.Same(manager, Assert.Single(_host.ActiveScene!.AllComponents.OfType<NetworkManager>()));
         Assert.Equal(NetworkMode.Offline, manager.Mode);
+    }
+
+    [Fact]
+    public void ReturningToSceneKeepsPersistentRootWhenSceneContainsItsOriginal()
+    {
+        GameObject screen = _scene.CreateObject("Loading Screen");
+        screen.AddComponent<UIDocument>();
+        SceneSerializer.Save(_scene, Path.Combine(_root, "menu.scene"));
+        SceneSerializer.Save(new SceneModel("Game"), Path.Combine(_root, "game.scene"));
+        using PlayModeController controller = CreateController();
+        controller.EnterPlay();
+        GameObject persistent = _host.ActiveScene!.FindById(screen.Id)!;
+        persistent.DontDestroyOnLoad();
+        Assert.True(_host.ActiveScene.LoadScene("game.scene"));
+        CompleteTransition(controller);
+        Assert.True(_host.ActiveScene!.LoadScene("menu.scene"));
+        CompleteTransition(controller);
+        Assert.Same(persistent, _host.ActiveScene!.FindById(screen.Id));
+        Assert.False(_host.ActiveScene.Loading.IsLoading);
     }
 
     [Fact]
@@ -225,6 +244,16 @@ public sealed class PlayModeControllerTests : IDisposable
         Assert.Equal(EditorPlayState.Paused, controller.State);
         controller.ExitPlay();
         Assert.Equal(EditorPlayState.Stopped, controller.State);
+    }
+
+    private void CompleteTransition(PlayModeController controller)
+    {
+        SceneModel previous = _host.ActiveScene!;
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            controller.AdvanceStartup();
+            return !ReferenceEquals(previous, _host.ActiveScene);
+        }, TimeSpan.FromSeconds(10)));
     }
 
     private sealed class StubHost : ISceneHost

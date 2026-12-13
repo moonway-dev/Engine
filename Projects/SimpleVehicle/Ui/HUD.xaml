@@ -72,12 +72,15 @@
             <Grid>
                 <StackPanel Margin="32,52,32,0" VerticalAlignment="Top" Spacing="8">
                     <TextBlock Text="PAUSED" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="30" FontWeight="Bold" Foreground="#FFF3F7FC"/>
+                    <TextBlock x:Name="SteamHostId" IsVisible="False" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="14" Foreground="#FFF3F7FC"/>
+                    <TextBlock x:Name="SteamInviteStatus" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="14" Foreground="#FFF3F7FC"/>
                 </StackPanel>
-                <Grid Width="380" Height="192" VerticalAlignment="Center">
-                    <Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="64"/><RowDefinition Height="64"/></Grid.RowDefinitions>
+                <Grid Width="380" Height="256" VerticalAlignment="Center">
+                    <Grid.RowDefinitions><RowDefinition Height="64"/><RowDefinition Height="64"/><RowDefinition Height="64"/><RowDefinition Height="64"/></Grid.RowDefinitions>
                     <Grid Grid.Row="0"><Border x:Name="PauseSelection0" Background="#384D8DCC" BorderBrush="#FF80B9F5" BorderThickness="3,0,0,0" Opacity="1"/><TextBlock Text="BACK TO MENU" Margin="32,0" VerticalAlignment="Center" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="18" FontWeight="SemiBold" Foreground="#FFF3F7FC"/></Grid>
                     <Grid Grid.Row="1"><Border x:Name="PauseSelection1" Background="#384D8DCC" BorderBrush="#FF80B9F5" BorderThickness="3,0,0,0" Opacity="0"/><TextBlock Text="SETTINGS" Margin="32,0" VerticalAlignment="Center" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="18" FontWeight="SemiBold" Foreground="#FFF3F7FC"/></Grid>
-                    <Grid Grid.Row="2"><Border x:Name="PauseSelection2" Background="#384D8DCC" BorderBrush="#FF80B9F5" BorderThickness="3,0,0,0" Opacity="0"/><TextBlock Text="EXIT" Margin="32,0" VerticalAlignment="Center" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="18" FontWeight="SemiBold" Foreground="#FFF3F7FC"/></Grid>
+                    <Grid Grid.Row="2"><Border x:Name="PauseSelection2" Background="#384D8DCC" BorderBrush="#FF80B9F5" BorderThickness="3,0,0,0" Opacity="0"/><TextBlock Text="INVITE FRIENDS" Margin="32,0" VerticalAlignment="Center" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="18" FontWeight="SemiBold" Foreground="#FFF3F7FC"/></Grid>
+                    <Grid Grid.Row="3"><Border x:Name="PauseSelection3" Background="#384D8DCC" BorderBrush="#FF80B9F5" BorderThickness="3,0,0,0" Opacity="0"/><TextBlock Text="EXIT" Margin="32,0" VerticalAlignment="Center" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="18" FontWeight="SemiBold" Foreground="#FFF3F7FC"/></Grid>
                 </Grid>
             </Grid>
         </Border>

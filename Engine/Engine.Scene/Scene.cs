@@ -19,6 +19,8 @@ public sealed class Scene
 
     public string Name { get; set; } = "Scene";
 
+    public SceneLoadingState Loading { get; set; } = new();
+
     public Func<SceneLoadRequest, bool>? SceneLoader { get; set; }
 
     public bool LoadScene(string path) => SceneLoader?.Invoke(new SceneLoadRequest(path)) ?? false;
@@ -188,9 +190,15 @@ public sealed class Scene
     {
         ArgumentNullException.ThrowIfNull(destination);
         GameObject[] roots = _rootObjects.Where(root => root.IsDontDestroyOnLoad).ToArray();
+        GameObject[] duplicates = roots.Select(root => destination.FindById(root.Id))
+            .Where(item => item is { Parent: null }).Cast<GameObject>().ToArray();
+        bool IsDuplicate(GameObject item) => duplicates.Any(root => ReferenceEquals(root, item) || root.IsAncestorOf(item));
         GameObject[] objects = roots.SelectMany(root => EnumerateHierarchy().Where(item => ReferenceEquals(item, root) || root.IsAncestorOf(item))).ToArray();
-        if (objects.Any(item => destination._objectsById.ContainsKey(item.Id) || item.Components.Any(component => destination._componentsById.ContainsKey(component.Id))))
+        if (objects.Any(item => destination._objectsById.TryGetValue(item.Id, out GameObject? other) && !IsDuplicate(other)
+            || item.Components.Any(component => destination._componentsById.TryGetValue(component.Id, out Component? existing) && !IsDuplicate(existing.Owner))))
             throw new InvalidOperationException("The destination already contains a persistent object or component ID.");
+        foreach (GameObject duplicate in duplicates)
+            destination.Remove(duplicate);
         foreach (GameObject root in roots)
             MoveRootTo(root, destination);
     }
@@ -412,6 +420,7 @@ public sealed class ComponentRegistry
         RegisterIfMissing(typeof(NetworkManager), () => new NetworkManager());
         RegisterIfMissing(typeof(TcpTransport), () => new TcpTransport());
         RegisterIfMissing(typeof(KcpTransport), () => new KcpTransport());
+        RegisterIfMissing(typeof(SteamTransport), () => new SteamTransport());
         RegisterIfMissing(typeof(NetworkAnimator), () => new NetworkAnimator());
         RegisterIfMissing(typeof(NetworkVisibility), () => new NetworkVisibility());
         RegisterIfMissing(typeof(NetworkStatistics), () => new NetworkStatistics());

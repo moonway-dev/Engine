@@ -134,6 +134,11 @@ public sealed class HudController : ScriptBehaviour
     {
         UIDocument document = _document!;
         var manager = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+        var steam = manager?.IsHost == true ? manager.Transport.Resolve<SteamTransport>(Scene) : null;
+        bool showSteamId = steam is not null && steam.LocalSteamId != "0";
+        document.SetVisible("SteamHostId", showSteamId);
+        if (showSteamId)
+            document.SetText("SteamHostId", $"SteamID: {steam!.LocalSteamId}");
         Vector3 velocity = _car is null ? Vector3.Zero
             : manager?.Mode == NetworkMode.Client && _car.GetComponent<NetworkTransform>() is { OwnerSimulatesPhysics: false } remote
                 ? remote.LinearVelocity

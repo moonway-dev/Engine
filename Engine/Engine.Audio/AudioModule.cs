@@ -20,6 +20,7 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         public bool UserPaused;
         public bool HasPose;
         public bool Procedural;
+        public bool ProceduralSpatial;
         public int ProceduralChannels = 1;
         public int ProceduralSampleRate = 44100;
         public int ProceduralChunkFrames = 512;
@@ -65,7 +66,7 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
     private readonly Dictionary<AudioSource, Voice> _voices = [];
     private readonly Dictionary<string, ClipEntry> _clips = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<PendingDecode> _decoding = [];
-    private readonly SemaphoreSlim _decodeGate = new(1, 1);
+    private readonly SemaphoreSlim _decodeGate = new(2, 2);
     private int _decodeGeneration;
     private IAudioBackend? _backend;
     private ILogger? _log;
@@ -145,6 +146,14 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
             && entry.Clip is not null;
     }
 
+    public bool IsClipPreloadComplete(string clip)
+    {
+        if (!_initialized || _disposed || !_enabled || _backend is not { IsAvailable: true })
+            return true;
+        string path = ResolveClipPath(clip);
+        return path.Length == 0 || _clips.TryGetValue(path, out ClipEntry? entry) && (entry.Clip is not null || entry.Failed);
+    }
+
     public float? GetClipDuration(string clip)
     {
         string path = ResolveClipPath(clip);
@@ -198,7 +207,7 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         ArgumentNullException.ThrowIfNull(scene);
         if (ReferenceEquals(_scene, scene))
             return;
-        StopAll();
+        StopSceneVoices();
         _scene = scene;
         _listenerWarningIssued = false;
         _listenerVelocityValid = false;
@@ -216,14 +225,19 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
 
     public void StopAll()
     {
-        foreach (AudioSource source in _voices.Keys.ToArray())
-            ReleaseVoice(source, resetWake: true);
+        StopSceneVoices();
         Interlocked.Increment(ref _decodeGeneration);
         _decoding.Clear();
         foreach (ClipEntry entry in _clips.Values)
             DeleteClipBuffer(entry);
         _clips.Clear();
         _decodedBytes = 0;
+    }
+
+    private void StopSceneVoices()
+    {
+        foreach (AudioSource source in _voices.Keys.ToArray())
+            ReleaseVoice(source, resetWake: true);
         if (_scene is not null)
         {
             foreach (GameObject gameObject in _scene.EnumerateHierarchy())
@@ -242,11 +256,13 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
 
     public void Update(in FrameTime frameTime)
     {
-        if (!_initialized || _disposed || !_enabled || _scene is null || _backend is not { IsAvailable: true })
+        if (!_initialized || _disposed || !_enabled || _backend is not { IsAvailable: true })
+            return;
+        HarvestDecodes();
+        if (_scene is null)
             return;
 
         float deltaTime = Math.Clamp(frameTime.DeltaTime, 1e-4f, 0.1f);
-        HarvestDecodes();
         SyncSources();
         UpdateListener(deltaTime);
         UpdateVoices(deltaTime);
@@ -470,16 +486,17 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         if (_backend is not { IsAvailable: true })
             return;
         voice.Procedural = true;
+        voice.ProceduralSpatial = IsSpatial(source);
         voice.ProceduralChannels = Math.Clamp(source.ProceduralChannels, 1, 2);
         voice.ProceduralSampleRate = Math.Clamp(source.ProceduralSampleRate, 1, 192000);
-        voice.ProceduralChunkFrames = 512;
+        voice.ProceduralChunkFrames = Math.Clamp(source.ProceduralChunkFrames, 64, 8192);
         voice.ProceduralFloatScratch = new float[voice.ProceduralChunkFrames * voice.ProceduralChannels];
         voice.UnderrunReported = false;
         ReleaseBuffer(voice);
         _backend.ClearQueuedBuffers(voice.Handle);
         _backend.UnbindBuffer(voice.Handle);
         voice.Buffer = 0;
-        const int bufferCount = 16;
+        const int bufferCount = 4;
         uint[] buffers = new uint[bufferCount];
         for (int i = 0; i < buffers.Length; i++)
         {
@@ -536,20 +553,23 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         foreach (IAudioFilterRead filter in source.AudioFilters)
             filter.OnAudioFilterRead(data, channels);
 
-        short[] samples = new short[data.Length];
-        for (int i = 0; i < data.Length; i++)
+        bool spatial = voice.ProceduralSpatial;
+        int outputChannels = spatial ? 1 : channels;
+        short[] samples = new short[voice.ProceduralChunkFrames * outputChannels];
+        for (int frame = 0; frame < voice.ProceduralChunkFrames; frame++)
         {
-            float sample = data[i];
-            if (!float.IsFinite(sample))
-                sample = 0f;
-            if (sample <= -1f)
-                samples[i] = short.MinValue;
-            else if (sample >= 1f)
-                samples[i] = short.MaxValue;
-            else
-                samples[i] = (short)(sample * 32767f);
+            for (int channel = 0; channel < outputChannels; channel++)
+            {
+                float sample = spatial && channels == 2
+                    ? (data[frame * channels] + data[frame * channels + 1]) * 0.5f
+                    : data[frame * channels + channel];
+                if (!float.IsFinite(sample))
+                    sample = 0f;
+                samples[frame * outputChannels + channel] = sample <= -1f ? short.MinValue
+                    : sample >= 1f ? short.MaxValue : (short)(sample * 32767f);
+            }
         }
-        AudioClip clip = new(string.Empty, voice.ProceduralSampleRate, channels, samples);
+        AudioClip clip = new(string.Empty, voice.ProceduralSampleRate, outputChannels, samples);
         _backend.QueueBuffer(voice.Handle, buffer, clip);
     }
 
@@ -557,6 +577,12 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
     {
         if (_backend is not { IsAvailable: true } || !voice.Procedural)
             return;
+        if (voice.ProceduralSpatial != IsSpatial(source))
+        {
+            StopVoice(voice, resetWake: false);
+            StartProceduralVoice(voice, source);
+            return;
+        }
         int processed = _backend.GetProcessedBufferCount(voice.Handle);
         if (processed <= 0)
             return;

@@ -48,6 +48,7 @@ public sealed class MenuController : ScriptBehaviour
 
     public override void OnUpdate()
     {
+        SteamInvite.Process(Scene, GameScene);
         if (_document is not { } document)
             return;
 
@@ -246,6 +247,10 @@ public sealed class MenuController : ScriptBehaviour
         if (network is null)
             return;
 
+        network.PlayerPrefabVariants = [new AssetReference("Prefabs/Audi_RS6.prefab"), new AssetReference("Prefabs/Chevrolet_Camaro.prefab"), new AssetReference("Prefabs/Lamborghini_Urus.prefab")];
+        network.SelectedPlayerPrefab = Array.IndexOf(new[] { "Mercedes", "Audi RS6", "Chevrolet Camaro", "Lamborghini Urus" }, Preferences.GetString("Vehicle", "Mercedes"));
+        if (network.SelectedPlayerPrefab < 0) network.SelectedPlayerPrefab = 0;
+
         if (_selected == 0 || _selected == 1)
         {
             network.StartHostAndLoadScene(GameScene);
@@ -274,5 +279,26 @@ public sealed class MenuController : ScriptBehaviour
         public float Y { get; }
         public float Width { get; }
         public float Height { get; }
+    }
+}
+
+internal static class SteamInvite
+{
+    private static string _address = string.Empty;
+    private static int _port;
+
+    public static void Process(Engine.Scene.Scene scene, string gameScene)
+    {
+        NetworkManager? network = scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+        SteamTransport? steam = network?.Owner.GetComponent<SteamTransport>();
+        if (network is null || steam is null) return;
+        if (steam.TryTakeInvite(out string address, out int port)) { _address = address; _port = port; }
+        if (_address.Length == 0) return;
+        network.Transport = steam.Id;
+        steam.VirtualPort = _port;
+        network.Address = _address;
+        network.PlayerPrefabVariants = [new AssetReference("Prefabs/Audi_RS6.prefab"), new AssetReference("Prefabs/Chevrolet_Camaro.prefab"), new AssetReference("Prefabs/Lamborghini_Urus.prefab")];
+        network.SelectedPlayerPrefab = Math.Max(0, Array.IndexOf(new[] { "Mercedes", "Audi RS6", "Chevrolet Camaro", "Lamborghini Urus" }, Preferences.GetString("Vehicle", "Mercedes")));
+        if (network.StartClientAndLoadScene(gameScene)) _address = string.Empty;
     }
 }

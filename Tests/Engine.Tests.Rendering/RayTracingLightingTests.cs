@@ -224,6 +224,9 @@ public sealed class RayTracingLightingTests
         SetField(renderer, gameView ? "_gameForwardPass" : "_forwardPass", forward);
         SetField(renderer, gameView ? "_gameDepth" : "_mainDepth", depth);
         SetField(renderer, gameView ? "_gameShadowDepth" : "_shadowDepth", shadow);
+        RenderGraphResource rtVisibility = graph.DeclareTransientTexture("RtVisibility", new TextureDescription { Extent = extent, Format = TextureFormat.R16G16B16A16Float });
+        SetField(renderer, "_rtVisibility", rtVisibility);
+        SetField(renderer, gameView ? "_gameRtResolvedVisibility" : "_rtResolvedVisibility", rtVisibility);
         using IBuffer lightBuffer = device.CreateBuffer(new BufferDescription { Size = 64, Usage = BufferUsage.Storage, Memory = MemoryUsage.GpuOnly });
         SetField(renderer, "_clusterLightInput", graph.ImportBuffer("Lights", lightBuffer));
         object lists = typeof(RendererModule).GetMethod("AddClusterLightCullPass", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -241,6 +244,7 @@ public sealed class RayTracingLightingTests
         Assert.False(target.ClearOnLoad);
         Assert.Contains(glass.Accesses, access => access.Resource == depth && access.Usage == ResourceUsageKind.DepthAttachmentRead);
         Assert.DoesNotContain(glass.Accesses, access => access.Usage == ResourceUsageKind.DepthAttachmentWrite);
+        Assert.DoesNotContain(glass.Accesses, access => access.Resource == rtVisibility);
         Assert.False(glass.ShouldExecute!());
         List<RayTracingDrawItem> draws = (List<RayTracingDrawItem>)typeof(RendererModule)
             .GetField(gameView ? "_gamePreparedDrawItems" : "_scenePreparedDrawItems", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;

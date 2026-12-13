@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Steamworks.NET</AssemblyName>
+    <DefineConstants>$(DefineConstants);STEAMWORKS_WIN;STEAMWORKS_X64</DefineConstants>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RepositoryUrl>https://github.com/rlabrecque/Steamworks.NET</RepositoryUrl>
+    <RepositoryCommit>ea51b029a5dbcb47a99d3c1fac930b811672ed32</RepositoryCommit>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Native/steam_api64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="steam_api64.dll" />
+    <None Update="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" TargetPath="Data/ThirdParty/Steamworks.NET/LICENSE.txt" />
+  </ItemGroup>
+</Project>

@@ -431,7 +431,12 @@ public sealed partial class RendererModule : IUpdatableModule
     public bool RayTracingEnabled
     {
         get => _rtMasterEnabled;
-        set => _rtMasterEnabled = value;
+        set
+        {
+            if (_rtMasterEnabled == value) return;
+            _rtMasterEnabled = value;
+            ResetTemporalHistory();
+        }
     }
 
     public bool RayTracingReflectionsEnabled
@@ -899,6 +904,11 @@ public sealed partial class RendererModule : IUpdatableModule
     public double GraphExecuteMilliseconds { get; private set; }
     public int RtStageChangeCount => _rtQualityController.StageChangeCount;
     public int RtTraceSkipCount { get; private set; }
+
+    public bool SceneWarmup { get; set; }
+
+    public bool SceneRayTracingReady => !_lastRtMasterEnabled || _sceneRtDrawItems.Count == 0
+        || (_sceneRayTracingScene is { PendingGeometryBuilds: 0 } && _sceneRtCanTraceThisFrame);
     public int RtPendingGeometryBuilds => Math.Max(_gameRayTracingScene?.PendingGeometryBuilds ?? 0, _sceneRayTracingScene?.PendingGeometryBuilds ?? 0);
 
     public double LastRtGeometryBuildMilliseconds => Math.Max(_gameRayTracingScene?.LastGeometryBuildMilliseconds ?? 0.0, _sceneRayTracingScene?.LastGeometryBuildMilliseconds ?? 0.0);
@@ -1361,7 +1371,7 @@ public sealed partial class RendererModule : IUpdatableModule
             AddForwardColor(_forwardPass, _rtDiffuseResponse!);
         }
         _graph.ReadsShader(_forwardPass, _shadowDepth!, PipelineStages.FragmentShader);
-        if (_rayTracingEnabled && _rtNormalRoughness is not null)
+        if (_lastRtMasterEnabled && _rtNormalRoughness is not null)
             AddRtShadowChain(gameView: false, sceneExtent, _forwardPass);
 
         RenderGraphPass? temporalPass = null;
@@ -1446,7 +1456,7 @@ public sealed partial class RendererModule : IUpdatableModule
             bloomPass = _graph.AddComputePass("Bloom", (commandBuffer, graph) => ExecuteBloomPass(commandBuffer, graph, bloomSource, _bloomTarget!));
             _graph.ReadsShader(bloomPass, sceneColor, PipelineStages.ComputeShader);
             _graph.WritesStorage(bloomPass, _bloomTarget!, PipelineStages.ComputeShader);
-            if (_rayTracingEnabled && _rtRawReflection is not null)
+            if (_lastRtMasterEnabled && _rtRawReflection is not null)
             {
                 AddRtReflectionChain(gameView: false, sceneColor, bloomPass);
                 sceneColor = bloomSource = _rtCompositeTarget!;
@@ -1538,7 +1548,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 AddForwardColor(_gameForwardPass, _gameRtDiffuseResponse!);
             }
             _graph.ReadsShader(_gameForwardPass, _gameShadowDepth!, PipelineStages.FragmentShader);
-            if (_rayTracingEnabled && _gameRtNormalRoughness is not null)
+            if (_lastRtMasterEnabled && _gameRtNormalRoughness is not null)
                 AddRtShadowChain(gameView: true, _gameDepth!.Description.Extent, _gameForwardPass);
 
             RenderGraphPass? gameTemporalPass = null;
@@ -1622,7 +1632,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 gameBloomPass = _graph.AddComputePass("GameBloom", (commandBuffer, graph) => ExecuteBloomPass(commandBuffer, graph, gameBloomSource, _gameBloomTarget!));
                 _graph.ReadsShader(gameBloomPass, gameColor, PipelineStages.ComputeShader);
                 _graph.WritesStorage(gameBloomPass, _gameBloomTarget!, PipelineStages.ComputeShader);
-                if (_rayTracingEnabled && _gameRtRawReflection is not null)
+                if (_lastRtMasterEnabled && _gameRtRawReflection is not null)
                 {
                     AddRtReflectionChain(gameView: true, gameColor, gameBloomPass);
                     gameColor = gameBloomSource = _gameRtCompositeTarget!;
@@ -2001,7 +2011,7 @@ public sealed partial class RendererModule : IUpdatableModule
         DeclareClusterLightReads(pass, gameView);
         _graph.ReadsDepth(pass, (gameView ? _gameDepth : _mainDepth)!);
         _graph.ReadsShader(pass, (gameView ? _gameShadowDepth : _shadowDepth)!, PipelineStages.FragmentShader);
-        if (_rtVisibility is not null)
+        if (_lastRtMasterEnabled)
             _graph.ReadsShader(pass, (gameView ? _gameRtResolvedVisibility : _rtResolvedVisibility)!, PipelineStages.FragmentShader);
         copy.ShouldExecute = visible ?? (() => forward.ShouldExecute?.Invoke() ?? true);
         pass.ShouldExecute = () => copy.ShouldExecute()
@@ -2029,8 +2039,12 @@ public sealed partial class RendererModule : IUpdatableModule
 
         RayTracingScene.FrameResources frame = scene.GetFrame(_activeFrameSlot);
         IAccelerationStructure? previousTopLevel = frame.TopLevel;
-        scene.GeometryBuildBudgetMs = VirtualizedGeometry.BuildBudgetMs;
+        scene.GeometryBuildBudgetMs = SceneWarmup && !gameView
+            ? MathF.Max(12f, VirtualizedGeometry.BuildBudgetMs)
+            : VirtualizedGeometry.BuildBudgetMs;
         scene.Prepare(_activeFrameSlot, drawItems, prepareMaterials: _rtReflectionsEnabled || _lastRtGiActive);
+        if (scene.PendingGeometryBuilds > 0)
+            return;
         if (!ReferenceEquals(previousTopLevel, frame.TopLevel))
             readiness.Invalidate(_activeFrameSlot);
 
@@ -3381,6 +3395,8 @@ public sealed partial class RendererModule : IUpdatableModule
             _gameRtDiffuseResponse = null;
             _gameRtCompositeTarget = null;
         }
+        _lastRtMasterEnabled = rtMaster;
+        _lastRtGiActive = rtGiActive;
         BuildGraphTopology(sceneExtent);
         _graph.Compile();
         if (_viewTarget is not null)

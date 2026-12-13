@@ -19,7 +19,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 {
     public const string LogCategory = "Player";
 
-    private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(60);
 
     private readonly PlayerOptions _options;
     private readonly RhiModule _rhiModule;
@@ -109,6 +109,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Shutdown()
     {
+        Engine.Core.Networking.SteamPlatform.Shutdown();
         _sceneLoadCancellation.Cancel();
         if (_scene is not null)
             _scene.SceneLoader = null;
@@ -246,6 +247,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     private void OnLoadProgress(SceneLoadProgress progress)
     {
         LoadProgress = progress;
+        _scene?.Loading.Report(progress);
         if (string.Equals(progress.Stage, _lastStage, StringComparison.Ordinal))
             return;
         _lastStage = progress.Stage;
@@ -300,6 +302,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         if (_ui is not null)
             _ui.PlayMode = true;
         _settleStart = Stopwatch.GetTimestamp();
+        _renderer.SceneWarmup = true;
         _settledFrames = 0;
         _frameStats = null;
     }
@@ -314,6 +317,12 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             request.Failed?.Invoke($"Scene not found: {request.Path}");
             return false;
         }
+        _assetSource.TransitionPlayerPrefabs = _scene.EnumerateHierarchy()
+            .SelectMany(gameObject => gameObject.Components.OfType<Engine.Scene.NetworkManager>())
+            .Select(manager => manager.SelectedPlayerPrefab > 0 && manager.SelectedPlayerPrefab <= manager.PlayerPrefabVariants.Length
+                ? manager.PlayerPrefabVariants[manager.SelectedPlayerPrefab - 1] : manager.PlayerPrefab)
+            .Where(reference => !reference.IsEmpty).Distinct().ToArray();
+        _scene.Loading.Begin();
         _transitionRequest = request;
         _transition = SceneManager.LoadAsync(path, _assetSource, _context.Dispatcher, _log,
             new ProgressRelay(OnLoadProgress), _sceneLoadCancellation.Token);
@@ -328,6 +337,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _transitionRequest = null;
         if (!transition.IsCompletedSuccessfully)
         {
+            _scene.Loading.End();
             request.Failed?.Invoke(transition.Exception?.GetBaseException().Message ?? "Scene loading was cancelled.");
             return;
         }
@@ -335,6 +345,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         {
             SceneModel previous = _scene;
             SceneModel next = transition.Result;
+            next.Loading = previous.Loading;
             request.Prepare?.Invoke(next);
             previous.MoveDontDestroyOnLoadTo(next);
             _scripting.DetachScene(previous);
@@ -348,6 +359,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
+            _scene.Loading.End();
             request.Failed?.Invoke(exception.Message);
             _log?.Error($"Scene transition failed: {exception.Message}");
         }
@@ -358,15 +370,18 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         if (_sceneReady || _scene is null || _load is { IsCompleted: false })
             return;
         bool settled = _renderer.LoadingMeshCount == 0
-            && _assets is { PendingMeshImports: 0, GeneratingClusterBuilds: 0, PendingClusterUploads: 0 };
+            && _assets is { PendingMeshImports: 0 }
+            && _renderer.SceneRayTracingReady;
         _settledFrames = settled ? _settledFrames + 1 : 0;
         bool timedOut = Stopwatch.GetElapsedTime(_settleStart) > SettleTimeout;
-        if (_settledFrames < 2 && !timedOut)
+        if (_settledFrames < 3 && !timedOut)
             return;
         if (!settled)
-            _log?.Warning($"The scene still reports {_renderer.LoadingMeshCount} loading mesh(es) after " +
-                          $"{SettleTimeout.TotalSeconds:F0}s; the game starts with what is loaded.");
+            _log?.Warning($"The scene is still preparing after {SettleTimeout.TotalSeconds:F0}s " +
+                          $"({_renderer.LoadingMeshCount} loading mesh(es), RT ready: {_renderer.SceneRayTracingReady}); the game starts with what is loaded.");
         _sceneReady = true;
+        _renderer.SceneWarmup = false;
+        _scene.Loading.End();
         _readyFrameIndex = (int)frameTime.FrameIndex;
         _log?.Information($"Scene ready after {frameTime.FrameIndex} frame(s)");
     }

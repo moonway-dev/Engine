@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using Engine.Core;
 using Engine.RHI;
 using Silk.NET.Core.Native;
@@ -272,6 +272,7 @@ internal sealed unsafe class D3D12DescriptorAllocator : IDisposable
     private readonly CpuDescriptorHandle _dsvCpu;
     private readonly List<(int Start, int Count)> _freeResources = [];
     private readonly List<(int Start, int Count)> _freeSamplers = [];
+    private readonly Dictionary<Silk.NET.Direct3D12.SamplerDesc, int> _samplerDescriptors = [];
     private readonly List<(int Start, int Count)> _freeRenderTargets = [];
     private readonly List<(int Start, int Count)> _freeDepthStencils = [];
     private int _resourceCursor;
@@ -329,6 +330,16 @@ internal sealed unsafe class D3D12DescriptorAllocator : IDisposable
 
     public int AllocateSamplers(int count) =>
         Allocate(_freeSamplers, ref _samplerCursor, count, SamplerCapacity, "sampler descriptors");
+
+    public (int Index, bool IsNew) GetSamplerDescriptor(D3D12Sampler sampler)
+    {
+        Silk.NET.Direct3D12.SamplerDesc description = sampler.Description;
+        if (_samplerDescriptors.TryGetValue(description, out int index))
+            return (index, false);
+        index = AllocateSamplers(1);
+        _samplerDescriptors.Add(description, index);
+        return (index, true);
+    }
 
     public void FreeResources(int index, int count) => Release(_freeResources, index, count);
 
@@ -475,7 +486,7 @@ internal sealed unsafe class D3D12ShaderProgram : IShaderProgram
         if (!_sets.TryGetValue(setIndex, out DescriptorSetLayoutInfo? layout))
             throw new D3D12Exception($"Shader '{Name}' declares no descriptor set {setIndex}.");
         int resourceStart = layout.ResourceCount > 0 ? _device.Descriptors.AllocateResources(layout.ResourceCount) : -1;
-        int samplerStart = layout.SamplerCount > 0 ? _device.Descriptors.AllocateSamplers(layout.SamplerCount) : -1;
+        int samplerStart = layout.SamplerCount > 1 ? _device.Descriptors.AllocateSamplers(layout.SamplerCount) : -1;
         return new D3D12DescriptorSet(_device, this, layout, resourceStart, samplerStart);
     }
 
@@ -670,7 +681,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
     private readonly D3D12ShaderProgram _program;
     private readonly DescriptorSetLayoutInfo _layout;
     private readonly int _resourceStart;
-    private readonly int _samplerStart;
+    private int _samplerStart;
+    private bool _sharedSampler;
 
     public D3D12DescriptorSet(D3D12Device device, D3D12ShaderProgram program, DescriptorSetLayoutInfo layout, int resourceStart, int samplerStart)
     {
@@ -933,6 +945,15 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
     private void WriteSamplerDescription(uint binding, D3D12Sampler sampler)
     {
         Silk.NET.Direct3D12.SamplerDesc description = sampler.Description;
+        if (_layout.SamplerCount == 1)
+        {
+            (int index, bool isNew) = _device.Descriptors.GetSamplerDescriptor(sampler);
+            _samplerStart = index;
+            _sharedSampler = true;
+            if (isNew)
+                _device.Device.CreateSampler(in description, _device.Descriptors.SamplerCpu(index));
+            return;
+        }
         _device.Device.CreateSampler(in description, SamplerHandle(binding));
     }
 
@@ -1004,7 +1025,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
             return;
         _disposed = true;
         _device.Descriptors.FreeResources(_resourceStart, _layout.ResourceCount);
-        _device.Descriptors.FreeSamplers(_samplerStart, _layout.SamplerCount);
+        if (!_sharedSampler)
+            _device.Descriptors.FreeSamplers(_samplerStart, _layout.SamplerCount);
     }
 }
 

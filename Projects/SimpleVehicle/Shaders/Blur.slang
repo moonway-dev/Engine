@@ -43,16 +43,16 @@ float4 psMain(FullscreenVertexOutput input) : SV_Target
     if (intensity <= 0.0001 || radius <= 0.0001)
         return float4(color, 1.0);
     float2 texel = radius / extent;
-    const int taps = 12;
-    float3 accumulated = 0.0;
-    for (int tap = 0; tap < taps; tap++)
-    {
-        float angle = (tap + 0.5) / taps * 6.28318531;
-        float2 direction = float2(cos(angle), sin(angle));
-        accumulated += sceneColor.SampleLevel(linearSampler, uv + direction * texel, 0).rgb;
-        accumulated += sceneColor.SampleLevel(linearSampler, uv + direction * texel * 2.2, 0).rgb * 0.6;
-    }
-    float3 blurred = accumulated / float(taps * 1.6);
+    float3 accumulated = color * 0.4;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(1.0, 0.0) * texel, 0).rgb;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(-1.0, 0.0) * texel, 0).rgb;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(0.0, 1.0) * texel, 0).rgb;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(0.0, -1.0) * texel, 0).rgb;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(1.55, 1.55) * texel, 0).rgb * 0.6;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(-1.55, 1.55) * texel, 0).rgb * 0.6;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(1.55, -1.55) * texel, 0).rgb * 0.6;
+    accumulated += sceneColor.SampleLevel(linearSampler, uv + float2(-1.55, -1.55) * texel, 0).rgb * 0.6;
+    float3 blurred = accumulated / 6.8;
     float3 result = lerp(color, blurred, intensity);
     float2 centered = (uv - 0.5) * 2.0;
     float falloff = smoothstep(0.25, 1.25, length(centered));

@@ -11,7 +11,8 @@ public enum NetworkPacketKind : byte
     OwnerState,
     ScheduledInput,
     SceneInputFrame,
-    SceneCapabilities
+    SceneCapabilities,
+    PlayerPrefabSelection
 }
 
 public readonly record struct NetworkPacket(NetworkPacketKind Kind, long Tick, ReadOnlyMemory<byte> Payload);

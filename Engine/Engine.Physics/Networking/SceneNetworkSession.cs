@@ -27,6 +27,7 @@ internal sealed partial class SceneNetworkSession : IDisposable
         public Channel<NetworkPacket> Outgoing { get; } = outgoing;
         public Channel<NetworkPacket> Frames { get; } = Channel.CreateBounded<NetworkPacket>(256);
         public int SupportsFrames;
+        public int PrefabSelection = -1;
         private long _queuedFrameBytes;
 
         public bool QueueFrame(NetworkPacket packet)
@@ -65,7 +66,7 @@ internal sealed partial class SceneNetworkSession : IDisposable
     private readonly Dictionary<int, Peer> _spawnedPeers = new();
     private readonly Dictionary<int, PlayerInstance> _players = new();
     private readonly PrefabAsset? _playerPrefab;
-    private int _nextPlayerEntity = 1 << 30;
+    private int _nextPlayerEntity;
     private readonly NetworkStatistics[] _statistics;
     private long _snapshotsSent, _snapshotsReceived, _bytesSent, _bytesReceived;
     private Update? _received;
@@ -143,7 +144,7 @@ internal sealed partial class SceneNetworkSession : IDisposable
                 {
                     manager.BindInputSender(QueueInput);
                     manager.BindScheduledInputSender(QueueScheduledInput);
-                    SpawnPlayer(1);
+                    SpawnPlayer(1, manager.SelectedPlayerPrefab);
                 }
             }
             catch
@@ -664,9 +665,9 @@ internal sealed partial class SceneNetworkSession : IDisposable
                     identity.Owner.Active = false;
         }
         foreach (var (id, peer) in _peers)
-            if (_spawnedPeers.TryAdd(id, peer))
+            if ((Manager.PlayerPrefabVariants.Length == 0 || Volatile.Read(ref peer.PrefabSelection) >= 0) && _spawnedPeers.TryAdd(id, peer))
             {
-                SpawnPlayer(id);
+                SpawnPlayer(id, Math.Max(0, Volatile.Read(ref peer.PrefabSelection)));
                 _snapshotDue = true;
             }
     }
@@ -696,13 +697,16 @@ internal sealed partial class SceneNetworkSession : IDisposable
         }
     }
 
-    private void SpawnPlayer(int id)
+    private void SpawnPlayer(int id, int prefabIndex)
     {
         if (_playerPrefab is not null)
         {
-            do { _nextPlayerEntity = checked(_nextPlayerEntity + 1); }
-            while (_identities.ContainsKey(_nextPlayerEntity));
-            CreatePlayer(id, _nextPlayerEntity);
+            int variantCount = Manager.PlayerPrefabVariants.Length;
+            if (prefabIndex < 0 || prefabIndex > variantCount || prefabIndex > 63) prefabIndex = 0;
+            int entityId;
+            do { entityId = (1 << 30) | (prefabIndex << 24) | (checked(++_nextPlayerEntity) & 0xFFFFFF); }
+            while (_identities.ContainsKey(entityId));
+            CreatePlayer(id, entityId);
             return;
         }
 
@@ -737,7 +741,12 @@ internal sealed partial class SceneNetworkSession : IDisposable
         if (_playerPrefab is null || _identities.ContainsKey(id))
             throw new InvalidDataException("A matching player prefab and unique network ID are required.");
 
-        GameObject root = _playerPrefab.Instantiate(Manager.Scene);
+        int prefabIndex = (id >> 24) & 63;
+        PrefabAsset prefab = prefabIndex == 0 ? _playerPrefab : prefabIndex <= Manager.PlayerPrefabVariants.Length
+            ? _physics.PlayerPrefabResolver?.Invoke(Manager.PlayerPrefabVariants[prefabIndex - 1])
+                ?? throw new InvalidDataException("Player prefab resolver is unavailable.")
+            : throw new InvalidDataException("Unknown player prefab variant.");
+        GameObject root = prefab.Instantiate(Manager.Scene);
         try
         {
             var identity = root.GetComponent<NetworkIdentity>()
@@ -850,6 +859,16 @@ internal sealed partial class SceneNetworkSession : IDisposable
         while (!cancellationToken.IsCancellationRequested)
         {
             var packet = await connection.ReceiveAsync(cancellationToken);
+            if (packet.Kind == NetworkPacketKind.PlayerPrefabSelection)
+            {
+                if (packet.Tick != 0 || packet.Payload.Length != sizeof(int) || Volatile.Read(ref peer.PrefabSelection) >= 0)
+                    throw new InvalidDataException("Invalid player prefab selection.");
+                int selection = BinaryPrimitives.ReadInt32LittleEndian(packet.Payload.Span);
+                if (selection < 0 || selection > Manager.PlayerPrefabVariants.Length || selection > 63)
+                    throw new InvalidDataException("Unknown player prefab selection.");
+                Volatile.Write(ref peer.PrefabSelection, selection);
+                continue;
+            }
             if (packet.Kind == NetworkPacketKind.SceneCapabilities && packet.Tick == 0 && packet.Payload.IsEmpty)
             {
                 Volatile.Write(ref peer.SupportsFrames, 1);
@@ -942,6 +961,12 @@ internal sealed partial class SceneNetworkSession : IDisposable
             if (playerId <= 0)
                 throw new InvalidDataException("Invalid network player ID.");
 
+            if (Manager.PlayerPrefabVariants.Length > 0)
+            {
+                byte[] selection = new byte[sizeof(int)];
+                BinaryPrimitives.WriteInt32LittleEndian(selection, Math.Clamp(Manager.SelectedPlayerPrefab, 0, Math.Min(63, Manager.PlayerPrefabVariants.Length)));
+                await connection.SendAsync(new NetworkPacket(NetworkPacketKind.PlayerPrefabSelection, 0, selection), cancellationToken);
+            }
             Volatile.Write(ref _supportsScheduled, (welcome.Tick & 1) != 0 ? 1 : 0);
             Volatile.Write(ref _assignedPlayer, playerId);
             connected = true;

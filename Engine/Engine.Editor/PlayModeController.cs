@@ -29,6 +29,10 @@ public sealed class PlayModeController : IDisposable
     private float _editTimeScale = 1f;
     private bool _suppressSceneWatch;
     private (SceneLoadRequest Request, string Path)? _sceneTransition;
+    private readonly MainThreadDispatcher _loadDispatcher = new();
+    private CancellationTokenSource? _transitionCancellation;
+    private Task<SceneModel>? _transitionLoad;
+    private bool _transitionShown;
 
 
     public (string Label, float Fraction)? StartupProgress { get; private set; }
@@ -142,6 +146,8 @@ public sealed class PlayModeController : IDisposable
             request.Failed?.Invoke($"Scene not found: {request.Path}");
             return false;
         }
+        _playScene.Loading.Begin();
+        _transitionShown = false;
         _sceneTransition = (request, resolved);
         return true;
     }
@@ -150,11 +156,33 @@ public sealed class PlayModeController : IDisposable
     {
         if (_sceneTransition is not { } transition || _playScene is null)
             return;
+        if (!_transitionShown)
+        {
+            _transitionShown = true;
+            return;
+        }
+        if (_transitionLoad is null)
+        {
+            _transitionCancellation = new CancellationTokenSource();
+            SceneModel current = _playScene;
+            _transitionLoad = SceneManager.LoadAsync(transition.Path,
+                new EditorSceneAssetSource(_context.ModelAssets, current), _loadDispatcher,
+                current.ComponentRegistry, progress: new LoadProgressRelay(current.Loading),
+                cancellationToken: _transitionCancellation.Token);
+        }
+        _loadDispatcher.Process();
+        if (!_transitionLoad.IsCompleted)
+            return;
         _sceneTransition = null;
+        Task<SceneModel> load = _transitionLoad;
+        _transitionLoad = null;
+        _transitionCancellation?.Dispose();
+        _transitionCancellation = null;
         try
         {
             SceneModel previous = _playScene;
-            SceneModel next = SceneManager.Load(transition.Path, previous.ComponentRegistry);
+            SceneModel next = load.GetAwaiter().GetResult();
+            next.Loading = previous.Loading;
             transition.Request.Prepare?.Invoke(next);
             previous.MoveDontDestroyOnLoadTo(next);
             _scripts?.DetachScene(previous);
@@ -173,12 +201,19 @@ public sealed class PlayModeController : IDisposable
                 _suppressSceneWatch = false;
             }
             _scripts?.BeginPlay(next);
+            next.Loading.End();
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+        catch (Exception exception) when (exception is not OutOfMemoryException)
         {
+            _playScene?.Loading.End();
             transition.Request.Failed?.Invoke(exception.Message);
             _context.Error = $"Scene transition failed: {exception.Message}";
         }
+    }
+
+    private sealed class LoadProgressRelay(SceneLoadingState state) : IProgress<SceneLoadProgress>
+    {
+        public void Report(SceneLoadProgress progress) => state.Report(progress);
     }
 
     public void ExitPlay()
@@ -187,11 +222,17 @@ public sealed class PlayModeController : IDisposable
             return;
         ClearStartup();
         _sceneTransition = null;
+        _transitionCancellation?.Cancel();
+        _transitionCancellation?.Dispose();
+        _transitionCancellation = null;
+        _transitionLoad = null;
+        _playScene?.Loading.End();
         ExitAttachedScene();
     }
 
     private void ExitAttachedScene()
     {
+        Engine.Core.Networking.SteamPlatform.Shutdown();
         if (_playScene is null || _editScene is null || !ReferenceEquals(_context.Document.Scene, _playScene))
         {
             RestoreMixerVolumes();
@@ -239,6 +280,7 @@ public sealed class PlayModeController : IDisposable
             return;
         }
         ClearStartup();
+        Engine.Core.Networking.SteamPlatform.Shutdown();
         _scripts?.EndPlay(_playScene!);
         if (_physics is not null)
             _physics.SimulationActive = false;

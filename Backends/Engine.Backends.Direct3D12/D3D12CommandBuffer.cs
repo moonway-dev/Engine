@@ -34,8 +34,8 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     public ComPtr<ID3D12GraphicsCommandList> List => _list;
 
-    private ComPtr<ID3D12Resource> _pushBuffer;
-    private void* _pushPointer;
+    private readonly List<(ComPtr<ID3D12Resource> Buffer, nint Pointer, ulong Capacity)> _pushBuffers = [];
+    private int _pushPage;
     private ulong _pushOffset;
     private bool _heapsSet;
     private bool _open;
@@ -55,6 +55,7 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     internal void Reset()
     {
+        _pushPage = 0;
         _pushOffset = 0;
         _rendering = false;
         _heapsSet = false;
@@ -710,14 +711,23 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     private ulong PushConstantsData(ReadOnlySpan<byte> data)
     {
-        if (_pushBuffer.Handle == null)
-            _pushBuffer = _device.CreateUploadBuffer(PushCapacity, out _pushPointer);
+        ulong size = (ulong)data.Length;
         ulong offset = (_pushOffset + 255) & ~255ul;
-        if (offset + (ulong)data.Length > PushCapacity)
-            return 0;
-        data.CopyTo(new Span<byte>((byte*)_pushPointer + offset, data.Length));
-        _pushOffset = offset + (ulong)data.Length;
-        return _pushBuffer.GetGPUVirtualAddress() + offset;
+        while (_pushPage < _pushBuffers.Count && (offset > _pushBuffers[_pushPage].Capacity || size > _pushBuffers[_pushPage].Capacity - offset))
+        {
+            _pushPage++;
+            offset = 0;
+        }
+        if (_pushPage == _pushBuffers.Count)
+        {
+            ulong capacity = Math.Max(PushCapacity, (size + 255) & ~255ul);
+            ComPtr<ID3D12Resource> buffer = _device.CreateUploadBuffer(capacity, out void* pointer);
+            _pushBuffers.Add((buffer, (nint)pointer, capacity));
+        }
+        var page = _pushBuffers[_pushPage];
+        data.CopyTo(new Span<byte>((byte*)page.Pointer + offset, data.Length));
+        _pushOffset = offset + size;
+        return page.Buffer.GetGPUVirtualAddress() + offset;
     }
 
     private void ApplyVertexBuffers()    {
@@ -787,6 +797,9 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
             return;
         _disposed = true;
         _list4.Dispose();
+        foreach (var page in _pushBuffers)
+            _device.DeferRelease(page.Buffer);
+        _pushBuffers.Clear();
         _device.DeferCommandBuffer(_list, _allocator, _submittedFence);
     }
 }

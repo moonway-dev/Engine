@@ -22,26 +22,30 @@ internal static class Mp3Decoder
                 return null;
             }
 
-            long estimated = file.Length > 0 && file.Channels > 0
-                ? file.Length / sizeof(float) / file.Channels
-                : 0;
-            List<short> samples = estimated is > 0 and <= int.MaxValue / 2
-                ? new List<short>((int)estimated * file.Channels)
-                : [];
+            long estimated = file.Length > 0 ? file.Length / sizeof(float) : 0;
+            int capacity = estimated is > 0 and <= int.MaxValue ? (int)estimated : file.Channels * 8192;
+            short[] samples = new short[capacity];
             float[] buffer = new float[file.Channels * 8192];
+            int count = 0;
             int read;
             while ((read = file.ReadSamples(buffer, 0, buffer.Length)) > 0)
             {
+                int required = checked(count + read);
+                if (required > samples.Length)
+                    Array.Resize(ref samples, Math.Max(required, samples.Length <= int.MaxValue / 2 ? samples.Length * 2 : int.MaxValue));
                 for (int i = 0; i < read; i++)
-                    samples.Add(ToPcm16(buffer[i]));
+                    samples[count + i] = ToPcm16(buffer[i]);
+                count = required;
             }
-            if (samples.Count == 0)
+            if (count == 0)
             {
                 error = "MP3 stream contains no samples";
                 return null;
             }
-            int usable = samples.Count - samples.Count % file.Channels;
-            return new AudioClip(path, file.SampleRate, file.Channels, samples.GetRange(0, usable).ToArray());
+            int usable = count - count % file.Channels;
+            if (samples.Length != usable)
+                Array.Resize(ref samples, usable);
+            return new AudioClip(path, file.SampleRate, file.Channels, samples);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException or EndOfStreamException or IndexOutOfRangeException)
         {

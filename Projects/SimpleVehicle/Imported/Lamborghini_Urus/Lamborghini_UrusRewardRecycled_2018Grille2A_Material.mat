@@ -1,0 +1,25 @@
+{
+  "Version": 1,
+  "Shader": "PBR Lit",
+  "Parent": null,
+  "Overrides": {
+    "AlbedoColor": {
+      "X": 1,
+      "Y": 1,
+      "Z": 1
+    },
+    "Metallic": 0,
+    "Roughness": 0.5,
+    "Opacity": 1,
+    "Transparent": false,
+    "LegacyEmission": false,
+    "EmissionColor": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "EmissiveIntensity": 0,
+    "AlbedoTexture": "guid:8276693249d4484a8820140da57d1bf6",
+    "NormalTexture": "guid:6c5763faf7bf496d8411ced827fefe1a"
+  }
+}

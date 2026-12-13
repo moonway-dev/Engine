@@ -14,17 +14,13 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
 {
     private readonly List<Func<bool>> _requests = [];
     private int _satisfied;
+    public AssetReference[] TransitionPlayerPrefabs { get; set; } = [];
 
     public int TotalAssets { get; private set; }
 
-    public int ResolvedAssets => _satisfied + (ClustersDrained ? 1 : 0);
+    public int ResolvedAssets => _satisfied;
 
     public int PendingAssets => Math.Max(0, TotalAssets - ResolvedAssets);
-
-    private bool ClustersDrained =>
-        _satisfied >= _requests.Count
-        && assets.GeneratingClusterBuilds == 0
-        && assets.PendingClusterUploads == 0;
 
     public void BeginSceneAssets(SceneModel scene)
     {
@@ -47,7 +43,8 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
                 switch (component)
                 {
                     case MeshCollider { Enabled: true }:
-                        AddRequest(() => assets.RequestPhysicsMesh(gameObject) is not null);
+                        if (gameObject.GetComponent<MeshRenderer>() is { ResourceKey.Length: > 0 } colliderMesh)
+                            AddRequest(() => assets.RequestPhysicsMesh(gameObject) is not null || assets.IsMeshImportFailed(colliderMesh.ResourceKey));
                         break;
                     case AudioSource { Enabled: true, Preload: true } source when !string.IsNullOrEmpty(source.Clip):
                         AddAudio(source.Clip);
@@ -58,7 +55,7 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
                 }
             }
         }
-        TotalAssets = _requests.Count + 1;
+        TotalAssets = _requests.Count;
     }
 
     private IEnumerable<GameObject> EnumeratePreloadObjects(SceneModel scene)
@@ -68,7 +65,9 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
 
         var references = scene.EnumerateHierarchy()
             .SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>())
-            .Select(manager => manager.PlayerPrefab).Where(reference => !reference.IsEmpty).Distinct();
+            .SelectMany(manager => new[] { manager.PlayerPrefab }.Concat(manager.PlayerPrefabVariants))
+            .Concat(TransitionPlayerPrefabs).Where(reference => !reference.IsEmpty).Distinct();
+        TransitionPlayerPrefabs = [];
         foreach (var reference in references)
         {
             SceneModel? template = null;
@@ -122,14 +121,14 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
         if (component.Parts.Count == 0)
         {
             string partId = component.PartId;
-            AddRequest(() => ResolveMesh(component.ResourceKey, partId, skinned) is not null);
+            AddRequest(() => ResolveMesh(component.ResourceKey, partId, skinned) is not null || assets.IsMeshImportFailed(component.ResourceKey));
             AddMaterial(component.MaterialAsset, MaterialProperties.FromComponent(component));
             return;
         }
         foreach (MeshPart part in component.Parts)
         {
             string partId = part.PartId;
-            AddRequest(() => ResolveMesh(component.ResourceKey, partId, skinned) is not null);
+            AddRequest(() => ResolveMesh(component.ResourceKey, partId, skinned) is not null || assets.IsMeshImportFailed(component.ResourceKey));
             AddMaterial(part.MaterialAsset, part.Properties);
         }
     }
@@ -183,7 +182,7 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
         if (audio is null)
             return;
         audio.Preload(clip);
-        AddRequest(() => audio.IsClipReady(clip));
+        AddRequest(() => audio.IsClipPreloadComplete(clip));
     }
 
     private void AddAnimation(AnimationMixer mixer)

@@ -30,6 +30,7 @@ public static class NetworkTransports
     {
         ["Tcp"] = static () => new TcpNetworkTransport(),
         ["Kcp"] = static () => new KcpNetworkTransport(),
+        ["Steam"] = static () => new SteamNetworkTransport(),
     };
 
     public static void Register(string name, Func<INetworkTransport> factory)

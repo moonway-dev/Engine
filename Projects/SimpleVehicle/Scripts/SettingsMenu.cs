@@ -37,6 +37,7 @@ public sealed class SettingsMenu : ScriptBehaviour
     private const float TrackLeft = 407f;
     private const float TrackWidth = 130f;
 
+    private static readonly string[] VehicleNames = ["Mercedes", "Audi RS6", "Chevrolet Camaro", "Lamborghini Urus"];
     private static readonly string[] PresetNames = ["Low", "Medium", "High", "Ultra"];
     private static readonly string[] ShadowModes = ["Off", "Cascaded", "Ray traced"];
     private static readonly string[] GiModes = ["Off", "SSGI", "Ray traced"];
@@ -62,6 +63,8 @@ public sealed class SettingsMenu : ScriptBehaviour
 
     private static readonly Dictionary<string, string> Descriptions = new()
     {
+        ["Username"] = "Type a name and press Enter to save.",
+        ["Vehicle"] = "Choose the car to spawn when entering a session.",
         ["Quality preset"] = "Adjust several rendering settings together. Use this to quickly change the balance between detail and frame rate.",
         ["Ray tracing"] = "Switch between ray tracing and its fallbacks: cascaded shadows, SSGI and environment reflections.",
         ["RT reflections"] = "Show the surroundings in reflective surfaces such as the car body, windows and wet road.",
@@ -249,11 +252,8 @@ public sealed class SettingsMenu : ScriptBehaviour
             SelectRow(document, Math.Max(0, _selectedRow - RowSlots));
         else if (actions.IsPressed("Menu.NextPage"))
             SelectRow(document, Math.Min(_rows.Length - 1, _selectedRow + RowSlots));
-        if (_category == 4)
-        {
+        if (_category == 4 && _selectedRow == 0)
             UpdateUsername(document);
-            return;
-        }
         if (_rows.Length == 0)
             return;
         int rowDirection = actions.IsPressed("Menu.Up") ? -1 : actions.IsPressed("Menu.Down") ? 1 : 0;
@@ -461,7 +461,9 @@ public sealed class SettingsMenu : ScriptBehaviour
             0 => _graphics.SelectMany(rows => rows).Where(IsVisible).ToArray(),
             1 => _audio.SelectMany(rows => rows).ToArray(),
             3 => _temporal,
-            4 => [new Setting("Username", ControlKind.Text, () => 0f, _ => { }, _ => _username, 0f, 0f)],
+            4 => [new Setting("Username", ControlKind.Text, () => 0f, _ => { }, _ => _username, 0f, 0f),
+                Choice("Vehicle", VehicleNames, () => Math.Max(0, Array.IndexOf(VehicleNames, Preferences.GetString("Vehicle", "Mercedes"))),
+                    value => Preferences.SetString("Vehicle", VehicleNames[value]))],
             _ => _input.SelectMany(page => page.Rows).ToArray(),
         };
         int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);
@@ -487,17 +489,8 @@ public sealed class SettingsMenu : ScriptBehaviour
             ShowValue(document, slot, row);
         }
         if (_category == 4)
-        {
             document.SetText("TextValue0", _username);
-        if (Input.IsKeyPressed(KeyCode.Enter))
-            SaveUsername();
-            document.SetText("DetailTitle", "Username");
-            document.SetText("DetailText", "Type a name and press Enter to save.");
-        }
-        else
-        {
-            RefreshDetail(document);
-        }
+        RefreshDetail(document);
     }
     private static void ShowValue(UIDocument document, int slot, Setting row)
     {

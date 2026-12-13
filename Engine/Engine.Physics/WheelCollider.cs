@@ -479,7 +479,8 @@ public sealed class WheelCollider : Component
 
         Vector3 dampingNormal = state == SuspensionProbeState.Supported ? surfaceNormal : up;
         float compressionVelocity = -Vector3.Dot(velocityAtAnchor, dampingNormal) / MathF.Max(Vector3.Dot(up, dampingNormal), MinSupportNormal);
-        float dampingForce = MathUtil.Clamp(compressionVelocity * damping, -MaxDampingForce, MaxDampingForce);
+        float reboundLimit = MathF.Max(MaxDampingForce, sprungMass * MathF.Abs(world.Gravity.Y) * 1.5f);
+        float dampingForce = MathUtil.Clamp(compressionVelocity * damping, -reboundLimit, MaxDampingForce);
         float force = MathUtil.Clamp(_smoothedCompression * springStrength + dampingForce, 0f, MaxSuspensionForce);
         world.ApplyImpulseAtPoint(chassisBody, up * force * deltaTime, anchor);
 

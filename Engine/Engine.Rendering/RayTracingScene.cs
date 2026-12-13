@@ -180,19 +180,34 @@ public sealed class RayTracingScene : IDisposable
             return;
         long started = System.Diagnostics.Stopwatch.GetTimestamp();
         int built = 0;
-        while (_pendingGeometry.Count > 0)
+        List<IBuffer> scratchBuffers = [];
+        _device.FlushUploads();
+        using ICommandBuffer commandBuffer = _device.CreateCommandBuffer();
+        commandBuffer.Begin();
+        try
         {
-            if (built > 0 && budgetMilliseconds > 0f && !float.IsPositiveInfinity(budgetMilliseconds)
-                && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= budgetMilliseconds)
-                break;
-            Mesh mesh = _pendingGeometry.Dequeue();
-            _pendingGeometrySet.Remove(mesh);
-            if (mesh.IsDisposed || _geometry.ContainsKey(mesh))
-                continue;
-            _geometry[mesh] = BuildGeometry(mesh, dynamic: false);
-            built++;
-            if (budgetMilliseconds <= 0f)
-                break;
+            while (_pendingGeometry.Count > 0)
+            {
+                if (built > 0 && budgetMilliseconds > 0f && !float.IsPositiveInfinity(budgetMilliseconds)
+                    && System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds >= budgetMilliseconds)
+                    break;
+                Mesh mesh = _pendingGeometry.Dequeue();
+                _pendingGeometrySet.Remove(mesh);
+                if (mesh.IsDisposed || _geometry.ContainsKey(mesh))
+                    continue;
+                _geometry[mesh] = BuildGeometry(mesh, dynamic: false, commandBuffer, scratchBuffers);
+                built++;
+                if (budgetMilliseconds <= 0f)
+                    break;
+            }
+            commandBuffer.End();
+            if (built > 0)
+                _device.Submit(commandBuffer);
+        }
+        finally
+        {
+            foreach (IBuffer scratch in scratchBuffers)
+                scratch.Dispose();
         }
         if (built > 0)
             LastGeometryBuildMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -262,6 +277,8 @@ public sealed class RayTracingScene : IDisposable
                 QueueGeometryBuild(draw.Mesh);
         }
         PumpGeometryBuilds(GeometryBuildBudgetMs <= 0f ? float.PositiveInfinity : GeometryBuildBudgetMs);
+        if (_pendingGeometry.Count > 0)
+            return false;
         List<RayTracingDrawItem> usable = [];
         List<Matrix4x4> usableModels = [];
         foreach (RayTracingDrawItem draw in validDraws)
@@ -445,10 +462,10 @@ public sealed class RayTracingScene : IDisposable
             TopLevelBuildCount++;
     }
 
-    private Geometry BuildGeometry(Mesh mesh, bool dynamic)
+    private Geometry BuildGeometry(Mesh mesh, bool dynamic, ICommandBuffer commandBuffer, List<IBuffer> scratchBuffers)
     {
         (IAccelerationStructure structure, IDisposable lease, AccelerationStructureBuildDescription description, ulong updateScratchSize) =
-            BuildStructure(mesh, dynamic);
+            BuildStructure(mesh, dynamic, commandBuffer, scratchBuffers);
         return new Geometry
         {
             Mesh = mesh,
@@ -474,7 +491,7 @@ public sealed class RayTracingScene : IDisposable
     }
 
     private (IAccelerationStructure Structure, IDisposable Lease, AccelerationStructureBuildDescription Description, ulong UpdateScratchSize)
-        BuildStructure(Mesh mesh, bool dynamic)
+        BuildStructure(Mesh mesh, bool dynamic, ICommandBuffer? batch = null, List<IBuffer>? scratchBuffers = null)
     {
         IDisposable lease = mesh.RetainForRayTracing();
         IAccelerationStructure? structure = null;
@@ -505,16 +522,29 @@ public sealed class RayTracingScene : IDisposable
                 Memory = MemoryUsage.GpuOnly,
             });
             ulong scratchOffset = ShaderBindingTable.AlignUp(scratch.DeviceAddress, _device.Features.RayTracing.MinScratchAlignment) - scratch.DeviceAddress;
-            _device.FlushUploads();
-            using ICommandBuffer commandBuffer = _device.CreateCommandBuffer();
-            commandBuffer.Begin();
-            commandBuffer.MemoryBarrier(PipelineStages.Transfer, ResourceAccess.TransferWrite,
-                PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureRead);
-            commandBuffer.BuildAccelerationStructure(structure, description, scratch, scratchOffset);
-            commandBuffer.MemoryBarrier(PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureWrite,
-                PipelineStages.AccelerationStructureBuild | PipelineStages.RayTracingShader, ResourceAccess.AccelerationStructureRead);
-            commandBuffer.End();
-            _device.Submit(commandBuffer);
+            if (batch is not null)
+            {
+                batch.MemoryBarrier(PipelineStages.Transfer, ResourceAccess.TransferWrite,
+                    PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureRead);
+                batch.BuildAccelerationStructure(structure, description, scratch, scratchOffset);
+                batch.MemoryBarrier(PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureWrite,
+                    PipelineStages.AccelerationStructureBuild | PipelineStages.RayTracingShader, ResourceAccess.AccelerationStructureRead);
+                scratchBuffers!.Add(scratch);
+                scratch = null;
+            }
+            else
+            {
+                _device.FlushUploads();
+                using ICommandBuffer commandBuffer = _device.CreateCommandBuffer();
+                commandBuffer.Begin();
+                commandBuffer.MemoryBarrier(PipelineStages.Transfer, ResourceAccess.TransferWrite,
+                    PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureRead);
+                commandBuffer.BuildAccelerationStructure(structure, description, scratch, scratchOffset);
+                commandBuffer.MemoryBarrier(PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureWrite,
+                    PipelineStages.AccelerationStructureBuild | PipelineStages.RayTracingShader, ResourceAccess.AccelerationStructureRead);
+                commandBuffer.End();
+                _device.Submit(commandBuffer);
+            }
             BottomLevelBuildCount++;
             return (structure, lease, description, sizes.UpdateScratchSize);
         }

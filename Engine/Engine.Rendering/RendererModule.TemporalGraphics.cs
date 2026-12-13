@@ -376,7 +376,7 @@ public sealed partial class RendererModule
             _sceneVendorMotion = vendorMotion;
         RenderGraphResource? gi = gameView ? _gameGiTarget : _giTarget;
         RenderGraphPass? giTrace = gi is not null && _lastGiViaRt ? AddRtGiTrace(gameView, bloomPass, visible) : null;
-        RenderGraphPass? reflectionTrace = (gameView ? _gameRtRawReflection : _rtRawReflection) is not null
+        RenderGraphPass? reflectionTrace = _lastRtMasterEnabled && (gameView ? _gameRtRawReflection : _rtRawReflection) is not null
             ? AddRtReflectionTrace(gameView, bloomPass) : null;
         if (gi is not null && giTrace is null)
         {

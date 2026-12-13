@@ -77,6 +77,16 @@ public sealed class RadioManager : ScriptBehaviour
             int track = count > 0 ? Random.Shared.Next(count) : 0;
             _states.Add(new StationState { Track = track, Next = ChooseNext(count, track) });
         }
+        PreloadActiveStation();
+    }
+
+    private void PreloadActiveStation()
+    {
+        if (_active < 0 || _active >= Stations.Count || _active >= _states.Count)
+            return;
+        int track = _states[_active].Track;
+        if (track >= 0 && track < Stations[_active].Tracks.Count)
+            Audio.Preload(Stations[_active].Tracks[track].Clip);
     }
 
     private static int ChooseNext(int count, int current)
@@ -109,9 +119,12 @@ public sealed class RadioManager : ScriptBehaviour
             _players.Add(player.Id, new LocalAudio { Owner = audioObject, Source = source });
         }
         float deltaTime = MathF.Max(Time.UnscaledDeltaTime, 0f);
+        bool activeReady = _active >= 0 && _active < Stations.Count && _active < _states.Count
+            && _states[_active].Track >= 0 && _states[_active].Track < Stations[_active].Tracks.Count
+            && Audio.GetClipDuration(Stations[_active].Tracks[_states[_active].Track].Clip) is > 0f;
         for (int index = 0; index < _states.Count; index++)
         {
-            if (index != _active && !BackgroundStations && !AdvanceAllStations)
+            if (index != _active && (!activeReady || !BackgroundStations && !AdvanceAllStations))
                 continue;
             StationState station = _states[index];
             List<RadioTrack> stationTracks = Stations[index].Tracks;
@@ -163,7 +176,10 @@ public sealed class RadioManager : ScriptBehaviour
     {
         Initialize();
         if (station >= 0 && station < Stations.Count)
+        {
             _active = station;
+            PreloadActiveStation();
+        }
     }
 
     public void TogglePower()
@@ -198,6 +214,7 @@ public sealed class RadioManager : ScriptBehaviour
             return;
         _active = active;
         _powered = powered;
+        PreloadActiveStation();
     }
 
     public bool ApplyStationStates(int[] tracks, int[] next, float[] positions)

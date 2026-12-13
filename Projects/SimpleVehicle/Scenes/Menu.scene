@@ -59,7 +59,7 @@
             "PlayerPrefab": "Prefabs/Mercedes.prefab",
             "PredictionLeadTicks": 2,
             "TickRate": 60,
-            "Transport": "d9f919cf-0c88-4d44-a94c-8deedc31a11a",
+            "Transport": "ae9732c1-3a71-4306-9a9c-ecb7acbf91c8",
             "TransportName": "Tcp"
           },
           "referenceKinds": {
@@ -72,18 +72,13 @@
           "enabled": true
         },
         {
-          "id": "d9f919cf-0c88-4d44-a94c-8deedc31a11a",
-          "type": "KcpTransport",
+          "id": "ae9732c1-3a71-4306-9a9c-ecb7acbf91c8",
+          "type": "SteamTransport",
           "enabled": true,
           "properties": {
-            "CongestionWindow": false,
-            "FastResend": 2,
-            "Interval": 10,
-            "NoDelay": true,
-            "Port": 7777,
-            "ReceiveWindowSize": 4096,
-            "SendWindowSize": 4096,
-            "Timeout": 10000
+            "AppId": 480,
+            "ConnectTimeoutSeconds": 30,
+            "VirtualPort": 7777
           }
         }
       ],
@@ -143,6 +138,52 @@
             "Enabled": true,
             "InputActions": "Vehicle.actions",
             "ToggleWithMenuAction": false
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "f619559e-ab97-43b3-9e32-48bdd2817d59",
+      "name": "Loading Screen",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "604b70b9-88b9-460a-aef2-38a44a31dc4f",
+          "type": "UI Document",
+          "enabled": true,
+          "properties": {
+            "PanelSettings": null,
+            "SortOrder": 100,
+            "XamlSource": "Ui/Loading.xaml"
+          }
+        },
+        {
+          "id": "f64360b0-8073-4461-b554-88c491a664b1",
+          "type": "LoadingScreen",
+          "enabled": true,
+          "properties": {
+            "Script": "LoadingScreen",
+            "Enabled": true
           }
         }
       ],

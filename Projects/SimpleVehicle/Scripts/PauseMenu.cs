@@ -7,6 +7,7 @@ public sealed class PauseMenu : ScriptBehaviour
 {
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
+    public string GameScene = "Scenes/SimpleVehicle.scene";
 
     private UIDocument? _document;
     private SettingsMenu? _settings;
@@ -31,6 +32,7 @@ public sealed class PauseMenu : ScriptBehaviour
 
     public override void OnUpdate()
     {
+        SteamInvite.Process(Scene, GameScene);
         if (_document is not { } document || !document.HasElement("PauseLayer"))
             return;
         _settings ??= Owner.GetComponent<SettingsMenu>();
@@ -44,7 +46,7 @@ public sealed class PauseMenu : ScriptBehaviour
             return;
         int direction = Actions.IsPressed("Menu.Up") ? -1 : Actions.IsPressed("Menu.Down") ? 1 : 0;
         if (direction != 0)
-            Select((_selected + direction + 3) % 3);
+            Select((_selected + direction + 4) % 4);
         if (Actions.IsPressed("Menu.Confirm"))
         {
             Activate();
@@ -53,8 +55,8 @@ public sealed class PauseMenu : ScriptBehaviour
         if (document.GetActualWidth("HudRoot") is float width && document.GetActualHeight("HudRoot") is float height && document.HasPointer)
         {
             float x = document.PointerX;
-            float y = document.PointerY - (height - 192f) * 0.5f;
-            if (x >= 0f && x < MathF.Min(width, 380f) && y >= 0f && y < 192f)
+            float y = document.PointerY - (height - 256f) * 0.5f;
+            if (x >= 0f && x < MathF.Min(width, 380f) && y >= 0f && y < 256f)
             {
                 bool pressed = Actions.IsDown("Menu.Pointer") && !_pointerDown;
                 if (pressed || x != _pointerX || document.PointerY != _pointerY)
@@ -100,6 +102,7 @@ public sealed class PauseMenu : ScriptBehaviour
             _pointerDown = Actions.IsDown("Menu.Pointer");
             EnsureBlur();
             Select(0);
+            document.SetText("SteamInviteStatus", "");
             document.SetVisible("PauseLayer", true);
         }
         document.RequestSmoothFrames(0.35f);
@@ -137,7 +140,7 @@ public sealed class PauseMenu : ScriptBehaviour
     private void Select(int selected)
     {
         _selected = selected;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
             _document?.SetOpacity($"PauseSelection{i}", i == selected ? 1f : 0f);
     }
 
@@ -150,6 +153,13 @@ public sealed class PauseMenu : ScriptBehaviour
         else if (_selected == 1)
         {
             _settings?.Open();
+        }
+        else if (_selected == 2)
+        {
+            NetworkManager? network = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+            SteamTransport? steam = network?.IsHost == true ? network.Transport.Resolve<SteamTransport>(Scene) : null;
+            bool opened = steam?.OpenInviteOverlay() == true;
+            _document?.SetText("SteamInviteStatus", opened ? "" : steam is null ? "Start a Steam session to invite friends" : "Steam Overlay is unavailable");
         }
         else
         {

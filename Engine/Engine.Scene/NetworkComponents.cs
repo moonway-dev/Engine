@@ -136,6 +136,8 @@ public sealed class NetworkManager : Component, ISceneRuntimeComponent
 
     [InspectorAssetDrop("Prefab")]
     public AssetReference PlayerPrefab { get; set; }
+    [SceneIgnore, InspectorHidden] public AssetReference[] PlayerPrefabVariants { get; set; } = [];
+    [SceneIgnore, InspectorHidden] public int SelectedPlayerPrefab { get; set; }
     [InspectorAssetDrop("Scene")]
     public AssetReference OfflineScene { get; set; }
     public string LocalPlayerTag { get; set; } = "Player";
