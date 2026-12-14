@@ -270,6 +270,10 @@ public sealed class Material : IDisposable
     internal IDescriptorSet? RtTransparentSet { get; set; }
     internal IDescriptorSet? VgSet { get; set; }
     internal IDescriptorSet? RtVgSet { get; set; }
+    internal IDescriptorSet? SsgiSet { get; set; }
+    internal IDescriptorSet? RtSsgiSet { get; set; }
+    internal IDescriptorSet? SsgiVgSet { get; set; }
+    internal IDescriptorSet? RtSsgiVgSet { get; set; }
     internal IDescriptorSet? RtPrepassSet { get; set; }
     internal IDescriptorSet? RtGiPrepassSet { get; set; }
     internal IDescriptorSet? RtVgPrepassSet { get; set; }
@@ -309,6 +313,10 @@ public sealed class Material : IDisposable
         RtSet?.Dispose();
         VgSet?.Dispose();
         RtVgSet?.Dispose();
+        SsgiSet?.Dispose();
+        RtSsgiSet?.Dispose();
+        SsgiVgSet?.Dispose();
+        RtSsgiVgSet?.Dispose();
         TransparentSet?.Dispose();
         RtTransparentSet?.Dispose();
         RtPrepassSet?.Dispose();

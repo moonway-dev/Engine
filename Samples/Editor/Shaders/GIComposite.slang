@@ -28,25 +28,21 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     float4 gi = giColor.Load(int3(pixel, 0));
-    if (constants.mode == 1u)
+    float3 normal = normalRoughness.Load(int3(pixel, 0)).xyz;
+    if (gi.a < 0.0 || !all(isfinite(gi)) || !(dot(normal, normal) > 1e-6))
     {
-        float3 normal = normalRoughness.Load(int3(pixel, 0)).xyz;
-        if (gi.a < 0.0 || !all(isfinite(gi)) || !(dot(normal, normal) > 1e-6))
-        {
-            compositeOutput[pixel] = color;
-            return;
-        }
-        float4 material = diffuseResponse.Load(int3(pixel, 0));
-        if (material.a < 0.0)
-        {
-            compositeOutput[pixel] = float4(max(color.rgb, 0.0), color.a);
-            return;
-        }
-        float3 sky = irradianceMap.SampleLevel(iblSampler, normalize(normal), 0).rgb * (1.0 / 3.14159265);
-        float3 skyContribution = min(max(color.rgb, 0.0), sky * material.rgb * material.a);
-        float3 bounce = max(gi.rgb, 0.0) * material.rgb * max(constants.intensity, 0.0);
-        compositeOutput[pixel] = float4(max(color.rgb - skyContribution * saturate(gi.a * constants.intensity), 0.0) + bounce, color.a);
+        compositeOutput[pixel] = color;
         return;
     }
-    compositeOutput[pixel] = float4(max(color.rgb + gi.rgb * constants.intensity, float3(0.0)), color.a);
+    float4 material = diffuseResponse.Load(int3(pixel, 0));
+    if (material.a < 0.0)
+    {
+        compositeOutput[pixel] = float4(max(color.rgb, 0.0), color.a);
+        return;
+    }
+    float intensity = max(constants.intensity, 0.0);
+    float3 sky = irradianceMap.SampleLevel(iblSampler, normalize(normal), 0).rgb * (1.0 / 3.14159265);
+    float3 skyContribution = min(max(color.rgb, 0.0), sky * material.rgb * material.a);
+    float3 bounce = max(gi.rgb, 0.0) * material.rgb * intensity;
+    compositeOutput[pixel] = float4(max(color.rgb - skyContribution * saturate(gi.a * intensity), 0.0) + bounce, color.a);
 }

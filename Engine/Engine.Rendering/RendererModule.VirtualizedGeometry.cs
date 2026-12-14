@@ -123,14 +123,20 @@ public sealed partial class RendererModule
 
     private IShaderProgram? _pbrVgProgram;
     private IShaderProgram? _pbrRtVgProgram;
+    private IShaderProgram? _pbrSsgiVgProgram;
+    private IShaderProgram? _pbrRtSsgiVgProgram;
     private IShaderProgram? _rtVgPrepassProgram;
     private IShaderProgram? _rtVgGiPrepassProgram;
     private IGraphicsPipeline? _rtVgPrepassPipeline;
     private IGraphicsPipeline? _rtVgGiPrepassPipeline;
     private IGraphicsPipeline? _pbrVgPipeline;
     private IGraphicsPipeline? _pbrRtVgPipeline;
+    private IGraphicsPipeline? _pbrSsgiVgPipeline;
+    private IGraphicsPipeline? _pbrRtSsgiVgPipeline;
     private IGraphicsPipeline? _msaaVgForwardPipeline;
     private IGraphicsPipeline? _msaaRtVgForwardPipeline;
+    private IGraphicsPipeline? _msaaSsgiVgForwardPipeline;
+    private IGraphicsPipeline? _msaaRtSsgiVgForwardPipeline;
     private ShaderStages _vgPushStages = ShaderStages.Vertex | ShaderStages.Fragment;
     private const int VgVisibleSlotCapacity = 1 << 18;
     private IBuffer? _vgVisibleBuffer;
@@ -154,24 +160,43 @@ public sealed partial class RendererModule
 
     public bool VirtualGeometryActive { get; private set; }
 
-    private void InitializeVirtualizedGeometry(ShaderProgramDescription description, bool rayTracing)
+    private void InitializeVirtualizedGeometry(ShaderProgramDescription description, bool rayTracing, bool ssgi = false)
     {
         if (_device is null)
             return;
+        IShaderProgram program = _device.CreateShaderProgram(description);
         if (rayTracing)
-            _pbrRtVgProgram = _device.CreateShaderProgram(description);
+        {
+            if (ssgi)
+                _pbrRtSsgiVgProgram = program;
+            else
+                _pbrRtVgProgram = program;
+        }
         else
-            _pbrVgProgram = _device.CreateShaderProgram(description);
+        {
+            if (ssgi)
+                _pbrSsgiVgProgram = program;
+            else
+                _pbrVgProgram = program;
+        }
         _vgPushStages = description.Reflection.PushConstants.Count > 0
             ? description.Reflection.PushConstants[0].Stages
             : ShaderStages.Vertex | ShaderStages.Fragment;
     }
 
     private IGraphicsPipeline? VirtualGeometryPipeline => MsaaActive
-        ? (_lastRtMasterEnabled ? _msaaRtVgForwardPipeline : _msaaVgForwardPipeline)
-        : (_lastRtMasterEnabled ? _pbrRtVgPipeline : _pbrVgPipeline);
+        ? _lastRtMasterEnabled
+            ? _ssgiActive ? _msaaRtSsgiVgForwardPipeline : _msaaRtVgForwardPipeline
+            : _ssgiActive ? _msaaSsgiVgForwardPipeline : _msaaVgForwardPipeline
+        : _lastRtMasterEnabled
+            ? _ssgiActive ? _pbrRtSsgiVgPipeline : _pbrRtVgPipeline
+            : _ssgiActive ? _pbrSsgiVgPipeline : _pbrVgPipeline;
 
     private bool VirtualizedGeometrySupported => VirtualizedGeometry.Enabled && VirtualGeometryPipeline is not null;
+
+    private IShaderProgram? VirtualGeometryProgram => _lastRtMasterEnabled
+        ? _ssgiActive ? _pbrRtSsgiVgProgram : _pbrRtVgProgram
+        : _ssgiActive ? _pbrSsgiVgProgram : _pbrVgProgram;
 
     private static Dictionary<string, string?> VirtualizedGeometryDefines(Dictionary<string, string?> defines)
     {
@@ -225,7 +250,7 @@ public sealed partial class RendererModule
         ulong viewBase = (ulong)(_vgFrameSlot * 2 + (gameView ? 1 : 0)) * VgVisibleSlotCapacity;
         VirtualizedGeometrySettings settings = VirtualizedGeometry;
         ClusterSelection.View view = new(camera, extent);
-        IShaderProgram? program = _lastRtMasterEnabled ? _pbrRtVgProgram : _pbrVgProgram;
+        IShaderProgram? program = VirtualGeometryProgram;
         IShaderProgram? prepassProgram = !_lastRtMasterEnabled ? null
             : (gameView ? _gameRtGiSurface : _rtGiSurface) is not null ? _rtVgGiPrepassProgram : _rtVgPrepassProgram;
         _vgVisibleScratch.Clear();
@@ -344,14 +369,13 @@ public sealed partial class RendererModule
 
     private IDescriptorSet? CreateVirtualGeometryFrameSet(
         bool gameView,
-        bool rtActive,
         FrameAllocation cameraAllocation,
         FrameAllocation shadowAllocation,
         RenderGraphResource shadowDepth)
     {
         if ((gameView ? _gameVgDraws : _sceneVgDraws).Count == 0 || _device is null || _uniformRing is null || _graph is null || _iblResources is null)
             return null;
-        IShaderProgram? program = rtActive ? _pbrRtVgProgram : _pbrVgProgram;
+        IShaderProgram? program = VirtualGeometryProgram;
         if (program is null)
             return null;
         IDescriptorSet frameSet = program.CreateDescriptorSet(0);
@@ -364,7 +388,7 @@ public sealed partial class RendererModule
         frameSet.WriteTexture(6, _iblResources.PrefilteredSpecular);
         frameSet.WriteTexture(7, _iblResources.BrdfLut);
         frameSet.WriteSampler(8, _iblResources.Sampler);
-        if (rtActive)
+        if (_lastRtMasterEnabled)
         {
             frameSet.WriteTexture(9, _graph.GetTexture(gameView ? _gameRtResolvedVisibility! : _rtResolvedVisibility!));
             FrameAllocation control = gameView ? _rtGameControlAllocation : _rtSceneControlAllocation;
@@ -380,18 +404,11 @@ public sealed partial class RendererModule
         IDescriptorSet frameSet)
     {
         commandBuffer.BindDescriptorSet(frameSet, 0);
-        IShaderProgram? program = _lastRtMasterEnabled ? _pbrRtVgProgram : _pbrVgProgram;
+        IShaderProgram? program = VirtualGeometryProgram;
+        if (program is null)
+            return;
         Material material = draw.Item.Material;
-        IDescriptorSet? materialSet = _lastRtMasterEnabled ? material.RtVgSet : material.VgSet;
-        if (materialSet is null)
-        {
-            materialSet = CreateVirtualGeometryMaterialSet(program!, material);
-            if (_lastRtMasterEnabled)
-                material.RtVgSet = materialSet;
-            else
-                material.VgSet = materialSet;
-        }
-        commandBuffer.BindDescriptorSet(materialSet, 1);
+        commandBuffer.BindDescriptorSet(GetMaterialSet(material, program, virtualGeometry: true), 1);
         commandBuffer.BindDescriptorSet(draw.Set, 2);
         commandBuffer.Draw(draw.VertexCount, draw.InstanceCount);
     }
@@ -418,14 +435,24 @@ public sealed partial class RendererModule
         _rtVgGiPrepassProgram?.Dispose();
         _pbrVgPipeline?.Dispose();
         _pbrRtVgPipeline?.Dispose();
+        _pbrSsgiVgPipeline?.Dispose();
+        _pbrRtSsgiVgPipeline?.Dispose();
         _pbrVgPipeline = null;
         _pbrRtVgPipeline = null;
+        _pbrSsgiVgPipeline = null;
+        _pbrRtSsgiVgPipeline = null;
         _msaaVgForwardPipeline = null;
         _msaaRtVgForwardPipeline = null;
+        _msaaSsgiVgForwardPipeline = null;
+        _msaaRtSsgiVgForwardPipeline = null;
         _pbrVgProgram?.Dispose();
         _pbrVgProgram = null;
         _pbrRtVgProgram?.Dispose();
         _pbrRtVgProgram = null;
+        _pbrSsgiVgProgram?.Dispose();
+        _pbrSsgiVgProgram = null;
+        _pbrRtSsgiVgProgram?.Dispose();
+        _pbrRtSsgiVgProgram = null;
         _vgVisibleBuffer?.Dispose();
         _vgVisibleBuffer = null;
         _sceneVgDraws.Clear();

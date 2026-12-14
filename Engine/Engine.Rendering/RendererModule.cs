@@ -40,6 +40,8 @@ public sealed partial class RendererModule : IUpdatableModule
     private FrameUniformRing? _uniformRing;
     private IGraphicsPipeline? _shadowPipeline;
     private IGraphicsPipeline? _pbrPipeline;
+    private IGraphicsPipeline? _pbrSsgiPipeline;
+    private IGraphicsPipeline? _pbrRtSsgiPipeline;
     private IGraphicsPipeline? _pbrTransparentPipeline;
     private IShaderProgram? _pbrTransparentProgram;
     private IShaderProgram? _pbrRtTransparentProgram;
@@ -69,6 +71,8 @@ public sealed partial class RendererModule : IUpdatableModule
     private IComputePipeline? _giCompositePipeline;
     private IShaderProgram? _shadowProgram;
     private IShaderProgram? _pbrProgram;
+    private IShaderProgram? _pbrSsgiProgram;
+    private IShaderProgram? _pbrRtSsgiProgram;
     private IShaderProgram? _tonemapProgram;
     private IShaderProgram? _bloomProgram;
     private IShaderProgram? _temporalProgram;
@@ -214,6 +218,12 @@ public sealed partial class RendererModule : IUpdatableModule
     private RenderGraphResource? _gameRtSpecularResponse;
     private RenderGraphResource? _gameRtDiffuseResponse;
     private RenderGraphResource? _gameRtCompositeTarget;
+    private RenderGraphResource? _ssgiDiffuse;
+    private RenderGraphResource? _gameSsgiDiffuse;
+    private RenderGraphResource? _ssgiBounce;
+    private RenderGraphResource? _gameSsgiBounce;
+    private RenderGraphResource? _ssgiNormal;
+    private RenderGraphResource? _gameSsgiNormal;
     private RenderGraphBufferResource? _rtReflectionSbtResource;
     private RenderGraphBufferResource? _rtGiSbtResource;
     private RenderGraphPass? _rtSceneReflectionTracePass;
@@ -292,6 +302,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private bool _rtDynamicGeometry = true;
     private bool _lastGiEnabled;
     private bool _lastGiViaRt;
+    private bool _ssgiActive;
     private bool _lastRtMasterEnabled;
     private bool _lastRtGiActive;
     private float _lastRtResolutionScale;
@@ -1251,6 +1262,8 @@ public sealed partial class RendererModule : IUpdatableModule
     private void UpdateGraphDescriptors()
     {
         UpdateRtDenoiserDescriptors();
+        foreach (var state in _ssgiGeometry)
+            RebindDenoiserHistory(state.History, state.Read, state.Write);
         RebindPresentationTextures();
         if (_uiColorTarget is { } uiColor && GameUi is { } uiLayer)
             _graph!.RebindImportedTexture(uiColor, uiLayer.Color, uiLayer.CurrentLayout);
@@ -1333,6 +1346,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private void BuildGraphTopology(Size2D sceneExtent)
     {
         _rtDenoiserStates.Clear();
+        DisposeSsgiGeometry();
         _uiColorTarget = null;
         _sceneVendorMotion = null;
         _forwardPass = null;
@@ -1372,6 +1386,13 @@ public sealed partial class RendererModule : IUpdatableModule
             AddForwardColor(_forwardPass, _rtSpecular!);
             AddForwardColor(_forwardPass, _rtSpecularResponse!);
             AddForwardColor(_forwardPass, _rtDiffuseResponse!);
+        }
+        if (_ssgiActive)
+        {
+            if (_ssgiDiffuse is not null)
+                AddForwardColor(_forwardPass, _ssgiDiffuse);
+            AddForwardColor(_forwardPass, _ssgiBounce!);
+            AddForwardColor(_forwardPass, _ssgiNormal!);
         }
         _graph.ReadsShader(_forwardPass, _shadowDepth!, PipelineStages.FragmentShader);
         if (_lastRtMasterEnabled && _rtNormalRoughness is not null)
@@ -1415,9 +1436,10 @@ public sealed partial class RendererModule : IUpdatableModule
                 else
                 {
                     _ssgiPass = _graph.AddComputePass("ScreenSpaceGI", (commandBuffer, graph) =>
-                        ExecuteSsgiPass(commandBuffer, graph, _hdrTarget!, _mainDepth!, _giTarget!, _ssgiSceneAllocation));
-                    _graph.ReadsShader(_ssgiPass, _hdrTarget!, PipelineStages.ComputeShader);
+                        ExecuteSsgiPass(commandBuffer, graph, _ssgiBounce!, _mainDepth!, _ssgiNormal!, _giTarget!, _ssgiSceneAllocation));
+                    _graph.ReadsShader(_ssgiPass, _ssgiBounce!, PipelineStages.ComputeShader);
                     _graph.ReadsShader(_ssgiPass, _mainDepth!, PipelineStages.ComputeShader);
+                    _graph.ReadsShader(_ssgiPass, _ssgiNormal!, PipelineStages.ComputeShader);
                     _graph.WritesStorage(_ssgiPass, _giTarget!, PipelineStages.ComputeShader);
                 }
 
@@ -1432,19 +1454,16 @@ public sealed partial class RendererModule : IUpdatableModule
                 if (giViaRt)
                     resolvedGi = AddRtDenoiseChain(false, 2, _giTarget!, _rtSceneGiPass!, _giCompositePass, out _giTemporalPass);
                 else
-                {
-                    _giTemporalPass = _graph.AddComputePassBefore(_giCompositePass, "GiTemporalResolve", (commandBuffer, graph) =>
-                        ExecuteTemporalPass(commandBuffer, graph, _giTarget!, _motionTarget!, _mainDepth!, _sceneGiHistoryRead!, _sceneGiHistoryWrite!, _sceneGiHistory, ScreenSpaceGIHistoryWeight));
-                    _graph.ReadsShader(_giTemporalPass, _giTarget!, PipelineStages.ComputeShader);
-                    _graph.ReadsShader(_giTemporalPass, _motionTarget!, PipelineStages.ComputeShader);
-                    _graph.ReadsShader(_giTemporalPass, _mainDepth!, PipelineStages.ComputeShader);
-                    _graph.ReadsShader(_giTemporalPass, _sceneGiHistoryRead!, PipelineStages.ComputeShader);
-                    _graph.WritesStorage(_giTemporalPass, _sceneGiHistoryWrite!, PipelineStages.ComputeShader);
-                }
+                    _giTemporalPass = AddSsgiResolve(false, _giCompositePass);
                 _graph.ReadsShader(_giCompositePass, giInput, PipelineStages.ComputeShader);
                 _graph.ReadsShader(_giCompositePass, resolvedGi, PipelineStages.ComputeShader);
                 if (giViaRt)
                     DeclareGiMaterialInputs(_giCompositePass, gameView: false);
+                else
+                {
+                    _graph.ReadsShader(_giCompositePass, _ssgiNormal!, PipelineStages.ComputeShader);
+                    _graph.ReadsShader(_giCompositePass, _rayTracingEnabled ? _rtDiffuseResponse! : _ssgiDiffuse!, PipelineStages.ComputeShader);
+                }
                 _graph.WritesStorage(_giCompositePass, _compositeTarget!, PipelineStages.ComputeShader);
                 if (giViaRt && TaaActive)
                     sceneTemporalInput = _compositeTarget!;
@@ -1551,6 +1570,13 @@ public sealed partial class RendererModule : IUpdatableModule
                 AddForwardColor(_gameForwardPass, _gameRtSpecularResponse!);
                 AddForwardColor(_gameForwardPass, _gameRtDiffuseResponse!);
             }
+            if (_ssgiActive)
+            {
+                if (_gameSsgiDiffuse is not null)
+                    AddForwardColor(_gameForwardPass, _gameSsgiDiffuse);
+                AddForwardColor(_gameForwardPass, _gameSsgiBounce!);
+                AddForwardColor(_gameForwardPass, _gameSsgiNormal!);
+            }
             _graph.ReadsShader(_gameForwardPass, _gameShadowDepth!, PipelineStages.FragmentShader);
             if (_lastRtMasterEnabled && _gameRtNormalRoughness is not null)
                 AddRtShadowChain(gameView: true, _gameDepth!.Description.Extent, _gameForwardPass);
@@ -1592,9 +1618,10 @@ public sealed partial class RendererModule : IUpdatableModule
                     else
                     {
                         _gameSsgiPass = _graph.AddComputePass("GameScreenSpaceGI", (commandBuffer, graph) =>
-                            ExecuteSsgiPass(commandBuffer, graph, _gameHdrTarget!, _gameDepth!, _gameGiTarget!, _ssgiGameAllocation));
-                        _graph.ReadsShader(_gameSsgiPass, _gameHdrTarget!, PipelineStages.ComputeShader);
+                            ExecuteSsgiPass(commandBuffer, graph, _gameSsgiBounce!, _gameDepth!, _gameSsgiNormal!, _gameGiTarget!, _ssgiGameAllocation));
+                        _graph.ReadsShader(_gameSsgiPass, _gameSsgiBounce!, PipelineStages.ComputeShader);
                         _graph.ReadsShader(_gameSsgiPass, _gameDepth!, PipelineStages.ComputeShader);
+                        _graph.ReadsShader(_gameSsgiPass, _gameSsgiNormal!, PipelineStages.ComputeShader);
                         _graph.WritesStorage(_gameSsgiPass, _gameGiTarget!, PipelineStages.ComputeShader);
                     }
 
@@ -1609,19 +1636,16 @@ public sealed partial class RendererModule : IUpdatableModule
                     if (giViaRt)
                         resolvedGi = AddRtDenoiseChain(true, 2, _gameGiTarget!, _rtGameGiPass!, _gameGiCompositePass, out _gameGiTemporalPass);
                     else
-                    {
-                        _gameGiTemporalPass = _graph.AddComputePassBefore(_gameGiCompositePass, "GameGiTemporalResolve", (commandBuffer, graph) =>
-                            ExecuteTemporalPass(commandBuffer, graph, _gameGiTarget!, _gameMotionTarget!, _gameDepth!, _gameGiHistoryRead!, _gameGiHistoryWrite!, _gameGiHistory, ScreenSpaceGIHistoryWeight));
-                        _graph.ReadsShader(_gameGiTemporalPass, _gameGiTarget!, PipelineStages.ComputeShader);
-                        _graph.ReadsShader(_gameGiTemporalPass, _gameMotionTarget!, PipelineStages.ComputeShader);
-                        _graph.ReadsShader(_gameGiTemporalPass, _gameDepth!, PipelineStages.ComputeShader);
-                        _graph.ReadsShader(_gameGiTemporalPass, _gameGiHistoryRead!, PipelineStages.ComputeShader);
-                        _graph.WritesStorage(_gameGiTemporalPass, _gameGiHistoryWrite!, PipelineStages.ComputeShader);
-                    }
+                        _gameGiTemporalPass = AddSsgiResolve(true, _gameGiCompositePass);
                     _graph.ReadsShader(_gameGiCompositePass, giInput, PipelineStages.ComputeShader);
                     _graph.ReadsShader(_gameGiCompositePass, resolvedGi, PipelineStages.ComputeShader);
                     if (giViaRt)
                         DeclareGiMaterialInputs(_gameGiCompositePass, gameView: true);
+                    else
+                    {
+                        _graph.ReadsShader(_gameGiCompositePass, _gameSsgiNormal!, PipelineStages.ComputeShader);
+                        _graph.ReadsShader(_gameGiCompositePass, _rayTracingEnabled ? _gameRtDiffuseResponse! : _gameSsgiDiffuse!, PipelineStages.ComputeShader);
+                    }
                     _graph.WritesStorage(_gameGiCompositePass, _gameCompositeTarget!, PipelineStages.ComputeShader);
                     if (giViaRt && TaaActive)
                         gameTemporalInput = _gameCompositeTarget!;
@@ -1841,10 +1865,17 @@ public sealed partial class RendererModule : IUpdatableModule
     {
         bool gameView = cameraAllocation == _gameCameraAllocation;
         bool rtActive = _lastRtMasterEnabled;
-        commandBuffer.BindGraphicsPipeline(transparent
+        bool ssgiActive = _ssgiActive && !transparent && _pbrSsgiProgram is not null;
+        IGraphicsPipeline pipeline = transparent
             ? (rtActive ? _pbrRtTransparentPipeline! : _pbrTransparentPipeline!)
-            : MsaaActive ? (rtActive ? _msaaRtForwardPipeline! : _msaaForwardPipeline!)
-            : (rtActive ? _pbrRtPipeline! : _pbrPipeline!));
+            : MsaaActive
+                ? ssgiActive
+                    ? (rtActive ? _msaaRtSsgiPipeline! : _msaaSsgiPipeline!)
+                    : (rtActive ? _msaaRtForwardPipeline! : _msaaForwardPipeline!)
+                : ssgiActive
+                    ? (rtActive ? _pbrRtSsgiPipeline! : _pbrSsgiPipeline!)
+                    : (rtActive ? _pbrRtPipeline! : _pbrPipeline!);
+        commandBuffer.BindGraphicsPipeline(pipeline);
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
 
@@ -1852,6 +1883,7 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderGraphResource shadowDepth = gameView ? _gameShadowDepth! : _shadowDepth!;
         IShaderProgram program = (transparent
             ? (rtActive ? _pbrRtTransparentProgram : _pbrTransparentProgram)
+            : ssgiActive ? (rtActive ? _pbrRtSsgiProgram : _pbrSsgiProgram)
             : (rtActive ? _pbrRtProgram : _pbrProgram))!;
         IDescriptorSet frameSet = program.CreateDescriptorSet(0);
         frameSet.WriteUniformBuffer(0, _uniformRing!.Buffer, cameraAllocation.Offset, (ulong)CameraData.SizeInBytes);
@@ -1871,7 +1903,7 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         _frameSets[_activeFrameSlot].Add(frameSet);
         commandBuffer.BindDescriptorSet(frameSet, 0);
-        IDescriptorSet? virtualGeometryFrameSet = CreateVirtualGeometryFrameSet(gameView, rtActive, cameraAllocation,
+        IDescriptorSet? virtualGeometryFrameSet = CreateVirtualGeometryFrameSet(gameView, cameraAllocation,
             shadowAllocation, shadowDepth);
 
         Dictionary<RenderItem, Matrix4x4> previousModels = gameView ? _gamePreviousModels : _scenePreviousModels;
@@ -1919,10 +1951,7 @@ public sealed partial class RendererModule : IUpdatableModule
             }
             else if (!virtualGeometryDraw && geometryPipelineBound)
             {
-                commandBuffer.BindGraphicsPipeline(transparent
-                    ? (rtActive ? _pbrRtTransparentPipeline! : _pbrTransparentPipeline!)
-                    : MsaaActive ? (rtActive ? _msaaRtForwardPipeline! : _msaaForwardPipeline!)
-                    : (rtActive ? _pbrRtPipeline! : _pbrPipeline!));
+                commandBuffer.BindGraphicsPipeline(pipeline);
                 commandBuffer.BindDescriptorSet(frameSet, 0);
                 geometryPipelineBound = false;
             }
@@ -1937,7 +1966,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
                 continue;
             }
-            commandBuffer.BindDescriptorSet((rtActive ? renderItem.Material.RtSet : renderItem.Material.Set)!, 1);
+            commandBuffer.BindDescriptorSet(GetMaterialSet(renderItem.Material, program, virtualGeometry: false), 1);
             commandBuffer.PushConstants(StructuredSpan(in constants), _pbrPushStages);
             drawMesh.Draw(commandBuffer);
             (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
@@ -1972,6 +2001,36 @@ public sealed partial class RendererModule : IUpdatableModule
     }
 
     private IDescriptorSet CreateTransparentMaterialSet(IShaderProgram program, Material material)
+    {
+        IDescriptorSet set = program.CreateDescriptorSet(1);
+        set.WriteUniformBuffer(0, material.ParamsBuffer);
+        set.WriteSampler(6, _linearSampler!);
+        WriteMaterialTextures(set, material.ResolveTextures(_defaultMaterialTextures!));
+        return set;
+    }
+
+    private IDescriptorSet GetMaterialSet(Material material, IShaderProgram program, bool virtualGeometry)
+    {
+        if (virtualGeometry)
+        {
+            if (ReferenceEquals(program, _pbrRtSsgiVgProgram))
+                return material.RtSsgiVgSet ??= CreateVirtualGeometryMaterialSet(program, material);
+            if (ReferenceEquals(program, _pbrSsgiVgProgram))
+                return material.SsgiVgSet ??= CreateVirtualGeometryMaterialSet(program, material);
+            if (ReferenceEquals(program, _pbrRtVgProgram))
+                return material.RtVgSet ??= CreateVirtualGeometryMaterialSet(program, material);
+            return material.VgSet ??= CreateVirtualGeometryMaterialSet(program, material);
+        }
+        if (ReferenceEquals(program, _pbrRtSsgiProgram))
+            return material.RtSsgiSet ??= CreateMaterialSet(program, material);
+        if (ReferenceEquals(program, _pbrSsgiProgram))
+            return material.SsgiSet ??= CreateMaterialSet(program, material);
+        if (ReferenceEquals(program, _pbrRtProgram))
+            return material.RtSet ??= CreateMaterialSet(program, material);
+        return material.Set ??= CreateMaterialSet(program, material);
+    }
+
+    private IDescriptorSet CreateMaterialSet(IShaderProgram program, Material material)
     {
         IDescriptorSet set = program.CreateDescriptorSet(1);
         set.WriteUniformBuffer(0, material.ParamsBuffer);
@@ -2695,16 +2754,18 @@ public sealed partial class RendererModule : IUpdatableModule
     private void ExecuteSsgiPass(
         ICommandBuffer commandBuffer,
         RenderGraph graph,
-        RenderGraphResource color,
+        RenderGraphResource bounce,
         RenderGraphResource depth,
+        RenderGraphResource normal,
         RenderGraphResource giOutput,
         FrameAllocation ssgiAllocation)
     {
         IDescriptorSet set = _ssgiProgram!.CreateDescriptorSet(0);
         set.WriteUniformBuffer(0, _uniformRing!.Buffer, ssgiAllocation.Offset, (ulong)SsgiData.SizeInBytes);
-        set.WriteTexture(1, graph.GetTexture(color));
+        set.WriteTexture(1, graph.GetTexture(bounce));
         set.WriteTexture(2, graph.GetTexture(depth));
         set.WriteStorageImage(3, graph.GetTexture(giOutput));
+        set.WriteTexture(4, graph.GetTexture(normal));
         _frameSets[_activeFrameSlot].Add(set);
         commandBuffer.BindComputePipeline(_ssgiPipeline!);
         commandBuffer.BindDescriptorSet(set, 0);
@@ -2727,8 +2788,25 @@ public sealed partial class RendererModule : IUpdatableModule
         set.WriteTexture(0, color);
         set.WriteTexture(1, rtTrace is null || rtActive ? graph.GetTexture(giColor) : color);
         set.WriteStorageImage(2, graph.GetTexture(destination));
-        set.WriteTexture(3, rtActive ? graph.GetTexture((gameView ? _gameRtDiffuseResponse : _rtDiffuseResponse)!) : color);
-        set.WriteTexture(4, rtActive ? graph.GetTexture((gameView ? _gameRtNormalRoughness : _rtNormalRoughness)!) : color);
+        RenderGraphResource diffuse;
+        RenderGraphResource normal;
+        if (rtActive)
+        {
+            diffuse = (gameView ? _gameRtDiffuseResponse : _rtDiffuseResponse)!;
+            normal = (gameView ? _gameRtNormalRoughness : _rtNormalRoughness)!;
+        }
+        else if (_ssgiActive)
+        {
+            diffuse = (gameView ? _gameSsgiDiffuse : _ssgiDiffuse) ?? (gameView ? _gameRtDiffuseResponse : _rtDiffuseResponse)!;
+            normal = (gameView ? _gameSsgiNormal : _ssgiNormal)!;
+        }
+        else
+        {
+            diffuse = sceneColor;
+            normal = sceneColor;
+        }
+        set.WriteTexture(3, graph.GetTexture(diffuse));
+        set.WriteTexture(4, graph.GetTexture(normal));
         set.WriteTexture(5, _iblResources!.Irradiance);
         set.WriteSampler(6, _iblResources.Sampler);
         _frameSets[_activeFrameSlot].Add(set);
@@ -2932,6 +3010,11 @@ public sealed partial class RendererModule : IUpdatableModule
             bool canTrace = state.GameView ? _gameRtCanTraceThisFrame : _sceneRtCanTraceThisFrame;
             state.History.Commit(rendered && _lastRtMasterEnabled && !canTrace);
         }
+        foreach (var state in _ssgiGeometry)
+        {
+            if (state.GameView ? _gameViewRendered : _sceneViewRendered)
+                state.History.Commit();
+        }
         if (_sceneViewRendered)
         {
             bool rayReconstruction = _sceneTemporal.EvaluatedFeature == TemporalFeature.DlssRayReconstruction;
@@ -2943,12 +3026,7 @@ public sealed partial class RendererModule : IUpdatableModule
             else
                 _sceneReflectionHistory.Invalidate();
             if (_sceneGiHistoryWrite is not null && !_lastGiViaRt)
-            {
-                if (rayReconstruction)
-                    _sceneGiHistory.Invalidate();
-                else
-                    _sceneGiHistory.Commit();
-            }
+                _sceneGiHistory.Commit();
             _scenePreviousViewProjection = _sceneCurrentViewProjection;
             _scenePreviousJitter = _sceneJitter;
             _sceneJitterIndex++;
@@ -2965,12 +3043,7 @@ public sealed partial class RendererModule : IUpdatableModule
             else
                 _gameReflectionHistory.Invalidate();
             if (_gameGiHistoryWrite is not null && !_lastGiViaRt)
-            {
-                if (rayReconstruction)
-                    _gameGiHistory.Invalidate();
-                else
-                    _gameGiHistory.Commit();
-            }
+                _gameGiHistory.Commit();
             _gamePreviousViewProjection = _gameCurrentViewProjection;
             _gamePreviousJitter = _gameJitter;
             _gameJitterIndex++;
@@ -3061,6 +3134,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _gameGiHistory.Invalidate();
             _lastGiViaRt = giViaRt;
         }
+        _ssgiActive = giEnabled && !giViaRt;
         if (_temporalEnabled)
         {
             _sceneHistory.Recreate(_device!, sceneExtent, additionalUsage: SmaaTemporalActive ? TextureUsage.ColorAttachment : TextureUsage.None);
@@ -3185,6 +3259,21 @@ public sealed partial class RendererModule : IUpdatableModule
                 Format = TextureFormat.R16G16B16A16Float,
             })
             : null;
+        if (_ssgiActive)
+        {
+            TextureUsage ssgiUsage = TextureUsage.ColorAttachment | TextureUsage.Sampled | TextureUsage.Storage;
+            _ssgiDiffuse = _rayTracingEnabled
+                ? null
+                : _graph.DeclareTransientTexture("SsgiDiffuse", new TextureDescription { Extent = sceneExtent, Format = TextureFormat.R16G16B16A16Float, Usage = ssgiUsage });
+            _ssgiBounce = _graph.DeclareTransientTexture("SsgiBounce", new TextureDescription { Extent = sceneExtent, Format = TextureFormat.R16G16B16A16Float, Usage = ssgiUsage });
+            _ssgiNormal = _graph.DeclareTransientTexture("SsgiNormal", new TextureDescription { Extent = sceneExtent, Format = TextureFormat.R16G16B16A16Float, Usage = ssgiUsage });
+        }
+        else
+        {
+            _ssgiDiffuse = null;
+            _ssgiBounce = null;
+            _ssgiNormal = null;
+        }
         _bloomFallback = _graph.ImportTexture(
             "BloomFallback",
             _bloomFallbackTexture!,
@@ -3348,6 +3437,21 @@ public sealed partial class RendererModule : IUpdatableModule
                     Format = TextureFormat.R16G16B16A16Float,
                 })
                 : null;
+            if (_ssgiActive)
+            {
+                TextureUsage ssgiUsage = TextureUsage.ColorAttachment | TextureUsage.Sampled | TextureUsage.Storage;
+                _gameSsgiDiffuse = _rayTracingEnabled
+                    ? null
+                    : _graph.DeclareTransientTexture("GameSsgiDiffuse", new TextureDescription { Extent = gameExtent, Format = TextureFormat.R16G16B16A16Float, Usage = ssgiUsage });
+                _gameSsgiBounce = _graph.DeclareTransientTexture("GameSsgiBounce", new TextureDescription { Extent = gameExtent, Format = TextureFormat.R16G16B16A16Float, Usage = ssgiUsage });
+                _gameSsgiNormal = _graph.DeclareTransientTexture("GameSsgiNormal", new TextureDescription { Extent = gameExtent, Format = TextureFormat.R16G16B16A16Float, Usage = ssgiUsage });
+            }
+            else
+            {
+                _gameSsgiDiffuse = null;
+                _gameSsgiBounce = null;
+                _gameSsgiNormal = null;
+            }
             _gameBloomTarget = _temporalEnabled
                 ? _graph.DeclareTransientTexture("GameBloom", new TextureDescription
                 {
@@ -3466,6 +3570,13 @@ public sealed partial class RendererModule : IUpdatableModule
 
         _shadowProgram = _device!.CreateShaderProgram(shadowProgram);
         _pbrProgram = _device.CreateShaderProgram(pbrProgram);
+        if (_temporalEnabled)
+        {
+            _pbrSsgiProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
+                Path.Combine(_shaderDirectory, "PBR.slang"),
+                [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+                PbrDefines(ssgi: true)));
+        }
         Dictionary<string, string?> transparentDefines = PbrDefines();
         transparentDefines["TRANSPARENT_PASS"] = "1";
         _pbrTransparentProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
@@ -3508,6 +3619,10 @@ public sealed partial class RendererModule : IUpdatableModule
                 });
             }
             _ssgiProgram = _device.CreateShaderProgram(ssgiProgram);
+            ShaderProgramDescription ssgiResolve = _compiler.CompileProgram(
+                Path.Combine(_shaderDirectory, "SsgiResolve.slang"), [(ShaderStage.Compute, "csMain")]);
+            ValidateRtPushAbi(ssgiResolve.Reflection, Marshal.SizeOf<SsgiResolveConstants>(), "SSGI resolve");
+            _ssgiResolveProgram = _device.CreateShaderProgram(ssgiResolve);
             _giCompositeProgram = _device.CreateShaderProgram(giCompositeProgram);
         }
         CreateShadowPipeline();
@@ -3526,6 +3641,35 @@ public sealed partial class RendererModule : IUpdatableModule
             Path.Combine(_shaderDirectory, "PBR.slang"),
             [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
             VirtualizedGeometryDefines(PbrDefines())), rayTracing: false);
+        if (_temporalEnabled)
+        {
+            _pbrSsgiPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+            {
+                Name = "PBRForwardSsgi",
+                ShaderProgram = _pbrSsgiProgram!,
+                VertexLayouts = [Vertex.Layout],
+                CullMode = CullMode.None,
+                DepthTest = true,
+                DepthWrite = true,
+                ColorAttachmentFormats = SsgiColorFormats(),
+                DepthAttachmentFormat = TextureFormat.D32Float,
+            });
+            InitializeVirtualizedGeometry(_compiler.CompileProgram(
+                Path.Combine(_shaderDirectory, "PBR.slang"),
+                [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
+                VirtualizedGeometryDefines(PbrDefines(ssgi: true))), rayTracing: false, ssgi: true);
+            _pbrSsgiVgPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+            {
+                Name = "PBRForwardSsgiVg",
+                ShaderProgram = _pbrSsgiVgProgram!,
+                VertexLayouts = [],
+                CullMode = CullMode.None,
+                DepthTest = true,
+                DepthWrite = true,
+                ColorAttachmentFormats = SsgiColorFormats(),
+                DepthAttachmentFormat = TextureFormat.D32Float,
+            });
+        }
         InitializeClusterSkinning();
         _pbrVgPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
@@ -3617,6 +3761,11 @@ public sealed partial class RendererModule : IUpdatableModule
             {
                 Name = "ScreenSpaceGI",
                 ShaderProgram = _ssgiProgram!,
+            });
+            _ssgiResolvePipeline = _device.CreateComputePipeline(new ComputePipelineDescription
+            {
+                Name = "SsgiResolve",
+                ShaderProgram = _ssgiResolveProgram!,
             });
             _giCompositePipeline = _device.CreateComputePipeline(new ComputePipelineDescription
             {
@@ -4084,6 +4233,14 @@ public sealed partial class RendererModule : IUpdatableModule
             WriteVirtualGeometryMaterialTextures(material.VgSet, textures);
         if (material.RtVgSet is not null)
             WriteVirtualGeometryMaterialTextures(material.RtVgSet, textures);
+        if (material.SsgiSet is not null)
+            WriteMaterialTextures(material.SsgiSet, textures);
+        if (material.RtSsgiSet is not null)
+            WriteMaterialTextures(material.RtSsgiSet, textures);
+        if (material.SsgiVgSet is not null)
+            WriteVirtualGeometryMaterialTextures(material.SsgiVgSet, textures);
+        if (material.RtSsgiVgSet is not null)
+            WriteVirtualGeometryMaterialTextures(material.RtSsgiVgSet, textures);
     }
 
     private ITexture? ResolveTexture(AssetReference reference, MaterialTextureSlot slot) =>
@@ -4233,6 +4390,12 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtShadowProgram = _device.CreateShaderProgram(rtShadowProgram);
         _rtReflectionProgram = _device.CreateShaderProgram(rtReflectionProgram);
         _pbrRtProgram = _device.CreateShaderProgram(pbrRtProgram);
+        Dictionary<string, string?> rtSsgiDefines = PbrDefines(ssgi: true);
+        rtSsgiDefines["RT_SHADOWS"] = "1";
+        _pbrRtSsgiProgram = _device.CreateShaderProgram(_compiler!.CompileProgram(
+            Path.Combine(_shaderDirectory, "PBR.slang"),
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+            rtSsgiDefines));
         Dictionary<string, string?> transparentDefines = new(rtDefines) { ["TRANSPARENT_PASS"] = "1" };
         _pbrRtTransparentProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
             Path.Combine(_shaderDirectory, "PBR.slang"),
@@ -4330,6 +4493,32 @@ public sealed partial class RendererModule : IUpdatableModule
             ColorAttachmentFormats = pbrColorFormats,
             DepthAttachmentFormat = TextureFormat.D32Float,
         });
+        _pbrRtSsgiPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            Name = "PBRForwardRtSsgi",
+            ShaderProgram = _pbrRtSsgiProgram,
+            VertexLayouts = [Vertex.Layout],
+            CullMode = CullMode.None,
+            DepthTest = true,
+            DepthWrite = true,
+            ColorAttachmentFormats = SsgiColorFormats(),
+            DepthAttachmentFormat = TextureFormat.D32Float,
+        });
+        InitializeVirtualizedGeometry(_compiler.CompileProgram(
+            Path.Combine(_shaderDirectory, "PBR.slang"),
+            [(ShaderStage.Vertex, "vsVg"), (ShaderStage.Fragment, "psMain")],
+            VirtualizedGeometryDefines(rtSsgiDefines)), rayTracing: true, ssgi: true);
+        _pbrRtSsgiVgPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            Name = "PBRForwardRtSsgiVg",
+            ShaderProgram = _pbrRtSsgiVgProgram!,
+            VertexLayouts = [],
+            CullMode = CullMode.None,
+            DepthTest = true,
+            DepthWrite = true,
+            ColorAttachmentFormats = SsgiColorFormats(),
+            DepthAttachmentFormat = TextureFormat.D32Float,
+        });
         _pbrRtTransparentPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             Name = "PBRForwardRtTransparent",
@@ -4383,14 +4572,26 @@ public sealed partial class RendererModule : IUpdatableModule
 
     }
 
-    private Dictionary<string, string?> PbrDefines()
+    private Dictionary<string, string?> PbrDefines(bool ssgi = false)
     {
         Dictionary<string, string?> defines = _temporalEnabled
             ? new Dictionary<string, string?> { ["TEMPORAL_MRT"] = "1" }
             : [];
         if (_rayTracingEnabled)
             defines["SPECULAR_MRT"] = "1";
+        if (ssgi && _temporalEnabled)
+            defines["SSGI_MRT"] = "1";
         return defines;
+    }
+
+    private List<TextureFormat> SsgiColorFormats()
+    {
+        List<TextureFormat> formats = PbrColorFormats();
+        if (!_rayTracingEnabled)
+            formats.Add(TextureFormat.R16G16B16A16Float);
+        formats.Add(TextureFormat.R16G16B16A16Float);
+        formats.Add(TextureFormat.R16G16B16A16Float);
+        return formats;
     }
 
     private List<TextureFormat> PbrColorFormats()
@@ -4597,6 +4798,10 @@ public sealed partial class RendererModule : IUpdatableModule
         _pbrRtPipeline?.Dispose();
         _pbrRtTransparentPipeline?.Dispose();
         _pbrRtPipeline = null;
+        _pbrRtSsgiPipeline?.Dispose();
+        _pbrRtSsgiPipeline = null;
+        _pbrRtSsgiProgram?.Dispose();
+        _pbrRtSsgiProgram = null;
         _rtShadowProgram?.Dispose();
         _rtShadowProgram = null;
         _rtReflectionProgram?.Dispose();
@@ -4618,6 +4823,10 @@ public sealed partial class RendererModule : IUpdatableModule
         DisposeAntialiasingResources();
         DisposePostProcessResources();
         _pbrPipeline?.Dispose();
+        _pbrSsgiPipeline?.Dispose();
+        _pbrSsgiPipeline = null;
+        _pbrSsgiProgram?.Dispose();
+        _pbrSsgiProgram = null;
         _pbrTransparentProgram?.Dispose();
         _pbrRtTransparentProgram?.Dispose();
         _pbrTransparentProgram = null;
@@ -4651,6 +4860,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtReflectionTemporalProgram = null;
         _rtGiTemporalPipeline?.Dispose();
         _rtGiTemporalPipeline = null;
+        DisposeSsgiGeometry();
+        _ssgiResolvePipeline?.Dispose();
         _ssgiPipeline?.Dispose();
         _giCompositePipeline?.Dispose();
         _shadowProgram?.Dispose();
@@ -4661,6 +4872,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _temporalProgram?.Dispose();
         _rtGiTemporalProgram?.Dispose();
         _rtGiTemporalProgram = null;
+        _ssgiResolveProgram?.Dispose();
         _ssgiProgram?.Dispose();
         _giCompositeProgram?.Dispose();
         _initialized = false;

@@ -380,12 +380,18 @@ public sealed partial class RendererModule
             ? AddRtReflectionTrace(gameView, bloomPass) : null;
         if (gi is not null && giTrace is null)
         {
+            RenderGraphResource rawGi = gi;
             RenderGraphPass ssgi = graph.AddComputePassBefore(bloomPass, gameView ? "GameScreenSpaceGI" : "ScreenSpaceGI", (commandBuffer, renderGraph) =>
-                ExecuteSsgiPass(commandBuffer, renderGraph, hdr, depth, gi, gameView ? _ssgiGameAllocation : _ssgiSceneAllocation));
-            graph.ReadsSampled(ssgi, hdr);
+                ExecuteSsgiPass(commandBuffer, renderGraph, (gameView ? _gameSsgiBounce : _ssgiBounce)!, depth,
+                    (gameView ? _gameSsgiNormal : _ssgiNormal)!, rawGi, gameView ? _ssgiGameAllocation : _ssgiSceneAllocation));
+            graph.ReadsSampled(ssgi, (gameView ? _gameSsgiBounce : _ssgiBounce)!);
             graph.ReadsSampled(ssgi, depth);
-            graph.WritesStorage(ssgi, gi);
+            graph.ReadsSampled(ssgi, (gameView ? _gameSsgiNormal : _ssgiNormal)!);
+            graph.WritesStorage(ssgi, rawGi);
             ssgi.ShouldExecute = visible;
+            RenderGraphPass resolve = AddSsgiResolve(gameView, bloomPass);
+            resolve.ShouldExecute = visible;
+            gi = (gameView ? _gameGiHistoryWrite : _sceneGiHistoryWrite)!;
         }
 
         bool RayInputsReady() => reflectionTrace?.ShouldExecute?.Invoke() == true
@@ -457,30 +463,19 @@ public sealed partial class RendererModule
         RenderGraphPass composite = graph.AddComputePassBefore(before, $"{prefix}{(raw ? "Raw" : string.Empty)}GiComposite",
             (commandBuffer, renderGraph) => ExecuteGiCompositePass(commandBuffer, renderGraph, color, resolved, output, gameView, trace));
         composite.ShouldExecute = execute;
-        if (!raw)
-        {
-            if (trace is not null)
-                resolved = AddConditionalRtDenoiseChain(gameView, 2, gi, trace, composite, out _, execute);
-            else
-            {
-                RenderGraphResource read = (gameView ? _gameGiHistoryRead : _sceneGiHistoryRead)!;
-                RenderGraphResource write = (gameView ? _gameGiHistoryWrite : _sceneGiHistoryWrite)!;
-                RenderGraphResource motion = (gameView ? _gameMotionTarget : _motionTarget)!;
-                RenderGraphResource depth = (gameView ? _gameDepth : _mainDepth)!;
-                TemporalHistory history = gameView ? _gameGiHistory : _sceneGiHistory;
-                RenderGraphPass accumulation = graph.AddComputePassBefore(composite, $"{prefix}GiTemporalResolve", (commandBuffer, renderGraph) =>
-                    ExecuteTemporalPass(commandBuffer, renderGraph, gi, motion, depth, read, write, history, ScreenSpaceGIHistoryWeight));
-                foreach (RenderGraphResource resource in new[] { gi, motion, depth, read })
-                    graph.ReadsSampled(accumulation, resource);
-                graph.WritesStorage(accumulation, write);
-                accumulation.ShouldExecute = execute;
-                resolved = write;
-            }
-        }
+        if (!raw && trace is not null)
+            resolved = AddConditionalRtDenoiseChain(gameView, 2, gi, trace, composite, out _, execute);
         graph.ReadsSampled(composite, color);
         graph.ReadsSampled(composite, resolved);
         if (trace is not null)
             DeclareGiMaterialInputs(composite, gameView);
+        else
+        {
+            graph.ReadsSampled(composite, (gameView ? _gameSsgiNormal : _ssgiNormal)!);
+            graph.ReadsSampled(composite, _rayTracingEnabled
+                ? (gameView ? _gameRtDiffuseResponse : _rtDiffuseResponse)!
+                : (gameView ? _gameSsgiDiffuse : _ssgiDiffuse)!);
+        }
         graph.WritesStorage(composite, output);
         return output;
     }

@@ -323,6 +323,29 @@ public class ShaderCompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_PbrSsgiVariant_EmitsBounceTargets() => CompilePbrSsgiVariant(specular: false);
+
+    [Fact]
+    public void Compile_PbrRtSsgiVariant_EmitsBounceTargets() => CompilePbrSsgiVariant(specular: true);
+
+    private void CompilePbrSsgiVariant(bool specular)
+    {
+        SlangShaderCompiler compiler = CreateCompiler();
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "PBR.slang");
+        Dictionary<string, string?> defines = new() { ["TEMPORAL_MRT"] = "1", ["SSGI_MRT"] = "1" };
+        if (specular)
+            defines["SPECULAR_MRT"] = "1";
+
+        ShaderProgramDescription program = compiler.CompileProgram(
+            shaderPath,
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+            defines);
+
+        Assert.Equal(2, program.Stages.Count);
+        Assert.Equal(128u, Assert.Single(program.Reflection.PushConstants).Size);
+    }
+
+    [Fact]
     public void Compile_RtShadowProgram_ReflectsStages()
     {
         SlangShaderCompiler compiler = CreateCompiler();
@@ -415,11 +438,12 @@ public class ShaderCompilerTests : IDisposable
         ShaderProgramDescription program = compiler.CompileProgram(shaderPath, [(ShaderStage.Compute, "csMain")]);
 
         DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets);
-        Assert.Equal(4, set.Bindings.Count);
+        Assert.Equal(5, set.Bindings.Count);
         Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == 0).Type);
         Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 1).Type);
         Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 2).Type);
         Assert.Equal(DescriptorType.StorageImage, Assert.Single(set.Bindings, binding => binding.Binding == 3).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 4).Type);
         Assert.Empty(program.Reflection.PushConstants);
     }
 
@@ -436,6 +460,19 @@ public class ShaderCompilerTests : IDisposable
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, fragment)]);
         Assert.Equal(bindings, Assert.Single(program.Reflection.DescriptorSets).Bindings.Select(binding => binding.Binding).Order());
         Assert.Equal(32u, Assert.Single(program.Reflection.PushConstants).Size);
+    }
+
+    [Fact]
+    public void Compile_SsgiResolve_ReflectsGeometryAndLightHistory()
+    {
+        string path = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "SsgiResolve.slang");
+        ShaderProgramDescription program = CreateCompiler().CompileProgram(path, [(ShaderStage.Compute, "csMain")]);
+        DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets);
+        Assert.Equal(8, set.Bindings.Count);
+        for (uint binding = 0; binding < 8; binding++)
+            Assert.Equal(binding < 6 ? DescriptorType.SampledImage : DescriptorType.StorageImage,
+                Assert.Single(set.Bindings, item => item.Binding == binding).Type);
+        Assert.Equal(16u, Assert.Single(program.Reflection.PushConstants).Size);
     }
 
     [Fact]

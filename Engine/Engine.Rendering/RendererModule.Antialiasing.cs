@@ -43,6 +43,8 @@ public sealed partial class RendererModule
     private AntialiasingMode _activeAntialiasing;
     private IGraphicsPipeline? _msaaForwardPipeline;
     private IGraphicsPipeline? _msaaRtForwardPipeline;
+    private IGraphicsPipeline? _msaaSsgiPipeline;
+    private IGraphicsPipeline? _msaaRtSsgiPipeline;
     private IGraphicsPipeline? _msaaSkyPipeline;
     private ITexture? _smaaArea;
     private ITexture? _smaaSearch;
@@ -258,15 +260,24 @@ public sealed partial class RendererModule
             _msaaForwardPipeline = GetMsaaPipeline(_pbrProgram!, "PBRForwardMSAA");
             if (_pbrRtProgram is not null)
                 _msaaRtForwardPipeline = GetMsaaPipeline(_pbrRtProgram, "PBRForwardRtMSAA");
+            if (_pbrSsgiProgram is not null)
+                _msaaSsgiPipeline = GetMsaaPipeline(_pbrSsgiProgram, "PBRForwardSsgiMSAA", formats: SsgiColorFormats());
+            if (_pbrRtSsgiProgram is not null)
+                _msaaRtSsgiPipeline = GetMsaaPipeline(_pbrRtSsgiProgram, "PBRForwardRtSsgiMSAA", formats: SsgiColorFormats());
             if (_pbrVgProgram is not null)
                 _msaaVgForwardPipeline = GetMsaaPipeline(_pbrVgProgram, "PBRForwardVgMSAA", vertexPulling: true);
             if (_pbrRtVgProgram is not null)
                 _msaaRtVgForwardPipeline = GetMsaaPipeline(_pbrRtVgProgram, "PBRForwardRtVgMSAA", vertexPulling: true);
+            if (_pbrSsgiVgProgram is not null)
+                _msaaSsgiVgForwardPipeline = GetMsaaPipeline(_pbrSsgiVgProgram, "PBRForwardSsgiVgMSAA", vertexPulling: true, formats: SsgiColorFormats());
+            if (_pbrRtSsgiVgProgram is not null)
+                _msaaRtSsgiVgForwardPipeline = GetMsaaPipeline(_pbrRtSsgiVgProgram, "PBRForwardRtSsgiVgMSAA", vertexPulling: true, formats: SsgiColorFormats());
             _msaaSkyPipeline = GetMsaaPipeline(_skyProgram!, "ProceduralSkyMSAA", sky: true);
         }
     }
 
-    private IGraphicsPipeline GetMsaaPipeline(IShaderProgram program, string name, bool sky = false, bool vertexPulling = false)
+    private IGraphicsPipeline GetMsaaPipeline(IShaderProgram program, string name, bool sky = false, bool vertexPulling = false,
+        IReadOnlyList<TextureFormat>? formats = null)
     {
         uint samples = ActiveMsaaSamples;
         if (_msaaPipelines.TryGetValue((program, samples), out IGraphicsPipeline? pipeline))
@@ -279,7 +290,7 @@ public sealed partial class RendererModule
             CullMode = CullMode.None,
             DepthWrite = !sky,
             DepthCompare = sky ? CompareOp.LessOrEqual : CompareOp.Less,
-            ColorAttachmentFormats = sky ? [AaHistoryFormat] : PbrColorFormats(),
+            ColorAttachmentFormats = sky ? [AaHistoryFormat] : formats ?? PbrColorFormats(),
             DepthAttachmentFormat = TextureFormat.D32Float,
             SampleCount = samples,
         });

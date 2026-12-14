@@ -104,6 +104,12 @@ public static class ShaderWarmup
             Compile("PBR.slang", vsPs, defines);
             Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(defines) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
             Compile("PBR.slang", vsPs, new Dictionary<string, string?>(defines) { ["TRANSPARENT_PASS"] = "1" });
+            if (defines.ContainsKey("TEMPORAL_MRT"))
+            {
+                Dictionary<string, string?> ssgi = new(defines) { ["SSGI_MRT"] = "1" };
+                Compile("PBR.slang", vsPs, ssgi);
+                Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(ssgi) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
+            }
         }
 
         log?.Invoke("shaders: compiling pipeline variants…");
@@ -143,6 +149,7 @@ public static class ShaderWarmup
         Compile("TemporalResolve.slang", cs);
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_GI_DENOISE"] = "1" });
         Compile("SSGI.slang", cs);
+        Compile("SsgiResolve.slang", cs);
         Compile("GIComposite.slang", cs);
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_REFLECTION_DENOISE"] = "1" });
         Compile("UiComposite.slang", vsPs, directory: uiShaderDirectory, required: true);

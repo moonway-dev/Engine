@@ -38,7 +38,8 @@ float3 shadeDecal(float3 worldPosition, float3 geometryNormal, float3 normal, fl
     }
 #endif
     float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
-    float3 direct = applyLighting(worldPosition, normal, viewDirection, albedo, metallic, roughness, f0, lights, lightLists, lightGrid, shadow.lightIndex, shadowVisibility, pointIndex, pointVisibility);
+    float3 diffuseLighting;
+    float3 direct = applyLighting(worldPosition, normal, viewDirection, albedo, metallic, roughness, f0, lights, lightLists, lightGrid, shadow.lightIndex, shadowVisibility, pointIndex, pointVisibility, diffuseLighting);
     float ndv = saturate(dot(normal, viewDirection));
     float3 diffuse = irradianceMap.SampleLevel(iblSampler, normal, 0).rgb * albedo * (1.0 - metallic) / 3.14159265;
     float3 reflected = prefilteredEnvironment.SampleLevel(iblSampler, reflect(-viewDirection, normal), roughness * 6.0).rgb;

@@ -79,8 +79,8 @@ float3 neighborhoodMaximum(uint2 pixel)
 float3 neighborhoodMean(uint2 pixel)
 {
     float3 total = float3(0.0);
-    for (int y = -2; y <= 2; y++)
-    for (int x = -2; x <= 2; x++)
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
     {
         uint2 samplePixel = neighborhoodPixel(pixel, int2(x, y));
         total += currentColor.Load(int3(samplePixel, 0)).rgb;
@@ -91,8 +91,8 @@ float3 neighborhoodMean(uint2 pixel)
 float3 neighborhoodVariance(uint2 pixel, float3 mean)
 {
     float3 total = float3(0.0);
-    for (int y = -2; y <= 2; y++)
-    for (int x = -2; x <= 2; x++)
+    for (int y = -1; y <= 1; y++)
+    for (int x = -1; x <= 1; x++)
     {
         uint2 samplePixel = neighborhoodPixel(pixel, int2(x, y));
         float3 difference = currentColor.Load(int3(samplePixel, 0)).rgb - mean;

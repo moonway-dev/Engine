@@ -132,8 +132,10 @@ float3 applyLighting(
     int shadowLightIndex,
     float shadowVisibility,
     int pointShadowLightIndex,
-    float pointShadowVisibility)
+    float pointShadowVisibility,
+    out float3 diffuseLighting)
 {
+    diffuseLighting = 0.0;
     float3 result = float3(0.0, 0.0, 0.0);
     uint directional = uint(grid.counts.y);
     uint lightCount = uint(grid.counts.x);
@@ -168,6 +170,7 @@ float3 applyLighting(
         float visibility = int(index) == shadowLightIndex ? shadowVisibility
             : int(index) == pointShadowLightIndex ? pointShadowVisibility
             : 1.0;
+        diffuseLighting += diffuse * radiance * nDotL * visibility;
         result += (diffuse + specular) * radiance * nDotL * visibility;
     }
     return result;

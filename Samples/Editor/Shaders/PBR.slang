@@ -111,6 +111,16 @@ struct FragmentOutput
     float4 diffuseResponse : SV_Target3;
 #endif
 #endif
+#if defined(SSGI_MRT) && SSGI_MRT
+#if defined(SPECULAR_MRT) && SPECULAR_MRT
+    float4 bounceSource : SV_Target5;
+    float4 bounceNormal : SV_Target6;
+#else
+    float4 diffuseResponse : SV_Target2;
+    float4 bounceSource : SV_Target3;
+    float4 bounceNormal : SV_Target4;
+#endif
+#endif
 };
 
 [shader("fragment")]
@@ -178,6 +188,7 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     float3 indirect = diffuseIndirect * ambientOcclusion + specularIndirect;
     float3 emission = material.legacyEmission != 0 ? albedo : material.emissionColor * emissionTexture.Sample(materialSampler, input.uv).rgb;
     float3 emissive = emission * material.emissiveIntensity;
+    float3 diffuseLighting;
     float3 direct = applyLighting(
         input.worldPosition,
         normal,
@@ -193,11 +204,12 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
         shadowVisibility,
 #if defined(RT_SHADOWS) && RT_SHADOWS
         rtShadowControl.pointLightEnabled != 0u ? int(rtShadowControl.pointLightIndex) : -1,
-        pointShadowVisibility);
+        pointShadowVisibility,
 #else
         -1,
-        1.0);
+        1.0,
 #endif
+        diffuseLighting);
 
     float ambientShadowFactor = 1.0;
     float shadowAmount = shadow.lightDirectionAndStrength.w;
@@ -231,6 +243,14 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 #if defined(SPECULAR_MRT) && SPECULAR_MRT && !defined(TRANSPARENT_PASS)
     output.specular = float4(specularIndirect, ambientOcclusion);
     output.specularResponse = float4(fresnelBase * brdf.x + brdf.y, baseAlpha);
+#endif
+#if defined(SSGI_MRT) && SSGI_MRT
+    output.bounceSource = float4(diffuseLighting + emissive, ambientShadowFactor);
+    float previousW = input.previousClipPosition.w;
+    float previousReversedDepth = previousW > 0.0 ? (previousW - input.previousClipPosition.z) / previousW : -1.0;
+    output.bounceNormal = float4(normal, previousReversedDepth);
+#endif
+#if (defined(SPECULAR_MRT) && SPECULAR_MRT && !defined(TRANSPARENT_PASS)) || (defined(SSGI_MRT) && SSGI_MRT)
     float3 diffuseAlbedo = albedo * (1.0 - metallic);
     output.diffuseResponse = ambientOcclusion > 0.0
         ? float4(diffuseAlbedo * ambientOcclusion, ambientShadowFactor)
