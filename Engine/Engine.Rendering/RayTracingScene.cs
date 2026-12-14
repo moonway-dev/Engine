@@ -78,6 +78,39 @@ public sealed class RayTracingScene : IDisposable
         public ulong GeometryScratchOffset { get; internal set; }
         public uint InstanceCount { get; internal set; }
         public IReadOnlyList<ITexture> Textures { get; internal set; } = [];
+        private readonly Dictionary<IShaderProgram, ShadingSet> _shadingSets = [];
+
+        private sealed record ShadingSet(IBuffer Surfaces, IBuffer Vertices, IBuffer Indices,
+            IReadOnlyList<ITexture> Textures, ISampler Sampler, IDescriptorSet Set);
+
+        internal IDescriptorSet GetShadingSet(IShaderProgram program, ISampler sampler, ITexture fallback)
+        {
+            if (_shadingSets.TryGetValue(program, out ShadingSet? cached))
+            {
+                if (cached.Surfaces == Surfaces && cached.Vertices == Vertices && cached.Indices == Indices
+                    && cached.Textures == Textures && cached.Sampler == sampler)
+                    return cached.Set;
+                _shadingSets.Remove(program);
+                cached.Set.Dispose();
+            }
+            IDescriptorSet set = program.CreateDescriptorSet(1);
+            try
+            {
+                set.WriteStorageBuffer(0, Surfaces!);
+                set.WriteStorageBuffer(1, Vertices!);
+                set.WriteStorageBuffer(2, Indices!);
+                set.WriteTextureArray(3, Textures.Count > 0 ? Textures : [fallback]);
+                set.WriteSampler(4, sampler);
+                _shadingSets.Add(program, new ShadingSet(Surfaces!, Vertices!, Indices!, Textures, sampler, set));
+                return set;
+            }
+            catch
+            {
+                set.Dispose();
+                throw;
+            }
+        }
+
         internal bool CanUpdate;
         internal Mesh[] MeshOrder = [];
         internal RenderItem[] ItemOrder = [];
@@ -107,6 +140,9 @@ public sealed class RayTracingScene : IDisposable
 
         public void Dispose()
         {
+            foreach (ShadingSet shading in _shadingSets.Values)
+                shading.Set.Dispose();
+            _shadingSets.Clear();
             ReleaseGeometry();
             foreach (DynamicGeometry geometry in DynamicGeometry.Values)
                 geometry.Dispose();

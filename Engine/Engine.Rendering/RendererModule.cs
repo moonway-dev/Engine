@@ -2412,16 +2412,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _frameSets[_activeFrameSlot].Add(set);
         if (frame.Surfaces is null || frame.Vertices is null || frame.Indices is null)
             throw new InvalidOperationException("Ray tracing shading buffers were not prepared for the active frame slot.");
-        IDescriptorSet shadingSet = _rtReflectionProgram.CreateDescriptorSet(1);
-        shadingSet.WriteStorageBuffer(0, frame.Surfaces);
-        shadingSet.WriteStorageBuffer(1, frame.Vertices);
-        shadingSet.WriteStorageBuffer(2, frame.Indices);
-        List<ITexture> textureArray = [.. frame.Textures];
-        if (textureArray.Count == 0)
-            textureArray.Add(_defaultMaterialTextures!.WhiteLinear);
-        shadingSet.WriteTextureArray(3, textureArray);
-        shadingSet.WriteSampler(4, _linearSampler!);
-        _frameSets[_activeFrameSlot].Add(shadingSet);
+        IDescriptorSet shadingSet = frame.GetShadingSet(_rtReflectionProgram, _linearSampler!, _defaultMaterialTextures!.WhiteLinear);
         commandBuffer.BindRayTracingPipeline(_rtReflectionPipeline);
         commandBuffer.BindDescriptorSet(set, 0);
         commandBuffer.BindDescriptorSet(shadingSet, 1);
@@ -2456,16 +2447,7 @@ public sealed partial class RendererModule : IUpdatableModule
         WriteClusterConstants(set, gameView, 10);
         set.WriteTexture(9, _iblResources.Environment);
         _frameSets[_activeFrameSlot].Add(set);
-        IDescriptorSet shadingSet = _rtGiProgram.CreateDescriptorSet(1);
-        shadingSet.WriteStorageBuffer(0, frame.Surfaces);
-        shadingSet.WriteStorageBuffer(1, frame.Vertices);
-        shadingSet.WriteStorageBuffer(2, frame.Indices);
-        List<ITexture> textureArray = [.. frame.Textures];
-        if (textureArray.Count == 0)
-            textureArray.Add(_defaultMaterialTextures!.WhiteLinear);
-        shadingSet.WriteTextureArray(3, textureArray);
-        shadingSet.WriteSampler(4, _linearSampler!);
-        _frameSets[_activeFrameSlot].Add(shadingSet);
+        IDescriptorSet shadingSet = frame.GetShadingSet(_rtGiProgram, _linearSampler!, _defaultMaterialTextures!.WhiteLinear);
         commandBuffer.BindRayTracingPipeline(_rtGiPipeline);
         commandBuffer.BindDescriptorSet(set, 0);
         commandBuffer.BindDescriptorSet(shadingSet, 1);
@@ -2623,7 +2605,7 @@ public sealed partial class RendererModule : IUpdatableModule
             RayTracingQualityEffect.Reflections => (gameView ? _gameRtRawReflection : _rtRawReflection)!.Description.Extent,
             _ => (gameView ? _gameGiTarget : _giTarget)!.Description.Extent,
         };
-        if (effect == RayTracingQualityEffect.Shadows || VendorPlan(gameView).RayReconstruction)
+        if (VendorPlan(gameView).RayReconstruction || effect == RayTracingQualityEffect.Shadows && !_rtAdaptiveQualityEnabled)
             return full;
         (_, RayTracingQualityProfile profile, _) = GetRayTracingQuality(
             gameView ? RayTracingQualityCamera.Game : RayTracingQualityCamera.Scene, effect);
@@ -4570,6 +4552,12 @@ public sealed partial class RendererModule : IUpdatableModule
         DisposeDecalTrails();
         DisposeDecals();
         DisposeParticleResources();
+        if (_sceneRayTracingScene is not null || _gameRayTracingScene is not null)
+            _log?.Information($"Ray tracing statistics: BLAS builds {BottomLevelBuilds}, BLAS refits {RtBottomLevelRefits}, TLAS builds/updates {RtTopLevelBuilds}/{RtTopLevelUpdates}, trace skips {RtTraceSkipCount}, skin draws {SkinnedDrawCount}");
+        _sceneRayTracingScene?.Dispose();
+        _sceneRayTracingScene = null;
+        _gameRayTracingScene?.Dispose();
+        _gameRayTracingScene = null;
         _defaultMaterialTextures?.Dispose();
         _bloomFallbackTexture?.Dispose();
         _bloomFallbackTexture = null;
@@ -4626,12 +4614,6 @@ public sealed partial class RendererModule : IUpdatableModule
         _pbrRtProgram?.Dispose();
         _pbrRtProgram = null;
         DisposeRtDynamicGeometry();
-        if (_sceneRayTracingScene is not null || _gameRayTracingScene is not null)
-            _log?.Information($"Ray tracing statistics: BLAS builds {BottomLevelBuilds}, BLAS refits {RtBottomLevelRefits}, TLAS builds/updates {RtTopLevelBuilds}/{RtTopLevelUpdates}, trace skips {RtTraceSkipCount}, skin draws {SkinnedDrawCount}");
-        _sceneRayTracingScene?.Dispose();
-        _sceneRayTracingScene = null;
-        _gameRayTracingScene?.Dispose();
-        _gameRayTracingScene = null;
         _shadowPipeline?.Dispose();
         DisposeAntialiasingResources();
         DisposePostProcessResources();

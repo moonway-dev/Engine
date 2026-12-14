@@ -100,6 +100,26 @@ public sealed class RayTracingQualityControllerTests
         Assert.Equal(3.25d, standalone.GetLastMilliseconds(RayTracingQualityCamera.Game, effect));
     }
 
+    [Theory]
+    [InlineData(1.0, 3)]
+    [InlineData(6.0, 2)]
+    public void Update_ReservesFrameTimeForOtherPasses(double forwardMilliseconds, int expectedStage)
+    {
+        RayTracingQualityController controller = new();
+        for (int frame = 1; frame <= 10; frame++)
+            controller.Update(new GpuFrameTiming(frame,
+            [
+                new GpuPassTiming("ForwardPass", forwardMilliseconds),
+                new GpuPassTiming("RtSceneGi", 3.0),
+                new GpuPassTiming("RtSceneGiTemporal", 0.5),
+            ]), true, standalone: true);
+
+        Assert.Equal(expectedStage, controller.GetStage(RayTracingQualityCamera.Game, RayTracingQualityEffect.Gi,
+            RayTracingQualityPreset.Ultra, true, false, true));
+        Assert.Equal(3, controller.GetStage(RayTracingQualityCamera.Game, RayTracingQualityEffect.Gi,
+            RayTracingQualityPreset.Ultra, false, false, true));
+    }
+
     [Fact]
     public void Update_ReducesAfterTenOverBudgetFramesAndStopsAtStageZero()
     {

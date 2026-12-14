@@ -9,7 +9,7 @@ namespace Engine.Assets;
 
 public sealed class MaterialAssetStore
 {
-    private sealed record Document(MaterialAsset Asset, string Content, long Revision);
+    private sealed record Document(MaterialAsset Asset, string Content, long Revision, (long Length, long LastWriteTicks)? Stamp = null);
     private sealed record Resolution(ResolvedMaterial Material, string Signature);
     private readonly Dictionary<string, Document> _documents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Document> _previews = new(StringComparer.OrdinalIgnoreCase);
@@ -128,17 +128,25 @@ public sealed class MaterialAssetStore
             try
             {
                 string path = Catalog.ResolvePath(key);
-                if (!File.Exists(path) && !refreshedCatalog)
+                var stamp = VirtualFileSystem.TryGetStamp(path);
+                if (stamp is null && !refreshedCatalog)
                 {
                     refreshedCatalog = true;
                     Catalog.RefreshForMissingAsset();
                     path = Catalog.ResolvePath(key);
+                    stamp = VirtualFileSystem.TryGetStamp(path);
                 }
-                string content = VirtualFileSystem.ReadAllText(path);
-                if (content == _documents[key].Content)
+                Document document = _documents[key];
+                if (stamp.HasValue && stamp == document.Stamp && RefreshInterval > TimeSpan.Zero)
                     continue;
+                string content = VirtualFileSystem.ReadAllText(path);
+                if (content == document.Content)
+                {
+                    _documents[key] = document with { Stamp = stamp };
+                    continue;
+                }
                 MaterialAsset asset = Deserialize(content);
-                _documents[key] = new Document(asset, content, ++_revision);
+                _documents[key] = new Document(asset, content, ++_revision, stamp);
                 _generation++;
             }
             catch (Exception exception) when (IsAssetError(exception))
@@ -172,16 +180,18 @@ public sealed class MaterialAssetStore
     {
         if (_documents.TryGetValue(key, out Document? document))
             return document;
-        string content = VirtualFileSystem.ReadAllText(Catalog.ResolvePath(key));
-        document = new Document(Deserialize(content), content, ++_revision);
+        string path = Catalog.ResolvePath(key);
+        var stamp = VirtualFileSystem.TryGetStamp(path);
+        string content = VirtualFileSystem.ReadAllText(path);
+        document = new Document(Deserialize(content), content, ++_revision, stamp);
         _documents[key] = document;
         return document;
     }
 
     private string Key(AssetReference reference)
     {
-        if (reference.Key?.StartsWith("guid:", StringComparison.OrdinalIgnoreCase) == true && Guid.TryParse(reference.Key[5..], out Guid id))
-            return "guid:" + id.ToString("N");
+        if (reference.Key?.StartsWith("guid:", StringComparison.OrdinalIgnoreCase) == true && Guid.TryParse(reference.Key.AsSpan(5), out Guid id))
+            return reference.Key.Length == 37 ? reference.Key : "guid:" + id.ToString("N");
         return Catalog.GetReference(Catalog.ResolvePath(reference)).Key;
     }
 

@@ -21,6 +21,7 @@ internal sealed unsafe class D3D12Device : IDevice
     private readonly List<ComPtr<ID3D12Resource>> _staging = [];
     private ulong _uploadFenceValue;
     private readonly ComPtr<ID3D12Fence> _submitFence;
+    private readonly AutoResetEvent _fenceEvent = new(false);
     private ulong _submitFenceValue;
     private readonly List<(ComPtr<ID3D12GraphicsCommandList> List, ComPtr<ID3D12CommandAllocator> Allocator, ulong Fence)> _pendingCommandBuffers = [];
     private readonly List<(ComPtr<ID3D12Resource> Resource, ulong Fence, int RenderTarget, int DepthStencil)> _pendingReleases = [];
@@ -653,13 +654,20 @@ internal sealed unsafe class D3D12Device : IDevice
         return resource;
     }
 
-    private static void WaitForFence(ComPtr<ID3D12Fence> fence, ulong value)
+    internal void WaitForFence(ComPtr<ID3D12Fence> fence, ulong value)
     {
-        for (int spin = 0; fence.GetCompletedValue() < value; spin++)
+        if (fence.GetCompletedValue() >= value)
+            return;
+        lock (_fenceEvent)
         {
-            if (spin > 30000)
-                throw new D3D12Exception("Timed out waiting for the GPU fence.");
-            Thread.Sleep(1);
+            if (fence.GetCompletedValue() >= value)
+                return;
+            D3D12FenceNative.SetEventOnCompletion(fence, value, _fenceEvent.SafeWaitHandle.DangerousGetHandle());
+            do
+            {
+                if (!_fenceEvent.WaitOne(30000))
+                    throw new D3D12Exception("Timed out waiting for the GPU fence.");
+            } while (fence.GetCompletedValue() < value);
         }
     }
 
@@ -800,6 +808,7 @@ internal sealed unsafe class D3D12Device : IDevice
         _dispatchSignature.Dispose();
         Descriptors.Dispose();
         _device5.Dispose();
+        _fenceEvent.Dispose();
         _uploadFence.Dispose();
         _submitFence.Dispose();
         if (_uploadListCreated)

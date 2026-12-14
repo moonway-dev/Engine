@@ -246,6 +246,21 @@ float2 shadowFilter(uint2 pixel, float4 current, float4 normal)
     float depth = motionDepth.Load(int3(pixel, 0)).w;
     if (depth <= 0.0 || dot(normal.xyz, normal.xyz) < 1e-6)
         return float2(1.0);
+    int2 center = int2(sourcePixel(pixel));
+    if (all(current.rg == 1.0))
+    {
+        float2 minimum = 1.0;
+        [unroll]
+        for (int y = -2; y <= 2; y++)
+        [unroll]
+        for (int x = -2; x <= 2; x++)
+        {
+            int2 tap = clamp(center + int2(x, y), int2(0), int2(constants.sourceExtent) - 1);
+            minimum = min(minimum, currentEffect.Load(int3(tap, 0)).rg);
+        }
+        if (all(minimum == 1.0))
+            return float2(1.0);
+    }
     float2 gradient = sigmaDepthGradient(pixel, depth);
     float3 centerNormal = normalize(normal.xyz);
     float shadowSum = 0.0;
@@ -254,7 +269,6 @@ float2 shadowFilter(uint2 pixel, float4 current, float4 normal)
     float penumbraWeight = 0.0;
     float2 range = float2(1.0, 0.0);
     float centerRadius = current.b < 60000.0 ? current.b : 2.0;
-    int2 center = int2(sourcePixel(pixel));
     float pointVisibility = 1.0;
     float bestPointWeight = 0.0;
     for (int y = -2; y <= 2; y++)

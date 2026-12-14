@@ -41,6 +41,7 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         public int Users;
         public long Bytes;
         public long LastUsed;
+        public long NextStampCheck;
         public bool Decoding;
     }
 
@@ -829,18 +830,22 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         PendingDecode? pending = FindPending(path);
         if (pending is { Task.IsCompleted: true })
             HarvestOne(pending);
-        (long Length, long Ticks)? stamp = VirtualFileSystem.TryGetStamp(path);
-        if (_clips.TryGetValue(path, out ClipEntry? entry))
+        long now = Environment.TickCount64;
+        _clips.TryGetValue(path, out ClipEntry? entry);
+        if (entry is not null && (entry.Decoding || entry.Users > 0 || entry.Clip is not null && now < entry.NextStampCheck))
         {
-            if (entry.Decoding)
-                return entry;
+            entry.LastUsed = now;
+            return entry;
+        }
+        (long Length, long Ticks)? stamp = VirtualFileSystem.TryGetStamp(path);
+        if (entry is not null)
+        {
             if (entry.Stamp == stamp && (entry.Clip is not null || entry.Failed))
             {
-                entry.LastUsed = Environment.TickCount64;
+                entry.LastUsed = now;
+                entry.NextStampCheck = now + 250;
                 return entry;
             }
-            if (entry.Users > 0)
-                return entry;
             DeleteClipBuffer(entry);
             _decodedBytes -= entry.Bytes;
             _clips.Remove(path);

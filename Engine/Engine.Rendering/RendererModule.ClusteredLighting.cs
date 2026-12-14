@@ -72,7 +72,7 @@ public sealed partial class RendererModule
     {
         Size = (ulong)capacity * (ulong)GpuLight.SizeInBytes,
         Usage = BufferUsage.Storage | BufferUsage.TransferDestination,
-        Memory = _rhi!.Backend == GraphicsBackend.Vulkan && capacity <= InitialClusterLightCapacity
+        Memory = _rhi!.Backend is GraphicsBackend.Vulkan or GraphicsBackend.DirectX12 && capacity <= InitialClusterLightCapacity
             ? MemoryUsage.CpuToGpu : MemoryUsage.GpuOnly,
         ElementStride = (uint)GpuLight.SizeInBytes,
     });
@@ -240,6 +240,7 @@ public sealed partial class RendererModule
             state = new(PipelineStages.Host, ResourceAccess.HostWrite);
             if (count > 0)
                 _gpuLights.AsSpan(0, count).CopyTo(new Span<GpuLight>((void*)mapped, count));
+            buffer.Unmap();
         }
         else if (count > 0)
             _device!.UploadBufferData(buffer, MemoryMarshal.AsBytes(_gpuLights.AsSpan(0, count)));

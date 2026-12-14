@@ -45,6 +45,7 @@ public sealed class RayTracingQualityController
 {
     private const int OverBudgetFramesToReduce = 10;
     private const int UnderBudgetFramesToRaise = 30;
+    private const double FrameBudgetMilliseconds = 1000.0 / 144.0;
     private const double ReduceThreshold = 1.25;
     private const double RaiseThreshold = 0.7;
     private const int RaiseSettleFrames = 90;
@@ -90,21 +91,33 @@ public sealed class RayTracingQualityController
         _lastFrameNumber = timing.FrameNumber;
         HasGpuTiming = true;
         Array.Clear(_latestMilliseconds);
-        bool[,] found = new bool[2, 3];
+        int found = 0;
+        double otherMilliseconds = 0;
+        double activeBudget = 0;
         foreach (GpuPassTiming pass in timing.Passes)
         {
+            double elapsed = Math.Max(0, pass.Milliseconds);
             if (!TryClassify(pass.Name, out int camera, out int effect))
+            {
+                otherMilliseconds += elapsed;
                 continue;
+            }
             if (standalone)
                 camera = (int)RayTracingQualityCamera.Game;
-            _latestMilliseconds[camera, effect] += Math.Max(0, pass.Milliseconds);
-            found[camera, effect] = true;
+            _latestMilliseconds[camera, effect] += elapsed;
+            int bit = 1 << (camera * 3 + effect);
+            if ((found & bit) == 0)
+                activeBudget += Budget((RayTracingQualityCamera)camera, (RayTracingQualityEffect)effect);
+            found |= bit;
         }
+        if (found == 0)
+            return;
+        double scale = Math.Clamp((FrameBudgetMilliseconds - otherMilliseconds) / activeBudget, 0.25, 1.0);
 
         for (int camera = 0; camera < 2; camera++)
         for (int effect = 0; effect < 3; effect++)
         {
-            if (!found[camera, effect])
+            if ((found & (1 << (camera * 3 + effect))) == 0)
                 continue;
             ref AdaptationState state = ref _states[camera, effect];
             if (!state.Initialized)
@@ -116,7 +129,7 @@ public sealed class RayTracingQualityController
                 state.CooldownFrames--;
             if (state.SettleFrames > 0)
                 state.SettleFrames--;
-            double budget = Budget((RayTracingQualityCamera)camera, (RayTracingQualityEffect)effect);
+            double budget = Budget((RayTracingQualityCamera)camera, (RayTracingQualityEffect)effect) * scale;
             double milliseconds = _latestMilliseconds[camera, effect];
             if (milliseconds > budget * ReduceThreshold)
             {
@@ -218,7 +231,7 @@ public sealed class RayTracingQualityController
             return false;
         }
 
-        string pass = name[prefixLength..];
+        ReadOnlySpan<char> pass = name.AsSpan(prefixLength);
         if (pass.Contains("Gi", StringComparison.Ordinal))
             effect = (int)RayTracingQualityEffect.Gi;
         else if (pass.Contains("Reflection", StringComparison.Ordinal)

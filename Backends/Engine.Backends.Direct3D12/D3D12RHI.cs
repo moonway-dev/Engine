@@ -25,6 +25,8 @@ internal sealed unsafe class D3D12RHI : IRHI
     private readonly List<D3D12CommandBuffer> _presentCommands = [];
     private D3D12Texture? _capture;
     private int _frameIndex;
+    private ulong _timestampFrequency;
+    private long _frameNumber;
     private bool _frameActive;
     private bool _disposed;
     private Size2D _extent;
@@ -52,9 +54,9 @@ internal sealed unsafe class D3D12RHI : IRHI
 
     public uint FramesInFlight => (uint)_frames.Count;
 
-    public bool SupportsGpuTimestamps => false;
+    public bool SupportsGpuTimestamps => _timestampFrequency != 0;
 
-    public GpuFrameTiming? LatestGpuFrameTiming => null;
+    public GpuFrameTiming? LatestGpuFrameTiming { get; private set; }
 
     public uint SwapchainImageCount => _swapchain?.ImageCount ?? 1;
 
@@ -87,6 +89,8 @@ internal sealed unsafe class D3D12RHI : IRHI
                 D3D12CommandBuffer commandBuffer = (D3D12CommandBuffer)_device!.CreateCommandBuffer();
                 D3D12Map.Throw(_nativeDevice.CreateFence(0, FenceFlags.None, out ComPtr<ID3D12Fence> fence), "CreateFence");
                 _frames.Add(new Frame(commandBuffer, fence));
+                if (SupportsGpuTimestamps)
+                    commandBuffer.Timestamps = new D3D12Timestamps(_device);
                 _presentCommands.Add((D3D12CommandBuffer)_device.CreateCommandBuffer());
             }
             _log.Information($"Direct3D 12 initialized: {_extent.Width}x{_extent.Height}, frames in flight {_frames.Count}");
@@ -138,6 +142,9 @@ internal sealed unsafe class D3D12RHI : IRHI
         bool supportsFloatBlending = QueryFormatSupport(_nativeDevice, Format.FormatR16G16B16A16Float, FormatSupport1.Blendable);
         using ComPtr<ID3D12Device10> indirectDevice = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_nativeDevice.Handle,
             typeof(ID3D12Device10).GUID);
+        ulong frequency = 0;
+        if (_queue.GetTimestampFrequency(&frequency) >= 0)
+            _timestampFrequency = frequency;
         FeatureInfo features = new()
         {
             DeviceName = ReadAdapterName(&adapterDescription),
@@ -145,6 +152,8 @@ internal sealed unsafe class D3D12RHI : IRHI
             ApiVersion = "Direct3D 12",
             DedicatedVideoMemory = (ulong)adapterDescription.DedicatedVideoMemory,
             SupportsCompute = true,
+            SupportsGpuTimestamps = SupportsGpuTimestamps,
+            TimestampPeriodNanoseconds = SupportsGpuTimestamps ? 1e9f / _timestampFrequency : 0f,
             SupportsRayTracing = supportsRayTracing,
             SupportsAccelerationStructures = supportsRayTracing,
             SupportsRayQuery = raytracingTier is RaytracingTier.Tier11 or RaytracingTier.Tier12,
@@ -316,14 +325,12 @@ internal sealed unsafe class D3D12RHI : IRHI
         if (_extent.Width <= 0 || _extent.Height <= 0)
             return FrameStatus.Skipped;
         Frame frame = _frames[_frameIndex];
-        for (int spin = 0; frame.PendingValue != 0 && frame.Fence.GetCompletedValue() < frame.PendingValue; spin++)
-        {
-            if (spin > 30000)
-                throw new D3D12Exception("Timed out waiting for the frame fence.");
-            Thread.Sleep(1);
-        }
+        if (frame.PendingValue != 0)
+            device.WaitForFence(frame.Fence, frame.PendingValue);
         _temporal?.DrainThrough(frame.TemporalPresentation);
         device.CollectReleases(device.CompletedSubmissions);
+        if (frame.FrameNumber > 0 && frame.CommandBuffer.Timestamps?.Read(frame.FrameNumber, _timestampFrequency) is { } timing)
+            LatestGpuFrameTiming = timing;
         frame.CommandBuffer.ResetForFrame();
         _frameActive = true;
         _temporal?.BeginFrame();
@@ -393,6 +400,7 @@ internal sealed unsafe class D3D12RHI : IRHI
         presentCommands.CopyImage(backBuffer, ImageLayout.ColorAttachmentOptimal, _capture, ImageLayout.General);
         presentCommands.TransitionToPresent(backBuffer);
         _device!.Submit(presentCommands);
+        frame.FrameNumber = ReferenceEquals(commandBuffer, frame.CommandBuffer) ? ++_frameNumber : 0;
         frame.PendingValue++;
         D3D12Map.Throw(_queue.Signal(frame.Fence, frame.PendingValue), "Signal frame fence");
         _temporal?.EndSubmit();
@@ -487,6 +495,7 @@ internal sealed unsafe class D3D12RHI : IRHI
 
     private sealed class Frame(D3D12CommandBuffer commandBuffer, ComPtr<ID3D12Fence> fence)
     {
+        public long FrameNumber { get; set; }
         public D3D12CommandBuffer CommandBuffer { get; } = commandBuffer;
 
         public ComPtr<ID3D12Fence> Fence { get; } = fence;

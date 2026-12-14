@@ -34,6 +34,8 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     public ComPtr<ID3D12GraphicsCommandList> List => _list;
 
+    internal D3D12Timestamps? Timestamps { get; set; }
+
     private readonly List<(ComPtr<ID3D12Resource> Buffer, nint Pointer, ulong Capacity)> _pushBuffers = [];
     private int _pushPage;
     private ulong _pushOffset;
@@ -55,6 +57,7 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     internal void Reset()
     {
+        Timestamps?.Reset();
         _pushPage = 0;
         _pushOffset = 0;
         _rendering = false;
@@ -72,6 +75,7 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
     {
         if (!_open)
             return;
+        Timestamps?.Resolve(_list);
         D3D12Map.Throw(_list.Close(), "Close command list");
         _open = false;
     }
@@ -239,13 +243,9 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
         ? D3D12Map.ShaderResourceFormat(destination.Format)
         : D3D12Map.Format(destination.Format);
 
-    public void BeginTimestamp(string name)
-    {
-    }
+    public void BeginTimestamp(string name) => Timestamps?.Begin(_list, name);
 
-    public void EndTimestamp()
-    {
-    }
+    public void EndTimestamp() => Timestamps?.End(_list);
 
     public void SetViewport(in Engine.RHI.Viewport viewport) =>
         ApplyViewport(viewport.X, viewport.Y, viewport.Width, viewport.Height, viewport.MinDepth, viewport.MaxDepth);
@@ -796,6 +796,7 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
         if (_disposed)
             return;
         _disposed = true;
+        Timestamps?.Dispose();
         _list4.Dispose();
         foreach (var page in _pushBuffers)
             _device.DeferRelease(page.Buffer);

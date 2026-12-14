@@ -17,7 +17,8 @@ public sealed partial class RendererModule
         string ShaderPath,
         PostProcessShaderInfo Info,
         PostProcessStage Stage,
-        int Order)
+        int Order,
+        long ShaderStamp = 0)
     {
         public string Name => Step is not null
             ? Path.GetFileNameWithoutExtension(ShaderPath)
@@ -149,7 +150,7 @@ public sealed partial class RendererModule
             ReportFeatureError($"{resolved}|invalid", $"post-process shader '{Path.GetFileName(resolved)}' is unusable: {details}");
             return;
         }
-        collected.Add(new ActivePostProcessEffect(step, null, resolved, info, step.Stage, step.Order));
+        collected.Add(new ActivePostProcessEffect(step, null, resolved, info, step.Stage, step.Order, stamp));
     }
 
     private static string BuildPostProcessSignature(List<ActivePostProcessEffect> effects)
@@ -161,7 +162,7 @@ public sealed partial class RendererModule
         {
             builder.Append(effect.Name).Append('|').Append((int)effect.Stage).Append('|').Append(effect.Order);
             if (effect.Step is not null)
-                builder.Append('|').Append(effect.ShaderPath).Append('|').Append(GetShaderStamp(effect.ShaderPath))
+                builder.Append('|').Append(effect.ShaderPath).Append('|').Append(effect.ShaderStamp)
                     .Append('|').Append(RuntimeHelpers.GetHashCode(effect.Step));
             builder.Append(';');
         }
@@ -441,7 +442,7 @@ public sealed partial class RendererModule
         if (effect.Step is null)
             return null;
         string key = $"{effect.ShaderPath}|{(int)format}";
-        long stamp = GetShaderStamp(effect.ShaderPath);
+        long stamp = effect.ShaderStamp;
         if (_postProcessPipelines.TryGetValue(key, out PostProcessPipelineEntry? cached) && cached.Stamp == stamp)
             return cached;
         if (cached is not null)
@@ -508,7 +509,7 @@ public sealed partial class RendererModule
     {
         try
         {
-            return File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks : 0;
+            return VirtualFileSystem.TryGetStamp(path)?.LastWriteTicks ?? 0;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {

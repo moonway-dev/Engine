@@ -11,6 +11,6 @@ internal static unsafe class D3D12FenceNative
         ID3D12Fence* self = fence.Handle;
         delegate* unmanaged[Stdcall]<ID3D12Fence*, ulong, void*, int> setEvent =
             (delegate* unmanaged[Stdcall]<ID3D12Fence*, ulong, void*, int>)(*(void***)self)[9];
-        setEvent(self, value, (void*)handle);
+        D3D12Map.Throw(setEvent(self, value, (void*)handle), "SetEventOnCompletion");
     }
 }
