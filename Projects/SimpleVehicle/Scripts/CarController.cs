@@ -144,6 +144,13 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     private float _smokeApplied = -1f;
     private float _frontSmokeIntensity;
     private float _frontSmokeApplied = -1f;
+    private GameObject? _tireMarkGroup;
+    private DecalTrail[] _tireTrails = [];
+    private float _tireMarkIdleTime;
+    private float _tireMarkFade = -1f;
+    private Vector3[] _lastTireMarkPositions = [];
+    private bool[] _hasLastTireMarkPosition = [];
+    private int _nextWheelForTireMark;
     private ParticleCurve? _smokeBaseRate;
     private ParticleCurve? _smokeBaseSpeed;
     private ParticleCurve? _smokeBaseSize;
@@ -192,7 +199,6 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
 
     private static readonly float[] LeftBankAngles = [0f, 180f, 450f, 630f];
     private static readonly float[] RightBankAngles = [90f, 270f, 360f, 540f];
-
     private static readonly float Sin08 = MathF.Sin(0.08f);
     private static readonly float Cos08 = MathF.Cos(0.08f);
     private static readonly float Sin24 = MathF.Sin(0.24f);
@@ -223,6 +229,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _identity = Owner.GetComponent<NetworkIdentity>();
         SubscribeInput();
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
+        _lastTireMarkPositions = new Vector3[_wheels.Length];
+        _hasLastTireMarkPosition = new bool[_wheels.Length];
         _rigidbody = GetComponent<Rigidbody>();
         if (_rigidbody is not null)
         {
@@ -518,8 +526,17 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         }
     }
 
+    public override void OnDestroy()
+    {
+        ClearTireMarks();
+        _lastTireMarkPositions = [];
+        _hasLastTireMarkPosition = [];
+    }
+
     public override void OnFixedUpdate()
     {
+        if (Time.IsReplaying)
+            Array.Clear(_hasLastTireMarkPosition);
         var driveInput = new VehicleCommand(_driveFlags, _inputUsername);
         if (_network is not null && _network.IsNetworked && _identity is not null)
         {
@@ -733,6 +750,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             float frontSmokeTarget = AllWheelDrive || FrontWheelDrive ? burnoutSmoke : 0f;
             _frontSmokeIntensity = MathUtil.MoveTowards(_frontSmokeIntensity, frontSmokeTarget, 3.5f * deltaTime);
             UpdateTireSmoke();
+            UpdateTireMarks();
             UpdateSteeringWheel();
         }
         HoldAtRest(throttle, steerInput, handbrake);
@@ -776,6 +794,145 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
     }
 
     public void OnReplayFixedUpdate() => OnFixedUpdate();
+
+    private void UpdateTireMarks()
+    {
+        const float spacing = 0.06f;
+        const int maximumPerTick = 24;
+        int wheelCount = _wheels.Length;
+        int created = 0;
+        bool active = false;
+        int firstWheel = _nextWheelForTireMark;
+        for (int offset = 0; offset < wheelCount && created < maximumPerTick; offset++)
+        {
+            int index = (firstWheel + offset) % wheelCount;
+            WheelCollider wheel = _wheels[index];
+            if (!TryGetTireMarkIntensity(wheel, out _))
+            {
+                if (index < _tireTrails.Length)
+                    _tireTrails[index].Break();
+                _hasLastTireMarkPosition[index] = false;
+                continue;
+            }
+            active = true;
+            EnsureTireMarkTrails();
+
+            Vector3 position = wheel.ContactPoint;
+            if (!_hasLastTireMarkPosition[index])
+            {
+                _lastTireMarkPositions[index] = position;
+                _hasLastTireMarkPosition[index] = true;
+                DecalTrail trail = _tireTrails[index];
+                trail.Break();
+                trail.AddPoint(position);
+                _nextWheelForTireMark = (index + 1) % wheelCount;
+            }
+        }
+
+        while (created < maximumPerTick)
+        {
+            bool emitted = false;
+            for (int offset = 0; offset < wheelCount; offset++)
+            {
+                int index = (_nextWheelForTireMark + offset) % wheelCount;
+                WheelCollider wheel = _wheels[index];
+                if (!_hasLastTireMarkPosition[index] || !TryGetTireMarkIntensity(wheel, out float smoke))
+                    continue;
+
+                Vector3 normal = GetTireMarkNormal(wheel);
+                Vector3 movement = wheel.ContactPoint - _lastTireMarkPositions[index];
+                movement -= normal * Vector3.Dot(movement, normal);
+                float distance = movement.Length;
+                if (distance < spacing)
+                    continue;
+
+                Vector3 position = _lastTireMarkPositions[index] + movement * (spacing / distance);
+                _lastTireMarkPositions[index] = position;
+                AppendTireMarkPoint(index, position, smoke);
+                created++;
+                emitted = true;
+                _nextWheelForTireMark = (index + 1) % wheelCount;
+                break;
+            }
+            if (!emitted)
+                break;
+        }
+
+        _tireMarkIdleTime = active ? 0f : _tireMarkIdleTime + Time.FixedDeltaTime;
+        float fade = MathUtil.Clamp((_tireMarkIdleTime - 10f) / 10f, 0f, 1f);
+        UpdateTireMarkFade(fade);
+        if (_tireMarkGroup is not null && _tireMarkIdleTime >= 20f)
+        {
+            _tireMarkGroup.Destroy();
+            _tireMarkGroup = null;
+            _tireTrails = [];
+            _tireMarkFade = -1f;
+            Array.Clear(_hasLastTireMarkPosition);
+        }
+    }
+
+    private void UpdateTireMarkFade(float fade)
+    {
+        if (MathF.Abs(fade - _tireMarkFade) < 0.001f)
+            return;
+        _tireMarkFade = fade;
+        foreach (DecalTrail trail in _tireTrails)
+            trail.Opacity = 0.7f * (1f - fade);
+    }
+
+    private bool TryGetTireMarkIntensity(WheelCollider wheel, out float intensity)
+    {
+        intensity = wheel.LocalAnchor.Z < 0f ? _frontSmokeIntensity : _smokeIntensity;
+        return intensity > 0.01f && wheel.IsGrounded;
+    }
+
+    private Vector3 GetTireMarkNormal(WheelCollider wheel)
+    {
+        Vector3 normal = wheel.ContactNormal.Normalized;
+        return normal.LengthSquared < MathUtil.Epsilon * MathUtil.Epsilon ? Transform.Up : normal;
+    }
+
+    private void EnsureTireMarkTrails()
+    {
+        if (_tireMarkGroup is null)
+        {
+            _tireMarkGroup = Scene.CreateObject("TireMarkTrail");
+            _tireMarkIdleTime = 0f;
+        }
+        if (_tireTrails.Length == _wheels.Length)
+            return;
+        _tireTrails = new DecalTrail[_wheels.Length];
+        for (int index = 0; index < _wheels.Length; index++)
+        {
+            GameObject trailObject = Scene.CreateObject($"TireTrail{index}");
+            trailObject.SetParent(_tireMarkGroup);
+            DecalTrail trail = trailObject.AddComponent<DecalTrail>();
+            trail.MaterialAsset = new AssetReference("Materials/Effects/TireMark.mat");
+            trail.Color = Color.White;
+            trail.Width = MathF.Max(_wheels[index].Width * 0.84f, 0.12f);
+            trail.Opacity = 0.7f;
+            _tireTrails[index] = trail;
+        }
+    }
+
+    private void AppendTireMarkPoint(int wheelIndex, Vector3 position, float intensity)
+    {
+        if (wheelIndex >= _tireTrails.Length)
+            return;
+        DecalTrail trail = _tireTrails[wheelIndex];
+        trail.Opacity = MathUtil.Lerp(0.5f, 0.7f, MathUtil.Clamp(intensity, 0f, 1f)) * (1f - MathF.Max(_tireMarkFade, 0f));
+        trail.AddPoint(position);
+    }
+
+    private void ClearTireMarks()
+    {
+        _tireMarkGroup?.Destroy();
+        _tireMarkGroup = null;
+        _tireTrails = [];
+        _tireMarkIdleTime = 0f;
+        _tireMarkFade = -1f;
+        _nextWheelForTireMark = 0;
+    }
 
     private void RestoreTireSmoke()
     {

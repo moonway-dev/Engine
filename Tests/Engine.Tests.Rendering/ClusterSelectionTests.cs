@@ -7,6 +7,28 @@ namespace Engine.Tests.Rendering;
 
 public sealed class ClusterSelectionTests
 {
+    [Fact]
+    public void RootLeafAtLeastAsLargeAsBaseMeshUsesBaseMeshOnlyForAutomaticUndisplacedRendering()
+    {
+        static MeshClusterData Data(int childGroup, uint rootClusterCount) => new()
+        {
+            Vertices = [],
+            Indices = [],
+            Clusters = [new ClusterData { IndexCount = 36, ChildGroup = childGroup }],
+            Groups = [new ClusterGroup { FirstCluster = 0, ClusterCount = rootClusterCount }],
+        };
+
+        MeshClusterData data = Data(-1, 1);
+        Assert.True(RendererModule.CanUseBaseMeshForRootCluster(data, 36, -1, 0f));
+        Assert.True(RendererModule.CanUseBaseMeshForRootCluster(data, 30, -1, 0f));
+        Assert.False(RendererModule.CanUseBaseMeshForRootCluster(data, 37, -1, 0f));
+        Assert.False(RendererModule.CanUseBaseMeshForRootCluster(data, 36, 0, 0f));
+        Assert.False(RendererModule.CanUseBaseMeshForRootCluster(data, 36, -1, 0.01f));
+
+        Assert.False(RendererModule.CanUseBaseMeshForRootCluster(Data(0, 1), 36, -1, 0f));
+        Assert.False(RendererModule.CanUseBaseMeshForRootCluster(Data(-1, 2), 36, -1, 0f));
+    }
+
     private static (MeshClusterData Data, Vector3 Minimum, Vector3 Maximum) Grid()
     {
         List<Vertex> vertices = [];

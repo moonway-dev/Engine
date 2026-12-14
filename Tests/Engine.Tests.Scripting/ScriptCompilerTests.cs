@@ -58,6 +58,24 @@ public sealed class ScriptCompilerTests : IDisposable
             result.LoadContext?.Unload();
         }
     }
+
+    [Fact]
+    public void CarControllerDestroy_RemovesWorldSpaceTireMarks()
+    {
+        SceneModel scene = new("Tire mark cleanup");
+        List<GameObject> marks = [scene.CreateObject("Mark A"), scene.CreateObject("Mark B")];
+        Guid[] ids = marks.Select(mark => mark.Id).ToArray();
+        global::CarController controller = new();
+        typeof(global::CarController)
+            .GetField("_tireMarks", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(controller, marks);
+
+        controller.OnDestroy();
+
+        Assert.Empty(marks);
+        Assert.All(ids, id => Assert.Null(scene.FindById(id)));
+    }
+
     private ScriptingModule CreateModule()
     {
         ScriptingModule module = new(_root);

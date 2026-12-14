@@ -154,6 +154,27 @@ public class ShaderCompilerTests : IDisposable
     }
 
     [Fact]
+    public void Compile_DecalShader_ReflectsBindingsAndPushConstants()
+    {
+        SlangShaderCompiler compiler = CreateCompiler();
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "Decal.slang");
+
+        ShaderProgramDescription program = compiler.CompileProgram(
+            shaderPath,
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
+
+        DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets);
+        Assert.Equal(4, set.Bindings.Count);
+        Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == 0).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(DescriptorType.Sampler, Assert.Single(set.Bindings, binding => binding.Binding == 2).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 3).Type);
+        PushConstantRange pushConstants = Assert.Single(program.Reflection.PushConstants);
+        Assert.Equal(96u, pushConstants.Size);
+        Assert.Equal(ShaderStages.Fragment, pushConstants.Stages);
+    }
+
+    [Fact]
     public void Compile_SecondRun_UsesCache()
     {
         SlangShaderCompiler compiler = CreateCompiler();

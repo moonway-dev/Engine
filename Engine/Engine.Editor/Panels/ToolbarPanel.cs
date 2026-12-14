@@ -49,7 +49,9 @@ public sealed class ToolbarPanel
             if (ImGui.BeginMenu("File"))
             {
                 if (ImGui.MenuItem("New Scene", "Ctrl+N"))
-                    document.New();
+                    Try(() => document.New());
+                if (document.IsEditingPrefab && ImGui.MenuItem("Return to Scene"))
+                    Try(document.ClosePrefab);
                 if (ImGui.MenuItem("Open Project...", "Ctrl+O"))
                     OpenProjectDialog();
                 ImGui.Separator();
@@ -65,7 +67,7 @@ public sealed class ToolbarPanel
                     if (Try(_context.SaveAll) == false && document.IsDirty && document.Path is null)
                         OpenPathDialog(saveAs: true);
                 }
-                if (ImGui.MenuItem("Save Scene As...", "Ctrl+Shift+S"))
+                if (ImGui.MenuItem("Save Scene As...", "Ctrl+Shift+S", false, !document.IsEditingPrefab))
                     OpenPathDialog(saveAs: true);
                 ImGui.Separator();
                 if (ImGui.MenuItem("Build Settings..."))
@@ -117,7 +119,13 @@ public sealed class ToolbarPanel
 
     public void RequestOpen() => OpenProjectDialog();
 
-    public void RequestSaveAs() => OpenPathDialog(saveAs: true);
+    public void RequestNewScene() => Try(() => _context.Document.New());
+
+    public void RequestSaveAs()
+    {
+        if (!_context.Document.IsEditingPrefab)
+            OpenPathDialog(saveAs: true);
+    }
 
     private void DrawPlayControls()
     {

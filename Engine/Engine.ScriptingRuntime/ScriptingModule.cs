@@ -15,6 +15,15 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     public const string LogCategory = "Scripting";
 
     private const double ReloadDebounceSeconds = 0.4;
+    private const int ScriptProfileIntervalSeconds = 10;
+
+    private readonly record struct ScriptProfileKey(Type BehaviourType, string Method);
+
+    private sealed class ScriptProfileStats
+    {
+        public long ElapsedTicks;
+        public int Calls;
+    }
 
     private string _scriptsRoot;
     private readonly List<SceneModel> _scenes = [];
@@ -35,6 +44,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     private bool _lastCompileSuccessful;
     private IReadOnlyList<string> _lastErrors = [];
     private DateTime _lastCompileTime = DateTime.MinValue;
+    private readonly Dictionary<ScriptProfileKey, ScriptProfileStats>? _scriptProfile;
+    private long _scriptProfileNextReport;
 
     public string Name => "Scripting";
 
@@ -103,6 +114,12 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scriptsRoot);
         _scriptsRoot = Path.GetFullPath(scriptsRoot);
+        if (Environment.GetEnvironmentVariable("ENGINE_SCRIPT_PROFILE") == "1")
+        {
+            _scriptProfile = [];
+            _scriptProfileNextReport = System.Diagnostics.Stopwatch.GetTimestamp()
+                + System.Diagnostics.Stopwatch.Frequency * ScriptProfileIntervalSeconds;
+        }
     }
 
     public void Initialize(IEngineContext context)
@@ -788,9 +805,10 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
                 continue;
             if (_started.Add(behaviour))
                 SafeRun(component, behaviour, behaviour.OnStart);
-            SafeRun(component, behaviour, behaviour.OnUpdate);
+            RunProfiledCallback(component, behaviour, behaviour.OnUpdate, nameof(ScriptBehaviour.OnUpdate));
         }
         ProcessDestroyed();
+        ReportScriptProfileIfDue();
     }
 
     private static int _fixedOperation;
@@ -822,9 +840,10 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
                 continue;
             if (_started.Add(behaviour))
                 SafeRun(component, behaviour, behaviour.OnStart);
-            SafeRun(component, behaviour, behaviour.OnFixedUpdate);
+            RunProfiledCallback(component, behaviour, behaviour.OnFixedUpdate, nameof(ScriptBehaviour.OnFixedUpdate));
         }
         ProcessDestroyed();
+        ReportScriptProfileIfDue();
     }
 
     private void ReplayFixedUpdate(SceneModel scene, FrameTime frameTime, Action? applyInputs)
@@ -963,6 +982,64 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         {
             _log?.Error($"Script '{behaviour.GetType().Name}' on '{component.Owner?.Name ?? "<null>"}' threw: {exception.Message}");
         }
+    }
+
+    private void RunProfiledCallback(Script component, ScriptBehaviour behaviour, Action action, string method)
+    {
+        Dictionary<ScriptProfileKey, ScriptProfileStats>? profile = _scriptProfile;
+        if (profile is null)
+        {
+            SafeRun(component, behaviour, action);
+            return;
+        }
+
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try
+        {
+            action();
+        }
+        catch (Exception exception)
+        {
+            RecordScriptProfile(profile, behaviour.GetType(), method, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+            _log?.Error($"Script '{behaviour.GetType().Name}' on '{component.Owner?.Name ?? "<null>"}' threw: {exception.Message}");
+            return;
+        }
+        RecordScriptProfile(profile, behaviour.GetType(), method, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+    }
+
+    private static void RecordScriptProfile(
+        Dictionary<ScriptProfileKey, ScriptProfileStats> profile,
+        Type behaviourType,
+        string method,
+        long elapsed)
+    {
+        ScriptProfileKey key = new(behaviourType, method);
+        if (profile.TryGetValue(key, out ScriptProfileStats? stats))
+        {
+            stats.ElapsedTicks += elapsed;
+            stats.Calls++;
+        }
+        else
+        {
+            profile.Add(key, new ScriptProfileStats { ElapsedTicks = elapsed, Calls = 1 });
+        }
+    }
+
+    private void ReportScriptProfileIfDue()
+    {
+        Dictionary<ScriptProfileKey, ScriptProfileStats>? profile = _scriptProfile;
+        if (profile is null || profile.Count == 0)
+            return;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (now < _scriptProfileNextReport)
+            return;
+        _scriptProfileNextReport = now + System.Diagnostics.Stopwatch.Frequency * ScriptProfileIntervalSeconds;
+        foreach ((ScriptProfileKey key, ScriptProfileStats stats) in profile)
+        {
+            double totalMilliseconds = stats.ElapsedTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            _log?.Information($"Script profile {key.BehaviourType.FullName}.{key.Method}: {totalMilliseconds:F2} ms total, {stats.Calls} calls, {totalMilliseconds / Math.Max(stats.Calls, 1):F4} ms/call");
+        }
+        profile.Clear();
     }
 
     public void Shutdown()

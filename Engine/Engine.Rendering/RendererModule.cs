@@ -828,6 +828,8 @@ public sealed partial class RendererModule : IUpdatableModule
         ComponentRegistry.RegisterGlobal(() => new SkinnedMeshRenderer());
         ComponentRegistry.RegisterGlobal(() => new PostProcessStack());
         ComponentRegistry.RegisterGlobal(() => new ParticleSystem());
+        ComponentRegistry.RegisterGlobal(() => new Decal());
+        ComponentRegistry.RegisterGlobal(() => new DecalTrail());
         Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MeshPart));
         Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MaterialProperties));
         _rhi = _rhiModule.Instance ?? throw new InvalidOperationException("RHI module must be initialized before Renderer.");
@@ -1008,6 +1010,7 @@ public sealed partial class RendererModule : IUpdatableModule
         else
             _debugLinesVertexCount = 0;
         UploadParticleBuffers();
+        PrepareDecalTrails();
         PrepareEditorResources?.Invoke(_activeFrameSlot);
         foreach (IDescriptorSet frameSet in _frameSets[_activeFrameSlot])
             frameSet.Dispose();
@@ -1373,6 +1376,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _graph.ReadsShader(_forwardPass, _shadowDepth!, PipelineStages.FragmentShader);
         if (_lastRtMasterEnabled && _rtNormalRoughness is not null)
             AddRtShadowChain(gameView: false, sceneExtent, _forwardPass);
+        AddDecalPass(false, _hdrTarget!, _mainDepth!, _forwardPass);
 
         RenderGraphPass? temporalPass = null;
         RenderGraphPass? bloomPass = null;
@@ -1550,6 +1554,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _graph.ReadsShader(_gameForwardPass, _gameShadowDepth!, PipelineStages.FragmentShader);
             if (_lastRtMasterEnabled && _gameRtNormalRoughness is not null)
                 AddRtShadowChain(gameView: true, _gameDepth!.Description.Extent, _gameForwardPass);
+            AddDecalPass(true, _gameHdrTarget!, _gameDepth!, _gameForwardPass);
 
             RenderGraphPass? gameTemporalPass = null;
             RenderGraphPass? gameBloomPass = null;
@@ -3648,6 +3653,8 @@ public sealed partial class RendererModule : IUpdatableModule
     private void SyncScene()
     {
         _particleSystems.Clear();
+        _decals.Clear();
+        _decalTrails.Clear();
         _materialIdle = false;
         _frameMaterialResolutions.Clear();
         _frameTextureRevisions.Clear();
@@ -3704,6 +3711,16 @@ public sealed partial class RendererModule : IUpdatableModule
             }
             foreach (Component component in gameObject.Components)
             {
+                if (component is DecalTrail { Enabled: true } trail)
+                {
+                    _decalTrails.Add(trail);
+                    continue;
+                }
+                if (component is Decal { Enabled: true } decal)
+                {
+                    _decals.Add(decal);
+                    continue;
+                }
                 if (component is ParticleSystem { Enabled: true } particleSystem)
                 {
                     _particleSystems.Add(particleSystem);
@@ -4550,6 +4567,8 @@ public sealed partial class RendererModule : IUpdatableModule
         foreach (Material material in _materials)
             material.Dispose();
         _materials.Clear();
+        DisposeDecalTrails();
+        DisposeDecals();
         DisposeParticleResources();
         _defaultMaterialTextures?.Dispose();
         _bloomFallbackTexture?.Dispose();

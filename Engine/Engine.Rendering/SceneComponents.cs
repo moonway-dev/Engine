@@ -113,3 +113,35 @@ public class MeshRenderer : Component, ISceneReferenceRemappable
         }
     }
 }
+
+[InspectorTooltip("Projects a texture onto nearby surfaces as a decal.")]
+[InspectorCategory("Rendering", Order = 30)]
+public sealed class Decal : Component
+{
+    [InspectorGroup("Decal")]
+    [InspectorAssetDrop("Material")]
+    [InspectorTooltip("Material used to render the decal.")]
+    public AssetReference MaterialAsset { get; set; }
+
+    [InspectorGroup("Decal")]
+    [InspectorAssetDrop("Texture")]
+    [InspectorTooltip("Texture projected onto surfaces.")]
+    public AssetReference Texture { get; set; }
+
+    [InspectorGroup("Decal")]
+    [InspectorColor]
+    public Color Color { get; set; } = Color.White;
+
+    [InspectorGroup("Decal")]
+    [InspectorTooltip("Projection volume dimensions in local space.")]
+    public Vector3 Size { get; set; } = new(1f, 1f, 1f);
+
+    [InspectorGroup("Decal")]
+    [InspectorRange(0f, 1f)]
+    public float Opacity { get; set; } = 1f;
+
+    [InspectorGroup("Decal")]
+    [InspectorLabel("Angle Fade")]
+    [InspectorRange(0f, 180f)]
+    public float AngleFade { get; set; } = 90f;
+}

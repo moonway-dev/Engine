@@ -33,13 +33,26 @@ public sealed class PauseMenu : ScriptBehaviour
     public override void OnUpdate()
     {
         SteamInvite.Process(Scene, GameScene);
-        if (_document is not { } document || !document.HasElement("PauseLayer"))
+        if (_document is not { } document)
             return;
         _settings ??= Owner.GetComponent<SettingsMenu>();
         if (_settings?.IsOpen == true)
             return;
         bool settled = _progress is 0f or 1f;
-        if (settled && Actions.IsPressed("Menu.Toggle"))
+        bool togglePressed = false;
+        if (!_shown)
+        {
+            if (!settled)
+                return;
+            togglePressed = Actions.IsPressed("Menu.Toggle");
+            if (!togglePressed)
+                return;
+        }
+        if (!document.HasElement("PauseLayer"))
+            return;
+        if (_shown && settled)
+            togglePressed = Actions.IsPressed("Menu.Toggle");
+        if (settled && togglePressed)
             SetOpen(!_open);
         Animate(document);
         if (!_open || _progress < 1f)

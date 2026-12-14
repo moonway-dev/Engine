@@ -338,6 +338,115 @@ public sealed class SceneDocumentEditorTests
     }
 }
 
+public sealed class PrefabSceneDocumentTests
+{
+    [Fact]
+    public void OpenPrefabEditSaveAndClose_PreservesPrefabIdsAndRestoresSceneHistory()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "EnginePrefabDocumentTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            SceneModel mainScene = new("Main");
+            GameObject selected = mainScene.CreateObject("Selected");
+            DelegatingSceneHost host = new(mainScene);
+            using SceneDocument document = new(host, mainScene);
+            string mainPath = Path.Combine(directory, "main.scene");
+            document.SaveAs(mainPath);
+            document.Select(selected);
+            document.Execute(new PropertyCommand<string>(
+                "Rename scene object",
+                (selected.Id, nameof(GameObject.Name)),
+                () => document.Scene.FindById(selected.Id)!.Name,
+                value => document.Scene.FindById(selected.Id)!.Name = value,
+                "Selected",
+                "Scene selection"));
+            document.Save();
+            CommandHistory mainHistory = document.History;
+
+            SceneModel prefabSource = new("Prefab Source");
+            GameObject prefabRoot = prefabSource.CreateObject("Car");
+            GameObject wheel = prefabSource.CreateObject("Wheel", prefabRoot);
+            Guid rootId = prefabRoot.Id;
+            Guid wheelId = wheel.Id;
+            string prefabPath = Path.Combine(directory, "car.prefab");
+            PrefabAsset.Capture(prefabRoot, "car").Save(prefabPath);
+
+            document.OpenPrefab(prefabPath);
+
+            Assert.True(document.IsEditingPrefab);
+            Assert.NotSame(mainHistory, document.History);
+            Assert.Equal(rootId, document.SelectedObject!.Id);
+            Assert.Equal(wheelId, document.Scene.FindById(wheelId)!.Id);
+            Assert.Equal(SkyboxMode.SolidColor, document.Scene.SkyboxMode);
+            Assert.Equal(new Engine.Mathematics.Vector4(0.18f, 0.32f, 0.55f, 1f), document.Scene.SkyColor);
+
+            document.Execute(new PropertyCommand<string>(
+                "Rename wheel",
+                (wheelId, nameof(GameObject.Name)),
+                () => document.Scene.FindById(wheelId)!.Name,
+                value => document.Scene.FindById(wheelId)!.Name = value,
+                "Wheel",
+                "Rear Wheel"));
+            Assert.True(document.IsDirty);
+            document.Save();
+            Assert.False(document.IsDirty);
+
+            SceneModel savedPrefab = PrefabAsset.Load(prefabPath).Snapshot.Restore(CloneIdPolicy.PreserveIds, document.Scene.ComponentRegistry).Scene;
+            Assert.Equal(rootId, savedPrefab.FindById(rootId)!.Id);
+            Assert.Equal("Rear Wheel", savedPrefab.FindById(wheelId)!.Name);
+
+            document.ClosePrefab();
+
+            Assert.False(document.IsEditingPrefab);
+            Assert.Same(mainScene, host.ActiveScene);
+            Assert.Equal(Path.GetFullPath(mainPath), document.Path);
+            Assert.Equal(selected.Id, document.SelectedObject!.Id);
+            Assert.Same(mainHistory, document.History);
+            Assert.True(document.History.CanUndo);
+            Assert.False(document.IsDirty);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void ClosePrefab_RejectsUnsavedEditsAndKeepsPrefabOpen()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "EnginePrefabDocumentTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            SceneModel mainScene = new("Main");
+            using SceneDocument document = new(new DelegatingSceneHost(mainScene), mainScene);
+            SceneModel source = new("Source");
+            GameObject root = source.CreateObject("Root");
+            string prefabPath = Path.Combine(directory, "root.prefab");
+            PrefabAsset.Capture(root, "root").Save(prefabPath);
+            document.OpenPrefab(prefabPath);
+            Guid rootId = root.Id;
+            document.Execute(new PropertyCommand<string>(
+                "Rename root",
+                (rootId, nameof(GameObject.Name)),
+                () => document.Scene.FindById(rootId)!.Name,
+                value => document.Scene.FindById(rootId)!.Name = value,
+                "Root",
+                "Edited"));
+
+            Assert.Throws<InvalidOperationException>(document.ClosePrefab);
+            Assert.True(document.IsEditingPrefab);
+            Assert.True(document.IsDirty);
+            Assert.Equal("Edited", document.Scene.FindById(rootId)!.Name);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+}
+
 public sealed class EditorFilterModelTests
 {
     [Fact]

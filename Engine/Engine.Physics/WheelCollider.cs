@@ -55,6 +55,12 @@ public sealed class WheelCollider : Component
 {
     [InspectorTooltip("Wheel rest position relative to the vehicle body; suspension compresses upward and droops downward from here.")]
     public Vector3 LocalAnchor { get; set; }
+    [EntityReference]
+    [InspectorHidden]
+    public EntityReference VisualWheelTransform { get; set; }
+    [EntityReference]
+    [InspectorHidden]
+    public EntityReference BrakeVisualTransform { get; set; }
     [InspectorRange(0.05f, 3f)]
     public float Radius { get; set; } = 0.6f;
     [InspectorRange(0.05f, 1.5f)]
@@ -118,6 +124,10 @@ public sealed class WheelCollider : Component
     [SceneIgnore]
     [InspectorHidden]
     public Vector3 ContactPoint { get; internal set; }
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public Vector3 ContactNormal => _smoothedNormal;
 
     [SceneIgnore]
     [InspectorHidden]
@@ -572,5 +582,18 @@ public sealed class WheelCollider : Component
             wheelTransform.Rotation = rotation;
         }
         wheelTransform.SetRelativeRenderPose(position, rotation);
+        if (!BrakeVisualTransform.IsEmpty && !VisualWheelTransform.IsEmpty
+            && BrakeVisualTransform.Resolve(wheelTransform.Owner.Scene)?.Transform is { } brakeTransform
+            && VisualWheelTransform.Resolve(wheelTransform.Owner.Scene)?.Transform is { } visualTransform)
+        {
+            if (!renderOnly)
+            {
+                Vector3 pivotOffset = (steer * chassisRotation * tilt).Rotate(visualTransform.LocalPosition);
+                brakeTransform.Position = position + pivotOffset;
+                brakeTransform.Rotation = steer * chassisRotation * tilt * visualTransform.LocalRotation;
+            }
+            Vector3 renderOffset = (steer * chassisRotation * tilt).Rotate(visualTransform.LocalPosition);
+            brakeTransform.SetRelativeRenderPose(position + renderOffset, steer * chassisRotation * tilt * visualTransform.LocalRotation);
+        }
     }
 }

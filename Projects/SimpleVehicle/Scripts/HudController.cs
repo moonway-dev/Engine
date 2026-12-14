@@ -49,6 +49,7 @@ public sealed class HudController : ScriptBehaviour
     private float _nextScan;
     private float _nextText;
     private bool _expanded;
+    private int _mapBackendRevision = -1;
     private float _expand;
     private float _panelWidth = CollapsedWidth;
     private float _panelHeight = CollapsedHeight;
@@ -78,6 +79,22 @@ public sealed class HudController : ScriptBehaviour
         public readonly List<Vector2> WorldOutline = [];
         public Vector3 Albedo;
         public float[] PointBuffer = new float[64];
+        public float[] LastPointBuffer = [];
+        public int LastPointCount;
+        public float LastPositionX;
+        public float LastPositionY;
+        public Vector3 CachedAlbedo;
+        public Vector3 CachedFill;
+        public Vector3 CachedStroke;
+        public Vector3 LastFill;
+        public Vector3 LastStroke;
+        public bool HasPoints;
+        public bool HasPosition;
+        public bool HasColor;
+        public bool HasFill;
+        public bool HasStroke;
+        public bool HasVisibility;
+        public bool LastVisibility;
     }
 
     private sealed class PlayerMarker
@@ -105,6 +122,7 @@ public sealed class HudController : ScriptBehaviour
         }
         _car = _parentCar ?? Scene.FindWithTag("Player");
         _camera = Camera.Resolve(Scene) ?? Scene.FindWithTag("Camera") ?? Find("Main Camera");
+        _mapBackendRevision = _document?.BackendRevision ?? -1;
         UpdateExpand();
         ScanScene();
     }
@@ -114,6 +132,14 @@ public sealed class HudController : ScriptBehaviour
         if (_document is null)
             return;
         _car = _parentCar ?? Scene.FindWithTag("Player");
+
+        if (_mapBackendRevision != _document.BackendRevision)
+        {
+            _mapBackendRevision = _document.BackendRevision;
+            _markers.Clear();
+            _players.Clear();
+            ScanScene();
+        }
 
         if (Time.TotalTime >= _nextScan)
         {
@@ -194,10 +220,15 @@ public sealed class HudController : ScriptBehaviour
         float eased = curve;
         float clamped = MathUtil.Clamp(curve, 0f, 1f);
         _easeBlend = clamped;
-        float rootWidth = document.GetActualWidth("HudRoot") ?? CollapsedWidth + CollapsedMargin * 2f;
-        float rootHeight = document.GetActualHeight("HudRoot") ?? CollapsedHeight + CollapsedMargin * 2f;
-        float fullWidth = MathF.Max(rootWidth - FullscreenMargin * 2f, CollapsedWidth);
-        float fullHeight = MathF.Max(rootHeight - FullscreenMargin * 2f, CollapsedHeight);
+        float fullWidth = CollapsedWidth;
+        float fullHeight = CollapsedHeight;
+        if (eased != 0f)
+        {
+            float rootWidth = document.GetActualWidth("HudRoot") ?? CollapsedWidth + CollapsedMargin * 2f;
+            float rootHeight = document.GetActualHeight("HudRoot") ?? CollapsedHeight + CollapsedMargin * 2f;
+            fullWidth = MathF.Max(rootWidth - FullscreenMargin * 2f, CollapsedWidth);
+            fullHeight = MathF.Max(rootHeight - FullscreenMargin * 2f, CollapsedHeight);
+        }
         _panelWidth = MathUtil.Lerp(CollapsedWidth, fullWidth, eased);
         _panelHeight = MathUtil.Lerp(CollapsedHeight, fullHeight, eased);
         _anchorX = _panelWidth * 0.5f;
@@ -277,7 +308,11 @@ public sealed class HudController : ScriptBehaviour
             SceneQuery.TryGetOutline(marker.Target!, marker.WorldOutline, includeChildren: false);
         }
         for (int index = found.Count; index < _markers.Count; index++)
-            document.SetVisible(_markers[index].Element, false);
+        {
+            _markers[index].Target = null;
+            _markers[index].WorldOutline.Clear();
+            SetMarkerVisible(document, _markers[index], false);
+        }
     }
 
     private void DrawMap()
@@ -444,7 +479,7 @@ public sealed class HudController : ScriptBehaviour
         ReadOnlySpan<Vector2> outline = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(marker.WorldOutline);
         if (outline.Length < 3)
         {
-            document.SetVisible(marker.Element, false);
+            SetMarkerVisible(document, marker, false);
             return;
         }
 
@@ -484,12 +519,77 @@ public sealed class HudController : ScriptBehaviour
             points[index * 2 + 1] -= minY;
         }
 
-        Vector3 fill = ToDisplayColor(marker.Albedo);
+        SetMarkerPoints(document, marker, points);
+        SetMarkerColors(document, marker);
+        SetMarkerVisible(document, marker, true);
+        if (!marker.HasPosition || marker.LastPositionX != minX || marker.LastPositionY != minY)
+        {
+            document.SetPosition(marker.Element, minX, minY);
+            marker.LastPositionX = minX;
+            marker.LastPositionY = minY;
+            marker.HasPosition = true;
+        }
+    }
+
+    private static void SetMarkerPoints(UIDocument document, MapMarker marker, ReadOnlySpan<float> points)
+    {
+        bool unchanged = marker.HasPoints && marker.LastPointCount == points.Length;
+        if (unchanged)
+        {
+            ReadOnlySpan<float> previous = marker.LastPointBuffer.AsSpan(0, marker.LastPointCount);
+            for (int index = 0; index < points.Length; index++)
+            {
+                if (points[index] == previous[index])
+                    continue;
+                unchanged = false;
+                break;
+            }
+        }
+        if (unchanged)
+            return;
+
         document.SetPoints(marker.Element, points);
-        document.SetFill(marker.Element, fill.X, fill.Y, fill.Z, 0.14f);
-        document.SetStroke(marker.Element, MathF.Min(fill.X * 1.3f, 1f), MathF.Min(fill.Y * 1.3f, 1f), MathF.Min(fill.Z * 1.3f, 1f), 0.95f, 1f);
-        document.SetVisible(marker.Element, true);
-        document.SetPosition(marker.Element, minX, minY);
+        if (marker.LastPointBuffer.Length < points.Length)
+            Array.Resize(ref marker.LastPointBuffer, points.Length);
+        points.CopyTo(marker.LastPointBuffer);
+        marker.LastPointCount = points.Length;
+        marker.HasPoints = true;
+    }
+
+    private static void SetMarkerColors(UIDocument document, MapMarker marker)
+    {
+        if (!marker.HasColor || marker.CachedAlbedo != marker.Albedo)
+        {
+            marker.CachedAlbedo = marker.Albedo;
+            marker.CachedFill = ToDisplayColor(marker.Albedo);
+            marker.CachedStroke = new Vector3(
+                MathF.Min(marker.CachedFill.X * 1.3f, 1f),
+                MathF.Min(marker.CachedFill.Y * 1.3f, 1f),
+                MathF.Min(marker.CachedFill.Z * 1.3f, 1f));
+            marker.HasColor = true;
+        }
+
+        if (!marker.HasFill || marker.LastFill != marker.CachedFill)
+        {
+            document.SetFill(marker.Element, marker.CachedFill.X, marker.CachedFill.Y, marker.CachedFill.Z, 0.14f);
+            marker.LastFill = marker.CachedFill;
+            marker.HasFill = true;
+        }
+        if (!marker.HasStroke || marker.LastStroke != marker.CachedStroke)
+        {
+            document.SetStroke(marker.Element, marker.CachedStroke.X, marker.CachedStroke.Y, marker.CachedStroke.Z, 0.95f, 1f);
+            marker.LastStroke = marker.CachedStroke;
+            marker.HasStroke = true;
+        }
+    }
+
+    private static void SetMarkerVisible(UIDocument document, MapMarker marker, bool visible)
+    {
+        if (marker.HasVisibility && marker.LastVisibility == visible)
+            return;
+        document.SetVisible(marker.Element, visible);
+        marker.LastVisibility = visible;
+        marker.HasVisibility = true;
     }
 
     private Vector2 Project(Vector2 world, Vector2 origin, Vector2 forward, Vector2 right, float scale)

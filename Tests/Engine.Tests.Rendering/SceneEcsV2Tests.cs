@@ -1,4 +1,5 @@
 using Engine.Mathematics;
+using Engine.Rendering;
 using Engine.Scene;
 using SceneModel = Engine.Scene.Scene;
 using Xunit;
@@ -91,6 +92,20 @@ public class SceneSchemaV2Tests
         Assert.Equal(child.Id, restoredReference.LegacyEntityId);
         Assert.Equal(camera.Id, restoredReference.LegacyComponentId);
         Assert.Same(restoredReference, restored.FindComponentById(reference.Id));
+    }
+
+    [Fact]
+    public void DecalColor_RoundTripsInSceneSerialization()
+    {
+        SceneModel scene = new("Decal color");
+        scene.ComponentRegistry.Register(() => new Decal());
+        GameObject gameObject = scene.CreateObject("Tire mark");
+        Color expected = new(0.08f, 0.12f, 0.17f, 0.63f);
+        gameObject.AddComponent<Decal>().Color = expected;
+
+        SceneModel restored = SceneManager.FromJson(scene.ToJson(), scene.ComponentRegistry);
+
+        Assert.Equal(expected, restored.FindByName("Tire mark")!.GetComponent<Decal>()!.Color);
     }
 
     [Fact]

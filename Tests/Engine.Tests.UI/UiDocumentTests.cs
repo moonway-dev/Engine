@@ -179,6 +179,32 @@ public class UiDocumentTests
     }
 
     [AvaloniaFact]
+    public void BackendSetPointsPreservesUnchangedGeometryAndRejectsNonFiniteChanges()
+    {
+        using TempUiProject project = TempUiProject.Create("<Canvas xmlns=\"https://github.com/avaloniaui\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"><Polygon x:Name=\"Map\"/></Canvas>");
+        using AvaloniaUiSystem system = new(project.Root);
+        AvaloniaUiView view = system.CreateView("Ui/Hud.xaml");
+        AvaloniaDocumentBackend backend = new(view.Root, project.Root);
+        Avalonia.Controls.Shapes.Polygon polygon = Assert.Single(
+            view.Root.GetLogicalDescendants().OfType<Avalonia.Controls.Shapes.Polygon>());
+        float[] points = [0f, 0f, 10f, 0f, 0f, 10f];
+
+        backend.SetPoints("Map", points);
+        var initial = polygon.Points;
+        backend.SetPoints("Map", points);
+
+        Assert.Same(initial, polygon.Points);
+        backend.SetPoints("Map", [0f, 0f, 20f, 0f, 0f, 20f]);
+        var changed = polygon.Points;
+        Assert.NotSame(initial, changed);
+        Assert.Equal(20d, polygon.Points[1].X);
+
+        backend.SetPoints("Map", [0f, 0f, float.NaN, 0f, 0f, 10f]);
+
+        Assert.Same(changed, polygon.Points);
+    }
+
+    [AvaloniaFact]
     public void CapturedDocumentIsTransparentOutsideContent()
     {
         using TempUiProject project = TempUiProject.Create("""

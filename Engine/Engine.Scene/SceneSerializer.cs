@@ -15,7 +15,7 @@ public static class SceneSerializer
         typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort),
         typeof(int), typeof(uint), typeof(long), typeof(ulong),
         typeof(float), typeof(double), typeof(decimal), typeof(string), typeof(Guid),
-        typeof(Vector2), typeof(Vector3), typeof(Vector4), typeof(Quaternion),
+        typeof(Vector2), typeof(Vector3), typeof(Vector4), typeof(Quaternion), typeof(Color),
         typeof(EntityReference), typeof(ComponentReference), typeof(AssetReference),
         typeof(ShaderParameterValues), typeof(PostProcessStep),
     ];

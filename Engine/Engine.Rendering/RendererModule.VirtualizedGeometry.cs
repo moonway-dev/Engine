@@ -21,6 +21,21 @@ public struct MeshClusterConstants
 
 public sealed partial class RendererModule
 {
+    internal static bool CanUseBaseMeshForRootCluster(
+        MeshClusterData clusterData,
+        uint meshIndexCount,
+        int forcedClusterLevel,
+        float boundsExpansion)
+    {
+        if (forcedClusterLevel >= 0 || boundsExpansion != 0f || clusterData.Groups.Length == 0)
+            return false;
+        ClusterGroup root = clusterData.Groups[clusterData.RootGroupIndex];
+        if (root.ClusterCount != 1 || root.FirstCluster >= clusterData.Clusters.Length)
+            return false;
+        ClusterData cluster = clusterData.Clusters[root.FirstCluster];
+        return !cluster.HasChildren && cluster.IndexCount >= meshIndexCount;
+    }
+
     private readonly record struct VirtualGeometryDraw(
         RenderItem Item,
         uint VertexCount,
@@ -229,6 +244,9 @@ public sealed partial class RendererModule
             if (mesh.Clusters is not { } clusters)
                 continue;
             float boundsExpansion = VirtualGeometryBoundsExpansion(settings, item.Material);
+            MeshClusterData clusterData = clusters.Data;
+            if (CanUseBaseMeshForRootCluster(clusterData, mesh.IndexCount, settings.ForcedClusterLevel, boundsExpansion))
+                continue;
             ClusterSelection.Result selection = ClusterSelection.Select(
                 clusters.Data, view, item.ModelMatrix, settings.MaxPixelsPerEdge, _vgSelectedScratch,
                 settings.ForcedClusterLevel, settings.FullDetailDistance, boundsExpansion);

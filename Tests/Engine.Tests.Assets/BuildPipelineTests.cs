@@ -212,6 +212,11 @@ public sealed class BuildPipelineTests : IDisposable
 
         var clusteredLighting = Assert.Single(requests, request => request.Source == "ClusteredLightCull.slang");
         Assert.Equal((ShaderStage.Compute, "csMain"), Assert.Single(clusteredLighting.Entries));
+        foreach (string source in new[] { "Decal.slang", "DecalTrail.slang" })
+        foreach (string variant in new[] { "0", "1" })
+            Assert.Contains(requests, request => request.Source == source
+                && request.Entries.SequenceEqual([(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")])
+                && request.Defines is { Count: 1 } defines && defines.GetValueOrDefault("DECAL_RT") == variant);
         var temporal = requests.Where(request => request.Source == "TemporalInputs.slang").ToArray();
         if (target == ShaderBytecodeKind.Dxbc)
         {

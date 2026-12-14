@@ -575,7 +575,10 @@ public sealed class ProjectBrowserPanel : EditorPanel
                     _context.Document.Open(entry.FullPath);
                     _context.SelectScene();
                     break;
-                case AssetKind.Prefab: InstantiatePrefab(entry); break;
+                case AssetKind.Prefab:
+                    _context.Document.OpenPrefab(entry.FullPath);
+                    _context.SelectScene();
+                    break;
             }
             _error = null;
         }

@@ -353,6 +353,7 @@ internal sealed class EditorAppModule(
     private ulong _screenshotFrame = 90;
     private long _benchmarkStart;
     private int _benchmarkFrames;
+    private readonly int _benchmarkWarmupFrames = ParseBenchmarkWarmupFrames();
     private bool _benchmarkReported;
     private bool _benchmarkPlayStarted;
     private double _benchmarkSyncMilliseconds;
@@ -372,6 +373,12 @@ internal sealed class EditorAppModule(
     private readonly Dictionary<string, double> _benchmarkGpuMilliseconds = new(StringComparer.Ordinal);
     private long _benchmarkGpuFrame = -1;
     private int _benchmarkGpuFrames;
+
+    private static int ParseBenchmarkWarmupFrames() =>
+        int.TryParse(Environment.GetEnvironmentVariable("ENGINE_BENCH_WARMUP_FRAMES"), System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out int warmupFrames)
+            ? Math.Clamp(warmupFrames, 0, int.MaxValue - 181)
+            : 60;
 
     public string Name => "Editor";
 
@@ -683,9 +690,9 @@ internal sealed class EditorAppModule(
         if (Environment.GetEnvironmentVariable("ENGINE_MESH_BENCHMARK") == "1" || Environment.GetEnvironmentVariable("ENGINE_BENCH") == "1")
         {
             _benchmarkFrames++;
-            if (_benchmarkFrames == 61)
+            if (_benchmarkFrames == _benchmarkWarmupFrames + 1)
                 _benchmarkStart = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (_benchmarkFrames > 60 && _benchmarkFrames <= 240)
+            if (_benchmarkFrames > _benchmarkWarmupFrames && _benchmarkFrames <= _benchmarkWarmupFrames + 180)
             {
                 _benchmarkSyncMilliseconds += renderer.SceneSyncMilliseconds;
                 _benchmarkWaitMilliseconds += renderer.FrameWaitMilliseconds;
@@ -712,7 +719,7 @@ internal sealed class EditorAppModule(
                         _benchmarkGpuMilliseconds[pass.Name] = _benchmarkGpuMilliseconds.GetValueOrDefault(pass.Name) + pass.Milliseconds;
                 }
             }
-            if (_benchmarkFrames == 241 && !_benchmarkReported)
+            if (_benchmarkFrames == _benchmarkWarmupFrames + 181 && !_benchmarkReported)
             {
                 double milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(_benchmarkStart).TotalMilliseconds / 180;
                 _log!.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}, stage changes {renderer.RtStageChangeCount}, trace skips {renderer.RtTraceSkipCount}, TLAS builds/updates {renderer.RtTopLevelBuilds}/{renderer.RtTopLevelUpdates}, dynamic geometry {renderer.RayTracingDynamicGeometry}, BLAS refits {renderer.RtBottomLevelRefits}, skin draws {renderer.SkinnedDrawCount}");

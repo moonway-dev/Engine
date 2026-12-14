@@ -65,7 +65,7 @@ public sealed class PlayModeController : IDisposable
 
     public void RequestEnterPlay()
     {
-        if (State != EditorPlayState.Stopped || _startup is not null)
+        if (State != EditorPlayState.Stopped || _startup is not null || _context.Document.IsEditingPrefab)
             return;
         _startupTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
         _startup = EnterPlayStages().GetEnumerator();

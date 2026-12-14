@@ -51,6 +51,10 @@ public sealed class UIDocument : Component
 {
     private IUIDocumentBackend? _backend;
 
+    [SceneIgnore]
+    [InspectorHidden]
+    public int BackendRevision { get; private set; }
+
     [InspectorTooltip("XAML file path relative to the project folder. Drag a .xaml asset from the project browser here.")]
     [InspectorAssetDrop("Xaml")]
     public string XamlSource { get; set; } = "Ui/HUD.xaml";
@@ -65,7 +69,13 @@ public sealed class UIDocument : Component
     internal IUIDocumentBackend? Backend
     {
         get => _backend;
-        set => _backend = value;
+        set
+        {
+            if (ReferenceEquals(_backend, value))
+                return;
+            _backend = value;
+            BackendRevision++;
+        }
     }
 
     public bool HasElement(string id) => _backend?.HasElement(id) ?? false;

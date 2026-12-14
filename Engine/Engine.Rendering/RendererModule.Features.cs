@@ -60,6 +60,8 @@ public sealed partial class RendererModule
     }
 
     private readonly List<ActivePostProcessEffect> _activePostProcessEffects = [];
+    private readonly List<ActivePostProcessEffect> _collectedPostProcessEffects = [];
+    private readonly Dictionary<string, (long Stamp, PostProcessShaderInfo Info)> _postProcessShaderInfo = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PostProcessPipelineEntry> _postProcessPipelines = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<IShaderProgram, IGraphicsPipeline> _featurePipelines = [];
     private readonly Dictionary<string, IShaderProgram> _userShaderPrograms = new(StringComparer.Ordinal);
@@ -85,7 +87,8 @@ public sealed partial class RendererModule
 
     private void CollectPostProcessEffects(GameObject? cameraObject)
     {
-        List<ActivePostProcessEffect> collected = [];
+        List<ActivePostProcessEffect> collected = _collectedPostProcessEffects;
+        collected.Clear();
         if (cameraObject is not null)
             CollectFrom(cameraObject, collected);
         collected.Sort(static (left, right) => left.Stage != right.Stage
@@ -133,7 +136,13 @@ public sealed partial class RendererModule
             ReportFeatureError($"{step.Shader}|missing", $"post-process effect '{step.Shader}' on '{gameObject.Name}' was not found; assign a .slang asset with a post-process header");
             return;
         }
-        PostProcessShaderInfo info = PostProcessShaderInfo.Load(resolved);
+        long stamp = GetShaderStamp(resolved);
+        if (!_postProcessShaderInfo.TryGetValue(resolved, out var cached) || cached.Stamp != stamp)
+        {
+            cached = (stamp, PostProcessShaderInfo.Load(resolved));
+            _postProcessShaderInfo[resolved] = cached;
+        }
+        PostProcessShaderInfo info = cached.Info;
         if (!info.IsUsable)
         {
             string details = info.Errors.Count > 0 ? string.Join("; ", info.Errors) : "the shader header is missing";

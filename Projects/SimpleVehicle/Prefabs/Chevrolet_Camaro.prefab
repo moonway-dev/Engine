@@ -225,7 +225,9 @@
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
             "VisualCompressionLimit": 0.035,
-            "Width": 0.27
+            "Width": 0.27,
+            "VisualWheelTransform": "38916dd5-c138-4560-9079-ff47f126b9de",
+            "BrakeVisualTransform": "d50905c9-928e-452b-8304-0c1198a9a104"
           }
         },
         {
@@ -259,19 +261,19 @@
               },
               {
                 "partId": "wheels:CaliperLR#30",
-                "meshTransform": "38916dd5-c138-4560-9079-ff47f126b9de",
+                "meshTransform": "d50905c9-928e-452b-8304-0c1198a9a104",
                 "materialAsset": "guid:25a253773f9146e3b9dad439ea049c58",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperLR#31",
-                "meshTransform": "38916dd5-c138-4560-9079-ff47f126b9de",
+                "meshTransform": "d50905c9-928e-452b-8304-0c1198a9a104",
                 "materialAsset": "guid:eaef7a6d125347d9be98ec44b8827e22",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperLR#32",
-                "meshTransform": "38916dd5-c138-4560-9079-ff47f126b9de",
+                "meshTransform": "d50905c9-928e-452b-8304-0c1198a9a104",
                 "materialAsset": "guid:e7ef85dd882c41589bb0bdfe8fe69f84",
                 "properties": {}
               }
@@ -342,7 +344,9 @@
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
             "VisualCompressionLimit": 0.035,
-            "Width": 0.27
+            "Width": 0.27,
+            "VisualWheelTransform": "6a79e70b-42ad-4a19-a8f8-c7f9fee9bb5e",
+            "BrakeVisualTransform": "62d65d3f-4488-4b75-b0c1-322c33f758d3"
           }
         },
         {
@@ -376,19 +380,19 @@
               },
               {
                 "partId": "wheels:CaliperRF#26",
-                "meshTransform": "6a79e70b-42ad-4a19-a8f8-c7f9fee9bb5e",
+                "meshTransform": "62d65d3f-4488-4b75-b0c1-322c33f758d3",
                 "materialAsset": "guid:25a253773f9146e3b9dad439ea049c58",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperRF#27",
-                "meshTransform": "6a79e70b-42ad-4a19-a8f8-c7f9fee9bb5e",
+                "meshTransform": "62d65d3f-4488-4b75-b0c1-322c33f758d3",
                 "materialAsset": "guid:eaef7a6d125347d9be98ec44b8827e22",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperRF#28",
-                "meshTransform": "6a79e70b-42ad-4a19-a8f8-c7f9fee9bb5e",
+                "meshTransform": "62d65d3f-4488-4b75-b0c1-322c33f758d3",
                 "materialAsset": "guid:e7ef85dd882c41589bb0bdfe8fe69f84",
                 "properties": {}
               }
@@ -459,7 +463,9 @@
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
             "VisualCompressionLimit": 0.035,
-            "Width": 0.27
+            "Width": 0.27,
+            "VisualWheelTransform": "739e8def-d2a3-446c-b5d8-0ce67c706210",
+            "BrakeVisualTransform": "46e7fa43-147e-44eb-b593-5c43fc84357f"
           }
         },
         {
@@ -493,19 +499,19 @@
               },
               {
                 "partId": "wheels:CaliperRR#34",
-                "meshTransform": "739e8def-d2a3-446c-b5d8-0ce67c706210",
+                "meshTransform": "46e7fa43-147e-44eb-b593-5c43fc84357f",
                 "materialAsset": "guid:25a253773f9146e3b9dad439ea049c58",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperRR#35",
-                "meshTransform": "739e8def-d2a3-446c-b5d8-0ce67c706210",
+                "meshTransform": "46e7fa43-147e-44eb-b593-5c43fc84357f",
                 "materialAsset": "guid:eaef7a6d125347d9be98ec44b8827e22",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperRR#36",
-                "meshTransform": "739e8def-d2a3-446c-b5d8-0ce67c706210",
+                "meshTransform": "46e7fa43-147e-44eb-b593-5c43fc84357f",
                 "materialAsset": "guid:e7ef85dd882c41589bb0bdfe8fe69f84",
                 "properties": {}
               }
@@ -576,7 +582,9 @@
             "SteerAngle": 0,
             "SuspensionDistance": 0.24,
             "VisualCompressionLimit": 0.035,
-            "Width": 0.27
+            "Width": 0.27,
+            "VisualWheelTransform": "cd657145-1053-45e8-b4be-fae4e7aab079",
+            "BrakeVisualTransform": "60c543ab-5e0c-43be-84d3-3645a8636b1c"
           }
         },
         {
@@ -610,19 +618,19 @@
               },
               {
                 "partId": "wheels:CaliperLF#22",
-                "meshTransform": "cd657145-1053-45e8-b4be-fae4e7aab079",
+                "meshTransform": "60c543ab-5e0c-43be-84d3-3645a8636b1c",
                 "materialAsset": "guid:25a253773f9146e3b9dad439ea049c58",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperLF#23",
-                "meshTransform": "cd657145-1053-45e8-b4be-fae4e7aab079",
+                "meshTransform": "60c543ab-5e0c-43be-84d3-3645a8636b1c",
                 "materialAsset": "guid:eaef7a6d125347d9be98ec44b8827e22",
                 "properties": {}
               },
               {
                 "partId": "wheels:CaliperLF#24",
-                "meshTransform": "cd657145-1053-45e8-b4be-fae4e7aab079",
+                "meshTransform": "60c543ab-5e0c-43be-84d3-3645a8636b1c",
                 "materialAsset": "guid:e7ef85dd882c41589bb0bdfe8fe69f84",
                 "properties": {}
               }
@@ -11812,6 +11820,110 @@
           }
         }
       ],
+      "unknownComponents": []
+    },
+    {
+      "id": "d50905c9-928e-452b-8304-0c1198a9a104",
+      "name": "WheelRL_BrakePivot",
+      "active": true,
+      "parentId": "2840e816-e060-4550-926e-4a3aa749bbfb",
+      "transform": {
+        "position": [
+          -2.622199457569252e-09,
+          1.1468036520412284e-09,
+          4.641453665854556e-09
+        ],
+        "rotation": [
+          0.0,
+          1.0000000249282082,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [],
+      "unknownComponents": []
+    },
+    {
+      "id": "62d65d3f-4488-4b75-b0c1-322c33f758d3",
+      "name": "WheelFR_BrakePivot",
+      "active": true,
+      "parentId": "2840e816-e060-4550-926e-4a3aa749bbfb",
+      "transform": {
+        "position": [
+          2.687377542720526e-09,
+          1.1276926059622383e-09,
+          -4.795817520886203e-09
+        ],
+        "rotation": [
+          0.0,
+          1.0000000249282082,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [],
+      "unknownComponents": []
+    },
+    {
+      "id": "46e7fa43-147e-44eb-b593-5c43fc84357f",
+      "name": "WheelRR_BrakePivot",
+      "active": true,
+      "parentId": "2840e816-e060-4550-926e-4a3aa749bbfb",
+      "transform": {
+        "position": [
+          2.622199457569252e-09,
+          1.1468036520412284e-09,
+          4.641453665854556e-09
+        ],
+        "rotation": [
+          0.0,
+          1.0000000249282082,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [],
+      "unknownComponents": []
+    },
+    {
+      "id": "60c543ab-5e0c-43be-84d3-3645a8636b1c",
+      "name": "WheelFL_BrakePivot",
+      "active": true,
+      "parentId": "2840e816-e060-4550-926e-4a3aa749bbfb",
+      "transform": {
+        "position": [
+          -2.687377542720526e-09,
+          1.1276926059622383e-09,
+          -4.795817520886203e-09
+        ],
+        "rotation": [
+          0.0,
+          1.0000000249282082,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [],
       "unknownComponents": []
     }
   ]

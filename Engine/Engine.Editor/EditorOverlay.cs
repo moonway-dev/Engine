@@ -705,7 +705,7 @@ public sealed class EditorOverlay : IDisposable
 
     private void RegisterDefaultHotkeys()
     {
-        _hotkeys.Register(new EditorHotkeyBinding("scene.new", "New Scene", new EditorHotkey(KeyCode.N, KeyModifiers.Control), () => _context.Document.New()));
+        _hotkeys.Register(new EditorHotkeyBinding("scene.new", "New Scene", new EditorHotkey(KeyCode.N, KeyModifiers.Control), _toolbar.RequestNewScene));
         _hotkeys.Register(new EditorHotkeyBinding("scene.open", "Open Project", new EditorHotkey(KeyCode.O, KeyModifiers.Control), _toolbar.RequestOpen));
         _hotkeys.Register(new EditorHotkeyBinding("scene.save", "Save Scene", new EditorHotkey(KeyCode.S, KeyModifiers.Control), Save));
         _hotkeys.Register(new EditorHotkeyBinding("scene.saveAs", "Save Scene As", new EditorHotkey(KeyCode.S, KeyModifiers.Control | KeyModifiers.Shift), _toolbar.RequestSaveAs));

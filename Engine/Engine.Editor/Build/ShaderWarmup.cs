@@ -124,6 +124,13 @@ public static class ShaderWarmup
         Compile("ParticleTrail.slang", vsPs, required: true);
         Compile("ParticleMesh.slang", vsPs, required: true);
         Compile("ParticleMotion.slang", vsPs, required: true);
+        foreach (bool rt in new[] { false, true })
+        {
+            Dictionary<string, string?> decalDefines = new() { ["DECAL_RT"] = rt ? "1" : "0" };
+            Compile("Decal.slang", vsPs, decalDefines, required: true);
+            Compile("DecalTrail.slang", vsPs, decalDefines, required: true);
+        }
+        Compile("DecalSurface.slang", vsPs, required: true);
         foreach (string entry in new[] { "vsMain", "vsMesh", "vsTrail" })
             Compile("ParticleShadow.slang", [(ShaderStage.Vertex, entry), (ShaderStage.Fragment, "psMain")], required: true);
         Compile("Skinning.slang", [(ShaderStage.Compute, "csMain")], required: true);

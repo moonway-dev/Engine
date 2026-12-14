@@ -249,11 +249,10 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
         float clamped = Math.Clamp(opacity, 0f, 1f);
         UiDispatcher.Post(() =>
         {
-            if (Find(id) is { } element)
-            {
-                element.Opacity = clamped;
-                _dirty = true;
-            }
+            if (Find(id) is not { } element || element.Opacity.Equals((double)clamped))
+                return;
+            element.Opacity = clamped;
+            _dirty = true;
         });
     }
 
@@ -430,7 +429,6 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
             return;
         IList<Point>? current = polygon.Points;
         bool unchanged = current is not null && current.Count * 2 == points.Length;
-        AvaloniaList<Point> list = [];
         for (int index = 0; index < points.Length; index += 2)
         {
             float x = points[index];
@@ -439,10 +437,12 @@ internal sealed class AvaloniaDocumentBackend : IUIDocumentBackend
                 return;
             if (unchanged && (current![index / 2].X != x || current[index / 2].Y != y))
                 unchanged = false;
-            list.Add(new Point(x, y));
         }
         if (unchanged)
             return;
+        AvaloniaList<Point> list = [];
+        for (int index = 0; index < points.Length; index += 2)
+            list.Add(new Point(points[index], points[index + 1]));
         polygon.Points = list;
         _dirty = true;
     }

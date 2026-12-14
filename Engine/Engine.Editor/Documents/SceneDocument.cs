@@ -11,6 +11,11 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     private bool _suppressHostChange;
     private Guid? _selectedObjectId;
     private bool _dirtyBeforePlay;
+    private SceneModel? _previousScene;
+    private string? _previousPath;
+    private Guid? _previousSelection;
+    private CommandHistory? _previousHistory;
+    private string? _prefabAssetKey;
 
     public event EventHandler? Changed;
 
@@ -18,7 +23,9 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
 
     public event EventHandler<SceneChangedEventArgs>? SceneChanged;
 
-    public CommandHistory History { get; }
+    public CommandHistory History { get; private set; }
+
+    public bool IsEditingPrefab => _previousScene is not null;
 
     public Scene.Scene Scene => _host.ActiveScene
         ?? throw new InvalidOperationException("The scene document has no active scene.");
@@ -77,6 +84,7 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     public void New(string name = "Untitled")
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (IsEditingPrefab) ClosePrefab();
         IsPlaying = false;
         Path = null;
         SetSelection(null);
@@ -88,12 +96,62 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     public void Open(string path)
     {
         string normalized = RequirePath(path);
+        if (IsEditingPrefab) ClosePrefab();
         SceneModel loaded = SceneManager.Load(normalized, Scene.ComponentRegistry);
         IsPlaying = false;
         Path = normalized;
         SetSelection(null);
         ReplaceScene(loaded);
         History.Reset(markSaved: true);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void OpenPrefab(string path)
+    {
+        if (IsPlaying)
+            throw new InvalidOperationException("Cannot edit a prefab during play mode.");
+        if (IsEditingPrefab)
+            ClosePrefab();
+        string normalized = RequirePath(path);
+        PrefabAsset prefab = PrefabAsset.FromJson(File.ReadAllText(normalized));
+        SceneModel scene = prefab.Snapshot.Restore(CloneIdPolicy.PreserveIds, Scene.ComponentRegistry).Scene;
+        scene.SkyboxMode = SkyboxMode.SolidColor;
+        scene.SkyColor = new Engine.Mathematics.Vector4(0.18f, 0.32f, 0.55f, 1f);
+        _previousScene = Scene;
+        _previousPath = Path;
+        _previousSelection = _selectedObjectId;
+        _previousHistory = History;
+        History.Changed -= OnHistoryChanged;
+        History = new CommandHistory();
+        History.Changed += OnHistoryChanged;
+        _prefabAssetKey = prefab.AssetKey;
+        Path = normalized;
+        SetSelection(null);
+        ReplaceScene(scene);
+        SetSelection(prefab.SourceRootId);
+        History.Reset(markSaved: true);
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ClosePrefab()
+    {
+        if (_previousScene is not { } previous)
+            return;
+        if (IsDirty)
+            throw new InvalidOperationException("Save the prefab before returning to the scene.");
+        History.Changed -= OnHistoryChanged;
+        History = _previousHistory!;
+        History.Changed += OnHistoryChanged;
+        Path = _previousPath;
+        Guid? selection = _previousSelection;
+        _previousScene = null;
+        _previousHistory = null;
+        _previousPath = null;
+        _previousSelection = null;
+        _prefabAssetKey = null;
+        SetSelection(null);
+        ReplaceScene(previous);
+        SetSelection(selection);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -107,7 +165,17 @@ public sealed class SceneDocument : IEditorSnapshotSource, IDisposable
     public void SaveAs(string path)
     {
         string normalized = RequirePath(path);
-        Scene.Save(normalized);
+        if (IsEditingPrefab)
+        {
+            if (!string.Equals(normalized, Path, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Save As is unavailable while editing a prefab.");
+            GameObject[] roots = Scene.RootObjects.ToArray();
+            if (roots.Length != 1)
+                throw new InvalidOperationException("A prefab must have exactly one root object.");
+            PrefabAsset.Capture(roots[0], _prefabAssetKey!).Save(normalized);
+        }
+        else
+            Scene.Save(normalized);
         Path = normalized;
         History.MarkSavePoint();
         Changed?.Invoke(this, EventArgs.Empty);
