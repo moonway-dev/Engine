@@ -296,6 +296,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private bool _editorMode;
     private bool _lastEditorMode;
     private bool _gameCameraPresent;
+    private Engine.Scene.Camera? _activeSceneCamera;
     private bool _skipOverlayThisFrame;
     private bool _temporalEnabled;
     private bool _rayTracingEnabled;
@@ -554,7 +555,10 @@ public sealed partial class RendererModule : IUpdatableModule
         bool sceneActive = !_editorMode || SceneViewVisible;
         bool gameActive = _editorMode && GameViewVisible && _gameCameraPresent;
         int stage = _rtQualityController.GetStage(camera, effect, preset, _rtAdaptiveQualityEnabled, sceneActive, gameActive);
-        return (stage, RayTracingQualityProfile.FromStage(stage), _rtQualityController.GetLastMilliseconds(camera, effect));
+        RayTracingQualityProfile profile = RayTracingQualityProfile.FromStage(stage);
+        if (effect == RayTracingQualityEffect.Shadows)
+            profile = profile with { ResolutionScale = 1f };
+        return (stage, profile, _rtQualityController.GetLastMilliseconds(camera, effect));
     }
 
     private static RayTracingQualityPreset ValidateRayTracingPreset(RayTracingQualityPreset value) =>
@@ -571,9 +575,32 @@ public sealed partial class RendererModule : IUpdatableModule
         }
     }
 
-    public float ScreenSpaceGIRadius { get; set; } = 1.5f;
+    public bool ScreenSpaceGIInterleaved { get; set; }
 
-    public float ScreenSpaceGIHistoryWeight { get; set; } = 0.95f;
+    public float ScreenSpaceGIRadius
+    {
+        get;
+        set
+        {
+            value = float.IsFinite(value) ? Math.Max(value, 0.05f) : 1.5f;
+            if (field == value)
+                return;
+            field = value;
+            if (_ssgiActive)
+            {
+                _sceneGiHistory.Invalidate();
+                _gameGiHistory.Invalidate();
+                foreach (var state in _ssgiGeometry)
+                    state.History.Invalidate();
+            }
+        }
+    } = 1.5f;
+
+    public float ScreenSpaceGIHistoryWeight
+    {
+        get;
+        set => field = float.IsFinite(value) ? Math.Clamp(value, 0f, 0.99f) : 0.95f;
+    } = 0.95f;
 
     public IReadOnlyList<RenderItem> Items => _items;
 
@@ -676,6 +703,19 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public int SceneDrawnObjects { get; private set; }
 
+    internal bool WasDrawnInGame(GameObject root)
+    {
+        foreach (RenderItem item in _editorMode ? _gameDrawnItems : _sceneDrawnItems)
+        {
+            for (Transform? transform = item.BoundTransform; transform is not null; transform = transform.Parent)
+            {
+                if (transform == root.Transform)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     public int GameDrawnObjects { get; private set; }
 
     public int ShadowDrawnObjects { get; private set; }
@@ -758,6 +798,7 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         _sceneMaterials.Clear();
         _sceneMaterialStates.Clear();
+        _warmedTrailMaterials.Clear();
         _lights.Clear();
         _activeLights = [];
         SkyColor = scene.SkyColor;
@@ -1021,7 +1062,6 @@ public sealed partial class RendererModule : IUpdatableModule
         else
             _debugLinesVertexCount = 0;
         UploadParticleBuffers();
-        PrepareDecalTrails();
         PrepareEditorResources?.Invoke(_activeFrameSlot);
         foreach (IDescriptorSet frameSet in _frameSets[_activeFrameSlot])
             frameSet.Dispose();
@@ -1045,8 +1085,11 @@ public sealed partial class RendererModule : IUpdatableModule
             _gamePreviousModels.Clear();
         }
         AllocateFrameUniforms(frameTime.UnscaledDeltaTime);
+        PrepareDecalTrails();
         UploadClusterLights();
         PrepareClusterDiagnostics();
+        if (_editorMode && SceneViewVisible)
+            PrepareSceneHandles();
         UniformUploadMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         start = System.Diagnostics.Stopwatch.GetTimestamp();
 
@@ -1093,10 +1136,8 @@ public sealed partial class RendererModule : IUpdatableModule
             PrepareRayTracingView(_gameRayTracingScene, _gameRtReadiness, _gameRtDrawItems, gameView: true);
         if (_rayTracingEnabled)
         {
-            Size2D sceneControlExtent = _rtVisibility?.Description.Extent ?? _lastTargetExtent;
-            Size2D gameControlExtent = _gameRtVisibility?.Description.Extent ?? _lastTargetExtent;
-            WriteRtShadowControl(_rtSceneControlAllocation, _sceneRtCanTraceThisFrame, _currentShadowData, sceneControlExtent, gameView: false);
-            WriteRtShadowControl(_rtGameControlAllocation, _gameRtCanTraceThisFrame, _currentGameShadowData, gameControlExtent, gameView: true);
+            WriteRtShadowControl(_rtSceneControlAllocation, _sceneRtCanTraceThisFrame, _currentShadowData, _lastTargetExtent, gameView: false);
+            WriteRtShadowControl(_rtGameControlAllocation, _gameRtCanTraceThisFrame, _currentGameShadowData, _gameRenderExtent, gameView: true);
         }
         DrawPrepareMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(prepareStart).TotalMilliseconds;
         long uploadStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1182,39 +1223,49 @@ public sealed partial class RendererModule : IUpdatableModule
         };
         _sceneSkyCameraPosition = sceneCamera.Position;
         _gameSkyCameraPosition = Camera.Position;
+        if (!_editorMode || SceneViewVisible)
+            PrepareCloudGrid(_sceneSkyCameraPosition, gameView: false);
+        if (_editorMode && GameViewVisible && _gameCameraPresent)
+            PrepareCloudGrid(_gameSkyCameraPosition, gameView: true);
         List<ShadowCasterBounds> casterBounds = _shadowCasterBounds;
         casterBounds.Clear();
-        foreach (RenderItem renderItem in AllSceneItems())
+        if (EffectiveShadowMode != ShadowMode.Off && _directionalShadowLightIndex >= 0)
         {
-            if (renderItem.RenderingMode.CastsShadows())
-                casterBounds.Add(CascadedShadows.TransformBounds(renderItem.Mesh.BoundsMin, renderItem.Mesh.BoundsMax, renderItem.ModelMatrix));
-        }
-        if (EffectiveShadowMode != ShadowMode.Off)
+            foreach (RenderItem renderItem in AllSceneItems())
+            {
+                if (renderItem.RenderingMode.CastsShadows())
+                    casterBounds.Add(CascadedShadows.TransformBounds(renderItem.Mesh.BoundsMin, renderItem.Mesh.BoundsMax, renderItem.ModelMatrix));
+            }
             AddParticleShadowBounds(casterBounds);
-        _currentShadowData = BuildShadowData(sceneCamera, casterBounds);
-        _currentGameShadowData = _editorMode ? BuildShadowData(Camera, casterBounds) : _currentShadowData;
+        }
+        bool gameActive = _editorMode && GameViewVisible && _gameCameraPresent;
+        _currentShadowData = BuildShadowData(gameActive && !SceneViewVisible ? Camera : sceneCamera, casterBounds);
+        _currentGameShadowData = gameActive && SceneViewVisible ? BuildShadowData(Camera, casterBounds) : _currentShadowData;
         _cameraAllocation = _uniformRing!.Allocate(CameraData.SizeInBytes);
         _uniformRing.Write(_cameraAllocation, StructuredSpan(in cameraData));
         _gameCameraAllocation = _uniformRing.Allocate(CameraData.SizeInBytes);
         _uniformRing.Write(_gameCameraAllocation, StructuredSpan(in gameCameraData));
         AllocateParticleFrameUniforms();
-        if (_temporalEnabled)
+        if (_ssgiActive && (!_editorMode || SceneViewVisible))
         {
             SsgiData sceneSsgiData = new()
             {
                 ViewProjection = sceneViewProjection,
                 InverseViewProjection = sceneViewProjection.Invert(),
                 CameraPositionAndRadius = new Vector4(sceneCamera.Position, ScreenSpaceGIRadius),
-                ExtentAndFrame = new Vector4(extent.Width, extent.Height, _sceneJitterIndex, SkyDepthThreshold),
+                ExtentAndFrame = new Vector4(extent.Width, extent.Height, _sceneJitterIndex & 4095u, SkyDepthThreshold),
             };
             _ssgiSceneAllocation = _uniformRing.Allocate(SsgiData.SizeInBytes);
             _uniformRing.Write(_ssgiSceneAllocation, StructuredSpan(in sceneSsgiData));
+        }
+        if (_ssgiActive && gameActive)
+        {
             SsgiData gameSsgiData = new()
             {
                 ViewProjection = gameViewProjection,
                 InverseViewProjection = gameViewProjection.Invert(),
                 CameraPositionAndRadius = new Vector4(Camera.Position, ScreenSpaceGIRadius),
-                ExtentAndFrame = new Vector4(gameProjectionExtent.Width, gameProjectionExtent.Height, _gameJitterIndex, SkyDepthThreshold),
+                ExtentAndFrame = new Vector4(gameProjectionExtent.Width, gameProjectionExtent.Height, _gameJitterIndex & 4095u, SkyDepthThreshold),
             };
             _ssgiGameAllocation = _uniformRing.Allocate(SsgiData.SizeInBytes);
             _uniformRing.Write(_ssgiGameAllocation, StructuredSpan(in gameSsgiData));
@@ -1752,6 +1803,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 }
             }
 
+            AddSceneHandlePass();
             RenderGraphPass overlayPass = _graph.AddGraphicsPass("EditorOverlay", (commandBuffer, _) =>
             {
                 if (!_skipOverlayThisFrame)
@@ -2664,7 +2716,8 @@ public sealed partial class RendererModule : IUpdatableModule
             RayTracingQualityEffect.Reflections => (gameView ? _gameRtRawReflection : _rtRawReflection)!.Description.Extent,
             _ => (gameView ? _gameGiTarget : _giTarget)!.Description.Extent,
         };
-        if (VendorPlan(gameView).RayReconstruction || effect == RayTracingQualityEffect.Shadows && !_rtAdaptiveQualityEnabled)
+        if (effect == RayTracingQualityEffect.Shadows
+            || VendorPlan(gameView).RayReconstruction)
             return full;
         (_, RayTracingQualityProfile profile, _) = GetRayTracingQuality(
             gameView ? RayTracingQualityCamera.Game : RayTracingQualityCamera.Scene, effect);
@@ -3095,7 +3148,8 @@ public sealed partial class RendererModule : IUpdatableModule
         bool rtGiActive = rtMaster && effectiveGiMode == GlobalIlluminationMode.RayTraced;
         bool giEnabled = _temporalEnabled && effectiveGiMode != GlobalIlluminationMode.Off;
         AntialiasingMode antialiasing = scenePlan.Enabled || gamePlan.Enabled ? AntialiasingMode.Off : EffectiveAntialiasing;
-        if (_swapchainTarget is not null && scenePlan == _sceneTemporalPlan && gamePlan == _gameTemporalPlan
+        bool interleaved = giEnabled && !rtGiActive && ScreenSpaceGIInterleaved;
+        if (_swapchainTarget is not null && interleaved == _ssgiInterleaved && scenePlan == _sceneTemporalPlan && gamePlan == _gameTemporalPlan
             && frameGeneration == _frameGenerationPlan && antialiasing == _activeAntialiasing
             && (!UsesSmaa(antialiasing) || SmaaQuality == _activeSmaaQuality) && gameOutput == _lastGameExtent
             && _editorMode == _lastEditorMode && _presentExtent == rhi.Swapchain.Extent && giEnabled == _lastGiEnabled
@@ -3135,6 +3189,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _lastGiViaRt = giViaRt;
         }
         _ssgiActive = giEnabled && !giViaRt;
+        _ssgiInterleaved = interleaved;
         if (_temporalEnabled)
         {
             _sceneHistory.Recreate(_device!, sceneExtent, additionalUsage: SmaaTemporalActive ? TextureUsage.ColorAttachment : TextureUsage.None);
@@ -3226,7 +3281,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _giTarget = giEnabled
             ? _graph.DeclareTransientTexture("GiColor", new TextureDescription
             {
-                Extent = giViaRt ? sceneRayColorExtent : sceneExtent,
+                Extent = giViaRt ? sceneRayColorExtent : SsgiTraceExtent(sceneExtent),
                 Format = TextureFormat.R16G16B16A16Float,
             })
             : null;
@@ -3411,7 +3466,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _gameGiTarget = giEnabled
                 ? _graph.DeclareTransientTexture("GameGiColor", new TextureDescription
                 {
-                    Extent = giViaRt ? gameRayColorExtent : gameExtent,
+                    Extent = giViaRt ? gameRayColorExtent : SsgiTraceExtent(gameExtent),
                     Format = TextureFormat.R16G16B16A16Float,
                 })
                 : null;
@@ -3779,6 +3834,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _pbrPushStages = pbrProgram.Reflection.PushConstants.Count > 0 ? pbrProgram.Reflection.PushConstants[0].Stages : ShaderStages.Vertex;
         _tonemapPushStages = tonemapProgram.Reflection.PushConstants.Count > 0 ? tonemapProgram.Reflection.PushConstants[0].Stages : ShaderStages.Fragment;
         CreateParticleResources();
+        CreateDecalTrailPipelines();
     }
 
     private void SyncScene()
@@ -3866,6 +3922,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 activeComponents.Add(meshRenderer, meshObject?.Transform);
             }
         }
+        PrepareTrailMaterials();
         if (!sunFound)
         {
             Vector3 fallback = _attachedScene.SunDirection;
@@ -3882,6 +3939,11 @@ public sealed partial class RendererModule : IUpdatableModule
             cameraTransform.Decompose(out _, out Quaternion cameraRotation, out Vector3 cameraPosition);
             Camera.Position = cameraPosition;
             Camera.Rotation = cameraRotation;
+        }
+        if (!ReferenceEquals(_activeSceneCamera, sceneCamera))
+        {
+            _activeSceneCamera = sceneCamera;
+            ResetTemporalHistory();
         }
         _gameCameraPresent = sceneCamera is not null;
         CollectPostProcessEffects(cameraObject);
@@ -4740,6 +4802,7 @@ public sealed partial class RendererModule : IUpdatableModule
         foreach (var slot in _debugLinesBuffers)
             slot.Buffer?.Dispose();
         _debugLinesBuffers = [];
+        DisposeSceneHandles();
         _sceneMaterials.Clear();
         _sceneMaterialStates.Clear();
         _sceneItems.Clear();

@@ -17,6 +17,7 @@ public class Script : ScriptBase
     public bool HasInstance => Instance is not null;
 
     internal Dictionary<string, JsonElement>? PendingProperties { get; set; }
+    internal Dictionary<string, SceneReferenceKind>? PendingReferenceKinds { get; set; }
 
     protected internal override void OnAttach()
     {
@@ -35,11 +36,7 @@ public class Script : ScriptBase
         if (string.IsNullOrWhiteSpace(Script))
             return;
         ScriptHost.AttachInstance(this);
-        if (PendingProperties is not null)
-        {
-            ApplyPending();
-            PendingProperties = null;
-        }
+        ApplyPending();
     }
 
     internal bool EnsureInstance()
@@ -56,8 +53,8 @@ public class Script : ScriptBase
     {
         if (PendingProperties is null || Instance is null)
             return;
-        Dictionary<string, JsonElement> properties = PendingProperties;
+        SceneSerializer.ApplyInstanceProperties(Instance, PendingProperties, Owner?.Scene);
         PendingProperties = null;
-        SceneSerializer.ApplyInstanceProperties(Instance, properties, Owner?.Scene);
+        PendingReferenceKinds = null;
     }
 }

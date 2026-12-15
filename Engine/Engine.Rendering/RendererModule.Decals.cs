@@ -28,7 +28,7 @@ public sealed partial class RendererModule
     private void AddDecalPass(bool gameView, RenderGraphResource color, RenderGraphResource depth, RenderGraphPass forward)
     {
         RenderGraphPass pass = _graph!.AddGraphicsPass(gameView ? "GameDecals" : "SceneDecals", (commands, graph) => { DrawDecals(commands, graph, gameView, color, depth); DrawDecalTrails(commands, graph, gameView, color, depth); });
-        pass.ShouldExecute = () => (_decals.Count != 0 || _decalTrails.Count != 0) && (forward.ShouldExecute?.Invoke() ?? true);
+        pass.ShouldExecute = () => (_decals.Count != 0 || TrailDraws(gameView) is { Count: > 0 }) && (forward.ShouldExecute?.Invoke() ?? true);
         AddDecalSurfacePass(pass, depth, gameView);
         _graph.WritesColor(pass, color, clear: false);
         _graph.ReadsShader(pass, depth, PipelineStages.FragmentShader);

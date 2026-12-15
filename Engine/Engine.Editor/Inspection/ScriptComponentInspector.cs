@@ -1,6 +1,7 @@
 namespace Engine.Editor.Inspection;
 
 using System.Reflection;
+using System.Text.Json.Serialization;
 using Engine.Scene;
 using Engine.Scripting;
 using ImGuiNET;
@@ -76,15 +77,19 @@ internal static class ScriptComponentInspector
             false);
     }
 
+    private static bool IsHidden(MemberInfo member) =>
+        member.GetCustomAttribute<InspectorHiddenAttribute>() is not null
+        || member.GetCustomAttribute<SceneIgnoreAttribute>() is not null
+        || member.GetCustomAttribute<JsonIgnoreAttribute>() is not null;
+
     internal static IReadOnlyList<MemberInfo> GetInstanceMembers(Type type)
     {
         List<MemberInfo> members = [];
         HashSet<string> names = [];
         foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
-            if (!property.CanRead || !property.CanWrite || property.GetIndexParameters().Length != 0)
-                continue;
-            if (property.GetCustomAttribute<InspectorHiddenAttribute>() is not null)
+            if (property.GetMethod?.IsPublic != true || property.SetMethod?.IsPublic != true
+                || property.GetIndexParameters().Length != 0 || IsHidden(property))
                 continue;
             if (property.Name == nameof(ScriptBehaviour.Enabled) && property.DeclaringType == typeof(ScriptBehaviour))
                 continue;
@@ -97,9 +102,7 @@ internal static class ScriptComponentInspector
         }
         foreach (FieldInfo field in type.GetFields(BindingFlags.Public | BindingFlags.Instance))
         {
-            if (field.IsInitOnly || field.IsLiteral)
-                continue;
-            if (field.GetCustomAttribute<InspectorHiddenAttribute>() is not null)
+            if (field.IsInitOnly || field.IsLiteral || IsHidden(field))
                 continue;
             if (!ComponentPropertyInspector.IsSupportedType(field.FieldType))
                 continue;

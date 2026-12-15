@@ -19,6 +19,7 @@ struct CloudsPushConstants
 [[vk::binding(3, 0)]] SamplerState detailSampler;
 [[vk::binding(4, 0)]] Texture2D<float> sceneDepth;
 [[vk::binding(5, 0)]] Texture2D<float4> cloudBuffer;
+[[vk::binding(6, 0)]] StructuredBuffer<uint> cloudMasks;
 
 static const float PlanetRadius = 6360.0;
 static const float FarDistance = 76.0;
@@ -78,93 +79,107 @@ float3 reconstructPosition(int2 pixel, float depth)
     return p.xyz / p.w;
 }
 
-float sampleProfile(float3 p, float height)
+struct CloudProfileGrid
 {
-    if (height <= 0.0 || height >= 1.0)
-        return 0.0;
+    float sizeScale;
+    float bankWeight;
+};
 
-    float2 horizontal = (p.xz - clouds.windOffset) / CellSize;
-    float weather = detailTexture.SampleLevel(detailSampler, float3(horizontal * 0.086, 0.37), 0);
+float2 profileHorizontal(float3 p)
+{
+    return (p.xz - clouds.windOffset) / CellSize;
+}
+
+float profileWeather(float2 horizontal)
+{
+    return detailTexture.SampleLevel(detailSampler, float3(horizontal * 0.086, 0.37), 0);
+}
+
+bool outsideProfileLayer(float height)
+{
+    return height <= 0.0 || height >= 1.0;
+}
+
+float sampleProfile(float2 horizontal, float height, float weather, CloudProfileGrid grid)
+{
     float coverage = saturate(clouds.coverage * lerp(0.64, 1.31, smoothstep(0.18, 0.59, weather)));
-    float sizeScale = lerp(0.82, 1.09, clouds.coverage);
-    float reach = 1.13 * sizeScale * 0.707107;
-    int2 first = int2(floor(horizontal - reach));
-    int2 last = int2(floor(horizontal + reach));
+    float occupancyCoverage = coverage * 1.24;
+    int2 origin = int2(floor(horizontal));
+    int2 subcell = int2(floor(horizontal * 4.0)) & 127;
+    uint candidates = cloudMasks[subcell.y * 128 + subcell.x];
     float body = 0.0;
     [loop]
-    for (int y = first.y; y <= last.y; y++)
+    while (candidates != 0u)
     {
-        [loop]
-        for (int x = first.x; x <= last.x; x++)
-        {
-            float2 cell = float2(x, y);
-            float2 delta = horizontal - cell;
-            float2 outside = delta - clamp(delta, 0.0, 1.0);
-            if (dot(outside, outside) >= reach * reach)
-                continue;
+        int index = firstbitlow(candidates);
+        candidates &= candidates - 1u;
+        int2 cell = origin + int2(index % 3, index / 3) - 1;
+        uint seed = mixBits(asuint(cell.x) * 0x8da6b343u ^ asuint(cell.y) * 0xd8163841u ^ 0x6271a365u);
+        float occupancyInput = occupancyCoverage - randomUnit(seed);
+        if (occupancyInput <= -0.065)
+            continue;
 
-            uint seed = mixBits(asuint(x) * 0x8da6b343u ^ asuint(y) * 0xd8163841u ^ 0x6271a365u);
-            float occupancy = smoothstep(-0.065, 0.11, coverage * 1.24 - randomUnit(seed));
-            if (occupancy <= 0.0)
-                continue;
+        float2 center = float2(randomUnit(mixBits(seed + 1u)), randomUnit(mixBits(seed + 2u)));
+        float size = lerp(0.52, 1.13, randomUnit(mixBits(seed + 3u))) * grid.sizeScale;
+        float2 xz = (horizontal - float2(cell)) - center;
+        if (dot(xz, xz) >= 0.5 * size * size)
+            continue;
 
-            float2 center = float2(randomUnit(mixBits(seed + 1u)), randomUnit(mixBits(seed + 2u)));
-            float size = lerp(0.52, 1.13, randomUnit(mixBits(seed + 3u))) * sizeScale;
-            float2 xz = delta - center;
-            if (dot(xz, xz) >= 0.5 * size * size)
-                continue;
+        float baseHeight = lerp(0.0, 0.29, randomUnit(mixBits(seed + 6u)));
+        float heightScale = min(1.0 - baseHeight, lerp(0.56, 1.02, randomUnit(mixBits(seed + 5u))));
+        float localHeight = (height - baseHeight) / heightScale;
+        if (localHeight <= 0.0 || localHeight >= 1.0)
+            continue;
 
-            float baseHeight = lerp(0.0, 0.29, randomUnit(mixBits(seed + 6u)));
-            float heightScale = min(1.0 - baseHeight, lerp(0.56, 1.02, randomUnit(mixBits(seed + 5u))));
-            float localHeight = (height - baseHeight) / heightScale;
-            if (localHeight <= 0.0 || localHeight >= 1.0)
-                continue;
+        float angle = randomUnit(mixBits(seed + 4u)) * 6.2831853;
+        float sinAngle, cosAngle;
+        sincos(angle, sinAngle, cosAngle);
+        xz = float2(dot(xz, float2(cosAngle, -sinAngle)), dot(xz, float2(sinAngle, cosAngle))) / size + 0.5;
+        if (any(xz <= 0.0) || any(xz >= 1.0))
+            continue;
 
-            float angle = randomUnit(mixBits(seed + 4u)) * 6.2831853;
-            float sinAngle, cosAngle;
-            sincos(angle, sinAngle, cosAngle);
-            xz = float2(dot(xz, float2(cosAngle, -sinAngle)), dot(xz, float2(sinAngle, cosAngle))) / size + 0.5;
-            if (any(xz <= 0.0) || any(xz >= 1.0))
-                continue;
-
-            uint variant = seed & 7u;
-            float3 tile = float3(variant & 1u, (variant >> 1) & 1u, variant >> 2);
-            float3 local = float3(xz.x, localHeight, xz.y);
-            float3 uvw = (tile * ProfileTileSize + 0.5 + local * (ProfileTileSize - 1.0)) / (ProfileTileSize * 2.0);
-            float profile = profileTexture.SampleLevel(profileSampler, uvw, 0) * occupancy;
-            body += (1.0 - body) * profile;
-        }
+        uint variant = seed & 7u;
+        float3 tile = float3(variant & 1u, (variant >> 1) & 1u, variant >> 2);
+        float3 local = float3(xz.x, localHeight, xz.y);
+        float3 uvw = (tile * ProfileTileSize + 0.5 + local * (ProfileTileSize - 1.0)) / (ProfileTileSize * 2.0);
+        float occupancy = smoothstep(-0.065, 0.11, occupancyInput);
+        float profile = profileTexture.SampleLevel(profileSampler, uvw, 0) * occupancy;
+        body += (1.0 - body) * profile;
     }
 
-    float bankWeight = smoothstep(0.52, 0.95, clouds.coverage);
-    if (bankWeight > 0.0)
+    if (grid.bankWeight > 0.0 && height > 0.06 && height < 0.76)
     {
         float2 bankCoords = float2(dot(horizontal, float2(0.92, 0.39)), dot(horizontal, float2(-0.39, 0.92)));
         float bankDetail = detailTexture.SampleLevel(detailSampler, float3(bankCoords * 0.23, 0.71), 0);
         float bankWeather = lerp(bankDetail, weather, 0.43);
         float bankTop = lerp(0.34, 0.76, bankWeather);
         float envelope = smoothstep(0.06, 0.21, height) * (1.0 - smoothstep(bankTop * 0.62, bankTop, height));
-        float holes = smoothstep(0.37 - bankWeight * 0.32, 0.63 - bankWeight * 0.26, bankWeather);
-        body = max(body, envelope * holes * bankWeight * 0.78);
+        float holes = smoothstep(0.37 - grid.bankWeight * 0.32, 0.63 - grid.bankWeight * 0.26, bankWeather);
+        body = max(body, envelope * holes * grid.bankWeight * 0.78);
     }
     return body;
 }
 
-float layerHeight(float3 p)
+float layerHeight(float altitude)
 {
-    return (altitudeAt(p) - clouds.cloudBottom) / (clouds.cloudTop - clouds.cloudBottom);
+    return (altitude - clouds.cloudBottom) / (clouds.cloudTop - clouds.cloudBottom);
 }
 
-float cloudDensity(float3 p, float profile, float distance)
+float cloudDensity(float3 p, float altitude, float profile, float distance)
 {
-    float3 coord = float3(p.x - clouds.windOffset.x, altitudeAt(p), p.z - clouds.windOffset.y);
-    float billow = detailTexture.SampleLevel(detailSampler, coord * 0.77, 0);
-    float fine = detailTexture.SampleLevel(detailSampler, coord * 2.31 + 0.37, 0);
-    float erosion = lerp(0.32, (1.0 - billow) * 0.42 + (1.0 - fine) * 0.16, 1.0 - smoothstep(10.0, 32.0, distance));
+    float detailWeight = 1.0 - smoothstep(10.0, 32.0, distance);
+    float erosion = 0.32;
+    if (detailWeight != 0.0)
+    {
+        float3 coord = float3(p.x - clouds.windOffset.x, altitude, p.z - clouds.windOffset.y);
+        float billow = detailTexture.SampleLevel(detailSampler, coord * 0.77, 0);
+        float fine = detailTexture.SampleLevel(detailSampler, coord * 2.31 + 0.37, 0);
+        erosion = lerp(0.32, (1.0 - billow) * 0.42 + (1.0 - fine) * 0.16, detailWeight);
+    }
     return smoothstep(erosion * (1.0 - profile * 0.70), 0.87, profile) * clouds.density * 2.8;
 }
 
-float lightDepth(float3 p, float3 sunDirection)
+float lightDepth(float3 p, float3 sunDirection, CloudProfileGrid grid)
 {
     float opticalDepth = 0.0;
     float offset = 0.0;
@@ -173,8 +188,15 @@ float lightDepth(float3 p, float3 sunDirection)
     for (int i = 0; i < 6; i++)
     {
         float3 q = p + sunDirection * (offset + stepSize * 0.5);
-        float profile = sampleProfile(q, layerHeight(q));
-        opticalDepth += smoothstep(0.19, 0.87, profile) * stepSize;
+        float height = layerHeight(altitudeAt(q));
+        if (height >= 1.0)
+            break;
+        if (height > 0.0)
+        {
+            float2 horizontal = profileHorizontal(q);
+            float profile = sampleProfile(horizontal, height, profileWeather(horizontal), grid);
+            opticalDepth += smoothstep(0.19, 0.87, profile) * stepSize;
+        }
         offset += stepSize;
         stepSize *= 1.82;
     }
@@ -213,6 +235,10 @@ float4 marchClouds(int2 pixel, float depth)
     if (end <= start)
         return 0.0;
 
+    CloudProfileGrid grid;
+    grid.sizeScale = lerp(0.82, 1.09, clouds.coverage);
+    grid.bankWeight = smoothstep(0.52, 0.95, clouds.coverage);
+    float topOffset = 0.42 / (clouds.cloudTop - clouds.cloudBottom);
     float3 sunDirection = normalize(clouds.sunDirection);
     float daylight = smoothstep(-0.11, 0.10, sunDirection.y);
     float sunVisibility = smoothstep(-0.058, 0.037, sunDirection.y);
@@ -231,8 +257,16 @@ float4 marchClouds(int2 pixel, float depth)
         float ds = min(baseStep, end - current);
         float t = current + ds * jitter;
         float3 p = origin + ray * t;
-        float height = layerHeight(p);
-        float profile = sampleProfile(p, height);
+        float sampleAltitude = altitudeAt(p);
+        float height = layerHeight(sampleAltitude);
+        float2 horizontal = profileHorizontal(p);
+        float weather = 0.0;
+        float profile = 0.0;
+        if (!outsideProfileLayer(height))
+        {
+            weather = profileWeather(horizontal);
+            profile = sampleProfile(horizontal, height, weather, grid);
+        }
         current += ds;
         if (profile <= 0.018)
         {
@@ -240,18 +274,24 @@ float4 marchClouds(int2 pixel, float depth)
             continue;
         }
         float distanceFade = 1.0 - smoothstep(31.0, FarDistance, t);
-        float density = cloudDensity(p, profile, t) * distanceFade;
+        float density = cloudDensity(p, sampleAltitude, profile, t) * distanceFade;
         if (density < 0.003)
             continue;
 
-        float tauSun = sunVisibility > 0.0 ? lightDepth(p, sunDirection) : 0.0;
-        float direct = exp(-tauSun);
-        float scattered = 0.32 * exp(-tauSun * 0.29) + 0.085 * exp(-tauSun * 0.10);
-        float topDensity = sampleProfile(p + float3(0.0, 0.42, 0.0), height + 0.42 / (clouds.cloudTop - clouds.cloudBottom));
+        float topHeight = height + topOffset;
+        float topDensity = 0.0;
+        if (!outsideProfileLayer(topHeight))
+            topDensity = sampleProfile(horizontal, topHeight, weather, grid);
         float skyOcclusion = exp(-clouds.density * (profile * 0.55 + topDensity * 1.15));
-        float3 ambient = lerp(float3(0.012, 0.018, 0.034), float3(0.49, 0.55, 0.64), daylight)
+        float3 illumination = lerp(float3(0.012, 0.018, 0.034), float3(0.49, 0.55, 0.64), daylight)
             * (0.37 + 0.63 * skyOcclusion);
-        float3 illumination = ambient + sunColor * sunVisibility * (phase * direct * 1.52 + scattered * 1.05);
+        if (sunVisibility > 0.0)
+        {
+            float tauSun = lightDepth(p, sunDirection, grid);
+            float direct = exp(-tauSun);
+            float scattered = 0.32 * exp(-tauSun * 0.29) + 0.085 * exp(-tauSun * 0.10);
+            illumination += sunColor * sunVisibility * (phase * direct * 1.52 + scattered * 1.05);
+        }
         float haze = smoothstep(9.0, 66.0, t) * 0.72;
         float3 hazeColor = lerp(float3(0.019, 0.026, 0.047), float3(0.68, 0.74, 0.82), daylight);
         illumination = lerp(illumination, hazeColor, haze);

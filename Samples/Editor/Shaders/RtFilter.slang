@@ -268,9 +268,12 @@ float2 shadowFilter(uint2 pixel, float4 current, float4 normal)
     float penumbraSum = 0.0;
     float penumbraWeight = 0.0;
     float2 range = float2(1.0, 0.0);
+    bool reconstruct = any(constants.sourceExtent != constants.extent);
+    float2 spacing = float2(constants.extent) / float2(constants.sourceExtent);
     float centerRadius = current.b < 60000.0 ? current.b : 2.0;
-    float pointVisibility = 1.0;
-    float bestPointWeight = 0.0;
+    float2 filterRadius = reconstruct ? max(0.65 * spacing, 1.0) : float2(max(centerRadius, 1.0));
+    float2 inverseVariance = 0.5 / (filterRadius * filterRadius);
+    float pointSum = 0.0;
     for (int y = -2; y <= 2; y++)
     for (int x = -2; x <= 2; x++)
     {
@@ -283,14 +286,8 @@ float2 shadowFilter(uint2 pixel, float4 current, float4 normal)
         if (weight <= 0.0)
             continue;
         float4 value = currentEffect.Load(int3(inputPixel, 0));
-        float distanceSquared = dot(float2(offset), float2(offset));
-        float pointWeight = weight / (1.0 + distanceSquared);
-        if (pointWeight > bestPointWeight)
-        {
-            bestPointWeight = pointWeight;
-            pointVisibility = value.g;
-        }
-        weight *= exp(-0.5 * distanceSquared / max(centerRadius * centerRadius, 1.0));
+        weight *= exp(-dot(float2(offset) * float2(offset), inverseVariance));
+        pointSum += value.g * weight;
         shadowSum += value.r * weight;
         total += weight;
         range = float2(min(range.x, value.r), max(range.y, value.r));
@@ -302,7 +299,8 @@ float2 shadowFilter(uint2 pixel, float4 current, float4 normal)
         }
     }
     if (total <= 1e-6)
-        return float2(1.0, pointVisibility);
+        return float2(1.0);
+    float pointVisibility = reconstruct ? pointSum / total : current.g;
     float visibility = shadowSum / total;
     if (range.x >= 0.98 || range.y <= 0.02 || penumbraWeight <= 0.0)
         return float2(visibility, pointVisibility);

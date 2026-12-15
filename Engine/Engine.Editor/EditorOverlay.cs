@@ -80,6 +80,17 @@ public sealed class EditorOverlay : IDisposable
 
     public bool SuppressViewportClicks { get; set; }
 
+    internal void UpdateSceneNavigation(bool rightDown, bool captured)
+    {
+        var mouse = ImGui.GetMousePos() - _sceneView.ImageMinimum;
+        bool inside = _sceneView.HasImage && mouse.X >= 0f && mouse.Y >= 0f
+            && mouse.X < _sceneView.ImageSize.X && mouse.Y < _sceneView.ImageSize.Y;
+        _sceneView.Navigating = IsNavigating(rightDown, captured, _sceneView.Navigating, inside);
+    }
+
+    internal static bool IsNavigating(bool rightDown, bool captured, bool wasNavigating, bool inside) =>
+        rightDown && (captured || wasNavigating || inside);
+
     public GameObject? SelectedObject => _context.Document.SelectedObject;
 
     public EditorOverlay(
@@ -101,7 +112,7 @@ public sealed class EditorOverlay : IDisposable
         _renderer = renderer ?? throw new ArgumentNullException(nameof(renderer));
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _playMode = playMode;
-        _gizmo = new TransformGizmo(context, renderer);
+        _gizmo = new TransformGizmo(context, renderer.EditorCamera);
         _toolbar = new ToolbarPanel(context, playMode, iconResolver, openProjectHandler);
         _toolbar.ConfigureBuild(projectSettings, projectSettingsPath, engineRoot, rhi?.Backend ?? Engine.RHI.GraphicsBackend.Null);
         _projectBrowser = new ProjectBrowserPanel(context, iconResolver, previewResolver);
@@ -259,6 +270,8 @@ public sealed class EditorOverlay : IDisposable
         }
     }
 
+    internal void CollectSceneHandles(List<SceneHandleVertex> overlay, List<SceneHandleVertex> depth) => _gizmo.Collect(overlay, depth);
+
     private void HandleSceneViewInteraction()
     {
         HandleSceneViewAssetDrop();
@@ -270,23 +283,22 @@ public sealed class EditorOverlay : IDisposable
         ImGuiIOPtr io = ImGui.GetIO();
         bool sceneInputBlocked = io.WantCaptureMouse && !_sceneView.IsHovered;
         bool sceneImageHovered = _sceneView.IsHovered && !sceneInputBlocked;
-        if (sceneInputBlocked)
-        {
-            _gizmo.CancelDrag();
-            return;
-        }
-        bool sceneImageClicked = _sceneView.ImageClicked && !sceneInputBlocked && !SuppressViewportClicks;
-        if (sceneImageClicked && !_sceneView.OverlayItemActive)
+        bool sceneImageClicked = _sceneView.ImageClicked && !sceneInputBlocked && !SuppressViewportClicks && !_sceneView.OverlayItemActive && !_sceneView.Navigating;
+        if (sceneImageClicked)
             _context.SelectScene();
-        if (sceneImageClicked && _sceneView.OverlayItemActive)
-            return;
         if (!_context.CanEditSceneSelection)
         {
             _gizmo.CancelDrag();
             return;
         }
-        bool gizmoConsumed = _sceneView.CanDrawOverlay && _gizmo.Draw(_sceneView);
-        if (sceneImageClicked && !gizmoConsumed)
+        bool navigating = _sceneView.Navigating || SuppressViewportClicks;
+        var mouse = ImGui.GetMousePos() - _sceneView.ImageMinimum;
+        bool gizmoConsumed = _gizmo.Update(new Vector2(_sceneView.ImageSize.X, _sceneView.ImageSize.Y),
+            new Vector2(mouse.X, mouse.Y), sceneImageHovered && !_sceneView.OverlayItemActive && !navigating,
+            sceneImageClicked, ImGui.IsMouseDown(ImGuiMouseButton.Left), navigating || ImGui.IsKeyPressed(ImGuiKey.Escape));
+        if (navigating || gizmoConsumed || sceneInputBlocked || _sceneView.OverlayItemActive)
+            return;
+        if (sceneImageClicked)
         {
             Vector2 normalized = new(_sceneView.MouseNormalized.X, _sceneView.MouseNormalized.Y);
             PickingHit? hit = _renderer.PickEditorView(normalized);
@@ -703,6 +715,16 @@ public sealed class EditorOverlay : IDisposable
         }
     }
 
+    internal static void RegisterTransformHotkeys(EditorHotkeyService hotkeys, EditorContext context, Func<bool> canExecute)
+    {
+        void Register(string id, KeyCode key, TransformMode mode) => hotkeys.Register(new EditorHotkeyBinding(
+            id, $"{mode} Mode", new EditorHotkey(key), () => context.TransformMode = mode) { CanExecute = canExecute });
+
+        Register("transform.translate", KeyCode.W, TransformMode.Translate);
+        Register("transform.rotate", KeyCode.E, TransformMode.Rotate);
+        Register("transform.scale", KeyCode.R, TransformMode.Scale);
+    }
+
     private void RegisterDefaultHotkeys()
     {
         _hotkeys.Register(new EditorHotkeyBinding("scene.new", "New Scene", new EditorHotkey(KeyCode.N, KeyModifiers.Control), _toolbar.RequestNewScene));
@@ -729,9 +751,7 @@ public sealed class EditorOverlay : IDisposable
         {
             CanExecute = () => _context.CanEditSceneSelection && _context.Document.SelectedObject is not null,
         });
-        _hotkeys.Register(new EditorHotkeyBinding("transform.translate", "Translate Mode", new EditorHotkey(KeyCode.W), () => _context.TransformMode = TransformMode.Translate));
-        _hotkeys.Register(new EditorHotkeyBinding("transform.rotate", "Rotate Mode", new EditorHotkey(KeyCode.E), () => _context.TransformMode = TransformMode.Rotate));
-        _hotkeys.Register(new EditorHotkeyBinding("transform.scale", "Scale Mode", new EditorHotkey(KeyCode.R), () => _context.TransformMode = TransformMode.Scale));
+        RegisterTransformHotkeys(_hotkeys, _context, () => !_sceneView.Navigating && !SuppressViewportClicks && !_gizmo.Captured);
         if (_playMode is not null)
         {
             _hotkeys.Register(new EditorHotkeyBinding("play.toggle", "Play / Stop", new EditorHotkey(KeyCode.P, KeyModifiers.Control), _playMode.TogglePlay));

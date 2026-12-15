@@ -161,7 +161,7 @@ public sealed class PauseMenu : ScriptBehaviour
     {
         if (_selected == 0)
         {
-            Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault()?.LoadOfflineScene();
+            Scene.FindComponent<NetworkManager>()?.LoadOfflineScene();
         }
         else if (_selected == 1)
         {
@@ -169,7 +169,7 @@ public sealed class PauseMenu : ScriptBehaviour
         }
         else if (_selected == 2)
         {
-            NetworkManager? network = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+            NetworkManager? network = Scene.FindComponent<NetworkManager>();
             SteamTransport? steam = network?.IsHost == true ? network.Transport.Resolve<SteamTransport>(Scene) : null;
             bool opened = steam?.OpenInviteOverlay() == true;
             _document?.SetText("SteamInviteStatus", opened ? "" : steam is null ? "Start a Steam session to invite friends" : "Steam Overlay is unavailable");
@@ -184,7 +184,7 @@ public sealed class PauseMenu : ScriptBehaviour
     {
         if (_blur is not null)
             return;
-        PostProcessStack? stack = Scene.EnumerateHierarchy().Select(o => o.GetComponent<PostProcessStack>()).FirstOrDefault(s => s is not null);
+        PostProcessStack? stack = Scene.FindComponent<PostProcessStack>();
         if (stack is null)
             return;
         _blur = new PostProcessStep { Shader = "Shaders/Blur.slang", Stage = PostProcessStage.AfterPostProcess, Order = 901, Enabled = false };

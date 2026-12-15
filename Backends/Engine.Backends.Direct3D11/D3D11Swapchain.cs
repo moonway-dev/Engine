@@ -50,7 +50,7 @@ internal sealed unsafe class D3D11Swapchain : ISwapchain
         _renderTarget = CreateRenderTarget();
     }
 
-    public void Present()
+    public bool Present()
     {
         int result = _swapchain.Present(VSync ? 1u : 0u, 0);
         if (result < 0)
@@ -59,6 +59,7 @@ internal sealed unsafe class D3D11Swapchain : ISwapchain
             string details = removed < 0 ? $" Device removed reason: 0x{removed:X8}." : string.Empty;
             throw new D3D11Exception($"Present failed with HRESULT 0x{result:X8}.{details}");
         }
+        return result == 0;
     }
 
     private D3D11Texture CreateRenderTarget()

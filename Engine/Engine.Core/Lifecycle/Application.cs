@@ -118,7 +118,8 @@ public sealed class Application
             {
                 long start = Stopwatch.GetTimestamp();
                 module.PrepareFrame(frameTime);
-                _moduleUpdateMilliseconds[module.Name] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                _moduleUpdateMilliseconds[module.Name] = _moduleUpdateMilliseconds.GetValueOrDefault(module.Name)
+                    + Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
             foreach (IUpdatableModule module in _updatableModules)
             {

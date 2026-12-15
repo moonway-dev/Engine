@@ -434,7 +434,9 @@ public static partial class Quality
         };
     }
 
-    public static void LoadPreferences()
+    public static void LoadPreferences() => LoadPreferences(true);
+
+    public static void LoadPreferences(bool includeTemporal)
     {
         if (Preferences.HasKey("Quality.RayTracingEnabled")) RayTracingEnabled = Preferences.GetBool("Quality.RayTracingEnabled");
         if (Preferences.HasKey("Quality.RayTracingReflectionsEnabled")) RayTracingReflectionsEnabled = Preferences.GetBool("Quality.RayTracingReflectionsEnabled");
@@ -447,11 +449,19 @@ public static partial class Quality
         if (Preferences.HasKey("Quality.RayTracingReflectionQuality")) RayTracingReflectionQuality = ReadEnum("Quality.RayTracingReflectionQuality", RayTracingReflectionQuality);
         if (Preferences.HasKey("Quality.RayTracingGiQuality")) RayTracingGiQuality = ReadEnum("Quality.RayTracingGiQuality", RayTracingGiQuality);
         if (Preferences.HasKey("Quality.RayTracingReflectionStrength")) RayTracingReflectionStrength = Preferences.GetFloat("Quality.RayTracingReflectionStrength");
-        if (Preferences.HasKey("Quality.RayTracingSamples")) RayTracingSamples = Preferences.GetInt("Quality.RayTracingSamples");
-        if (Preferences.HasKey("Quality.RayTracingResolutionScale")) RayTracingResolutionScale = Preferences.GetFloat("Quality.RayTracingResolutionScale");
+        int samples = Preferences.GetInt("Quality.RayTracingSamples");
+        if (samples is >= 1 and <= 8)
+            RayTracingSamples = samples;
+        float scale = Preferences.GetFloat("Quality.RayTracingResolutionScale");
+        if (scale is >= 0.25f and <= 1f)
+            RayTracingResolutionScale = scale;
         if (Preferences.HasKey("Quality.ShadowIntensity")) ShadowIntensity = Preferences.GetFloat("Quality.ShadowIntensity");
-        if (Preferences.HasKey("Quality.ShadowResolution")) ShadowResolution = Preferences.GetInt("Quality.ShadowResolution");
-        if (Preferences.HasKey("Quality.ShadowDistance")) ShadowDistance = Preferences.GetFloat("Quality.ShadowDistance");
+        int resolution = Preferences.GetInt("Quality.ShadowResolution");
+        if (resolution is >= 128 and <= 2048 && (resolution & (resolution - 1)) == 0)
+            ShadowResolution = resolution;
+        float distance = Preferences.GetFloat("Quality.ShadowDistance");
+        if (float.IsFinite(distance) && distance > 0f)
+            ShadowDistance = distance;
         if (Preferences.HasKey("Quality.ScreenSpaceGIIntensity")) ScreenSpaceGIIntensity = Preferences.GetFloat("Quality.ScreenSpaceGIIntensity");
         if (Preferences.HasKey("Quality.ScreenSpaceGIRadius")) ScreenSpaceGIRadius = Preferences.GetFloat("Quality.ScreenSpaceGIRadius");
         if (Preferences.HasKey("Quality.Exposure")) Exposure = Preferences.GetFloat("Quality.Exposure");
@@ -467,6 +477,8 @@ public static partial class Quality
                 DicingRate = Preferences.GetFloat("Quality.DicingRate", current.DicingRate),
             };
         }
+        if (!includeTemporal)
+            return;
         if (Preferences.HasKey("Quality.Upscaler")) Upscaler = ReadEnum("Quality.Upscaler", Upscaler);
         if (Preferences.HasKey("Quality.UpscalePreset")) UpscalePreset = ReadEnum("Quality.UpscalePreset", UpscalePreset);
         if (Preferences.HasKey("Quality.FrameGeneration")) FrameGeneration = ReadEnum("Quality.FrameGeneration", FrameGeneration);

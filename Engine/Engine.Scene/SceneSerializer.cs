@@ -145,7 +145,17 @@ public static class SceneSerializer
         Dictionary<string, JsonElement>? properties = CaptureComponentProperties(script, out referenceKinds);
         object? instance = script.Instance;
         if (instance is null)
+        {
+            if (script.PendingProperties is { } pending)
+            {
+                properties ??= new(StringComparer.Ordinal);
+                foreach (var pair in pending)
+                    properties[pair.Key] = pair.Value;
+                if (script.PendingReferenceKinds is { } kinds)
+                    referenceKinds = new(kinds, StringComparer.Ordinal);
+            }
             return properties;
+        }
         Type type = instance.GetType();
         foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                      .OrderBy(property => property.Name, StringComparer.Ordinal))
@@ -169,9 +179,9 @@ public static class SceneSerializer
                         exception.InnerException ?? exception);
                 }
                 properties ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-                properties[property.Name] = SerializeScriptReference(referenceValue);
+                properties[property.Name] = ScriptReference.Serialize(referenceValue);
                 referenceKinds ??= new Dictionary<string, SceneReferenceKind>(StringComparer.Ordinal);
-                referenceKinds[property.Name] = SceneReferenceKind.Entity;
+                referenceKinds[property.Name] = ScriptReference.Kind(property.PropertyType);
                 continue;
             }
             if (!IsSerializableProperty(property) || property.Name == nameof(Script.Script))
@@ -215,9 +225,9 @@ public static class SceneSerializer
                         exception.InnerException ?? exception);
                 }
                 properties ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-                properties[field.Name] = SerializeScriptReference(referenceValue);
+                properties[field.Name] = ScriptReference.Serialize(referenceValue);
                 referenceKinds ??= new Dictionary<string, SceneReferenceKind>(StringComparer.Ordinal);
-                referenceKinds[field.Name] = SceneReferenceKind.Entity;
+                referenceKinds[field.Name] = ScriptReference.Kind(field.FieldType);
                 continue;
             }
             if (!IsSerializableField(field) || properties is not null && properties.ContainsKey(field.Name))
@@ -257,38 +267,14 @@ public static class SceneSerializer
 
     private static bool IsScriptReferenceMember(MemberInfo member, Type type)
     {
-        Type actual = Nullable.GetUnderlyingType(type) ?? type;
-        if (actual != typeof(GameObject) && actual != typeof(Transform))
+        if (!ScriptReference.IsSupported(type))
+            return false;
+        if (member is PropertyInfo property && (property.GetMethod?.IsPublic != true || property.SetMethod?.IsPublic != true || property.GetIndexParameters().Length != 0))
+            return false;
+        if (member is FieldInfo field && (field.IsInitOnly || field.IsLiteral || field.IsStatic))
             return false;
         return member.GetCustomAttribute<SceneIgnoreAttribute>() is null
             && member.GetCustomAttribute<JsonIgnoreAttribute>() is null;
-    }
-
-    private static JsonElement SerializeScriptReference(object? value)
-    {
-        Guid id = value switch
-        {
-            GameObject gameObject => gameObject.Id,
-            Transform transform => transform.Owner?.Id ?? Guid.Empty,
-            _ => Guid.Empty,
-        };
-        return id == Guid.Empty
-            ? JsonSerializer.Deserialize<JsonElement>("null")
-            : JsonSerializer.SerializeToElement(id, JsonOptions);
-    }
-
-    private static object? DeserializeScriptReference(JsonElement element, Type targetType, Scene? scene)
-    {
-        Guid id = element.ValueKind == JsonValueKind.String && Guid.TryParse(element.GetString(), out Guid parsed)
-            ? parsed
-            : Guid.Empty;
-        if (id == Guid.Empty || scene is null)
-            return null;
-        GameObject? gameObject = scene.FindById(id);
-        if (gameObject is null)
-            return null;
-        Type actual = Nullable.GetUnderlyingType(targetType) ?? targetType;
-        return actual == typeof(Transform) ? gameObject.Transform : gameObject;
     }
 
     internal static void ApplyProperties(
@@ -299,30 +285,25 @@ public static class SceneSerializer
             return;
         if (component is Script scriptComponent)
         {
-            ApplyScriptProperties(scriptComponent, properties);
+            StageScriptProperties(scriptComponent, properties, null);
+            if (scriptComponent.EnsureInstance())
+                scriptComponent.ApplyPending();
             return;
         }
         ApplyComponentProperties(component, properties);
     }
 
-    private static void ApplyScriptProperties(Script script, Dictionary<string, JsonElement> properties)
+    internal static void StageScriptProperties(Script script, Dictionary<string, JsonElement>? properties,
+        Dictionary<string, SceneReferenceKind>? referenceKinds)
     {
+        if (properties is null)
+            return;
         if (properties.TryGetValue(nameof(Script.Script), out JsonElement scriptElement))
-            ApplyPropertyValue(
-                script,
-                typeof(Script).GetProperty(nameof(Script.Script))!,
-                scriptElement);
-        Dictionary<string, JsonElement> remainder = properties
+            script.Script = scriptElement.GetString() ?? string.Empty;
+        script.PendingProperties = properties
             .Where(pair => pair.Key != nameof(Script.Script))
             .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
-        if (remainder.Count == 0)
-            return;
-        if (!script.EnsureInstance())
-        {
-            script.PendingProperties = remainder;
-            return;
-        }
-        ApplyInstanceProperties(script.Instance!, remainder, script.Owner?.Scene);
+        script.PendingReferenceKinds = referenceKinds;
     }
 
     internal static void ApplyInstanceProperties(object instance, Dictionary<string, JsonElement> properties, Scene? scene = null)
@@ -355,7 +336,7 @@ public static class SceneSerializer
         try
         {
             object? value = IsScriptReferenceMember(field, field.FieldType)
-                ? DeserializeScriptReference(element, field.FieldType, scene)
+                ? ScriptReference.Deserialize(element, field.FieldType, scene)
                 : DeserializeValue(element, field.FieldType);
             field.SetValue(target, value);
         }
@@ -424,7 +405,7 @@ public static class SceneSerializer
         try
         {
             object? value = IsScriptReferenceMember(property, property.PropertyType)
-                ? DeserializeScriptReference(element, property.PropertyType, scene)
+                ? ScriptReference.Deserialize(element, property.PropertyType, scene)
                 : DeserializeValue(element, property.PropertyType);
             property.SetValue(target, value);
         }

@@ -23,19 +23,19 @@ public sealed class InputActionAssetTests
         var scene = new Engine.Scene.Scene("Prefab test");
         scene.ComponentRegistry.Register(() => new UIDocument(), "UI Document");
         scripting.AttachScene(scene);
-        PrefabAsset prefab = PrefabAsset.FromJson(File.ReadAllText(Path.Combine(project, "Prefabs", "Car.prefab")), "Prefabs/Car.prefab");
+        PrefabAsset prefab = PrefabAsset.FromJson(File.ReadAllText(Path.Combine(project, "Prefabs", "Mercedes.prefab")), "Prefabs/Mercedes.prefab");
         GameObject car = prefab.Instantiate(scene);
         Script controller = Assert.Single(car.Components.OfType<Script>(), script => script.Script == "LocalPlayerHud");
         object instance = Assert.IsAssignableFrom<ScriptBehaviour>(controller.Instance);
-        EntityReference reference = (EntityReference)instance.GetType().GetField("Hud")!.GetValue(instance)!;
-        GameObject hud = Assert.IsType<GameObject>(reference.Resolve(scene));
+        GameObject hud = Assert.IsType<GameObject>(instance.GetType().GetField("Hud")!.GetValue(instance));
+        Assert.Equal(hud.Id, Guid.Parse(SceneSerializer.CaptureProperties(controller, out _)!["Hud"].GetString()!));
         Assert.Same(car, hud.Parent);
         Assert.False(hud.Active);
         Assert.NotNull(hud.GetComponent<UIDocument>());
         Script hudController = Assert.Single(hud.Components.OfType<Script>(), script => script.Script == "HudController");
         object hudInstance = Assert.IsAssignableFrom<ScriptBehaviour>(hudController.Instance);
-        EntityReference ui = (EntityReference)hudInstance.GetType().GetField("Ui")!.GetValue(hudInstance)!;
-        Assert.Same(hud, ui.Resolve(scene));
+        Assert.Same(hud, hudInstance.GetType().GetField("Ui")!.GetValue(hudInstance));
+        Assert.Equal(hud.Id, Guid.Parse(SceneSerializer.CaptureProperties(hudController, out _)!["Ui"].GetString()!));
         foreach (string name in new[] { "HudController", "SettingsMenu", "RadioController" })
             Assert.Contains(hud.Components.OfType<Script>(), script => script.Script == name && script.Instance is not null);
 

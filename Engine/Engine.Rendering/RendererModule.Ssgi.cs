@@ -6,6 +6,11 @@ namespace Engine.Rendering;
 
 public sealed partial class RendererModule
 {
+    internal ITexture? ResolvedScreenSpaceGI => _ssgiActive
+        ? (_editorMode ? _gameGiHistory : _sceneGiHistory).ReadTexture
+        : null;
+
+    private bool _ssgiInterleaved;
     private IComputePipeline? _ssgiResolvePipeline;
     private IShaderProgram? _ssgiResolveProgram;
     private readonly List<(TemporalHistory History, RenderGraphResource Read, RenderGraphResource Write, bool GameView)> _ssgiGeometry = [];
@@ -15,9 +20,13 @@ public sealed partial class RendererModule
     {
         public uint Width;
         public uint Height;
-        public uint HistoryValid;
+        public uint Flags;
         public float HistoryWeight;
     }
+
+    private Size2D SsgiTraceExtent(Size2D extent) => _ssgiInterleaved
+        ? new Size2D((extent.Width + 1) / 2, extent.Height)
+        : extent;
 
     private RenderGraphPass AddSsgiResolve(bool gameView, RenderGraphPass before)
     {
@@ -30,7 +39,8 @@ public sealed partial class RendererModule
         RenderGraphResource read = (gameView ? _gameGiHistoryRead : _sceneGiHistoryRead)!;
         RenderGraphResource write = (gameView ? _gameGiHistoryWrite : _sceneGiHistoryWrite)!;
         TemporalHistory history = gameView ? _gameGiHistory : _sceneGiHistory;
-        Size2D extent = source.Description.Extent;
+        Size2D extent = write.Description.Extent;
+        bool interleaved = source.Description.Extent.Width < extent.Width;
         TemporalHistory geometry = new();
         geometry.Recreate(_device!, extent);
         RenderGraphResource geometryRead = graph.ImportTexture($"{prefix}SsgiGeometryRead", geometry.ReadTexture, ImageLayout.Undefined);
@@ -50,12 +60,15 @@ public sealed partial class RendererModule
             _frameSets[_activeFrameSlot].Add(set);
             commandBuffer.BindComputePipeline(_ssgiResolvePipeline!);
             commandBuffer.BindDescriptorSet(set, 0);
+            uint flags = history.IsValid && geometry.IsValid ? 1u : 0u;
+            if (interleaved)
+                flags |= 2u | (((gameView ? _gameJitterIndex : _sceneJitterIndex) & 1u) << 2);
             SsgiResolveConstants constants = new()
             {
                 Width = (uint)extent.Width,
                 Height = (uint)extent.Height,
-                HistoryValid = history.IsValid && geometry.IsValid ? 1u : 0u,
-                HistoryWeight = Math.Clamp(ScreenSpaceGIHistoryWeight, 0.0f, 0.99f),
+                Flags = flags,
+                HistoryWeight = ScreenSpaceGIHistoryWeight,
             };
             commandBuffer.PushConstants(StructuredSpan(in constants), ShaderStages.Compute);
             commandBuffer.Dispatch((uint)(extent.Width + 7) / 8, (uint)(extent.Height + 7) / 8);

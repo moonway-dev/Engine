@@ -339,6 +339,7 @@ public sealed class EditorModule : IUpdatableModule
         _resourceRetirement = new GpuResourceRetirement((int)rhi.FramesInFlight);
         _backend.RetireResource = _resourceRetirement.Retire;
         _renderer.PrepareEditorResources = PrepareEditorResources;
+        _renderer.SceneHandleSource = (overlay, depth) => _overlay?.CollectSceneHandles(overlay, depth);
         _renderer.RenderEditorResources = RenderEditorResources;
         _renderer.EnableEditorMode(new Size2D(1280, 720));
         CreateMcp();
@@ -370,6 +371,8 @@ public sealed class EditorModule : IUpdatableModule
     public bool WantTextInput => _overlay?.WantTextInput ?? false;
 
     public bool SceneViewMouseCaptured => _overlay?.SceneViewMouseCaptured ?? false;
+
+    public Size2D? BenchmarkGameExtent { get; set; }
 
     public bool IsPlayModeActive => PlayMode is { State: not EditorPlayState.Stopped };
 
@@ -710,7 +713,7 @@ public sealed class EditorModule : IUpdatableModule
             Ui.InputFocused = IsPlayModeActive && _overlay is not null && _overlay.GameViewFocused;
         }
         if (_overlay is not null)
-            _renderer.SetViewExtents(_overlay.DesiredViewExtent, _overlay.DesiredGameViewExtent);
+            _renderer.SetViewExtents(_overlay.DesiredViewExtent, BenchmarkGameExtent ?? _overlay.DesiredGameViewExtent);
         _renderer.RefreshTargets();
         _backend.MousePositionOverride = ResolveMousePositionOverride();
         if (_overlay is not null)
@@ -731,6 +734,7 @@ public sealed class EditorModule : IUpdatableModule
             _overlay.SetGameTexture(gameTexture, _backend.GetTextureId(gameTexture));
         }
         _backend.NewFrame(frameTime);
+        _overlay?.UpdateSceneNavigation(_window!.Mouse.IsDown(MouseButton.Right), _mousePositionOverride.HasValue);
         ProcessPendingHotkeys();
         _previews?.BeginRequests();
         _overlay?.Draw();
@@ -744,6 +748,7 @@ public sealed class EditorModule : IUpdatableModule
         StopMcp();
         _rhiModule.Instance?.WaitIdle();
         _renderer.PrepareEditorResources = null;
+        _renderer.SceneHandleSource = null;
         _renderer.RenderEditorResources = null;
         _previews?.Dispose();
         _previews = null;

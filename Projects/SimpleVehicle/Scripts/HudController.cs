@@ -18,8 +18,8 @@ public sealed class HudController : ScriptBehaviour
     [InspectorAssetDrop("InputActions")]
     public AssetReference InputActions;
 
-    public EntityReference Camera;
-    public EntityReference Ui;
+    public GameObject? Camera;
+    public GameObject? Ui;
 
     [InspectorTooltip("World meters mapped to one minimap pixel.")]
     [InspectorRange(0.2f, 8f)]
@@ -108,20 +108,13 @@ public sealed class HudController : ScriptBehaviour
 
     public override void OnStart()
     {
-        _document = Ui.Resolve(Scene)?.GetComponent<UIDocument>()
+        _document = Ui?.GetComponent<UIDocument>()
             ?? Owner.GetComponent<UIDocument>()
             ?? Find("HUD")?.GetComponent<UIDocument>();
 
-        for (GameObject? parent = Owner.Parent; parent is not null; parent = parent.Parent)
-        {
-            if (parent.GetComponent<CarController>() is not null)
-            {
-                _parentCar = parent;
-                break;
-            }
-        }
+        _parentCar = Owner.Parent?.GetComponentInParent<CarController>(includeInactive: true)?.Owner;
         _car = _parentCar ?? Scene.FindWithTag("Player");
-        _camera = Camera.Resolve(Scene) ?? Scene.FindWithTag("Camera") ?? Find("Main Camera");
+        _camera = Camera ?? Scene.FindWithTag("Camera") ?? Find("Main Camera");
         _mapBackendRevision = _document?.BackendRevision ?? -1;
         UpdateExpand();
         ScanScene();
@@ -159,7 +152,7 @@ public sealed class HudController : ScriptBehaviour
     private void UpdateSpeedAndGauge()
     {
         UIDocument document = _document!;
-        var manager = Scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
+        var manager = Scene.FindComponent<NetworkManager>();
         var steam = manager?.IsHost == true ? manager.Transport.Resolve<SteamTransport>(Scene) : null;
         bool showSteamId = steam is not null && steam.LocalSteamId != "0";
         document.SetVisible("SteamHostId", showSteamId);

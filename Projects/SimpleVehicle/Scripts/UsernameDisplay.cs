@@ -1,4 +1,3 @@
-using System.Linq;
 using Engine.Scene;
 using Engine.Scripting;
 
@@ -12,7 +11,7 @@ public sealed class UsernameDisplay : ScriptBehaviour
     {
         _document = Owner.GetComponent<UIDocument>();
         _identity = Owner.Parent?.GetComponent<NetworkIdentity>();
-        _network = Scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).FirstOrDefault();
+        _network = Scene.FindComponent<NetworkManager>();
         UpdateDisplay();
     }
 

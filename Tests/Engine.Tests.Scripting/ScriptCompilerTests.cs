@@ -59,21 +59,40 @@ public sealed class ScriptCompilerTests : IDisposable
         }
     }
 
-    [Fact]
-    public void CarControllerDestroy_RemovesWorldSpaceTireMarks()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CarControllerDestroy_OnlyRemovesEmptyTireMarkGroups(bool emitted)
     {
         SceneModel scene = new("Tire mark cleanup");
-        List<GameObject> marks = [scene.CreateObject("Mark A"), scene.CreateObject("Mark B")];
-        Guid[] ids = marks.Select(mark => mark.Id).ToArray();
+        GameObject group = scene.CreateObject("TireMarkTrail");
+        GameObject wheel = scene.CreateObject("Wheel", group);
+        var trail = wheel.AddComponent<Engine.Rendering.DecalTrail>();
+        trail.AddPoint(Vector3.Zero);
+        if (emitted)
+            trail.AddPoint(Vector3.UnitX);
         global::CarController controller = new();
-        typeof(global::CarController)
-            .GetField("_tireMarks", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(controller, marks);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        FieldInfo field = typeof(global::CarController).GetField("_tireMarkGroup", flags)!;
+        FieldInfo trails = typeof(global::CarController).GetField("_tireTrails", flags)!;
+        field.SetValue(controller, group);
+        trails.SetValue(controller, new[] { trail });
 
         controller.OnDestroy();
 
-        Assert.Empty(marks);
-        Assert.All(ids, id => Assert.Null(scene.FindById(id)));
+        Assert.Null(field.GetValue(controller));
+        Assert.Empty((Engine.Rendering.DecalTrail[])trails.GetValue(controller)!);
+        if (!emitted)
+        {
+            Assert.Null(scene.FindById(group.Id));
+            Assert.Null(scene.FindById(wheel.Id));
+            Assert.Null(scene.FindComponentById(trail.Id));
+            return;
+        }
+        Assert.Same(group, scene.FindById(group.Id));
+        Assert.Same(wheel, scene.FindById(wheel.Id));
+        Assert.Same(trail, scene.FindComponentById(trail.Id));
+        Assert.Single(trail.Segments);
     }
 
     private ScriptingModule CreateModule()
@@ -217,6 +236,49 @@ public sealed class ScriptCompilerTests : IDisposable
         Assert.Equal("SpinTestB", loadedScript.Script);
         Assert.True(loadedScript.HasInstance);
         Assert.Equal(4.25f, (float)loadedScript.Instance!.GetType().GetProperty("Speed")!.GetValue(loadedScript.Instance)!);
+    }
+
+    [Fact]
+    public void DirectReferencesSurviveSceneLoadAndRecompile()
+    {
+        File.WriteAllText(Path.Combine(_root, "LinkTest.cs"), """
+            public sealed class LinkTest : ScriptBehaviour
+            {
+                public GameObject Target;
+                public Transform Anchor;
+                public LinkTest Peer;
+                public LinkTest[] Peers;
+            }
+            """);
+        using ScriptingModule module = CreateModule();
+        SceneModel scene = new("References");
+        module.AttachScene(scene);
+        GameObject source = scene.CreateObject("Source");
+        GameObject target = scene.CreateObject("Target");
+        Script first = (Script)source.AddComponent("LinkTest");
+        Script second = (Script)target.AddComponent("LinkTest");
+        Type type = first.Instance!.GetType();
+        type.GetField("Target")!.SetValue(first.Instance, target);
+        type.GetField("Anchor")!.SetValue(first.Instance, target.Transform);
+        type.GetField("Peer")!.SetValue(first.Instance, second.Instance);
+        Array peers = Array.CreateInstance(type, 2);
+        peers.SetValue(second.Instance, 1);
+        type.GetField("Peers")!.SetValue(first.Instance, peers);
+
+        SceneModel loaded = SceneManager.FromJson(scene.ToJson());
+        Script loadedFirst = loaded.FindByName("Source")!.GetComponent<Script>()!;
+        Script loadedSecond = loaded.FindByName("Target")!.GetComponent<Script>()!;
+        Assert.Same(loadedSecond.Owner, type.GetField("Target")!.GetValue(loadedFirst.Instance));
+        Assert.Same(loadedSecond.Transform, type.GetField("Anchor")!.GetValue(loadedFirst.Instance));
+        Assert.Same(loadedSecond.Instance, type.GetField("Peer")!.GetValue(loadedFirst.Instance));
+        Assert.Same(loadedSecond.Instance, ((Array)type.GetField("Peers")!.GetValue(loadedFirst.Instance)!).GetValue(1));
+
+        module.Recompile();
+        Type reloadedType = first.Instance!.GetType();
+        Assert.Same(target, reloadedType.GetField("Target")!.GetValue(first.Instance));
+        Assert.Same(target.Transform, reloadedType.GetField("Anchor")!.GetValue(first.Instance));
+        Assert.Same(second.Instance, reloadedType.GetField("Peer")!.GetValue(first.Instance));
+        Assert.Same(second.Instance, ((Array)reloadedType.GetField("Peers")!.GetValue(first.Instance)!).GetValue(1));
     }
 
     [Fact]

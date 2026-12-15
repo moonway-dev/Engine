@@ -144,9 +144,9 @@ public sealed class ScriptRuntimeTests : IDisposable
         int exitCode = -1;
         int geometryChanges = 0;
         module.ScriptQuitRequested = value => exitCode = value;
-        module.GeometrySettingsChanged = _ => geometryChanges++;
         module.Initialize(context);
         Assert.True(module.LastCompileSuccessful, string.Join(" | ", module.LastErrors));
+        module.GeometrySettingsChanged = _ => geometryChanges++;
 
         SceneModel scene = new("Play");
         module.AttachScene(scene);

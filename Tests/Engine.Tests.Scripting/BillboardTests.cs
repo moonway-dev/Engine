@@ -15,7 +15,7 @@ public sealed class BillboardTests
         camera.Transform.Position = new Vector3(0f, 0f, 10f);
         camera.AddComponent<Engine.Scene.Camera>();
         GameObject marker = scene.CreateObject("Marker");
-        Billboard billboard = new() { Camera = camera.Id };
+        Billboard billboard = new() { Camera = camera };
         typeof(ScriptBehaviour).GetProperty(nameof(ScriptBehaviour.Component))!
             .SetValue(billboard, marker.AddComponent<Script>());
 

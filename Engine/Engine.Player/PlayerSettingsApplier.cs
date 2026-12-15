@@ -64,6 +64,7 @@ internal static class PlayerSettingsApplier
         if (TryGetInt(root, "GiMode", out int giMode))
             renderer.GiMode = (GlobalIlluminationMode)giMode;
         renderer.ScreenSpaceGIIntensity = GetFloat(root, "ScreenSpaceGiIntensity", renderer.ScreenSpaceGIIntensity);
+        renderer.ScreenSpaceGIInterleaved = GetBool(root, "ScreenSpaceGiInterleaved", renderer.ScreenSpaceGIInterleaved);
         renderer.ScreenSpaceGIRadius = GetFloat(root, "ScreenSpaceGiRadius", renderer.ScreenSpaceGIRadius);
         renderer.RayTracingEnabled = GetBool(root, "RayTracingEnabled", renderer.RayTracingEnabled);
         renderer.RayTracingReflectionsEnabled = GetBool(root, "RayTracingReflectionsEnabled", renderer.RayTracingReflectionsEnabled);

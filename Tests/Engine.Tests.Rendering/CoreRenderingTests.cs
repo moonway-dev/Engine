@@ -171,6 +171,82 @@ public class ScenePickingTests
     }
 
     [Fact]
+    public void ModelMatrix_TracksAlphaAndSameFrameTransformEdits()
+    {
+        Scene.Scene scene = new("Render edits");
+        Transform body = scene.CreateObject("Body").Transform;
+        body.Position = new Vector3(8f, 0f, 0f);
+        body.SetRenderPose(Vector3.Zero, Quaternion.Identity);
+        RenderItem item = new() { Mesh = null!, Material = null!, BoundTransform = body, RenderInterpolationAlpha = 0.25f };
+
+        Matrix4x4 initial = item.ModelMatrix;
+        Assert.Equal(2f, initial.Translation.X);
+        Assert.Equal(initial, item.ModelMatrix);
+        item.RenderInterpolationAlpha = 0.5f;
+        Assert.Equal(4f, item.ModelMatrix.Translation.X);
+        body.Position = new Vector3(12f, 0f, 0f);
+        Assert.Equal(12f, body.WorldMatrix.Translation.X);
+        Assert.Equal(6f, item.ModelMatrix.Translation.X);
+        body.SetRenderPose(new Vector3(4f, 0f, 0f), Quaternion.Identity);
+        Assert.Equal(8f, item.ModelMatrix.Translation.X);
+        body.SetRenderPose(new Vector3(4f, 0f, 0f), Quaternion.Identity, overridesCurrent: true);
+        Assert.Equal(4f, item.ModelMatrix.Translation.X);
+        body.ClearRenderPose();
+        Assert.Equal(12f, item.ModelMatrix.Translation.X);
+    }
+
+    [Fact]
+    public void ModelMatrix_TracksAncestorAndRelativePoseEditsWithoutChangingSimulation()
+    {
+        Scene.Scene scene = new("Render hierarchy");
+        GameObject root = scene.CreateObject("Root");
+        GameObject parent = scene.CreateObject("Parent", root);
+        GameObject child = scene.CreateObject("Child", parent);
+        child.Transform.LocalPosition = Vector3.UnitX;
+        RenderItem item = new() { Mesh = null!, Material = null!, BoundTransform = child.Transform, RenderInterpolationAlpha = 0.5f };
+
+        Assert.Equal(1f, item.ModelMatrix.Translation.X);
+        root.Transform.Position = new Vector3(8f, 0f, 0f);
+        Assert.Equal(9f, item.ModelMatrix.Translation.X);
+        root.Transform.SetRenderPose(Vector3.Zero, Quaternion.Identity);
+        Assert.Equal(5f, item.ModelMatrix.Translation.X);
+        child.Transform.SetRelativeRenderPose(new Vector3(3f, 0f, 0f), Quaternion.Identity);
+        Assert.Equal(3f, item.ModelMatrix.Translation.X);
+        root.Transform.ClearRenderPose();
+        Assert.Equal(11f, item.ModelMatrix.Translation.X);
+        Assert.Equal(9f, child.Transform.Position.X);
+        parent.SetParent(null);
+        Assert.Equal(3f, item.ModelMatrix.Translation.X);
+        parent.SetParent(root);
+        Assert.Equal(11f, item.ModelMatrix.Translation.X);
+        child.Destroy();
+        Assert.Equal(3f, item.ModelMatrix.Translation.X);
+    }
+
+    [Fact]
+    public void ModelMatrix_TracksBindingChangesAndUnboundEdits()
+    {
+        Scene.Scene scene = new("Render bindings");
+        Transform body = scene.CreateObject("Body").Transform;
+        Transform mesh = scene.CreateObject("Mesh").Transform;
+        body.Position = Vector3.UnitX;
+        mesh.Position = Vector3.UnitY;
+        RenderItem item = new() { Mesh = null!, Material = null!, BoundTransform = body };
+
+        Assert.Equal(Vector3.UnitX, item.ModelMatrix.Translation);
+        item.MeshTransform = mesh;
+        Assert.Equal(Vector3.UnitY, item.ModelMatrix.Translation);
+        item.MeshTransform = null;
+        Assert.Equal(Vector3.UnitX, item.ModelMatrix.Translation);
+        item.BoundTransform = null;
+        Assert.Equal(Matrix4x4.Identity, item.ModelMatrix);
+        item.Position = Vector3.UnitZ;
+        item.Rotation = Quaternion.FromAxisAngle(Vector3.UnitY, 0.5f);
+        item.Scale = new Vector3(2f, 3f, 4f);
+        Assert.Equal(Matrix4x4.CreateTRS(item.Position, item.Rotation, item.Scale), item.ModelMatrix);
+    }
+
+    [Fact]
     public void InterpolatedWorldMatrix_UsesInterpolatedParentPoseForChildCamera()
     {
         Scene.Scene scene = new("Interpolated camera pose");

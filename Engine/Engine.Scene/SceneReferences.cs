@@ -40,7 +40,7 @@ public sealed class ComponentReferenceAttribute : SceneReferenceAttribute
     }
 }
 
-[AttributeUsage(AttributeTargets.Property)]
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field)]
 public sealed class SceneIgnoreAttribute : Attribute
 {
 }

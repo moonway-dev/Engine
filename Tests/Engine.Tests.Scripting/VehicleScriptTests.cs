@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Engine.Audio;
 using Engine.Core;
 using Engine.Mathematics;
@@ -164,7 +165,7 @@ public sealed class VehicleScriptTests : IDisposable
         GameObject hud = _scene.CreateObject("HUD");
         hud.SetParent(player);
         LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
-        controller.Hud = new EntityReference(hud.Id);
+        controller.Hud = hud;
         controller.OnUpdate();
         Assert.Equal(visible, hud.Active);
         controller.OnDisable();
@@ -181,7 +182,7 @@ public sealed class VehicleScriptTests : IDisposable
         GameObject hud = _scene.CreateObject("HUD");
         hud.SetParent(player);
         LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
-        controller.Hud = new EntityReference(hud.Id);
+        controller.Hud = hud;
         controller.OnStart();
         Assert.False(hud.Active);
         manager.LocalPlayerId = 1;
@@ -210,7 +211,7 @@ public sealed class VehicleScriptTests : IDisposable
         GameObject hud = _scene.CreateObject("HUD");
         hud.SetParent(player);
         LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
-        controller.Hud = new EntityReference(hud.Id);
+        controller.Hud = hud;
         controller.OnStart();
         Assert.False(hud.Active);
         manager.LocalPlayerId = 2;
@@ -231,7 +232,7 @@ public sealed class VehicleScriptTests : IDisposable
             GameObject hud = _scene.CreateObject(name + " HUD");
             hud.SetParent(player);
             LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
-            controller.Hud = new EntityReference(hud.Id);
+            controller.Hud = hud;
             return (player, hud, controller);
         }
         var first = CreatePlayer("First");
@@ -266,7 +267,7 @@ public sealed class VehicleScriptTests : IDisposable
             GameObject hud = _scene.CreateObject("HUD");
             hud.SetParent(player);
             LocalPlayerHud controller = Attach<LocalPlayerHud>(player);
-            controller.Hud = new EntityReference(hud.Id);
+            controller.Hud = hud;
             players.Add((identity, hud, controller));
         }
         players[0].controller.OnUpdate();
@@ -466,6 +467,59 @@ public sealed class VehicleScriptTests : IDisposable
         camera.OnUpdate();
         Assert.True(queried);
         Assert.InRange(Vector3.Distance(owner.Transform.Position, castOrigin), 2.8999f, 2.9001f);
+    }
+
+    [Fact]
+    public void TireTrails_WarmOnSpawnAndKeepDistinctMarksThroughIdleAndDestruction()
+    {
+        GameObject car = _scene.CreateObject("Car");
+        WheelCollider wheel = _scene.CreateObject("Wheel", car).AddComponent<WheelCollider>();
+        wheel.LocalAnchor = new Vector3(0.7f, -0.2f, 1.5f);
+        CarController controller = Attach<CarController>(car);
+        controller.OnStart();
+        DecalTrail trail = Assert.Single(_scene.AllComponents.OfType<DecalTrail>());
+        Assert.Equal("Materials/Effects/TireMark.mat", trail.MaterialAsset.Key);
+        Assert.Empty(trail.Segments);
+
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        MethodInfo update = typeof(CarController).GetMethod("UpdateTireMarks", flags)!;
+        PropertyInfo contact = typeof(WheelCollider).GetProperty(nameof(WheelCollider.ContactPoint))!;
+        typeof(WheelCollider).GetProperty(nameof(WheelCollider.IsGrounded))!.SetValue(wheel, true);
+        FieldInfo smoke = typeof(CarController).GetField("_smokeIntensity", flags)!;
+        SetTime(1f / 60f, 0.02f);
+        void Sample(float x, float intensity)
+        {
+            smoke.SetValue(controller, intensity);
+            contact.SetValue(wheel, new Vector3(x, 0f, 0f));
+            update.Invoke(controller, null);
+        }
+
+        Sample(0f, 1f);
+        Sample(0.07f, 1f);
+        DecalTrailSegment first = Assert.Single(trail.Segments);
+        Assert.Equal(0.7f, first.Strength, 5);
+        for (int tick = 0; tick < 1100; tick++)
+            Sample(1f, 0f);
+        Assert.Equal(first, Assert.Single(trail.Segments));
+        Sample(5f, 0.25f);
+        Assert.Single(trail.Segments);
+        Sample(5.07f, 0.25f);
+        Assert.Equal(2, trail.Segments.Count);
+        Assert.Equal(5f, trail.Segments[1].Start.X);
+        Assert.Equal(0.55f, trail.Segments[1].Strength, 5);
+        Assert.Equal(first, trail.Segments[0]);
+        Assert.Equal(1f, trail.Opacity);
+
+        controller.OnDisable();
+        Sample(8f, 1f);
+        Assert.Equal(2, trail.Segments.Count);
+        controller.OnDestroy();
+        car.Destroy();
+        Assert.Same(trail, Assert.Single(_scene.AllComponents.OfType<DecalTrail>()));
+        Assert.Equal(2, trail.Segments.Count);
+        Assert.Equal(first, trail.Segments[0]);
+        Assert.False(trail.Owner.Parent!.IsDontDestroyOnLoad);
+        Assert.Null(trail.Owner.Parent.Parent);
     }
 
     [Fact]
@@ -945,6 +999,34 @@ public sealed class VehicleScriptTests : IDisposable
         float SteerAngle,
         float BrakeTorque,
         float SpinAngularVelocity);
+
+    [Theory]
+    [InlineData("Audi_RS6")]
+    [InlineData("Chevrolet_Camaro")]
+    [InlineData("Lamborghini_Urus")]
+    [InlineData("Mercedes")]
+    public void CarEngineAudioRoutesThroughSfxMixer(string car)
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Projects", "SimpleVehicle")))
+            directory = directory.Parent;
+        Assert.NotNull(directory);
+        string project = Path.Combine(directory.FullName, "Projects", "SimpleVehicle");
+        using JsonDocument settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(project, "SimpleVehicle.project")));
+        Guid sfxMixerId = settings.RootElement.GetProperty("AudioMixers").EnumerateArray()
+            .Single(mixer => mixer.GetProperty("Name").GetString() == "SFX").GetProperty("Id").GetGuid();
+
+        PrefabAsset prefab = PrefabAsset.Load(Path.Combine(project, "Prefabs", $"{car}.prefab"));
+        var engineObjects = prefab.Snapshot.Objects.Where(obj => obj.Id == prefab.SourceRootId
+            || obj.Name.StartsWith("EngineRPM_", StringComparison.Ordinal)
+            || obj.Name.StartsWith("EngineIntake_", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(13, engineObjects.Length);
+        Assert.All(engineObjects, obj =>
+        {
+            var source = Assert.Single(obj.Components, component => component.Type == nameof(AudioSource));
+            Assert.Equal(sfxMixerId, source.Properties![nameof(AudioSource.MixerId)].GetGuid());
+        });
+    }
 
     [Fact]
     public void RadioRoutesEachStationThroughMusicMixer()

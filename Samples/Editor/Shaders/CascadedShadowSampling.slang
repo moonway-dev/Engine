@@ -50,6 +50,29 @@ float sampleShadowCascade(uint cascade, float3 worldPosition, float3 geometryNor
         float separation = max(0.0, receiverDepth - blockerDepth / blockers) * metrics.y;
         radius = clamp(tan(shadow.filterParameters.z) * separation / metrics.x, 1.0, shadow.filterParameters.w);
     }
+    if (shadow.quality == 2u)
+    {
+        float4 tile = shadow.atlasTiles[cascade];
+        float texel = shadow.biasParameters.z;
+        float2 uv = tile.xy + localUv * tile.zw;
+        if (all(uv >= tile.xy + 3.5 * texel) && all(uv <= tile.xy + tile.zw - 3.5 * texel))
+        {
+            float2 f = frac(uv / texel - 0.5);
+            float2 base = uv - f * texel;
+            float4 wx = float4(3.0 - 2.0 * f.x, 7.0 - 2.0 * f.x, 5.0 + 2.0 * f.x, 1.0 + 2.0 * f.x);
+            float4 wy = float4(3.0 - 2.0 * f.y, 7.0 - 2.0 * f.y, 5.0 + 2.0 * f.y, 1.0 + 2.0 * f.y);
+            float4 pairs = float4(-3.0, -1.0, 1.0, 3.0);
+            float4 u = base.x + texel * (pairs + float4(2.0 - f.x, 4.0 - f.x, 2.0 + f.x, f.x) / wx);
+            float4 v = base.y + texel * (pairs + float4(2.0 - f.y, 4.0 - f.y, 2.0 + f.y, f.y) / wy);
+            float sum = 0.0;
+            [unroll]
+            for (int j = 0; j < 4; j++)
+            [unroll]
+            for (int i = 0; i < 4; i++)
+                sum += shadowMap.SampleCmpLevelZero(shadowSampler, float2(u[i], v[j]), receiverDepth) * wx[i] * wy[j];
+            return sum * (1.0 / 256.0);
+        }
+    }
     int kernel = shadow.quality == 0u ? 1 : shadow.quality == 1u ? 2 : 3;
     float visibility = 0.0;
     float totalWeight = 0.0;

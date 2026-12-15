@@ -138,22 +138,35 @@ public sealed class GameObject
         }
     }
 
+    public bool CompareTag(string tag) => string.Equals(Tag, tag, StringComparison.Ordinal);
+
+    public GameObject? FindChild(string path) => HierarchyQueries.FindPath(_children, path, includeInactive: true);
+
+    internal static T? Match<T>(Component component) where T : class =>
+        component as T ?? (component as Script)?.Instance as T;
+
     public T? GetComponent<T>() where T : class
     {
         foreach (Component component in _components)
-        {
-            if (component is T typed)
-                return typed;
-            if (component is Script script && script.Instance is T instance)
-                return instance;
-        }
+            if (Match<T>(component) is { } match)
+                return match;
         return null;
+    }
+
+    public IEnumerable<T> GetComponents<T>() where T : class
+    {
+        foreach (Component component in _components)
+            if (Match<T>(component) is { } match)
+                yield return match;
     }
 
     public Component? GetComponent(Type componentType)
     {
         ArgumentNullException.ThrowIfNull(componentType);
-        return _components.FirstOrDefault(component => componentType.IsInstanceOfType(component));
+        foreach (Component component in _components)
+            if (componentType.IsInstanceOfType(component))
+                return component;
+        return null;
     }
 
     public Component? GetComponent(string componentKey)
@@ -168,15 +181,40 @@ public sealed class GameObject
         return component is not null;
     }
 
+    public T? GetComponentInChildren<T>(bool includeInactive = false) where T : class
+    {
+        if (GetComponent<T>() is { } match)
+            return match;
+        return includeInactive || IsActiveInHierarchy ? HierarchyQueries.FindComponent<T>(_children, includeInactive) : null;
+    }
+
     public IEnumerable<T> GetComponentsInChildren<T>() where T : class
     {
-        foreach (GameObject child in _children)
+        foreach (GameObject child in HierarchyQueries.Enumerate(_children, includeInactive: true))
+            if (child.GetComponent<T>() is { } match)
+                yield return match;
+    }
+
+    public IEnumerable<T> GetComponentsInChildren<T>(bool includeInactive) where T : class =>
+        HierarchyQueries.Components<T>(_children, includeInactive, this);
+
+    public T? GetComponentInParent<T>(bool includeInactive = false) where T : class
+    {
+        for (GameObject? item = this; item is not null; item = item.Parent)
+            if ((item == this || includeInactive || item.IsActiveInHierarchy) && item.GetComponent<T>() is { } match)
+                return match;
+        return null;
+    }
+
+    public IEnumerable<T> GetComponentsInParent<T>(bool includeInactive = false) where T : class
+    {
+        for (GameObject? item = this; item is not null; item = item.Parent)
         {
-            T? component = child.GetComponent<T>();
-            if (component is not null)
-                yield return component;
-            foreach (T nested in child.GetComponentsInChildren<T>())
-                yield return nested;
+            if (item != this && !includeInactive && !item.IsActiveInHierarchy)
+                continue;
+            foreach (Component component in item._components)
+                if (Match<T>(component) is { } match)
+                    yield return match;
         }
     }
 

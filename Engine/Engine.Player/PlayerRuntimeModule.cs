@@ -407,8 +407,13 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _log?.Information(FormattableString.Invariant($"Frame stats: focused={_window?.IsFocused == true} peers={_physics.RemoteNetworkPeerCount} present_fps={presented} submit_fps={(current.Submitted - previous.Submitted) / seconds:F1} update_hz={updates / seconds:F1} skipped_acquire={current.Skipped - previous.Skipped} throttled={current.Throttled - previous.Throttled} net_ms_per_update={(current.Networking - previous.Networking).TotalMilliseconds / Math.Max(1, updates):F3}"));
     }
 
+    internal Engine.Core.Application? BenchmarkApplication { get; set; }
+    private FrameBenchmark? _benchmark;
+
     public void Update(in FrameTime frameTime)
     {
+        if (BenchmarkApplication is { } app && _scene is not null)
+            (_benchmark ??= new()).Update(_scene, _renderer, _rhiModule.Instance!, app, _log!, false, _window!.IsFocused);
         _assets?.PumpClusterUploads();
         if (!_wired)
             StartSceneLoad();

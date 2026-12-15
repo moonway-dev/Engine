@@ -40,81 +40,51 @@ float3 reconstructWorldPosition(float2 uv, float depth)
     return world.xyz / world.w;
 }
 
-float2 projectToUv(float3 worldPosition, out bool onScreen)
-{
-    float4 clip = mul(ssgi.viewProjection, float4(worldPosition, 1.0));
-    onScreen = clip.w > 1e-6;
-    float2 uv = clip.xy / max(clip.w, 1e-6) * 0.5 + 0.5;
-    onScreen = onScreen && all(uv >= 0.0) && all(uv <= 1.0);
-    return uv;
-}
-
-float3 reconstructedNormal(uint2 pixel, float3 centerPosition)
-{
-    uint2 extent = uint2(ssgi.extentAndFrame.xy);
-    uint2 rightPixel = min(pixel + uint2(1, 0), extent - 1);
-    uint2 downPixel = min(pixel + uint2(0, 1), extent - 1);
-    float3 rightPosition = reconstructWorldPosition((float2(rightPixel) + 0.5) / float2(extent), sceneDepth.Load(int3(rightPixel, 0)));
-    float3 downPosition = reconstructWorldPosition((float2(downPixel) + 0.5) / float2(extent), sceneDepth.Load(int3(downPixel, 0)));
-    float3 normal = cross(rightPosition - centerPosition, downPosition - centerPosition);
-    if (dot(normal, normal) < 1e-12)
-        return float3(0.0, 0.0, 0.0);
-    normal = normalize(normal);
-    float3 viewDirection = ssgi.cameraPositionAndRadius.xyz - centerPosition;
-    return dot(normal, viewDirection) < 0.0 ? -normal : normal;
-}
-
-float3 cosineHemisphereDirection(float3 normal, float2 xi)
-{
-    float radius = sqrt(xi.x);
-    float phi = 6.2831853 * xi.y;
-    float3 tangentAxis = abs(normal.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
-    float3 tangent = normalize(cross(tangentAxis, normal));
-    float3 bitangent = cross(normal, tangent);
-    return normalize(tangent * (radius * cos(phi)) + bitangent * (radius * sin(phi)) + normal * sqrt(max(0.0, 1.0 - xi.x)));
-}
-
-float3 traceSample(float3 position, float3 direction, float radius, float skyDepthThreshold, out bool hit)
+float3 traceSample(float3 position, float4 clipOrigin, uint2 originPixel, float3 direction, float radius, float skyDepthThreshold, out bool hit)
 {
     hit = false;
-    float3 contribution = float3(0.0, 0.0, 0.0);
+    float2 extent = ssgi.extentAndFrame.xy;
+    float3 stepVector = direction * (radius / float(StepCount));
+    float4 clipStep = mul(ssgi.viewProjection, float4(stepVector, 0.0));
+    float4 clip = clipOrigin + clipStep;
+    float3 rayPosition = position + stepVector;
     float shellWidth = max(ThicknessScale * radius, 0.02);
     float maxDistance = radius * MaxHitDistanceScale;
-    for (uint step = 1; step <= StepCount; step++)
+    for (uint step = 0; step < StepCount; step++, clip += clipStep, rayPosition += stepVector)
     {
-        float t = float(step) / float(StepCount);
-        float3 rayPosition = position + direction * (radius * t);
-        bool onScreen;
-        float2 uv = projectToUv(rayPosition, onScreen);
-        if (!onScreen)
+        if (clip.w <= 1e-6 || any(abs(clip.xy) > clip.w))
             break;
-        uint2 pixel = min(uint2(uv * float2(ssgi.extentAndFrame.xy)), uint2(ssgi.extentAndFrame.xy) - 1u);
+        float inverseW = rcp(clip.w);
+        float2 uv = clip.xy * inverseW * 0.5 + 0.5;
+        uint2 pixel = min(uint2(uv * extent), uint2(extent) - 1u);
         float sampleDepth = sceneDepth.Load(int3(pixel, 0));
-        if (sampleDepth >= skyDepthThreshold)
+        if (sampleDepth >= skyDepthThreshold || sampleDepth >= clip.z * inverseW || all(pixel == originPixel))
             continue;
-        float4 clip = mul(ssgi.viewProjection, float4(rayPosition, 1.0));
-        float rayNdcDepth = clip.z / max(clip.w, 1e-6);
-        if (sampleDepth >= rayNdcDepth)
+        float3 hitPosition = reconstructWorldPosition((float2(pixel) + 0.5) / extent, sampleDepth);
+        float3 error = hitPosition - rayPosition;
+        if (dot(error, error) >= shellWidth * shellWidth)
             continue;
-        float3 hitPosition = reconstructWorldPosition(uv, sampleDepth);
-        if (length(hitPosition - rayPosition) >= shellWidth)
+        float3 separation = hitPosition - position;
+        float distanceSquared = dot(separation, separation);
+        if (distanceSquared >= maxDistance * maxDistance)
             continue;
-        float distance = length(hitPosition - position);
-        if (distance >= maxDistance)
-            break;
-        contribution = bounceSource.Load(int3(pixel, 0)).rgb * saturate(1.0 - distance / maxDistance);
         hit = true;
-        break;
+        return bounceSource.Load(int3(pixel, 0)).rgb * saturate(1.0 - sqrt(distanceSquared) / maxDistance);
     }
-    return contribution;
+    return 0.0;
 }
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
-    uint2 pixel = dispatchThreadId.xy;
     uint2 extent = uint2(ssgi.extentAndFrame.xy);
+    uint frame = uint(ssgi.extentAndFrame.z);
+    uint2 outputExtent;
+    giOutput.GetDimensions(outputExtent.x, outputExtent.y);
+    uint2 pixel = dispatchThreadId.xy;
+    if (outputExtent.x < extent.x)
+        pixel.x = pixel.x * 2u + ((pixel.y ^ frame) & 1u);
     if (any(pixel >= extent))
         return;
 
@@ -122,18 +92,19 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float skyDepthThreshold = ssgi.extentAndFrame.w;
     if (depth >= skyDepthThreshold)
     {
-        giOutput[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        giOutput[dispatchThreadId.xy] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
 
     float2 uv = (float2(pixel) + 0.5) / float2(extent);
-    float3 position = reconstructWorldPosition(uv, depth);
+    float4 ndc = float4(uv * 2.0 - 1.0, depth, 1.0);
+    float4 world = mul(ssgi.inverseViewProjection, ndc);
+    float4 clipOrigin = ndc / world.w;
+    float3 position = world.xyz / world.w;
     float3 normal = sceneNormal.Load(int3(pixel, 0)).xyz;
     if (dot(normal, normal) < 1e-6)
-        normal = reconstructedNormal(pixel, position);
-    if (dot(normal, normal) < 1e-6)
     {
-        giOutput[pixel] = float4(0.0, 0.0, 0.0, 0.0);
+        giOutput[dispatchThreadId.xy] = float4(0.0, 0.0, 0.0, 0.0);
         return;
     }
     normal = normalize(normal);
@@ -141,21 +112,26 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     if (dot(normal, faceDirection) < 0.0)
         normal = -normal;
 
+    float3 axis = abs(normal.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
+    float3 tangent = normalize(cross(axis, normal));
+    float3 bitangent = cross(normal, tangent);
     float radius = max(ssgi.cameraPositionAndRadius.w, 0.05);
     uint noiseState = hashUInt(pixel.y * extent.x + pixel.x);
     float2 rotation = float2(randomFloat(noiseState), randomFloat(noiseState));
-    rotation = frac(rotation + float(uint(ssgi.extentAndFrame.z) & 4095u) * float2(0.754877666, 0.569840296));
-    float3 sum = float3(0.0, 0.0, 0.0);
+    rotation = frac(rotation + float(frame) * float2(0.754877666, 0.569840296));
+    float angle = rotation.y * 6.2831853;
+    float2 azimuth = float2(cos(angle), sin(angle));
+    float3 sum = 0.0;
     float hits = 0.0;
     for (uint ray = 0; ray < RayCount; ray++)
     {
-        float2 xi = float2(frac(rotation.x + float(ray) * 0.5 + float(ray >> 1) * 0.25),
-            rotation.y + float(ray) / float(RayCount));
-        float3 direction = cosineHemisphereDirection(normal, xi);
+        float radial = frac(rotation.x + float(ray) * 0.5 + float(ray >> 1) * 0.25);
+        float3 direction = (tangent * azimuth.x + bitangent * azimuth.y) * sqrt(radial) + normal * sqrt(1.0 - radial);
         bool hit;
-        sum += traceSample(position, direction, radius, skyDepthThreshold, hit);
+        sum += traceSample(position, clipOrigin, pixel, direction, radius, skyDepthThreshold, hit);
+        azimuth = float2(-azimuth.y, azimuth.x);
         hits += hit ? 1.0 : 0.0;
     }
 
-    giOutput[pixel] = float4(sum / float(RayCount), hits / float(RayCount));
+    giOutput[dispatchThreadId.xy] = float4(sum / float(RayCount), hits / float(RayCount));
 }

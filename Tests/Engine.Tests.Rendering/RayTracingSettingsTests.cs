@@ -304,6 +304,32 @@ public sealed class RayTracingSettingsTests
     }
 
     [Theory]
+    [InlineData(false, true, RayTracingQualityPreset.Low)]
+    [InlineData(true, true, RayTracingQualityPreset.Medium)]
+    [InlineData(false, true, RayTracingQualityPreset.Ultra)]
+    [InlineData(true, false, RayTracingQualityPreset.Low)]
+    public void ShadowQuality_PreservesConfiguredTraceExtent(bool gameView, bool adaptive, RayTracingQualityPreset preset)
+    {
+        using NullDevice device = new();
+        using RenderGraph graph = new(device, new LoggerFactory(new MemoryLogSink()).CreateLogger("RT shadows"));
+        RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory())
+        {
+            RayTracingAdaptiveQualityEnabled = adaptive,
+            RayTracingShadowQuality = preset,
+            RayTracingResolutionScale = 0.5f,
+        };
+        Size2D allocated = gameView ? new(960, 540) : new(799, 451);
+        RenderGraphResource visibility = graph.DeclareTransientTexture("RT visibility", new TextureDescription { Extent = allocated, Format = TextureFormat.R16G16B16A16Float });
+        string field = gameView ? "_gameRtVisibility" : "_rtVisibility";
+        typeof(RendererModule).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(renderer, visibility);
+        Size2D extent = (Size2D)typeof(RendererModule).GetMethod("RayTracingLogicalExtent", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, [gameView, RayTracingQualityEffect.Shadows])!;
+        Assert.Equal(allocated, extent);
+        var quality = renderer.GetRayTracingQuality(gameView ? RayTracingQualityCamera.Game : RayTracingQualityCamera.Scene, RayTracingQualityEffect.Shadows);
+        Assert.Equal(1f, quality.Profile.ResolutionScale);
+        Assert.Equal(RayTracingQualityProfile.FromStage(quality.Stage).Samples, quality.Profile.Samples);
+    }
+
+    [Theory]
     [InlineData(false, RayTracingQualityEffect.Reflections, RayTracingQualityPreset.Low, 400, 225)]
     [InlineData(true, RayTracingQualityEffect.Reflections, RayTracingQualityPreset.Medium, 400, 225)]
     [InlineData(false, RayTracingQualityEffect.Gi, RayTracingQualityPreset.High, 1200, 675)]

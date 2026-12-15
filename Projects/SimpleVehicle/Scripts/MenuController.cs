@@ -52,10 +52,7 @@ public sealed class MenuController : ScriptBehaviour
         if (_document is not { } document)
             return;
 
-        _settings ??= Owner.Components.OfType<Script>()
-            .Select(script => script.Instance)
-            .OfType<SettingsMenu>()
-            .FirstOrDefault();
+        _settings ??= GetComponent<SettingsMenu>();
 
         float now = Time.TotalTime;
         float deltaTime = Math.Clamp(now - _lastUpdateTime, 0f, 0.05f);
@@ -240,9 +237,7 @@ public sealed class MenuController : ScriptBehaviour
             return;
         }
 
-        NetworkManager? network = Scene.EnumerateHierarchy()
-            .SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>())
-            .FirstOrDefault();
+        NetworkManager? network = Scene.FindComponent<NetworkManager>();
 
         if (network is null)
             return;
@@ -289,8 +284,8 @@ internal static class SteamInvite
 
     public static void Process(Engine.Scene.Scene scene, string gameScene)
     {
-        NetworkManager? network = scene.EnumerateHierarchy().SelectMany(o => o.Components.OfType<NetworkManager>()).FirstOrDefault();
-        SteamTransport? steam = network?.Owner.GetComponent<SteamTransport>();
+        NetworkManager? network = scene.FindComponent<NetworkManager>();
+        SteamTransport? steam = network?.GetComponent<SteamTransport>();
         if (network is null || steam is null) return;
         if (steam.TryTakeInvite(out string address, out int port)) { _address = address; _port = port; }
         if (_address.Length == 0) return;

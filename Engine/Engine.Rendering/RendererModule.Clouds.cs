@@ -17,6 +17,30 @@ public sealed partial class RendererModule
     private ITexture? _cloudDetail;
     private ISampler? _cloudDetailSampler;
     private float _cloudWindPhase;
+    private readonly uint[] _cloudMasks = new uint[VolumetricCloudNoise.MaskCount];
+    private (int X, int Y, IBuffer? Buffer)[] _cloudGrids = [];
+
+    private void PrepareCloudGrid(Vector3 camera, bool gameView)
+    {
+        if (_cloudMarchPipeline is null || !CloudsEnabled || _skyboxMode != SkyboxMode.Procedural || CloudCoverage <= 0f || CloudDensity <= 0f)
+            return;
+        int centerX = (int)MathF.Floor((camera.X * 0.001f - _cloudWindPhase) / 6.5f);
+        int centerY = (int)MathF.Floor((camera.Z * 0.001f - _cloudWindPhase * 0.63f) / 6.5f);
+        ref var grid = ref _cloudGrids[_activeFrameSlot * 2 + (gameView ? 1 : 0)];
+        if (grid.Buffer is not null && grid.X == centerX && grid.Y == centerY)
+            return;
+        grid.Buffer ??= _device!.CreateBuffer(new BufferDescription
+        {
+            Size = (ulong)_cloudMasks.Length * sizeof(uint),
+            ElementStride = sizeof(uint),
+            Usage = BufferUsage.Storage | BufferUsage.TransferDestination,
+            Memory = MemoryUsage.CpuToGpu,
+        });
+        VolumetricCloudNoise.BuildCellMasks(_cloudMasks, centerX, centerY);
+        _device!.UploadBufferData(grid.Buffer, MemoryMarshal.AsBytes(_cloudMasks.AsSpan()));
+        grid.X = centerX;
+        grid.Y = centerY;
+    }
 
     public string? CloudsCacheDirectory { get; set; }
     public bool CloudsEnabled { get; set; }
@@ -35,6 +59,7 @@ public sealed partial class RendererModule
             return;
         }
 
+        _cloudGrids = new (int, int, IBuffer?)[_frameSets.Length * 2];
         _cloudMarchProgram = CompileCloudProgram("psMain");
         _cloudCompositeProgram = CompileCloudProgram("compositeMain");
         _cloudMarchPipeline = CreateCloudPipeline("CloudRaymarch", _cloudMarchProgram, BlendMode.None);
@@ -178,6 +203,7 @@ public sealed partial class RendererModule
         set.WriteTexture(4, depth);
         if (radiance is not null)
             set.WriteTexture(5, radiance);
+        set.WriteStorageBuffer(6, _cloudGrids[_activeFrameSlot * 2 + (gameView ? 1 : 0)].Buffer!);
         _frameSets[_activeFrameSlot].Add(set);
 
         commandBuffer.BindGraphicsPipeline(radiance is null ? _cloudMarchPipeline! : _cloudCompositePipeline!);
@@ -190,6 +216,9 @@ public sealed partial class RendererModule
 
     private void DisposeCloudResources()
     {
+        foreach (var grid in _cloudGrids)
+            grid.Buffer?.Dispose();
+        _cloudGrids = [];
         _cloudMarchPipeline?.Dispose();
         _cloudCompositePipeline?.Dispose();
         _cloudMarchProgram?.Dispose();

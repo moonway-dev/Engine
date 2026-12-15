@@ -241,35 +241,63 @@ public sealed class Scene
 
     public GameObject? FindById(Guid id) => _objectsById.GetValueOrDefault(id);
 
-    public GameObject? FindWithTag(string tag) => FindAllWithTag(tag).FirstOrDefault();
+    public GameObject? FindWithTag(string tag) => FindWithTag(tag, includeInactive: false);
 
-    public IEnumerable<GameObject> FindAllWithTag(string tag) =>
-        EnumerateHierarchy().Where(o => o.IsActiveInHierarchy && string.Equals(o.Tag, tag, StringComparison.Ordinal));
+    public GameObject? FindWithTag(string tag, bool includeInactive) =>
+        HierarchyQueries.FindObject(_rootObjects, tag, byTag: true, includeInactive);
+
+    public IEnumerable<GameObject> FindAllWithTag(string tag) => FindAllWithTag(tag, includeInactive: false);
+
+    public IEnumerable<GameObject> FindAllWithTag(string tag, bool includeInactive)
+    {
+        foreach (GameObject item in HierarchyQueries.Enumerate(_rootObjects, includeInactive))
+            if (item.CompareTag(tag))
+                yield return item;
+    }
 
     public Component? FindComponentById(Guid id) => _componentsById.GetValueOrDefault(id);
 
     public GameObject? FindByName(string name) =>
-        _objectsById.Values.FirstOrDefault(o => o.Name.Equals(name, StringComparison.Ordinal));
+        _objectsById.Values.FirstOrDefault(item => item.Name.Equals(name, StringComparison.Ordinal));
 
-    public IEnumerable<GameObject> EnumerateHierarchy()
+    public GameObject? FindByName(string name, bool includeInactive) => includeInactive
+        ? FindByName(name)
+        : HierarchyQueries.FindObject(_rootObjects, name, byTag: false, includeInactive: false);
+
+    public GameObject? Find(string name, bool includeInactive = true) =>
+        name.Contains('/') ? FindByPath(name, includeInactive) : FindByName(name, includeInactive);
+
+    public GameObject? FindByPath(string path, bool includeInactive = true) =>
+        HierarchyQueries.FindPath(_rootObjects, path.AsSpan(path.StartsWith('/') ? 1 : 0), includeInactive);
+
+    public T? FindComponent<T>(bool includeInactive = true) where T : class =>
+        HierarchyQueries.FindComponent<T>(_rootObjects, includeInactive);
+
+    public IEnumerable<T> FindComponents<T>(bool includeInactive = true) where T : class =>
+        HierarchyQueries.Components<T>(_rootObjects, includeInactive);
+
+    public T? FindFirstObjectByType<T>(bool includeInactive = false) where T : class
     {
+        if (typeof(T) != typeof(GameObject) && typeof(T) != typeof(Transform))
+            return FindComponent<T>(includeInactive);
         foreach (GameObject root in _rootObjects)
-        {
-            yield return root;
-            foreach (GameObject descendant in EnumerateDescendants(root))
-                yield return descendant;
-        }
+            if (includeInactive || root.Active)
+                return typeof(T) == typeof(GameObject) ? (T)(object)root : (T)(object)root.Transform;
+        return null;
     }
 
-    private static IEnumerable<GameObject> EnumerateDescendants(GameObject gameObject)
+    public T? FindAnyObjectByType<T>(bool includeInactive = false) where T : class => FindFirstObjectByType<T>(includeInactive);
+
+    public IEnumerable<T> FindObjectsByType<T>(bool includeInactive = false) where T : class
     {
-        foreach (GameObject child in gameObject.Children)
-        {
-            yield return child;
-            foreach (GameObject descendant in EnumerateDescendants(child))
-                yield return descendant;
-        }
+        if (typeof(T) == typeof(GameObject))
+            return (IEnumerable<T>)HierarchyQueries.Enumerate(_rootObjects, includeInactive);
+        if (typeof(T) == typeof(Transform))
+            return (IEnumerable<T>)HierarchyQueries.Enumerate(_rootObjects, includeInactive).Select(item => item.Transform);
+        return FindComponents<T>(includeInactive);
     }
+
+    public IEnumerable<GameObject> EnumerateHierarchy() => HierarchyQueries.Enumerate(_rootObjects, includeInactive: true);
 
     public SceneSnapshot CaptureSnapshot() => SceneSnapshot.Capture(this);
 

@@ -204,6 +204,15 @@ public static class ComponentPropertyInspector
         string label = member.GetCustomAttribute<InspectorLabelAttribute>()?.Label ?? Humanize(member.Name);
         string? tooltip = member.GetCustomAttribute<InspectorTooltipAttribute>()?.Tooltip;
         bool sameTarget = ReferenceEquals(target, component);
+        if (!sameTarget && component is Script && ScriptReference.IsSupported(type))
+        {
+            ImGui.PushID(member.Name);
+            Guid[]? edit = ScriptReferenceInspector.Draw(context, type, MemberValue(target, member), label, tooltip);
+            ImGui.PopID();
+            if (edit is not null)
+                SetScriptReference(context, component.Id, member.Name, edit);
+            return;
+        }
         Func<Component, object> read = sameTarget
             ? current => MemberValue(current, member)!
             : current => MemberValue(ScriptTarget(current), member)!;
@@ -520,7 +529,37 @@ public static class ComponentPropertyInspector
         }
     }
 
-    public static bool IsSupportedType(Type type) => IsSupported(type);
+    public static bool IsSupportedType(Type type) => ScriptReference.IsSupported(type) || IsSupported(type);
+
+    internal static void SetScriptReference(EditorContext context, Guid componentId, string memberName, Guid[] ids)
+    {
+        MemberInfo? ResolveMember(object instance) =>
+            ScriptComponentInspector.GetInstanceMembers(instance.GetType()).FirstOrDefault(member =>
+                member.Name == memberName && ScriptReference.IsSupported(MemberType(member)));
+
+        InspectorEditing.SetComponentProperty<Guid[]?>(
+            context,
+            componentId,
+            $"Script.{memberName}",
+            current =>
+            {
+                object instance = ScriptTarget(current);
+                MemberInfo member = ResolveMember(instance)
+                    ?? throw new InvalidOperationException($"Script reference '{memberName}' no longer exists.");
+                return ScriptReferenceInspector.Capture(MemberType(member), MemberValue(instance, member));
+            },
+            (current, next) =>
+            {
+                if (current is not Script { Instance: { } instance } || ResolveMember(instance) is not { } member)
+                    return;
+                Type type = MemberType(member);
+                if (ScriptReference.IsSingle(type) && next is not { Length: 1 })
+                    return;
+                SetMemberValue(instance, member, ScriptReferenceInspector.Resolve(current.Scene, type, next));
+            },
+            ids,
+            false);
+    }
 
     private static object ScriptTarget(Component component) =>
         component is Script script

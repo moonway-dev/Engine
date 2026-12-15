@@ -247,8 +247,11 @@ internal sealed unsafe class D3D11RHI : IRHI
         ((D3D11CommandBuffer)commandBuffer).RecordClear(target, color);
     }
 
+    public bool? LastFramePresented { get; private set; } = false;
+
     public void EndFrame(ICommandBuffer? commandBuffer)
     {
+        LastFramePresented = false;
         if (_swapchain is null || _device is null)
             return;
         try
@@ -278,7 +281,7 @@ internal sealed unsafe class D3D11RHI : IRHI
         context->CopyResource(_capture.Resource, backBuffer.Resource);
         context->End((ID3D11Asynchronous*)_frameQueries[_frameIndex].Handle);
         _pendingFrames[_frameIndex] = true;
-        _swapchain.Present();
+        LastFramePresented = _swapchain.Present();
         _frameIndex = (_frameIndex + 1) % Math.Max(1, _frames.Count);
     }
 

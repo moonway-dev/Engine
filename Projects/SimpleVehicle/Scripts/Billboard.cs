@@ -6,11 +6,11 @@ using Engine.Scripting;
 public sealed class Billboard : ScriptBehaviour
 {
     [InspectorTooltip("Camera object to face; drag it from the Hierarchy.")]
-    public EntityReference Camera { get; set; }
+    public GameObject? Camera { get; set; }
 
     public override void OnUpdate()
     {
-        if (Scene.FindById(Camera.Id) is not { } camera)
+        if (Camera is not { } camera)
             return;
         Transform.Rotation = Quaternion.LookRotation(Transform.Position - camera.Transform.Position, Vector3.Up);
     }

@@ -1,24 +1,30 @@
-﻿using System.Linq;
-using Engine.Scene;
+﻿using Engine.Scene;
 using Engine.Scripting;
 
 public sealed class LocalPlayerHud : ScriptBehaviour
 {
-    public EntityReference Hud;
+    public GameObject? Hud;
 
     public override void OnStart() => OnUpdate();
 
     public override void OnUpdate()
     {
-        NetworkManager? manager = Scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>())
-            .OrderByDescending(candidate => candidate.IsActiveInHierarchy && candidate.IsNetworked)
-            .FirstOrDefault();
-        bool selected = false;
-        foreach (GameObject gameObject in Scene.EnumerateHierarchy())
+        NetworkManager? manager = null;
+        foreach (NetworkManager candidate in Scene.FindComponents<NetworkManager>())
         {
-            if (gameObject.GetComponent<LocalPlayerHud>() is not { } controller || controller.Hud.Resolve(Scene) is not { } hud)
+            manager ??= candidate;
+            if (candidate.IsActiveInHierarchy && candidate.IsNetworked)
+            {
+                manager = candidate;
+                break;
+            }
+        }
+        bool selected = false;
+        foreach (LocalPlayerHud controller in Scene.FindComponents<LocalPlayerHud>())
+        {
+            if (controller.Hud is not { } hud)
                 continue;
-            NetworkIdentity? identity = gameObject.GetComponent<NetworkIdentity>();
+            NetworkIdentity? identity = controller.GetComponent<NetworkIdentity>();
             bool eligible = controller.IsActive && (manager is null || manager.IsOffline
                 ? identity is null || identity.OwnerId == 0
                 : manager.IsActiveInHierarchy && identity?.IsLocalPlayer == true);
@@ -30,7 +36,7 @@ public sealed class LocalPlayerHud : ScriptBehaviour
 
     public override void OnDisable()
     {
-        if (Hud.Resolve(Scene) is { } hud)
+        if (Hud is { } hud)
             hud.Active = false;
     }
 }

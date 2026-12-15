@@ -90,7 +90,8 @@ internal static class Program
                 rhiModule,
                 renderer,
                 Path.Combine(AppContext.BaseDirectory, "Shaders"),
-                projectRoot);
+                projectRoot,
+                layoutPath: FrameBenchmark.Enabled ? Path.Combine(projectRoot, "Cache", "BenchmarkLayout.ini") : null);
             editor.ScriptRuntime = scripting;
             editor.Behaviours = behaviours;
             editor.Audio = audio;
@@ -351,6 +352,7 @@ internal sealed class EditorAppModule(
     private GameObject? _cameraObject;
     private string? _screenshotPath;
     private ulong _screenshotFrame = 90;
+    private FrameBenchmark? _vehicleBenchmark;
     private long _benchmarkStart;
     private int _benchmarkFrames;
     private readonly int _benchmarkWarmupFrames = ParseBenchmarkWarmupFrames();
@@ -663,6 +665,14 @@ internal sealed class EditorAppModule(
         if (_scene is null)
             return;
 
+        if (FrameBenchmark.Enabled && _editor is not null && !_benchmarkPlayStarted && _editor.PlayMode is { } play)
+        {
+            _benchmarkPlayStarted = true;
+            _editor.BenchmarkGameExtent = new Size2D(options.Width, options.Height);
+            play.EnterPlay();
+        }
+        if (FrameBenchmark.Enabled && _editor is not null)
+            (_vehicleBenchmark ??= new()).Update(_scene, renderer, _rhi!, _application!, _log!, true, _window!.IsFocused);
         if (Environment.GetEnvironmentVariable("ENGINE_BENCH") == "1" && _editor is not null)
         {
             renderer.RayTracingEnabled = Environment.GetEnvironmentVariable("ENGINE_NORT") != "1";

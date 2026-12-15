@@ -5,6 +5,7 @@ namespace Engine.Rendering;
 
 internal static class VolumetricCloudNoise
 {
+    internal const int MaskCount = 128 * 128;
     internal const int ProfileSize = 128;
     internal const int DetailSize = 48;
     private const int CacheVersion = 11;
@@ -16,6 +17,37 @@ internal static class VolumetricCloudNoise
     private readonly record struct Lobe(Vector3 Center, Vector3 Radius);
 
     internal static NoiseData Generate() => new(GenerateProfiles(), GenerateDetail());
+
+    private static uint CloudHash(uint n)
+    {
+        n = (n ^ (n >> 16)) * 0x7feb352du;
+        n = (n ^ (n >> 15)) * 0x846ca68bu;
+        return n ^ (n >> 16);
+    }
+
+    internal static void BuildCellMasks(Span<uint> masks, int centerX, int centerY)
+    {
+        masks.Clear();
+        for (int y = centerY - 16; y < centerY + 16; y++)
+        for (int x = centerX - 16; x < centerX + 16; x++)
+        {
+            uint seed = CloudHash((uint)x * 0x8da6b343u ^ (uint)y * 0xd8163841u ^ 0x6271a365u);
+            float cx = (CloudHash(seed + 1u) >> 8) / 16777216f;
+            float cy = (CloudHash(seed + 2u) >> 8) / 16777216f;
+            float size = 0.52f + (CloudHash(seed + 3u) >> 8) * (0.61f / 16777216f);
+            float reach = size * 1.09f * 0.707107f + 0.0001f;
+            for (int j = (int)MathF.Floor((cy - reach) * 4); j <= (int)MathF.Floor((cy + reach) * 4); j++)
+            for (int i = (int)MathF.Floor((cx - reach) * 4); i <= (int)MathF.Floor((cx + reach) * 4); i++)
+            {
+                float dx = Math.Max(0f, MathF.Abs(i * 0.25f + 0.125f - cx) - 0.125f);
+                float dy = Math.Max(0f, MathF.Abs(j * 0.25f + 0.125f - cy) - 0.125f);
+                if (dx * dx + dy * dy > reach * reach)
+                    continue;
+                int index = ((y * 4 + j) & 127) * 128 + ((x * 4 + i) & 127);
+                masks[index] |= 1u << (4 - (j >> 2) * 3 - (i >> 2));
+            }
+        }
+    }
 
     internal static void WriteCache(Stream stream, NoiseData noise)
     {

@@ -100,8 +100,7 @@ public sealed class RadioManager : ScriptBehaviour
     public override void OnUpdate()
     {
         Initialize();
-        var players = Scene.EnumerateHierarchy().Where(gameObject => gameObject.IsActiveInHierarchy
-            && string.Equals(gameObject.Tag, LocalPlayerTag, StringComparison.Ordinal)).ToArray();
+        var players = Scene.FindAllWithTag(LocalPlayerTag).ToArray();
         var present = players.Select(player => player.Id).ToHashSet();
         foreach (Guid id in _players.Keys.Where(id => !present.Contains(id)).ToArray())
             RemovePlayer(id);

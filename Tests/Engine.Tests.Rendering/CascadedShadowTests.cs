@@ -35,6 +35,28 @@ public class CascadedShadowTests
     }
 
     [Fact]
+    public void TransformBounds_MatchesAllCornersWithRotationAndMirroredScale()
+    {
+        Vector3 minimum = new(-5f, -1f, 0.2f);
+        Vector3 maximum = new(3f, 7f, 2f);
+        for (int index = 0; index < 32; index++)
+        {
+            Matrix4x4 model = Matrix4x4.CreateTRS(new Vector3(1f, -2f, 8f),
+                Quaternion.FromAxisAngle(new Vector3(1f, 2f, -1f).Normalized, index * 0.3f), new Vector3(-2f, 0.25f, 3f));
+            Vector3 lower = new(float.PositiveInfinity);
+            Vector3 upper = new(float.NegativeInfinity);
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 point = Vector3.TransformPoint(new Vector3((i & 1) == 0 ? minimum.X : maximum.X,
+                    (i & 2) == 0 ? minimum.Y : maximum.Y, (i & 4) == 0 ? minimum.Z : maximum.Z), model);
+                lower = Vector3.Min(lower, point);
+                upper = Vector3.Max(upper, point);
+            }
+            Assert.Equal(new ShadowCasterBounds(lower, upper), CascadedShadows.TransformBounds(minimum, maximum, model));
+        }
+    }
+
+    [Fact]
     public void Cascades_CoverFrustumIncludingTransitionOverlap()
     {
         Camera camera = new() { Position = new Vector3(3f, 2f, 7f), AspectRatio = 1.7f };

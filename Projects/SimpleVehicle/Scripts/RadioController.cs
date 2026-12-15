@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Engine.Mathematics;
 using Engine.Rendering;
 using Engine.Scene;
@@ -35,10 +34,10 @@ public sealed class RadioController : ScriptBehaviour
     private List<RadioStation> Stations => _radio?.Stations ?? [];
 
     [InspectorTooltip("Entity hosting the UI document. Empty uses this object.")]
-    public EntityReference Ui;
+    public GameObject? Ui;
 
     [InspectorTooltip("Camera hosting the post-process stack used for the backdrop blur.")]
-    public EntityReference Camera;
+    public GameObject? Camera;
 
     [InspectorRange(0.05f, 1f)]
     public float OpenDuration = 0.26f;
@@ -93,7 +92,7 @@ public sealed class RadioController : ScriptBehaviour
 
     public override void OnStart()
     {
-        _document = Ui.Resolve(Scene)?.GetComponent<UIDocument>()
+        _document = Ui?.GetComponent<UIDocument>()
             ?? Owner.GetComponent<UIDocument>();
         ResolveRadio();
         if (_radio is not null)
@@ -110,11 +109,7 @@ public sealed class RadioController : ScriptBehaviour
 
     private void ResolveRadio()
     {
-        if (_radio is not null)
-            return;
-        _radio = Scene.EnumerateHierarchy().Select(gameObject => gameObject.GetComponent<RadioManager>()).FirstOrDefault(radio => radio is not null);
-        if (_radio is null)
-            return;
+        _radio ??= Scene.FindComponent<RadioManager>();
     }
 
     public override void OnUpdate()
@@ -493,33 +488,16 @@ public sealed class RadioController : ScriptBehaviour
 
     private PostProcessStack? ResolveStack()
     {
-        GameObject? reference = Camera.Resolve(Scene) ?? Scene.FindWithTag("Camera");
-        if (reference is not null && FindStack(reference) is { } direct)
+        GameObject? reference = Camera ?? Scene.FindWithTag("Camera");
+        if (reference?.GetComponentInChildren<PostProcessStack>(includeInactive: true) is { } direct)
             return direct;
         foreach (string name in new[] { "ChaseCamera", "Main Camera", "Camera" })
         {
             GameObject? named = Find(name);
-            if (named is not null && FindStack(named) is { } found)
+            if (named?.GetComponentInChildren<PostProcessStack>(includeInactive: true) is { } found)
                 return found;
         }
-        foreach (GameObject gameObject in Scene.EnumerateHierarchy())
-        {
-            if (FindStack(gameObject) is { } stack)
-                return stack;
-        }
-        return null;
-    }
-
-    private static PostProcessStack? FindStack(GameObject gameObject)
-    {
-        if (gameObject.GetComponent<PostProcessStack>() is { } direct)
-            return direct;
-        foreach (GameObject child in gameObject.Children)
-        {
-            if (child.GetComponent<PostProcessStack>() is { } nested)
-                return nested;
-        }
-        return null;
+        return Scene.FindComponent<PostProcessStack>();
     }
 
     private void UpdateBlur()

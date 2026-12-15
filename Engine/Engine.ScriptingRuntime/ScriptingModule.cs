@@ -173,7 +173,10 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         ScriptHost.ScriptsProvider = ListScripts;
         ConfigureScriptPhysics();
         ConfigureScriptQuality();
-        Quality.LoadPreferences();
+        if (!Engine.Rendering.FrameBenchmark.Enabled)
+            Quality.LoadPreferences();
+        else if (Environment.GetEnvironmentVariable("ENGINE_BENCH_SAVED") == "1")
+            Quality.LoadPreferences(includeTemporal: false);
         Recompile();
         StartWatcher();
     }
@@ -184,13 +187,17 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         if (!_scenes.Contains(scene))
             _scenes.Add(scene);
         RegisterInto(scene.ComponentRegistry);
-        foreach (Script component in scene.AllComponents.OfType<Script>().ToArray())
-        {
-            if (string.IsNullOrWhiteSpace(component.Script))
-                continue;
-            if (component.EnsureInstance())
-                component.ApplyPending();
-        }
+        PrepareInstances(scene);
+    }
+
+    private static Script[] PrepareInstances(SceneModel scene)
+    {
+        Script[] scripts = scene.AllComponents.OfType<Script>().Where(script => !string.IsNullOrWhiteSpace(script.Script)).ToArray();
+        foreach (Script script in scripts)
+            script.EnsureInstance();
+        foreach (Script script in scripts)
+            script.ApplyPending();
+        return scripts;
     }
 
     public void DetachScene(SceneModel scene)
@@ -210,13 +217,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             _scenes.Add(scene);
         RegisterInto(scene.ComponentRegistry);
         int started = 0;
-        foreach (Script component in scene.AllComponents.OfType<Script>().ToArray())
+        foreach (Script component in PrepareInstances(scene))
         {
-            if (string.IsNullOrWhiteSpace(component.Script))
-                continue;
-            if (!component.EnsureInstance())
-                continue;
-            component.ApplyPending();
             if (component.Instance is not ScriptBehaviour behaviour)
                 continue;
             if (_activeInstances.Any(entry => ReferenceEquals(entry.Component, component)))
@@ -378,11 +380,11 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             foreach (ScriptTypeRegistration script in _compilation.Scripts)
                 registry.Register(script.ComponentType, script.CreateComponent, script.Key);
             SceneModel scene = scenePath is null ? new SceneModel("Untitled", registry) : SceneManager.Load(scenePath, registry);
-            foreach (Script script in scene.AllComponents.OfType<Script>().ToArray())
-            {
+            Script[] scripts = scene.AllComponents.OfType<Script>().ToArray();
+            foreach (Script script in scripts)
                 script.Instance = CreateInstance(_compilation, script);
+            foreach (Script script in scripts)
                 script.ApplyPending();
-            }
             scene.ComponentRegistry.DeferScriptInstances = false;
             return scene;
         }
@@ -484,20 +486,24 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     private void SwapSceneInstances(SceneModel scene)
     {
         bool playing = _playingScenes.Contains(scene);
-        foreach (Script component in scene.AllComponents.OfType<Script>().ToArray())
+        Script[] scripts = scene.AllComponents.OfType<Script>().Where(script => !string.IsNullOrWhiteSpace(script.Script)).ToArray();
+        HashSet<Script> ticking = playing ? _activeInstances.Select(entry => entry.Component).ToHashSet() : [];
+        foreach (Script script in scripts)
         {
-            if (string.IsNullOrWhiteSpace(component.Script))
+            if (script.Instance is null)
                 continue;
-            bool wasTicking = _activeInstances.Any(entry => ReferenceEquals(entry.Component, component));
-            Dictionary<string, JsonElement>? captured = component.Instance is null
-                ? null
-                : SceneSerializer.CaptureProperties(component, out _);
-            ScriptHost.DetachInstance(component);
-            if (!component.EnsureInstance())
-                continue;
-            if (captured is not null)
-                SceneSerializer.ApplyProperties(component, captured);
-            if (!playing || !wasTicking || component.Instance is not ScriptBehaviour behaviour)
+            var values = SceneSerializer.CaptureProperties(script, out var kinds);
+            SceneSerializer.StageScriptProperties(script, values, kinds);
+        }
+        foreach (Script script in scripts)
+            ScriptHost.DetachInstance(script);
+        foreach (Script script in scripts)
+            script.EnsureInstance();
+        foreach (Script script in scripts)
+            script.ApplyPending();
+        foreach (Script component in scripts)
+        {
+            if (!ticking.Contains(component) || component.Instance is not ScriptBehaviour behaviour)
                 continue;
             _activeInstances.Add((component, behaviour));
             SafeRun(component, behaviour, behaviour.OnEnable);
@@ -564,8 +570,16 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     private void ConfigureScriptScene()
     {
         Scene.ActiveSceneProvider = () => _playingScenes.LastOrDefault() ?? _scenes.LastOrDefault();
-        Scene.Finder = name => Scene.ActiveScene?.FindByName(name)
-            ?? _scenes.Select(scene => scene.FindByName(name)).FirstOrDefault(match => match is not null);
+        Scene.Finder = name =>
+        {
+            SceneModel? active = Scene.ActiveScene;
+            if (active?.Find(name) is { } result)
+                return result;
+            foreach (SceneModel scene in _scenes)
+                if (!ReferenceEquals(scene, active) && scene.Find(name) is { } match)
+                    return match;
+            return null;
+        };
         Scene.Destroyer = gameObject =>
         {
             if (gameObject is not null && !_pendingDestroy.Contains(gameObject))

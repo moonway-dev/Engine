@@ -12,6 +12,36 @@ public sealed class WheelSpinTests
     private const float Step = 1f / 60f;
 
     [Fact]
+    public void CustomForceModelReceivesContactAndControlsForcesAndSpin()
+    {
+        using PhysicsWorld world = new(new Vector3(0f, -9.81f, 0f));
+        PhysicsColliderSpec ground = new(PhysicsColliderKind.Box, Vector3.Zero, Quaternion.Identity, new Vector3(40f, 2f, 40f), 0f, string.Empty, null);
+        PhysicsColliderSpec body = new(PhysicsColliderKind.Box, Vector3.Zero, Quaternion.Identity, new Vector3(1f, 0.4f, 2f), 0f, string.Empty, null);
+        world.AddStatic(new Vector3(0f, -1f, 0f), Quaternion.Identity, [ground]);
+        BodyHandle chassisBody = world.AddDynamic(new Vector3(0f, 0.7f, 0f), Quaternion.Identity, [body], 1200f);
+        Scene.Scene scene = new("Custom wheel");
+        GameObject chassis = scene.CreateObject("Car");
+        chassis.Transform.Position = new Vector3(0f, 0.7f, 0f);
+        GameObject child = scene.CreateObject("Wheel");
+        child.SetParent(chassis);
+        WheelCollider wheel = child.AddComponent<WheelCollider>();
+        WheelContact sample = default;
+        wheel.ForceModel = contact =>
+        {
+            sample = contact;
+            return new WheelForces(Vector3.Up * 3000f, contact.Forward * 1000f, 25f, 3000f, 0.75f);
+        };
+        wheel.Apply(world, chassisBody, chassis.Transform, child.Transform, 300f, Step);
+        Assert.True(sample.Grounded);
+        Assert.Equal(300f, sample.SprungMass);
+        Assert.Equal(Step, sample.DeltaTime);
+        Assert.Equal(25f, wheel.SpinAngularVelocity);
+        Assert.Equal(0.75f, wheel.SlipFraction);
+        Assert.True(world.GetBodyLinearVelocity(chassisBody).Y > 0f);
+        Assert.True(Vector3.Dot(world.GetBodyLinearVelocity(chassisBody), sample.Forward) > 0f);
+    }
+
+    [Fact]
     public void AirborneTorqueSpinsWheelUp()
     {
         float spin = 0f;

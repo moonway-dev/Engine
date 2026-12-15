@@ -26,6 +26,7 @@ public sealed class ProjectSettings
     public GlobalIlluminationMode GiMode = GlobalIlluminationMode.ScreenSpace;
     public float ScreenSpaceGiIntensity = 0.5f;
     public float ScreenSpaceGiRadius = 1.5f;
+    public bool ScreenSpaceGiInterleaved;
     public bool RayTracingEnabled = true;
     public bool RayTracingReflectionsEnabled = true;
     public float RayTracingReflectionStrength = 0.6f;
@@ -210,6 +211,7 @@ public sealed class ProjectSettings
         GiMode = source.GiMode;
         ScreenSpaceGiIntensity = source.ScreenSpaceGiIntensity;
         ScreenSpaceGiRadius = source.ScreenSpaceGiRadius;
+        ScreenSpaceGiInterleaved = source.ScreenSpaceGiInterleaved;
         RayTracingEnabled = source.RayTracingEnabled;
         RayTracingReflectionsEnabled = source.RayTracingReflectionsEnabled;
         RayTracingReflectionStrength = source.RayTracingReflectionStrength;
@@ -253,6 +255,7 @@ public sealed class ProjectSettings
         renderer.GiMode = GiMode;
         renderer.ScreenSpaceGIIntensity = ScreenSpaceGiIntensity;
         renderer.ScreenSpaceGIRadius = ScreenSpaceGiRadius;
+        renderer.ScreenSpaceGIInterleaved = ScreenSpaceGiInterleaved;
         renderer.RayTracingEnabled = RayTracingEnabled;
         renderer.RayTracingReflectionsEnabled = RayTracingReflectionsEnabled;
         renderer.RayTracingReflectionStrength = RayTracingReflectionStrength;
@@ -285,6 +288,7 @@ public sealed class ProjectSettings
             GiMode = renderer.GiMode,
             ScreenSpaceGiIntensity = renderer.ScreenSpaceGIIntensity,
             ScreenSpaceGiRadius = renderer.ScreenSpaceGIRadius,
+            ScreenSpaceGiInterleaved = renderer.ScreenSpaceGIInterleaved,
             RayTracingEnabled = renderer.RayTracingEnabled,
             RayTracingReflectionsEnabled = renderer.RayTracingReflectionsEnabled,
             RayTracingReflectionStrength = renderer.RayTracingReflectionStrength,

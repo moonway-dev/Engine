@@ -922,11 +922,13 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         for (int i = 0; i < wheels.Count; i++)
         {
             (WheelCollider leftWheel, _) = wheels[i];
-            if (leftWheel.AntiRollStiffness <= 0f)
+            if (leftWheel.ForceModel is not null || leftWheel.AntiRollStiffness <= 0f)
                 continue;
             for (int j = i + 1; j < wheels.Count; j++)
             {
                 (WheelCollider rightWheel, _) = wheels[j];
+                if (rightWheel.ForceModel is not null)
+                    continue;
                 if (MathF.Abs(MathF.Abs(rightWheel.LocalAnchor.Z) - MathF.Abs(leftWheel.LocalAnchor.Z)) > 0.05f)
                     continue;
                 if (leftWheel.LocalAnchor.X * rightWheel.LocalAnchor.X >= 0f)

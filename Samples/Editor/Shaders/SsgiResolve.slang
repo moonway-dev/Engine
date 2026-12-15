@@ -12,7 +12,7 @@
 struct SsgiResolveConstants
 {
     uint2 extent;
-    uint historyValid;
+    uint flags;
     float historyWeight;
 };
 [[vk::push_constant]] SsgiResolveConstants constants;
@@ -25,9 +25,10 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     int2 extent = int2(constants.extent);
     if (any(pixel >= extent))
         return;
-    float depth = 1.0 - sceneDepth.Load(int3(pixel, 0));
+    float rawDepth = sceneDepth.Load(int3(pixel, 0));
+    float depth = 1.0 - rawDepth;
     float4 surface = sceneNormal.Load(int3(pixel, 0));
-    if (depth <= 0.0 || dot(surface.xyz, surface.xyz) < 1e-6)
+    if (rawDepth >= 0.9999 || dot(surface.xyz, surface.xyz) < 1e-6)
     {
         resolvedGi[pixel] = float4(0.0, 0.0, 0.0, -1.0);
         resolvedGeometry[pixel] = 0.0;
@@ -37,6 +38,8 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 normal = normalize(surface.xyz);
     resolvedGeometry[pixel] = float4(normal, depth);
     float2 gradient = giSurfaceGradient(sceneDepth, pixel, extent, depth);
+    bool interleaved = (constants.flags & 2u) != 0u;
+    int parity = int(constants.flags >> 2u);
     float4 sum = 0.0;
     float4 squares = 0.0;
     float total = 0.0;
@@ -48,21 +51,23 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         int distanceSquared = x * x + y * y;
         if (distanceSquared > 4 || any(tap < 0) || any(tap >= extent))
             continue;
+        if (interleaved && ((tap.x ^ tap.y) & 1) != parity)
+            continue;
         float3 tapNormal = sceneNormal.Load(int3(tap, 0)).xyz;
         float similarity = saturate(dot(normal, tapNormal));
         float tapDepth = 1.0 - sceneDepth.Load(int3(tap, 0));
         float weight = giPlaneWeight(depth, tapDepth, gradient, float2(offset));
         weight *= smoothstep(0.8, 1.0, similarity) * exp2(-0.5 * distanceSquared);
-        float4 sample = currentGi.Load(int3(tap, 0));
+        float4 sample = currentGi.Load(int3(interleaved ? tap.x / 2 : tap.x, tap.y, 0));
         sum += sample * weight;
         squares += sample * sample * weight;
         total += weight;
     }
-    float4 current = total > 1e-5 ? sum / total : currentGi.Load(int3(pixel, 0));
+    float4 current = sum / max(total, 1e-5);
     float2 motion = motionVectors.Load(int3(pixel, 0)).xy * float2(extent);
     float2 previousPixel = float2(pixel) - motion;
     float previousDepth = surface.w;
-    if (constants.historyValid == 0u || previousDepth <= 0.0 || previousDepth > 1.0 ||
+    if ((constants.flags & 1u) == 0u || previousDepth <= 0.0 || previousDepth > 1.0 ||
         any(previousPixel < -0.5) || any(previousPixel >= float2(extent) - 0.5))
     {
         resolvedGi[pixel] = current;
@@ -94,9 +99,15 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     history /= coverage;
+    if (total < 1e-5)
+    {
+        resolvedGi[pixel] = history;
+        return;
+    }
     float4 spread = sqrt(max(squares / max(total, 1e-5) - current * current, 0.0));
-    float4 margin = spread * 1.5 + float4(0.015, 0.015, 0.015, 0.075);
+    float speed = saturate(length(motion) / 24.0);
+    float4 margin = spread * lerp(2.0, 1.25, speed) + float4(0.025, 0.025, 0.025, 0.12);
     history = clamp(history, current - margin, current + margin);
-    float weight = constants.historyWeight * saturate(coverage * 2.0) * lerp(1.0, 0.65, saturate(length(motion) / 24.0));
+    float weight = constants.historyWeight * saturate(coverage * 2.0) * lerp(1.0, 0.85, speed);
     resolvedGi[pixel] = lerp(current, history, weight);
 }

@@ -1,4 +1,3 @@
-using System.Linq;
 using Engine.Scene;
 using Engine.Scripting;
 
@@ -12,7 +11,7 @@ public sealed class RadioNetwork : ScriptBehaviour
 
     public override void OnStart()
     {
-        _network = Scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).FirstOrDefault();
+        _network = Scene.FindComponent<NetworkManager>();
         _identity = Owner.GetComponent<NetworkIdentity>();
         _radio = Owner.GetComponent<RadioManager>();
     }

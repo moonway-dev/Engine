@@ -45,6 +45,8 @@ public sealed class ViewportPanel : EditorPanel
 
     public bool OverlayItemActive { get; private set; }
 
+    internal bool Navigating { get; set; }
+
     public bool HasImage { get; private set; }
 
     public bool CanDrawOverlay => HasImage && HasNativeDrawList(DrawList);
@@ -149,7 +151,12 @@ public sealed class ViewportPanel : EditorPanel
             ImGui.EndDragDropTarget();
         }
         if (HasImage && _editorContext is not null)
+        {
+            Navigating |= IsHovered && ImGui.IsMouseDown(ImGuiMouseButton.Right);
+            ImGui.BeginDisabled(Navigating);
             DrawTransformOverlay();
+            ImGui.EndDisabled();
+        }
         ImageClicked = imageClicked && IsHovered && !OverlayItemActive;
         if (HasImage && IsWindowFocused)
             DrawList.AddRect(
@@ -189,7 +196,7 @@ public sealed class ViewportPanel : EditorPanel
         ImGui.SameLine();
         DrawSpaceButton("Global", TransformSpace.Global, !local);
         ImGui.EndDisabled();
-        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) && localScale)
+        if (!Navigating && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) && localScale)
             ImGui.SetTooltip("Scale uses local axes.");
         ImGui.SameLine(0f, 6f);
         ImGui.TextDisabled("|");
@@ -199,7 +206,7 @@ public sealed class ViewportPanel : EditorPanel
         System.Numerics.Vector2 cardMaximum = ImGui.GetItemRectMax() + new System.Numerics.Vector2(4f, 4f);
         System.Numerics.Vector2 cardMinimum = ImGui.GetItemRectMin() - new System.Numerics.Vector2(4f, 4f);
         System.Numerics.Vector2 mouse = ImGui.GetMousePos();
-        OverlayItemActive = mouse.X >= cardMinimum.X && mouse.X <= cardMaximum.X
+        OverlayItemActive = !Navigating && mouse.X >= cardMinimum.X && mouse.X <= cardMaximum.X
             && mouse.Y >= cardMinimum.Y && mouse.Y <= cardMaximum.Y;
         DrawList.ChannelsSetCurrent(0);
         DrawList.AddRectFilled(cardMinimum, cardMaximum, ImGui.GetColorU32(ImGuiCol.WindowBg), EditorTheme.SurfaceRounding);
@@ -1183,6 +1190,11 @@ public sealed class ProjectSettingsPanel : EditorPanel
                 DrawRtQualityCombo("RT GI quality", RayTracingQualityEffect.Gi);
                 break;
             default:
+                if (ImGui.Checkbox("Interleaved SSGI", ref _active.ScreenSpaceGiInterleaved))
+                {
+                    _renderer.ScreenSpaceGIInterleaved = _active.ScreenSpaceGiInterleaved;
+                    _dirty = true;
+                }
                 if (ImGui.SliderFloat("GI radius", ref _active.ScreenSpaceGiRadius, 0.25f, 4f))
                 {
                     _renderer.ScreenSpaceGIRadius = _active.ScreenSpaceGiRadius;

@@ -329,6 +329,11 @@ public sealed class Material : IDisposable
 
 public sealed class RenderItem
 {
+    private Matrix4x4 _modelMatrix;
+    private Transform? _modelMatrixTransform;
+    private ulong _modelMatrixVersion;
+    private bool _modelMatrixHadParent;
+
     public required Mesh Mesh { get; init; }
     public required Material Material { get; init; }
     public Vector3 Position { get; set; } = Vector3.Zero;
@@ -340,9 +345,33 @@ public sealed class RenderItem
     internal Transform? MeshTransform { get; set; }
     internal MeshRenderer? SourceRenderer { get; set; }
 
-    internal float RenderInterpolationAlpha { get; set; } = 1f;
+    internal float RenderInterpolationAlpha
+    {
+        get;
+        set
+        {
+            field = value;
+            _modelMatrixTransform = null;
+        }
+    } = 1f;
 
-    public Matrix4x4 ModelMatrix => (MeshTransform ?? BoundTransform) is { } transform
-        ? transform.GetInterpolatedWorldMatrix(RenderInterpolationAlpha)
-        : Matrix4x4.CreateTRS(Position, Rotation, Scale);
+    public Matrix4x4 ModelMatrix
+    {
+        get
+        {
+            if ((MeshTransform ?? BoundTransform) is not { } transform)
+                return Matrix4x4.CreateTRS(Position, Rotation, Scale);
+
+            bool hasParent = transform.Parent is not null;
+            if (transform == _modelMatrixTransform && transform.RenderMatrixVersion == _modelMatrixVersion
+                && hasParent == _modelMatrixHadParent)
+                return _modelMatrix;
+
+            _modelMatrix = transform.GetInterpolatedWorldMatrix(RenderInterpolationAlpha);
+            _modelMatrixTransform = transform;
+            _modelMatrixVersion = transform.RenderMatrixVersion;
+            _modelMatrixHadParent = hasParent;
+            return _modelMatrix;
+        }
+    }
 }

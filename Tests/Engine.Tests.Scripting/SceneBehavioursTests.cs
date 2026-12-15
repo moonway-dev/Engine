@@ -172,6 +172,6 @@ public sealed class SceneBehavioursTests
         Assert.True((bool)isSupported.Invoke(null, [typeof(Transform)])!);
         Assert.True((bool)isSupported.Invoke(null, [typeof(EntityReference)])!);
         Assert.True((bool)isSupported.Invoke(null, [typeof(AssetReference)])!);
-        Assert.False((bool)isSupported.Invoke(null, [typeof(Component)])!);
+        Assert.True((bool)isSupported.Invoke(null, [typeof(Component)])!);
     }
 }

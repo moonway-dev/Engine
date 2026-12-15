@@ -12,6 +12,15 @@ internal enum SuspensionProbeState
 
 public readonly record struct WheelVisualState(float Travel, float Roll, float SteeringDegrees);
 
+public readonly record struct WheelContact(
+    WheelCollider Wheel, bool Grounded, float DeltaTime, float SprungMass, Vector3 Gravity,
+    Vector3 Anchor, Vector3 Up, Vector3 Point, Vector3 Normal, Vector3 Forward, Vector3 Lateral,
+    Vector3 AnchorVelocity, Vector3 ContactVelocity, float Compression, float AngularVelocity);
+
+public readonly record struct WheelForces(
+    Vector3 SuspensionForce, Vector3 TireForce, float AngularVelocity, float Load, float SlipFraction,
+    Vector3? SuspensionPoint = null, Vector3? TirePoint = null);
+
 internal readonly record struct WheelColliderRollbackState(
     Vector3 LocalAnchor,
     float Radius,
@@ -116,6 +125,10 @@ public sealed class WheelCollider : Component
 
     [InspectorTooltip("When enabled, motor torque spins the wheel visually without applying forward drive force to the chassis.")]
     public bool SpinInPlace { get; set; }
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public Func<WheelContact, WheelForces>? ForceModel { get; set; }
 
     [SceneIgnore]
     [InspectorHidden]
@@ -457,6 +470,34 @@ public sealed class WheelCollider : Component
         float damping = 2f * DampingRatio * MathF.Sqrt(springStrength * sprungMass);
 
         SuspensionProbeState state = ProbeSupport(world, chassisBody, anchor, up, SuspensionDistance, Radius, out float travel, out Vector3 surfaceNormal, out Vector3 contact);
+        if (ForceModel is { } model)
+        {
+            bool grounded = state == SuspensionProbeState.Supported;
+            Vector3 modelNormal = grounded ? surfaceNormal : up;
+            Vector3 modelForward = steeredForward - modelNormal * Vector3.Dot(steeredForward, modelNormal);
+            modelForward = modelForward.LengthSquared > MathUtil.Epsilon * MathUtil.Epsilon ? modelForward.Normalized : steeredForward;
+            Vector3 modelLateral = Vector3.Cross(modelNormal, modelForward).Normalized;
+            Vector3 point = grounded ? contact : anchor + down * SuspensionDistance;
+            WheelForces result = model(new WheelContact(this, grounded, deltaTime, sprungMass, world.Gravity,
+                anchor, up, point, modelNormal, modelForward, modelLateral, velocityAtAnchor,
+                world.GetBodyVelocityAtPoint(chassisBody, point), grounded ? SuspensionDistance - travel : 0f, _spinAngularVelocity));
+            IsGrounded = grounded;
+            Compression = grounded ? SuspensionDistance - travel : 0f;
+            ContactPoint = grounded ? point : Vector3.Zero;
+            _smoothedNormal = modelNormal;
+            Load = grounded ? MathF.Max(result.Load, 0f) : 0f;
+            SlipFraction = MathUtil.Clamp(result.SlipFraction, 0f, 1f);
+            _spinAngularVelocity = result.AngularVelocity;
+            _rollAngle -= _spinAngularVelocity * deltaTime;
+            if (grounded)
+            {
+                world.ApplyImpulseAtPoint(chassisBody, result.SuspensionForce * deltaTime, result.SuspensionPoint ?? anchor);
+                world.ApplyImpulseAtPoint(chassisBody, result.TireForce * deltaTime, result.TirePoint ?? point);
+            }
+            RecordVisual(travel);
+            UpdateVisual(wheelTransform, chassisRotation, anchor, down, travel, up, steerRotation, LastRoll);
+            return;
+        }
         if (state == SuspensionProbeState.Airborne)
         {
             _spinAngularVelocity = IntegrateWheelSpin(_spinAngularVelocity, MotorTorque, BrakeTorque, airborne: true, deltaTime);

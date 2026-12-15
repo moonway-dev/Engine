@@ -22,6 +22,25 @@ public sealed class Transform
 
     public Transform? Parent => Owner.Parent?.Transform;
 
+    public Transform Root
+    {
+        get
+        {
+            Transform root = this;
+            while (root.Parent is { } parent)
+                root = parent;
+            return root;
+        }
+    }
+
+    public int ChildCount => Owner.Children.Count;
+
+    public Transform GetChild(int index) => Owner.Children[index].Transform;
+
+    public Transform? Find(string path) => Owner.FindChild(path)?.Transform;
+
+    public bool IsChildOf(Transform parent) => ReferenceEquals(this, parent) || parent.Owner.IsAncestorOf(Owner);
+
     public Vector3 LocalPosition
     {
         get => _localPosition;
@@ -176,6 +195,8 @@ public sealed class Transform
         }
     }
 
+    public ulong RenderMatrixVersion { get; private set; }
+
     public bool RenderPoseOverridesCurrent =>
         (_hasRenderPose && _renderPoseOverridesCurrent) || Parent?.RenderPoseOverridesCurrent == true;
 
@@ -219,6 +240,7 @@ public sealed class Transform
         _renderPoseOverridesCurrent = overridesCurrent;
         _hasRenderPose = true;
         _renderPoseRelative = false;
+        PropagateDirty(worldChanged: false);
     }
 
     public void SetRelativeRenderPose(Vector3 position, Quaternion rotation)
@@ -237,8 +259,11 @@ public sealed class Transform
 
     public void ClearRenderPose()
     {
+        if (!_hasRenderPose)
+            return;
         _hasRenderPose = false;
         _renderPoseOverridesCurrent = false;
+        PropagateDirty(worldChanged: false);
     }
 
     public void SetLocalTRS(Vector3 position, Quaternion rotation, Vector3 scale)
@@ -264,16 +289,19 @@ public sealed class Transform
     internal void MarkDirty()
     {
         _localDirty = true;
-        _worldDirty = true;
-        foreach (GameObject child in Owner.Children)
-            child.Transform.PropagateDirty();
+        PropagateDirty(worldChanged: true);
     }
 
-    private void PropagateDirty()
+    private void PropagateDirty(bool worldChanged)
     {
-        _worldDirty = true;
-        foreach (GameObject child in Owner.Children)
-            child.Transform.PropagateDirty();
+        RenderMatrixVersion++;
+        if (worldChanged)
+            _worldDirty = true;
+        if (!worldChanged && Owner is null)
+            return;
+        IReadOnlyList<GameObject> children = Owner.Children;
+        for (int i = 0; i < children.Count; i++)
+            children[i].Transform.PropagateDirty(worldChanged);
     }
 
     private void UpdateLocal()

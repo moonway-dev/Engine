@@ -153,6 +153,31 @@ public class ShaderCompilerTests : IDisposable
         Assert.NotEmpty(program.Reflection.PushConstants);
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void Compile_DecalTrailVariants(int targetIndex, bool rayTracing)
+    {
+        ShaderTargetInfo target = targetIndex switch
+        {
+            0 => ShaderTargetInfo.SpirV,
+            1 => ShaderTargetInfo.Dxil,
+            _ => ShaderTargetInfo.Dxbc,
+        };
+        SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"), target: target);
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "DecalTrail.slang");
+        ShaderProgramDescription program = compiler.CompileProgram(shaderPath,
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+            new Dictionary<string, string?> { ["DECAL_RT"] = rayTracing ? "1" : "0" });
+        Assert.Equal(2, program.Stages.Count);
+        Assert.Equal(48u, Assert.Single(program.Reflection.PushConstants).Size);
+        DescriptorSetLayout lighting = Assert.Single(program.Reflection.DescriptorSets, set => set.SetIndex == 1);
+        Assert.Equal(rayTracing, lighting.Bindings.Any(binding => binding.Binding == 10));
+    }
+
     [Fact]
     public void Compile_DecalShader_ReflectsBindingsAndPushConstants()
     {
@@ -163,14 +188,19 @@ public class ShaderCompilerTests : IDisposable
             shaderPath,
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")]);
 
-        DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets);
-        Assert.Equal(4, set.Bindings.Count);
+        Assert.Equal(2, program.Reflection.DescriptorSets.Count);
+        DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets, layout => layout.SetIndex == 0);
+        Assert.Equal(7, set.Bindings.Count);
         Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == 0).Type);
-        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 1).Type);
         Assert.Equal(DescriptorType.Sampler, Assert.Single(set.Bindings, binding => binding.Binding == 2).Type);
-        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == 3).Type);
+        foreach (uint slot in new uint[] { 1, 3, 4, 5, 6 })
+            Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, binding => binding.Binding == slot).Type);
+        DescriptorSetLayout lighting = Assert.Single(program.Reflection.DescriptorSets, layout => layout.SetIndex == 1);
+        Assert.Equal(DescriptorType.StorageBuffer, Assert.Single(lighting.Bindings, binding => binding.Binding == 3).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(lighting.Bindings, binding => binding.Binding == 12).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(lighting.Bindings, binding => binding.Binding == 13).Type);
         PushConstantRange pushConstants = Assert.Single(program.Reflection.PushConstants);
-        Assert.Equal(96u, pushConstants.Size);
+        Assert.Equal(128u, pushConstants.Size);
         Assert.Equal(ShaderStages.Fragment, pushConstants.Stages);
     }
 
@@ -413,10 +443,13 @@ public class ShaderCompilerTests : IDisposable
         Assert.Throws<NotSupportedException>(() => Engine.Rendering.RayTracingTextureCapacity.Calculate(perStage, descriptorSet));
     }
 
-    [Fact]
-    public void Compile_RtFilterAndComposite_ReflectPushConstants()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Compile_RtFilterAndComposite_ReflectPushConstants(bool dxil)
     {
-        SlangShaderCompiler compiler = CreateCompiler();
+        SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"),
+            target: dxil ? ShaderTargetInfo.Dxil : ShaderTargetInfo.SpirV);
         string repositoryRoot = FindRepositoryRoot();
         ShaderProgramDescription filter = compiler.CompileProgram(
             Path.Combine(repositoryRoot, "Samples", "Editor", "Shaders", "RtFilter.slang"),
@@ -427,6 +460,33 @@ public class ShaderCompilerTests : IDisposable
 
         Assert.Equal(56u, Assert.Single(filter.Reflection.PushConstants).Size);
         Assert.Equal(24u, Assert.Single(composite.Reflection.PushConstants).Size);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Compile_IndirectLightingAndClouds_AllTargets(int targetIndex)
+    {
+        ShaderTargetInfo target = targetIndex switch
+        {
+            0 => ShaderTargetInfo.SpirV,
+            1 => ShaderTargetInfo.Dxil,
+            _ => ShaderTargetInfo.Dxbc,
+        };
+        SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"), target: target);
+        string directory = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders");
+        foreach (string shader in new[] { "SSGI.slang", "SsgiResolve.slang" })
+        {
+            ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(directory, shader), [(ShaderStage.Compute, "csMain")]);
+            Assert.NotEmpty(Assert.Single(program.Stages).Bytecode);
+        }
+        foreach (string fragment in new[] { "psMain", "compositeMain" })
+        {
+            ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(directory, "Clouds.slang"),
+                [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, fragment)]);
+            Assert.Equal(2, program.Stages.Count);
+        }
     }
 
     [Fact]

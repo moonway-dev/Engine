@@ -211,9 +211,14 @@ public sealed class SceneSnapshot
                     }
                     scene.ReRegisterWithId(component, componentIds[componentData.Id]);
                     component.Enabled = componentData.Enabled;
-                    SceneSerializer.ApplyProperties(component, component is Script
-                        ? RemapProperties(componentData.Properties, componentData.ReferenceKinds, references)
-                        : componentData.Properties);
+                    if (component is Script script)
+                    {
+                        SceneSerializer.StageScriptProperties(script,
+                            RemapProperties(componentData.Properties, componentData.ReferenceKinds, references),
+                            CloneReferenceKinds(componentData.ReferenceKinds));
+                    }
+                    else
+                        SceneSerializer.ApplyProperties(component, componentData.Properties);
                     componentsBySourceId[componentData.Id] = component;
                 }
             }
@@ -239,8 +244,15 @@ public sealed class SceneSnapshot
                 }
             }
 
+            foreach (Script script in componentsBySourceId.Values.OfType<Script>())
+                script.EnsureInstance();
+            foreach (Script script in componentsBySourceId.Values.OfType<Script>())
+                script.ApplyPending();
+
             foreach ((Guid sourceId, Component component) in componentsBySourceId)
             {
+                if (component is Script)
+                    continue;
                 SceneComponentSnapshot source = FindComponent(sourceId);
                 if (source.ReferenceKinds is not null)
                 {

@@ -8,7 +8,7 @@ public interface IReplayableFixedScript
     void OnReplayFixedUpdate();
 }
 
-public abstract class ScriptBehaviour : IAudioFilterRead
+public abstract class ScriptBehaviour : IAudioFilterRead, IScriptInstance
 {
     public Script Component { get; internal set; } = null!;
 
@@ -52,17 +52,48 @@ public abstract class ScriptBehaviour : IAudioFilterRead
     {
     }
 
+    public virtual void OnSceneGUI(SceneHandles handles) { }
+
+    public bool CompareTag(string tag) => Owner.CompareTag(tag);
+
     public T? GetComponent<T>() where T : class => Owner.GetComponent<T>();
 
     public bool TryGetComponent<T>(out T component) where T : class => Owner.TryGetComponent(out component);
 
+    public IEnumerable<T> GetComponents<T>() where T : class => Owner.GetComponents<T>();
+
+    public T? GetComponentInChildren<T>(bool includeInactive = false) where T : class =>
+        Owner.GetComponentInChildren<T>(includeInactive);
+
     public IEnumerable<T> GetComponentsInChildren<T>() where T : class => Owner.GetComponentsInChildren<T>();
+
+    public IEnumerable<T> GetComponentsInChildren<T>(bool includeInactive) where T : class =>
+        Owner.GetComponentsInChildren<T>(includeInactive);
+
+    public T? GetComponentInParent<T>(bool includeInactive = false) where T : class =>
+        Owner.GetComponentInParent<T>(includeInactive);
+
+    public IEnumerable<T> GetComponentsInParent<T>(bool includeInactive = false) where T : class =>
+        Owner.GetComponentsInParent<T>(includeInactive);
 
     public Component? GetComponent(Type componentType) => Owner.GetComponent(componentType);
 
     public T AddComponent<T>() where T : Component, new() => Owner.AddComponent<T>();
 
-    public GameObject? Find(string name) => Scene.FindByName(name);
+    public GameObject? Find(string name) => Scene.Find(name);
+
+    public GameObject? FindWithTag(string tag) => Scene.FindWithTag(tag);
+
+    public IEnumerable<GameObject> FindAllWithTag(string tag) => Scene.FindAllWithTag(tag);
+
+    public T? FindFirstObjectByType<T>(bool includeInactive = false) where T : class =>
+        Scene.FindFirstObjectByType<T>(includeInactive);
+
+    public T? FindAnyObjectByType<T>(bool includeInactive = false) where T : class =>
+        Scene.FindAnyObjectByType<T>(includeInactive);
+
+    public IEnumerable<T> FindObjectsByType<T>(bool includeInactive = false) where T : class =>
+        Scene.FindObjectsByType<T>(includeInactive);
 
     public GameObject CreateChild(string name)
     {

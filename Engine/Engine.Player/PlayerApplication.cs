@@ -43,7 +43,7 @@ public static class PlayerApplication
         using (JsonDocument? document = PlayerSettingsApplier.Load(projectRoot))
         {
             JsonElement settings = document?.RootElement ?? default;
-            TemporalSettings temporal = graphicsPreferences.Load(PlayerSettingsApplier.ReadTemporal(settings));
+            TemporalSettings temporal = FrameBenchmark.Enabled ? default : graphicsPreferences.Load(PlayerSettingsApplier.ReadTemporal(settings));
             try
             {
                 rhiModule = CreateRhiModule(options, PlayerSettingsApplier.ReadVSync(settings), buildInfo.DefaultRhi,
@@ -106,6 +106,8 @@ public static class PlayerApplication
             .AddModule(audio)
             .AddModule(renderer);
         Application application = builder.Build();
+        if (FrameBenchmark.Enabled)
+            player.BenchmarkApplication = application;
         int exitCode;
         try
         {
