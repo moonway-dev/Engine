@@ -79,6 +79,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
     private readonly Dictionary<Component, string> _jointSignatures = [];
     private readonly List<WheelCollider> _groundedWheels = [];
     private readonly Action<float> _applyWheelColliders;
+    private bool _wheelSubstep;
 
     public PhysicsModule() => _applyWheelColliders = ApplyWheelColliders;
 
@@ -816,12 +817,47 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
             if (registration.Configuration.Kind == RigidBodyKind.Dynamic && registration.HasBody)
                 SetPreviousPose(gameObject, registration);
         float deltaTime = frameTime.FixedDeltaTime;
-        ApplyConstantForces(deltaTime);
-        _world!.Step(deltaTime, _applyWheelColliders);
-        ApplyJointMotors(deltaTime);
-        ReadBackTransforms();
+        int substeps = WheelSubsteps(deltaTime);
+        float stepTime = deltaTime / substeps;
+        try
+        {
+            for (int step = 0; step < substeps; step++)
+            {
+                _wheelSubstep = step > 0;
+                ApplyConstantForces(stepTime);
+                _world!.Step(stepTime, _applyWheelColliders);
+                ApplyJointMotors(stepTime);
+                ReadBackTransforms();
+            }
+        }
+        finally
+        {
+            _wheelSubstep = false;
+        }
         if (!replaying)
             _networkSession?.CompleteFixedStep(deltaTime);
+    }
+
+    private int WheelSubsteps(float deltaTime)
+    {
+        int substeps = 1;
+        foreach (GameObject gameObject in _attachedScene!.EnumerateHierarchy())
+        {
+            if (!gameObject.IsActiveInHierarchy)
+                continue;
+            foreach (WheelCollider wheel in gameObject.Components.OfType<WheelCollider>())
+            {
+                if (!wheel.Enabled || wheel.Radius <= 0f
+                    || !_bodies.TryGetValue(wheel.ResolveChassis(), out Registration? registration)
+                    || registration.Configuration.Kind != RigidBodyKind.Dynamic || !registration.HasBody)
+                    continue;
+                float speed = _world!.GetBodyLinearVelocity(registration.Body).Length
+                    + _world.GetBodyAngularVelocity(registration.Body).Length * (wheel.LocalAnchor.Length + wheel.Radius);
+                float travel = MathF.Max(wheel.Radius * 0.5f, 0.05f);
+                substeps = Math.Max(substeps, (int)MathF.Ceiling(MathF.Min(speed * deltaTime / travel, 32f)));
+            }
+        }
+        return substeps;
     }
 
     private void ApplyConstantForces(float deltaTime)
@@ -915,7 +951,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
             float sprungMass = MathF.Max(registration.Mass / wheels.Count, 0.1f);
             foreach ((WheelCollider wheel, Engine.Scene.Transform transform) in wheels)
             {
-                wheel.Apply(_world, registration.Body, chassis.Transform, transform, sprungMass, deltaTime);
+                wheel.Apply(_world, registration.Body, chassis.Transform, transform, sprungMass, deltaTime, !_wheelSubstep);
                 if (wheel.IsGrounded)
                     _groundedWheels.Add(wheel);
             }
@@ -1270,7 +1306,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
                     null,
                     0.15f,
                     MathF.Max(wheel.Width, 0.05f),
-                    Math.Clamp(wheel.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1)));
+                    Math.Clamp(wheel.PhysicsLayer, 0, PhysicsLayers.MaxLayers - 1), SuspensionWheel: true));
             }
         }
     }
@@ -1347,7 +1383,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
     }
 
     private static string BuildConfigKey(RigidBodyKind kind, IReadOnlyList<PhysicsColliderSpec> specs) =>
-        $"{kind}|{string.Join(";", specs.Select(spec => $"{spec.Kind}:{FormatVector(spec.Center)}:{FormatQuaternion(spec.Rotation)}:{FormatVector(spec.Size)}:{FormatFloat(spec.Radius)}:{FormatFloat(spec.Length)}:{FormatFloat(spec.WeightScale)}:{spec.Convex}:{spec.MeshKey}:{spec.Layer}"))}";
+        $"{kind}|{string.Join(";", specs.Select(spec => $"{spec.Kind}:{FormatVector(spec.Center)}:{FormatQuaternion(spec.Rotation)}:{FormatVector(spec.Size)}:{FormatFloat(spec.Radius)}:{FormatFloat(spec.Length)}:{FormatFloat(spec.WeightScale)}:{spec.Convex}:{spec.SuspensionWheel}:{spec.MeshKey}:{spec.Layer}"))}";
 
     private static string FormatFloat(float value) =>
         MathF.Round(value, 4).ToString("R", CultureInfo.InvariantCulture);

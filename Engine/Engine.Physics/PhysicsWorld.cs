@@ -18,7 +18,7 @@ public enum RigidBodyKind
 public readonly record struct PhysicsRayHit(float Distance, Vector3 Normal);
 public readonly record struct PhysicsSweepHit(float Distance, Vector3 Normal, Vector3 Position, bool StartedIntersecting = false);
 
-public sealed class PhysicsWorld : IDisposable
+public sealed partial class PhysicsWorld : IDisposable
 {
     private readonly Dictionary<Body, PhysicsBodyState> _states = [];
     private readonly long[] _masks = Enumerable.Repeat(-1L, PhysicsLayers.MaxLayers).ToArray();
@@ -60,6 +60,7 @@ public sealed class PhysicsWorld : IDisposable
                 writer.Write(spec.WeightScale);
                 writer.Write(spec.Layer);
                 writer.Write(spec.Convex);
+                writer.Write(spec.SuspensionWheel);
                 writer.Write(spec.MeshKey ?? string.Empty);
                 writer.Write(spec.Mesh is not null);
                 if (spec.Mesh is { } mesh)
@@ -89,6 +90,7 @@ public sealed class PhysicsWorld : IDisposable
         if (!ReferenceEquals(_topology, state.Topology) || _simulation.JointCount != state.Joints)
             throw new InvalidOperationException("Physics world topology changed after local capture.");
         _simulation.Restore(state.Payload);
+        RefreshCollisionEdges();
     }
 
     public sealed class SimulationAccess
@@ -118,6 +120,7 @@ public sealed class PhysicsWorld : IDisposable
                 || !SHA256.HashData(data[..^32]).AsSpan().SequenceEqual(data[^32..]))
                 throw new InvalidDataException("Invalid physics snapshot or incompatible world topology.");
             _world._simulation.Restore(data[40..^32].ToArray());
+            _world.RefreshCollisionEdges();
         }
     }
     public int StaticCount { get; private set; }
@@ -174,34 +177,39 @@ public sealed class PhysicsWorld : IDisposable
                     Density = MathF.Max(spec.WeightScale, MathUtil.Epsilon)
                 };
                 float radius = MathF.Max(spec.Radius, MathUtil.Epsilon);
+                Shape shape;
+                Vector3F[]? hullPoints = null;
                 switch (spec.Kind)
                 {
                     case PhysicsColliderKind.Sphere:
-                        _simulation.CreateSphere(body, radius, def);
+                        shape = _simulation.CreateSphere(body, radius, def);
                         break;
                     case PhysicsColliderKind.Capsule:
                         radius = MathF.Min(radius, spec.Size.Y * 0.5f);
                         float half = spec.Size.Y * 0.5f - radius;
-                        if (half > 0) _simulation.CreateCapsule(body, half, radius, def);
-                        else _simulation.CreateSphere(body, radius, def);
+                        shape = half > 0 ? _simulation.CreateCapsule(body, half, radius, def) : _simulation.CreateSphere(body, radius, def);
                         break;
                     case PhysicsColliderKind.Cylinder:
-                        _simulation.CreateCylinder(body, spec.Length * 0.5f, radius, def: def);
+                        shape = _simulation.CreateCylinder(body, spec.Length * 0.5f, radius, def: def);
                         break;
                     case PhysicsColliderKind.Mesh:
                         var mesh = spec.Mesh ?? throw new ArgumentException("Missing collider mesh.");
                         if (spec.Convex || type != BodyType.Static)
-                            _simulation.CreateConvexHull(body, ConvexHullPreview.HullPoints(mesh, spec.Size), def: def);
+                        {
+                            hullPoints = ConvexHullPreview.HullPoints(mesh, spec.Size);
+                            shape = _simulation.CreateConvexHull(body, hullPoints, def: def);
+                        }
                         else
                         {
                             var vertices = Array.ConvertAll(mesh.Vertices, v => F(v * spec.Size));
-                            _simulation.CreateMesh(body, vertices, Array.ConvertAll(mesh.Indices, i => checked((int)i)), def);
+                            shape = _simulation.CreateMesh(body, vertices, Array.ConvertAll(mesh.Indices, i => checked((int)i)), def);
                         }
                         break;
                     default:
-                        _simulation.CreateBox(body, F(spec.Size), def: def);
+                        shape = _simulation.CreateBox(body, F(spec.Size), def: def);
                         break;
                 }
+                RegisterCollisionShape(shape, spec, hullPoints);
             }
             if (type == BodyType.Dynamic)
                 SetBodyMass(body, mass);
@@ -212,6 +220,7 @@ public sealed class PhysicsWorld : IDisposable
         }
         catch
         {
+            RemoveCollisionShapes(body);
             body.Destroy();
             throw;
         }
@@ -227,11 +236,16 @@ public sealed class PhysicsWorld : IDisposable
             writer.Write(registration);
         });
         if (body.IsStatic) StaticCount--;
+        RemoveCollisionShapes(body);
         body.Destroy();
     }
 
     public void RemoveStatic(Body body) => RemoveBody(body);
-    public void SetStaticPose(Body body, Vector3 position, Quaternion rotation) => body.SetTransform(D(position), Q(rotation));
+    public void SetStaticPose(Body body, Vector3 position, Quaternion rotation)
+    {
+        body.SetTransform(D(position), Q(rotation));
+        RefreshCollisionEdges(body);
+    }
 
     public void SetLayerMask(int layer, long mask)
     {
@@ -270,6 +284,8 @@ public sealed class PhysicsWorld : IDisposable
     public void SetBodyPosePreservingVelocity(Body body, Vector3 position, Quaternion rotation)
     {
         body.SetTransform(D(position - rotation.Rotate(V(body.CenterOfMass))), Q(rotation));
+        if (body.IsStatic)
+            RefreshCollisionEdges(body);
         body.Wake();
     }
 
@@ -347,6 +363,7 @@ public sealed class PhysicsWorld : IDisposable
                 body.SetAngularVelocity(F(V(body.AngularVelocity) / (1 + settings.AngularDamping * deltaTime)));
         }
         applySuspension?.Invoke(deltaTime);
+        _stepDuration = deltaTime;
         _simulation.Step(deltaTime);
     }
 
@@ -487,6 +504,8 @@ public sealed class PhysicsWorld : IDisposable
         _disposed = true;
         foreach (var body in _states.Keys) body.Destroy();
         _states.Clear();
+        _collisionShapes.Clear();
+        _collisionEdges.Clear();
         _registrations.Clear();
         _jointRegistrations.Clear();
         StaticCount = 0;

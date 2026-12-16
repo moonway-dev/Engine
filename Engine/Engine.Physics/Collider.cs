@@ -23,7 +23,8 @@ public sealed record PhysicsColliderSpec(
     float WeightScale = 1f,
     float Length = 0f,
     int Layer = -1,
-    bool Convex = false);
+    bool Convex = false,
+    bool SuspensionWheel = false);
 
 [InspectorCategory("Physics", Order = 40)]
 public abstract class Collider : Component

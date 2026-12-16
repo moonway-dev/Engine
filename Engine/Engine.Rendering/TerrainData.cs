@@ -38,6 +38,110 @@ public sealed class TerrainData
         return _heights[z * Width + x];
     }
 
+    public float[,] GetHeights(int xBase, int zBase, int width, int depth)
+    {
+        ValidateRegion(xBase, zBase, width, depth);
+        float[,] heights = new float[depth, width];
+        for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+                heights[z, x] = _heights[(zBase + z) * Width + xBase + x];
+        return heights;
+    }
+
+    public void SetHeights(int xBase, int zBase, float[,] heights)
+    {
+        ArgumentNullException.ThrowIfNull(heights);
+        int depth = heights.GetLength(0);
+        int width = heights.GetLength(1);
+        ValidateRegion(xBase, zBase, width, depth);
+        foreach (float height in heights)
+            if (!float.IsFinite(height))
+                throw new ArgumentOutOfRangeException(nameof(heights));
+        int minX = Width;
+        int minZ = Depth;
+        int maxX = -1;
+        int maxZ = -1;
+        for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+            {
+                int index = (zBase + z) * Width + xBase + x;
+                if (_heights[index] == heights[z, x])
+                    continue;
+                _heights[index] = heights[z, x];
+                minX = Math.Min(minX, xBase + x);
+                minZ = Math.Min(minZ, zBase + z);
+                maxX = Math.Max(maxX, xBase + x);
+                maxZ = Math.Max(maxZ, zBase + z);
+            }
+        if (maxX >= minX)
+            MarkRegionDirty(minX, minZ, maxX, maxZ, heightChanged: true);
+    }
+
+    public float[,,] GetAlphamaps(int xBase, int zBase, int width, int depth)
+    {
+        ValidateRegion(xBase, zBase, width, depth);
+        float[,,] weights = new float[depth, width, LayerCount];
+        for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+                for (int layer = 0; layer < LayerCount; layer++)
+                    weights[z, x, layer] = _layerWeights[((zBase + z) * Width + xBase + x) * LayerCount + layer];
+        return weights;
+    }
+
+    public void SetAlphamaps(int xBase, int zBase, float[,,] weights)
+    {
+        ArgumentNullException.ThrowIfNull(weights);
+        int depth = weights.GetLength(0);
+        int width = weights.GetLength(1);
+        ValidateRegion(xBase, zBase, width, depth);
+        if (weights.GetLength(2) != LayerCount)
+            throw new ArgumentException($"Expected {LayerCount} terrain layers.", nameof(weights));
+        for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+            {
+                float total = 0f;
+                for (int layer = 0; layer < LayerCount; layer++)
+                {
+                    float weight = weights[z, x, layer];
+                    if (!float.IsFinite(weight) || weight < 0f || weight > 1f)
+                        throw new ArgumentOutOfRangeException(nameof(weights));
+                    total += weight;
+                }
+                if (MathF.Abs(total - 1f) > 0.0001f)
+                    throw new ArgumentException("Layer weights must sum to one.", nameof(weights));
+            }
+        int minX = Width;
+        int minZ = Depth;
+        int maxX = -1;
+        int maxZ = -1;
+        for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+            {
+                int start = ((zBase + z) * Width + xBase + x) * LayerCount;
+                bool changed = false;
+                for (int layer = 0; layer < LayerCount; layer++)
+                {
+                    changed |= _layerWeights[start + layer] != weights[z, x, layer];
+                    _layerWeights[start + layer] = weights[z, x, layer];
+                }
+                if (!changed)
+                    continue;
+                minX = Math.Min(minX, xBase + x);
+                minZ = Math.Min(minZ, zBase + z);
+                maxX = Math.Max(maxX, xBase + x);
+                maxZ = Math.Max(maxZ, zBase + z);
+            }
+        if (maxX >= minX)
+            MarkRegionDirty(minX, minZ, maxX, maxZ);
+    }
+
+    private void ValidateRegion(int xBase, int zBase, int width, int depth)
+    {
+        if (width <= 0 || depth <= 0 || xBase < 0 || zBase < 0
+            || (long)xBase + width > Width || (long)zBase + depth > Depth)
+            throw new ArgumentOutOfRangeException(nameof(width), "The region must be inside the terrain heightmap.");
+    }
+
     public float GetPaint(int x, int z)
     {
         return GetLayerWeight(x, z, 1);
@@ -123,22 +227,24 @@ public sealed class TerrainData
         MarkSampleDirty(x, z, heightChanged: true);
     }
 
-    private void MarkSampleDirty(int x, int z, bool heightChanged = false)
+    private void MarkSampleDirty(int x, int z, bool heightChanged = false) => MarkRegionDirty(x, z, x, z, heightChanged);
+
+    private void MarkRegionDirty(int minX, int minZ, int maxX, int maxZ, bool heightChanged = false)
     {
         long revision = ++_revision;
         long heightRevision = heightChanged ? ++_heightRevision : _heightRevision;
         if (_dirtyRegions.Count == 0)
-            _dirtyRegions.Add(new TerrainDirtyRegion(x, z, x, z, revision));
+            _dirtyRegions.Add(new TerrainDirtyRegion(minX, minZ, maxX, maxZ, revision));
         else
         {
             TerrainDirtyRegion dirty = _dirtyRegions[0];
-            _dirtyRegions[0] = new TerrainDirtyRegion(Math.Min(dirty.MinX, x), Math.Min(dirty.MinZ, z), Math.Max(dirty.MaxX, x), Math.Max(dirty.MaxZ, z), revision);
+            _dirtyRegions[0] = new TerrainDirtyRegion(Math.Min(dirty.MinX, minX), Math.Min(dirty.MinZ, minZ), Math.Max(dirty.MaxX, maxX), Math.Max(dirty.MaxZ, maxZ), revision);
         }
         foreach ((int resolution, long[,] revisions) in _chunkRevisions)
-            MarkAffectedChunks(revisions, resolution, x, z, revision);
+            MarkAffectedChunks(revisions, resolution, minX, minZ, maxX, maxZ, revision);
         if (heightChanged)
             foreach ((int resolution, long[,] revisions) in _heightChunkRevisions)
-                MarkAffectedChunks(revisions, resolution, x, z, heightRevision);
+                MarkAffectedChunks(revisions, resolution, minX, minZ, maxX, maxZ, heightRevision);
     }
 
     public float SampleHeight(float u, float v)
@@ -305,14 +411,14 @@ public sealed class TerrainData
 
     private static int GetChunkCount(int samples, int resolution) => Math.Max(1, (samples - 1 + resolution - 1) / resolution);
 
-    private void MarkAffectedChunks(long[,] revisions, int resolution, int x, int z, long revision)
+    private static void MarkAffectedChunks(long[,] revisions, int resolution, int sampleMinX, int sampleMinZ, int sampleMaxX, int sampleMaxZ, long revision)
     {
         int chunksX = revisions.GetLength(0);
         int chunksZ = revisions.GetLength(1);
-        int minX = Math.Max(0, (x - 1) / resolution);
-        int minZ = Math.Max(0, (z - 1) / resolution);
-        int maxX = Math.Min(chunksX - 1, (x + 1) / resolution);
-        int maxZ = Math.Min(chunksZ - 1, (z + 1) / resolution);
+        int minX = Math.Max(0, (sampleMinX - 1) / resolution);
+        int minZ = Math.Max(0, (sampleMinZ - 1) / resolution);
+        int maxX = Math.Min(chunksX - 1, (sampleMaxX + 1) / resolution);
+        int maxZ = Math.Min(chunksZ - 1, (sampleMaxZ + 1) / resolution);
         for (int chunkZ = minZ; chunkZ <= maxZ; chunkZ++)
             for (int chunkX = minX; chunkX <= maxX; chunkX++)
                 revisions[chunkX, chunkZ] = revision;

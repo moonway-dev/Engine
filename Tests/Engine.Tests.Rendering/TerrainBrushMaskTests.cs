@@ -36,6 +36,8 @@ public sealed class TerrainBrushMaskTests
             Assert.Equal(0f, mask.Sample(0f, 0f));
             Assert.Equal(0.5f, mask.Sample(0.5f, 0.5f), 2);
             Assert.Equal(0f, mask.Sample(-0.1f, 0.5f));
+            Assert.Equal(1f, mask.Sample(0f, 0f, 90f), 4);
+            Assert.Equal(0f, mask.Sample(float.NaN, 0.5f));
         }
         finally
         {

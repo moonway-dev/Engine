@@ -43,7 +43,8 @@ internal sealed class TransformGizmo(EditorContext context, Camera camera)
         _selection = selected;
         _handles.Begin(size, mouse, hovered && !cancel);
         bool terrainMode = TerrainSculptTool.Enabled && selected.GetComponent<Terrain>() is { Data: not null } && !context.Document.IsPlaying;
-        bool terrainConsumed = _terrainTool.Update(selected.GetComponent<Terrain>(), _handles, hovered, clicked, down, cancel);
+        bool shift = ImGuiNET.ImGui.GetCurrentContext() != IntPtr.Zero && ImGuiNET.ImGui.GetIO().KeyShift;
+        bool terrainConsumed = _terrainTool.Update(selected.GetComponent<Terrain>(), _handles, hovered, clicked, down, cancel, shift);
         if (!terrainMode)
             DrawTransform(selected.Transform);
         foreach (Component component in selected.Components)

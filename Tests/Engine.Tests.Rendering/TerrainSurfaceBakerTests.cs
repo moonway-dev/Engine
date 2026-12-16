@@ -10,12 +10,12 @@ public sealed class TerrainSurfaceBakerTests
     [Fact]
     public void MissingMaterialsBakeDefaultCheckerPattern()
     {
-        Terrain terrain = CreateTerrain(5, 5, 4, 4, 4);
+        Terrain terrain = CreateTerrain(5, 5, 16, 16, 4);
         byte[][] baked = Bake(terrain, DefaultLayers());
 
-        AssertPixel(baked[0], 0, 0, 0.92f, 0.92f, 0.92f);
-        AssertPixel(baked[0], 64, 0, 0.56f, 0.56f, 0.56f);
-        AssertPixel(baked[0], 64, 64, 0.92f, 0.92f, 0.92f);
+        AssertPixel(baked[0], 0, 0, 0.97f, 0.97f, 0.97f);
+        AssertPixel(baked[0], TerrainSurfaceBaker.Size / 2, 0, 0.78f, 0.78f, 0.78f);
+        AssertPixel(baked[0], TerrainSurfaceBaker.Size / 2, TerrainSurfaceBaker.Size / 2, 0.97f, 0.97f, 0.97f);
         AssertPixel(baked[2], 0, 0, 0.8f, 0.8f, 0.8f);
         AssertPixel(baked[3], 0, 0, 0.5f, 0.5f, 1f);
     }
@@ -30,7 +30,7 @@ public sealed class TerrainSurfaceBakerTests
         layers[2] = Source(new MaterialProperties { AlbedoColor = Vector3.One }, Image(0, 0, 255));
 
         byte[][] baked = Bake(terrain, layers);
-        AssertPixel(baked[0], 64, 64, 0.5f, 0f, 0.5f);
+        AssertPixel(baked[0], TerrainSurfaceBaker.Size / 2, TerrainSurfaceBaker.Size / 2, 0.5f, 0f, 0.5f);
     }
 
     [Fact]
@@ -47,7 +47,8 @@ public sealed class TerrainSurfaceBakerTests
         byte[][] left = TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 0, 0, 2, layers);
         byte[][] right = TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 1, 0, 2, layers);
 
-        Assert.Equal(Pixel(left[0], 127, 64), Pixel(right[0], 0, 64));
+        Assert.Equal(Pixel(left[0], TerrainSurfaceBaker.Size - 1, TerrainSurfaceBaker.Size / 2),
+            Pixel(right[0], 0, TerrainSurfaceBaker.Size / 2));
     }
 
     [Fact]

@@ -112,6 +112,46 @@ public sealed class TerrainPhysicsTests : IDisposable
         Assert.True(_physics.World.RayCast(origin, -Vector3.Up, 20f, out _));
     }
 
+    [Theory]
+    [InlineData(50f, 0f)]
+    [InlineData(350f, 0f)]
+    [InlineData(350f, 0.1f)]
+    public void FastBodyCrossesTerrainChunkSeamsWithoutFalseImpacts(float speed, float slope)
+    {
+        Terrain terrain = _scene.CreateObject("Terrain").AddComponent<Terrain>();
+        terrain.Data = new TerrainData(201, 5);
+        terrain.Width = 201;
+        terrain.Depth = 5;
+        terrain.SizeX = 200f;
+        terrain.SizeZ = 8f;
+        terrain.HeightScale = 1f;
+        terrain.ChunkResolution = 4;
+        terrain.Owner.AddComponent<TerrainCollider>();
+        for (int z = 0; z < terrain.Data.Depth; z++)
+            for (int x = 0; x < terrain.Data.Width; x++)
+                terrain.Data.SetHeight(x, z, x * slope);
+        _physics.Synchronize();
+        PhysicsWorld world = _physics.World;
+        Quaternion rotation = Quaternion.FromAxisAngle(Vector3.UnitZ, MathF.Atan(slope));
+        Vector3 start = new Vector3(5f, 5f * slope, 4f) + rotation.Rotate(new(0f, 0.51f, 0f));
+        var body = world.AddDynamic(start, rotation,
+            [new(PhysicsColliderKind.Box, Vector3.Zero, Quaternion.Identity, new(2f, 1f, 4f), 0f, string.Empty, null)], 1000f);
+        world.ConfigureBody(body, new(LinearDamping: 0f, AngularDamping: 0f));
+        world.SetBodyVelocity(body, rotation.Rotate(new(speed, 0f, 0f)));
+        float previousX = rotation.Inverse.Rotate(start).X;
+        for (int step = 0; step < 30; step++)
+        {
+            world.Step(1f / 60f);
+            Vector3 velocity = rotation.Inverse.Rotate(world.GetBodyLinearVelocity(body));
+            Vector3 position = rotation.Inverse.Rotate(world.GetBodyPosition(body));
+            Assert.InRange(velocity.X, speed - 5f, speed + 0.1f);
+            Assert.InRange(MathF.Abs(velocity.Y), 0f, 0.5f);
+            Assert.InRange(position.Y, 0.49f, 0.52f);
+            Assert.True(position.X - previousX >= velocity.X / 60f - 0.1f);
+            previousX = position.X;
+        }
+    }
+
     [Fact]
     public void TerrainColliderCoversRemainderAndHasNoGapsAcrossChunkSeams()
     {

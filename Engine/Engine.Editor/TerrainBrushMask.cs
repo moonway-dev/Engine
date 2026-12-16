@@ -35,9 +35,19 @@ internal sealed class TerrainBrushMask
         return new TerrainBrushMask(image.Width, image.Height, pixels);
     }
 
+    internal float Sample(float u, float v, float rotation)
+    {
+        float radians = rotation * (MathF.PI / 180f);
+        float cosine = MathF.Cos(radians);
+        float sine = MathF.Sin(radians);
+        float x = u - 0.5f;
+        float y = v - 0.5f;
+        return Sample(x * cosine + y * sine + 0.5f, -x * sine + y * cosine + 0.5f);
+    }
+
     internal float Sample(float u, float v)
     {
-        if (u < 0f || u > 1f || v < 0f || v > 1f)
+        if (!float.IsFinite(u) || !float.IsFinite(v) || u < 0f || u > 1f || v < 0f || v > 1f)
             return 0f;
         float x = u * (_width - 1);
         float y = v * (_height - 1);

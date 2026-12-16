@@ -1,13 +1,29 @@
+using System.Runtime.CompilerServices;
+using Engine.Assets;
 using Engine.Rendering;
 using Engine.Scene;
 using Engine.Editor.DragDrop;
 using Engine.Editor.Models;
 using ImGuiNET;
+using Vector2 = System.Numerics.Vector2;
 
 namespace Engine.Editor.Inspection;
 
 internal static class TerrainInspector
 {
+    private sealed class BrushState
+    {
+        internal string ImportPath = string.Empty;
+        internal string Search = string.Empty;
+        internal string[] Textures = [];
+        internal TerrainBrushMask? Mask;
+        internal AssetReference Texture;
+        internal (long Length, long LastWriteTicks)? Stamp;
+        internal string? Error;
+    }
+
+    private static readonly ConditionalWeakTable<EditorContext, BrushState> States = new();
+    private static readonly string[] ToolNames = ["Raise / Lower", "Lower", "Smooth", "Set Height", "Paint Texture"];
     private static bool _registered;
 
     public static void Register()
@@ -21,74 +37,220 @@ internal static class TerrainInspector
     private static bool Draw(EditorContext context, Terrain terrain)
     {
         ImGui.PushID(terrain.Id.ToString("N"));
-        if (terrain.HeightDataAsset.IsEmpty && ImGui.Button("Create Terrain Data"))
+        DrawData(context, terrain);
+        if (ImGui.BeginTabBar("TerrainTabs"))
         {
-            try
+            if (ImGui.BeginTabItem("Paint"))
             {
-                string directory = Path.Combine(context.Materials.Catalog.RootDirectory, "Terrain");
-                Directory.CreateDirectory(directory);
-                string path = Path.Combine(directory, $"terrain-{terrain.Id:N}.terrain");
-                using (FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                    new TerrainData(terrain.Width, terrain.Depth).Save(stream);
-                AssetReference reference = context.Materials.GetReference(path);
-                InspectorEditing.SetComponentProperty(context, terrain.Id, nameof(Terrain.HeightDataAsset),
-                    component => ((Terrain)component).HeightDataAsset,
-                    (component, value) => ((Terrain)component).HeightDataAsset = value, reference, false);
+                ImGui.BeginDisabled(context.Document.IsPlaying || terrain.Data is null || terrain.HeightDataAsset.IsEmpty);
+                DrawTools(context, terrain);
+                ImGui.EndDisabled();
+                if (terrain.Data is null || terrain.HeightDataAsset.IsEmpty)
+                    ImGui.TextWrapped("Create or assign terrain data to start painting.");
+                ImGui.EndTabItem();
             }
-            catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException)
+            if (ImGui.BeginTabItem("Settings"))
             {
-                context.Error = exception.Message;
+                DrawProperties(context, terrain, "Size", nameof(Terrain.SizeX), nameof(Terrain.SizeZ), nameof(Terrain.HeightScale));
+                DrawProperties(context, terrain, "Rendering", nameof(Terrain.ChunkResolution), nameof(Terrain.LodCount));
+                ImGui.EndTabItem();
             }
+            ImGui.EndTabBar();
         }
-        bool enabled = TerrainSculptTool.Enabled;
-        if (ImGui.Checkbox("Sculpt Terrain", ref enabled))
-            TerrainSculptTool.Enabled = enabled;
-        if (enabled)
+        ImGui.PopID();
+        return true;
+    }
+
+    private static void DrawData(EditorContext context, Terrain terrain)
+    {
+        ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(nameof(Terrain.HeightDataAsset))!);
+        if (terrain.Data is { } data)
+            ImGui.TextDisabled($"Heightmap: {data.Width} x {data.Depth} | Layers: {TerrainData.LayerCount}");
+        if (!terrain.HeightDataAsset.IsEmpty)
+            return;
+        DrawProperties(context, terrain, "New heightmap", nameof(Terrain.Width), nameof(Terrain.Depth));
+        if (!ImGui.Button("Create Terrain Data", new Vector2(-1f, 0f)))
+            return;
+        InspectorEditing.TryMaterialAction(context, () =>
         {
-            TerrainBrush brush = TerrainSculptTool.Brush;
-            if (ImGui.BeginCombo("Brush", brush.ToString()))
+            TerrainData data = new(terrain.Width, terrain.Depth);
+            string directory = Path.Combine(context.Materials.Catalog.RootDirectory, "Terrain");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, $"terrain-{Guid.NewGuid():N}.terrain");
+            using (FileStream stream = new(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                data.Save(stream);
+            AssetReference reference = context.Materials.GetReference(path);
+            InspectorEditing.SetComponentProperty(context, terrain.Id, nameof(Terrain.HeightDataAsset),
+                component => ((Terrain)component).HeightDataAsset,
+                (component, value) => ((Terrain)component).HeightDataAsset = value, reference, false);
+        });
+    }
+
+    private static void DrawTools(EditorContext context, Terrain terrain)
+    {
+        ImGui.Checkbox("Enable painting", ref TerrainSculptTool.Enabled);
+        InspectorEditing.PrepareField("Tool");
+        int tool = (int)TerrainSculptTool.Brush;
+        if (ImGui.Combo("##tool", ref tool, ToolNames, ToolNames.Length))
+            TerrainSculptTool.Brush = (TerrainBrush)tool;
+        if (TerrainSculptTool.Brush == TerrainBrush.Paint)
+            DrawLayers(context, terrain);
+        if (TerrainSculptTool.Brush == TerrainBrush.Flatten)
+        {
+            InspectorEditing.PrepareField("Target height");
+            ImGui.DragFloat("##targetHeight", ref TerrainSculptTool.TargetHeight, 0.1f);
+            ImGui.Checkbox("Sample height on stroke", ref TerrainSculptTool.SampleHeight);
+        }
+        ImGui.SeparatorText("Brush");
+        InspectorEditing.PrepareField("Shape");
+        int preset = (int)TerrainSculptTool.Preset;
+        string[] presets = ["Soft circle", "Hard circle", "Custom texture"];
+        if (ImGui.Combo("##shape", ref preset, presets, presets.Length))
+            TerrainSculptTool.Preset = (TerrainBrushPreset)preset;
+        BrushState state = States.GetValue(context, static _ => new BrushState());
+        if (TerrainSculptTool.Preset == TerrainBrushPreset.Texture)
+            DrawTexture(context, state);
+        DrawPreview(context, state);
+        InspectorEditing.PrepareField("Brush size");
+        float diameter = TerrainSculptTool.Radius * 2f;
+        if (ImGui.DragFloat("##size", ref diameter, 0.1f, 0.2f, 2000f, "%.2f"))
+            TerrainSculptTool.Radius = Math.Clamp(diameter * 0.5f, 0.1f, 1000f);
+        InspectorEditing.PrepareField("Opacity");
+        ImGui.SliderFloat("##opacity", ref TerrainSculptTool.Strength, 0.001f, 1f);
+        InspectorEditing.PrepareField("Rotation");
+        ImGui.SliderFloat("##rotation", ref TerrainSculptTool.Rotation, -180f, 180f, "%.0f deg");
+        InspectorEditing.PrepareField("Spacing");
+        ImGui.SliderFloat("##spacing", ref TerrainSculptTool.Spacing, 0.02f, 1f, "%.2f");
+        ImGui.TextDisabled("LMB: paint | Shift: reverse / smooth | Esc: cancel");
+    }
+
+    private static void DrawLayers(EditorContext context, Terrain terrain)
+    {
+        ImGui.SeparatorText("Texture layers");
+        string[] properties = [nameof(Terrain.BaseMaterial), nameof(Terrain.Layer1Material), nameof(Terrain.Layer2Material), nameof(Terrain.Layer3Material)];
+        for (int i = 0; i < properties.Length; i++)
+        {
+            ImGui.PushID(i);
+            if (ImGui.RadioButton(i == 0 ? "Base" : $"Layer {i}", TerrainSculptTool.PaintLayer == i))
+                TerrainSculptTool.PaintLayer = i;
+            ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(properties[i])!);
+            ImGui.PopID();
+        }
+    }
+
+    private static void DrawTexture(EditorContext context, BrushState state)
+    {
+        AssetReference reference = TerrainSculptTool.BrushTexture;
+        string name = string.Empty;
+        if (!reference.IsEmpty)
+        {
+            try { name = Path.GetFileName(context.Materials.ResolvePath(reference)); }
+            catch (Exception exception) when (exception is IOException or ArgumentException) { state.Error = exception.Message; }
+        }
+        AssetDragPayload? dropped = AssetDropField.Draw("BrushTexture", name, AssetKind.Texture);
+        if (dropped is { } texture)
+            TerrainSculptTool.BrushTexture = context.Materials.GetReference(texture.RelativePath);
+        if (ImGui.Button("Choose texture"))
+        {
+            state.Textures = AssetCatalog.EnumerateProjectFiles(context.AssetsRoot)
+                .Where(path => ProjectBrowserModel.Classify(path) == AssetKind.Texture)
+                .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            ImGui.OpenPopup("BrushTextures");
+        }
+        ImGui.SameLine();
+        if (ImGui.Button("Import brush..."))
+            ImGui.OpenPopup("ImportBrush");
+        if (ImGui.BeginPopup("BrushTextures"))
+        {
+            ImGui.InputTextWithHint("##search", "Search textures", ref state.Search, 256);
+            ImGui.BeginChild("##textures", new Vector2(320f, 220f));
+            foreach (string path in state.Textures)
             {
-                foreach (TerrainBrush value in Enum.GetValues<TerrainBrush>())
-                    if (ImGui.Selectable(value.ToString(), value == brush))
-                        TerrainSculptTool.Brush = value;
-                ImGui.EndCombo();
-            }
-            if (TerrainSculptTool.Brush == TerrainBrush.Paint)
-            {
-                AssetReference[] materials = [terrain.BaseMaterial, terrain.Layer1Material, terrain.Layer2Material, terrain.Layer3Material];
-                int selected = Math.Clamp(TerrainSculptTool.PaintLayer, 0, materials.Length - 1);
-                string label = selected == 0 && materials[0].IsEmpty ? "Base (checker)" : $"Layer {selected}";
-                if (ImGui.BeginCombo("Paint material", label))
+                string relative = Path.GetRelativePath(context.AssetsRoot, path);
+                if (!relative.Contains(state.Search, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (ImGui.Selectable(relative))
                 {
-                    for (int i = 0; i < materials.Length; i++)
-                    {
-                        string name = i == 0 && materials[i].IsEmpty ? "Base (checker)" : $"Layer {i}: {(materials[i].IsEmpty ? "None" : materials[i].Key)}";
-                        if (ImGui.Selectable(name, i == selected))
-                            TerrainSculptTool.PaintLayer = i;
-                    }
-                    ImGui.EndCombo();
+                    TerrainSculptTool.BrushTexture = context.Materials.GetReference(path);
+                    ImGui.CloseCurrentPopup();
                 }
             }
-            TerrainBrushPreset preset = TerrainSculptTool.Preset;
-            if (ImGui.BeginCombo("Brush texture", preset.ToString()))
-            {
-                foreach (TerrainBrushPreset value in Enum.GetValues<TerrainBrushPreset>())
-                    if (ImGui.Selectable(value.ToString(), value == preset))
-                        TerrainSculptTool.Preset = value;
-                ImGui.EndCombo();
-            }
-            if (TerrainSculptTool.Preset == TerrainBrushPreset.Texture)
-            {
-                AssetDragPayload? dropped = AssetDropField.Draw("terrainBrushTexture", TerrainSculptTool.BrushTexture.IsEmpty
-                    ? string.Empty : TerrainSculptTool.BrushTexture.Key, AssetKind.Texture);
-                if (dropped is { } texture)
-                    TerrainSculptTool.BrushTexture = new AssetReference(texture.RelativePath);
-            }
-            ImGui.SliderFloat("Radius", ref TerrainSculptTool.Radius, 0.1f, 100f);
-            ImGui.SliderFloat("Strength", ref TerrainSculptTool.Strength, 0.001f, 1f);
+            ImGui.EndChild();
+            ImGui.EndPopup();
         }
-        ImGui.Separator();
-        ImGui.PopID();
-        return false;
+        if (ImGui.BeginPopup("ImportBrush"))
+        {
+            ImGui.TextUnformatted("Import a grayscale or RGBA brush image");
+            ImGui.SetNextItemWidth(360f);
+            ImGui.InputTextWithHint("##path", "Absolute image path", ref state.ImportPath, 2048);
+            if (ImGui.Button("Import"))
+            {
+                try
+                {
+                    ImageLoader.Load(state.ImportPath);
+                    string directory = Path.Combine(context.AssetsRoot, "Terrain", "Brushes");
+                    Directory.CreateDirectory(directory);
+                    string path = ProjectAssetImporter.Import(state.ImportPath, directory);
+                    TerrainSculptTool.BrushTexture = context.Materials.GetReference(path);
+                    state.Error = null;
+                    ImGui.CloseCurrentPopup();
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    state.Error = exception.Message;
+                }
+            }
+            ImGui.EndPopup();
+        }
+    }
+
+    private static void DrawPreview(EditorContext context, BrushState state)
+    {
+        TerrainBrushMask? mask = TerrainSculptTool.Preset == TerrainBrushPreset.Hard ? TerrainBrushMask.Hard : TerrainBrushMask.Soft;
+        if (TerrainSculptTool.Preset == TerrainBrushPreset.Texture)
+        {
+            mask = null;
+            if (!TerrainSculptTool.BrushTexture.IsEmpty)
+            {
+                try
+                {
+                    var stamp = Engine.Core.VirtualFileSystem.TryGetStamp(context.Materials.ResolvePath(TerrainSculptTool.BrushTexture));
+                    if (state.Texture != TerrainSculptTool.BrushTexture || state.Stamp != stamp)
+                    {
+                        state.Texture = TerrainSculptTool.BrushTexture;
+                        state.Stamp = stamp;
+                        state.Mask = null;
+                        state.Mask = TerrainBrushMask.Load(context, state.Texture);
+                        state.Error = null;
+                    }
+                    mask = state.Mask;
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    state.Error = exception.Message;
+                }
+            }
+        }
+        Vector2 origin = ImGui.GetCursorScreenPos();
+        const int samples = 32;
+        const float cell = 3f;
+        for (int y = 0; y < samples; y++)
+            for (int x = 0; x < samples; x++)
+            {
+                float value = mask?.Sample((x + 0.5f) / samples, (y + 0.5f) / samples, TerrainSculptTool.Rotation) ?? 0f;
+                uint color = ImGui.ColorConvertFloat4ToU32(new(value, value, value, 1f));
+                Vector2 start = origin + new Vector2(x * cell, y * cell);
+                ImGui.GetWindowDrawList().AddRectFilled(start, start + new Vector2(cell), color);
+            }
+        ImGui.Dummy(new Vector2(samples * cell));
+        if (state.Error is { } error)
+            ImGui.TextWrapped(error);
+    }
+
+    private static void DrawProperties(EditorContext context, Terrain terrain, string title, params string[] names)
+    {
+        ImGui.SeparatorText(title);
+        foreach (string name in names)
+            ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(name)!);
     }
 }

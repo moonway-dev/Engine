@@ -6,6 +6,39 @@ namespace Engine.Tests.Rendering;
 public sealed class TerrainDataTests
 {
     [Fact]
+    public void HeightRegionsUseRowMajorCoordinatesAndRejectInvalidWritesAtomically()
+    {
+        var data = new TerrainData(6, 5);
+        float[,] values = { { 1f, 2f, 3f }, { 4f, 5f, 6f } };
+        data.SetHeights(2, 1, values);
+        Assert.Equal(1f, data.GetHeight(2, 1));
+        Assert.Equal(6f, data.GetHeight(4, 2));
+        Assert.Equal(0f, data.GetHeight(1, 1));
+        Assert.Equal(values.Cast<float>(), data.GetHeights(2, 1, 3, 2).Cast<float>());
+        long revision = data.Revision;
+        float[,] invalid = { { 100f, float.NaN } };
+        Assert.Throws<ArgumentOutOfRangeException>(() => data.SetHeights(2, 1, invalid));
+        Assert.Equal(revision, data.Revision);
+        Assert.Equal(1f, data.GetHeight(2, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => data.GetHeights(5, 1, 2, 1));
+    }
+
+    [Fact]
+    public void AlphamapRegionsPreserveHeightRevisionsAndRejectInvalidWritesAtomically()
+    {
+        var data = new TerrainData(5, 5);
+        float[,,] values = { { { 0.1f, 0.2f, 0.3f, 0.4f }, { 0f, 0f, 1f, 0f } } };
+        data.SetAlphamaps(2, 1, values);
+        Assert.Equal(values.Cast<float>(), data.GetAlphamaps(2, 1, 2, 1).Cast<float>());
+        Assert.Equal(0, data.GetHeightChunkRevision(0, 0, 4));
+        long revision = data.Revision;
+        values[0, 0, 0] = 0.5f;
+        Assert.Throws<ArgumentException>(() => data.SetAlphamaps(2, 1, values));
+        Assert.Equal(revision, data.Revision);
+        Assert.Equal(0.1f, data.GetLayerWeight(2, 1, 0));
+    }
+
+    [Fact]
     public void SaveAndLoadPreservesDimensionsAndHeights()
     {
         var source = new TerrainData(3, 2);

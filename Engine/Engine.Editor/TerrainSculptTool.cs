@@ -17,6 +17,12 @@ internal sealed class TerrainSculptTool(EditorContext context)
     internal static int PaintLayer = 1;
     internal static float Radius = 5f;
     internal static float Strength = 0.25f;
+    internal static float Rotation;
+    internal static float Spacing = 0.1f;
+    internal static float TargetHeight;
+    internal static bool SampleHeight = true;
+    private TerrainBrush _strokeBrush;
+    private bool _reverse;
     private Terrain? _terrain;
     private TerrainData? _data;
     private readonly Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> _before = [];
@@ -27,16 +33,20 @@ internal sealed class TerrainSculptTool(EditorContext context)
     private AssetReference _loadedBrush;
     private (long Length, long LastWriteTicks)? _brushStamp;
 
-    internal bool Update(Terrain? terrain, SceneHandles handles, bool hovered, bool clicked, bool down, bool cancel)
+    internal bool Update(Terrain? terrain, SceneHandles handles, bool hovered, bool clicked, bool down, bool cancel, bool shift = false)
     {
-        bool enabled = Enabled && !context.Document.IsPlaying && terrain is { IsActiveInHierarchy: true, Data: not null };
-        if (_terrain is not null && (!enabled || !ReferenceEquals(_terrain, terrain)))
+        _reverse = shift;
+        _strokeBrush = shift && Brush is TerrainBrush.Smooth or TerrainBrush.Flatten ? TerrainBrush.Smooth : Brush;
+        bool enabled = Enabled && !context.Document.IsPlaying && terrain is { IsActiveInHierarchy: true, Data: not null }
+            && !terrain.HeightDataAsset.IsEmpty;
+        if (_terrain is not null && (!enabled || !ReferenceEquals(_terrain, terrain) || !ReferenceEquals(_data, terrain!.Data)))
             Cancel();
         if (terrain is not null)
         {
             terrain.BrushPreview = enabled && hovered;
             terrain.BrushRadius = Radius;
             terrain.BrushSquare = Preset == TerrainBrushPreset.Texture;
+            terrain.BrushRotation = Rotation;
         }
         if (!enabled || terrain is null)
             return false;
@@ -67,14 +77,14 @@ internal sealed class TerrainSculptTool(EditorContext context)
             _dragging = true;
             _last = point;
             Vector3 local = Vector3.TransformPoint(point, terrain.Transform.WorldMatrix.Invert());
-            _flatten = local.Y / MathF.Max(MathF.Abs(terrain.HeightScale), 1e-6f);
+            _flatten = (SampleHeight ? local.Y : TargetHeight) / MathF.Max(MathF.Abs(terrain.HeightScale), 1e-6f);
             Stamp(point);
         }
-        else if (_dragging && down && hit)
+        else if (_dragging && down && hovered && hit)
         {
             Vector3 delta = point - _last;
             float distance = delta.Length;
-            float step = MathF.Max(Radius * 0.2f, 0.01f);
+            float step = MathF.Max(Radius * 2f * Spacing, 0.01f);
             int count = Math.Min((int)(distance / step), 1024);
             if (count > 0)
             {
@@ -141,31 +151,41 @@ internal sealed class TerrainSculptTool(EditorContext context)
         }
         else
             mask = Preset == TerrainBrushPreset.Hard ? TerrainBrushMask.Hard : TerrainBrushMask.Soft;
-        int minX = Math.Clamp((int)MathF.Floor((local.X - radius) / sx), 0, data.Width - 1);
-        int maxX = Math.Clamp((int)MathF.Ceiling((local.X + radius) / sx), 0, data.Width - 1);
-        int minZ = Math.Clamp((int)MathF.Floor((local.Z - radius) / sz), 0, data.Depth - 1);
-        int maxZ = Math.Clamp((int)MathF.Ceiling((local.Z + radius) / sz), 0, data.Depth - 1);
+        float scaleX = MathF.Max(Vector3.TransformDirection(Vector3.UnitX, terrain.Transform.WorldMatrix).Length, 1e-6f);
+        float scaleZ = MathF.Max(Vector3.TransformDirection(Vector3.UnitZ, terrain.Transform.WorldMatrix).Length, 1e-6f);
+        float extent = Preset == TerrainBrushPreset.Texture ? radius * 1.414214f : radius;
+        int minX = Math.Clamp((int)MathF.Floor((local.X - extent / scaleX) / sx), 0, data.Width - 1);
+        int maxX = Math.Clamp((int)MathF.Ceiling((local.X + extent / scaleX) / sx), 0, data.Width - 1);
+        int minZ = Math.Clamp((int)MathF.Floor((local.Z - extent / scaleZ) / sz), 0, data.Depth - 1);
+        int maxZ = Math.Clamp((int)MathF.Ceiling((local.Z + extent / scaleZ) / sz), 0, data.Depth - 1);
+        float radians = Rotation * (MathF.PI / 180f);
+        float cosine = MathF.Cos(radians);
+        float sine = MathF.Sin(radians);
+        float heightStep = 1f / MathF.Max(MathF.Abs(terrain.HeightScale), 1e-6f);
         List<(int X, int Z, float Height, float Paint)> changes = [];
         for (int z = minZ; z <= maxZ; z++)
         for (int x = minX; x <= maxX; x++)
         {
-            float dx = (x * sx - local.X) / radius;
-            float dz = (z * sz - local.Z) / radius;
-            float weight = Math.Clamp(Strength, 0f, 1f) * mask.Sample(dx * 0.5f + 0.5f, dz * 0.5f + 0.5f);
+            float dx = (x * sx - local.X) * scaleX / radius;
+            float dz = (z * sz - local.Z) * scaleZ / radius;
+            float u = (dx * cosine + dz * sine) * 0.5f + 0.5f;
+            float v = (-dx * sine + dz * cosine) * 0.5f + 0.5f;
+            float weight = Math.Clamp(Strength, 0f, 1f) * mask.Sample(u, v);
             if (weight <= 0f)
                 continue;
             float height = data.GetHeight(x, z);
             int layer = Math.Clamp(PaintLayer, 0, TerrainData.LayerCount - 1);
             float paint = data.GetLayerWeight(x, z, layer);
-            float target = Brush switch
+            float direction = _reverse ? -1f : 1f;
+            float target = _strokeBrush switch
             {
-                TerrainBrush.Raise => height + weight,
-                TerrainBrush.Lower => height - weight,
+                TerrainBrush.Raise => height + weight * heightStep * direction,
+                TerrainBrush.Lower => height - weight * heightStep * direction,
                 TerrainBrush.Flatten => float.Lerp(height, _flatten, weight),
                 TerrainBrush.Smooth => float.Lerp(height, Average(data, x, z), weight),
                 _ => height,
             };
-            float nextPaint = Brush == TerrainBrush.Paint ? Math.Clamp(paint + weight, 0f, 1f) : paint;
+            float nextPaint = _strokeBrush == TerrainBrush.Paint ? Math.Clamp(paint + weight * direction, 0f, 1f) : paint;
             if (target != height || nextPaint != paint)
                 changes.Add((x, z, target, nextPaint));
         }
@@ -173,7 +193,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
         {
             _before.TryAdd((change.X, change.Z), (data.GetHeight(change.X, change.Z), data.GetLayerWeights(change.X, change.Z)));
             data.SetHeight(change.X, change.Z, change.Height);
-            if (Brush == TerrainBrush.Paint)
+            if (_strokeBrush == TerrainBrush.Paint)
                 data.SetLayerWeight(change.X, change.Z, Math.Clamp(PaintLayer, 0, TerrainData.LayerCount - 1), change.Paint);
         }
     }

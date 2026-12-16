@@ -12,11 +12,11 @@ public sealed class Terrain : Component
     public AssetReference HeightDataAsset { get; set; }
 
     [InspectorGroup("Terrain")]
-    [InspectorRange(1f, 65536f)]
+    [InspectorRange(2f, 65536f)]
     public int Width { get; set; } = 257;
 
     [InspectorGroup("Terrain")]
-    [InspectorRange(1f, 65536f)]
+    [InspectorRange(2f, 65536f)]
     public int Depth { get; set; } = 257;
 
     [InspectorGroup("Terrain")]
@@ -71,6 +71,10 @@ public sealed class Terrain : Component
     [InspectorHidden]
     public bool BrushSquare { get; set; }
 
+    [SceneIgnore]
+    [InspectorHidden]
+    public float BrushRotation { get; set; }
+
     public override void OnSceneGUI(SceneHandles handles)
     {
         if (!BrushPreview || !Raycast(handles.RayOrigin, handles.RayDirection, out Vector3 hit))
@@ -81,8 +85,9 @@ public sealed class Terrain : Component
             handles.Circle(hit, Transform.Rotation.Rotate(Vector3.Up), BrushRadius);
         else
         {
-            Vector3 x = Transform.Rotation.Rotate(Vector3.UnitX) * BrushRadius;
-            Vector3 z = Transform.Rotation.Rotate(Vector3.UnitZ) * BrushRadius;
+            Quaternion rotation = Transform.Rotation * Quaternion.FromAxisAngle(Vector3.Up, BrushRotation * (MathF.PI / 180f));
+            Vector3 x = rotation.Rotate(Vector3.UnitX) * BrushRadius;
+            Vector3 z = rotation.Rotate(Vector3.UnitZ) * BrushRadius;
             handles.Line(hit - x - z, hit + x - z);
             handles.Line(hit + x - z, hit + x + z);
             handles.Line(hit + x + z, hit - x + z);
@@ -96,6 +101,15 @@ public sealed class Terrain : Component
         Data = TerrainData.FromStream(stream);
         Width = Data.Width;
         Depth = Data.Depth;
+    }
+
+    public float SampleHeight(Vector3 worldPosition)
+    {
+        if (Data is not { } data)
+            throw new InvalidOperationException("Terrain data is not loaded.");
+        Vector3 local = Vector3.TransformPoint(worldPosition, Transform.WorldMatrix.Invert());
+        float height = data.SampleHeight(local.X / SizeX, local.Z / SizeZ) * HeightScale;
+        return Vector3.TransformPoint(new Vector3(local.X, height, local.Z), Transform.WorldMatrix).Y;
     }
 
     public bool Raycast(Vector3 origin, Vector3 direction, out Vector3 hit, float maxDistance = 100000f)

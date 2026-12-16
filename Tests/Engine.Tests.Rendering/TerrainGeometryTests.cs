@@ -74,6 +74,18 @@ public sealed class TerrainGeometryTests
         Assert.Equal(new Vector3(14f, 3f, -1f), hit);
     }
 
+    [Fact]
+    public void SampleHeightUsesWorldCoordinatesAndTerrainHeightScale()
+    {
+        Terrain terrain = CreateTerrain(3, 3, 2);
+        terrain.Data!.SetHeights(0, 0, new float[,] { { 0f, 1f, 2f }, { 0f, 1f, 2f }, { 0f, 1f, 2f } });
+        terrain.HeightScale = 4f;
+        terrain.Transform.Position = new Vector3(10f, 3f, -4f);
+        terrain.Transform.LocalScale = new Vector3(2f, 3f, 2f);
+        Assert.Equal(15f, terrain.SampleHeight(new Vector3(12f, 100f, -2f)), 4);
+        Assert.Equal(27f, terrain.SampleHeight(new Vector3(30f, 0f, -2f)), 4);
+    }
+
     private static Terrain CreateTerrain(int width, int depth, int chunkResolution)
     {
         var scene = new Scene.Scene("Terrain geometry tests");

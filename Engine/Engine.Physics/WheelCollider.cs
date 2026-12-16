@@ -263,11 +263,14 @@ public sealed class WheelCollider : Component
         return Owner.Parent ?? Owner;
     }
 
-    private void RecordVisual(float travel)
+    private void RecordVisual(float travel, bool advancePrevious)
     {
-        PreviousTravel = HasVisual ? LastTravel : travel;
-        PreviousRoll = HasVisual ? LastRoll : _rollAngle;
-        PreviousSteer = HasVisual ? LastSteer : SteerAngle;
+        if (advancePrevious)
+        {
+            PreviousTravel = HasVisual ? LastTravel : travel;
+            PreviousRoll = HasVisual ? LastRoll : _rollAngle;
+            PreviousSteer = HasVisual ? LastSteer : SteerAngle;
+        }
         LastTravel = travel;
         LastRoll = _rollAngle;
         LastSteer = SteerAngle;
@@ -450,7 +453,8 @@ public sealed class WheelCollider : Component
         Transform chassisTransform,
         Transform wheelTransform,
         float sprungMass,
-        float deltaTime)
+        float deltaTime,
+        bool advanceVisual = true)
     {
         IsGrounded = false;
         Compression = 0f;
@@ -494,7 +498,7 @@ public sealed class WheelCollider : Component
                 world.ApplyImpulseAtPoint(chassisBody, result.SuspensionForce * deltaTime, result.SuspensionPoint ?? anchor);
                 world.ApplyImpulseAtPoint(chassisBody, result.TireForce * deltaTime, result.TirePoint ?? point);
             }
-            RecordVisual(travel);
+            RecordVisual(travel, advanceVisual);
             UpdateVisual(wheelTransform, chassisRotation, anchor, down, travel, up, steerRotation, LastRoll);
             return;
         }
@@ -506,7 +510,7 @@ public sealed class WheelCollider : Component
                 SlipFraction = 1f;
             _smoothedCompression = MathUtil.Lerp(_smoothedCompression, 0f, MathUtil.Clamp(deltaTime * TireComplianceRate, 0f, 1f));
             float travelVisual = SuspensionDistance - _smoothedCompression;
-            RecordVisual(travelVisual);
+            RecordVisual(travelVisual, advanceVisual);
             UpdateVisual(wheelTransform, chassisRotation, anchor, down, travelVisual, up, steerRotation, LastRoll);
             return;
         }
@@ -583,7 +587,7 @@ public sealed class WheelCollider : Component
             _rollAngle -= _spinAngularVelocity * deltaTime;
         }
         float groundedTravel = SuspensionDistance - _smoothedCompression;
-        RecordVisual(groundedTravel);
+        RecordVisual(groundedTravel, advanceVisual);
         UpdateVisual(wheelTransform, chassisRotation, anchor, down, groundedTravel, up, steerRotation, LastRoll);
     }
 
