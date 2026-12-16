@@ -242,7 +242,17 @@ public sealed partial class UiModule : IUpdatableModule, IDisposable
         }
     }
 
-    public void DetachScene(Engine.Scene.Scene scene) => _scenes.Remove(scene);
+    public void DetachScene(Engine.Scene.Scene scene)
+    {
+        if (!_scenes.Remove(scene))
+            return;
+        for (int index = _documents.Count - 1; index >= 0; index--)
+        {
+            DocumentEntry entry = _documents[index];
+            if (entry.Document.Owner is { } owner && ReferenceEquals(owner.Scene, scene))
+                DestroyEntry(entry);
+        }
+    }
 
     public UiOverlayDocument? ShowOverlay(string resourceName, string baseUri, int sortOrder = 0)
     {

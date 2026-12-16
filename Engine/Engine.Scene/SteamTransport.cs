@@ -24,10 +24,13 @@ public sealed class SteamTransport : NetworkTransportComponent, ISceneRuntimeCom
 
     public void OnPlayStart()
     {
+        InitializationError = string.Empty;
         if (!IsActiveInHierarchy) return;
         try { SteamPlatform.Initialize(AppId > 0 ? (uint)AppId : throw new InvalidOperationException("Steam App ID must be positive.")); }
-        catch (InvalidOperationException exception) { InitializationError = exception.Message; }
+        catch (Exception exception) when (exception is InvalidOperationException or TimeoutException) { InitializationError = exception.Message; }
     }
+
+    protected internal override void OnPlayStop() => SteamPlatform.Shutdown();
 
     public bool OpenInviteOverlay() => SteamPlatform.OpenInviteOverlay();
 

@@ -785,7 +785,28 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public void AttachScene(Scene.Scene scene)
     {
-        _attachedScene = scene ?? throw new ArgumentNullException(nameof(scene));
+        ArgumentNullException.ThrowIfNull(scene);
+        ClearScene();
+        _attachedScene = scene;
+        SkyColor = scene.SkyColor;
+        _skyboxMode = scene.SkyboxMode;
+    }
+
+    public void DetachScene(Scene.Scene scene)
+    {
+        if (ReferenceEquals(_attachedScene, scene))
+            ClearScene();
+    }
+
+    private void ClearScene()
+    {
+        if (_attachedScene is not null)
+        {
+            _rhi?.WaitIdle();
+            ReleaseSkinPalettes(_attachedScene);
+        }
+        _attachedScene = null;
+        ClearTerrainMeshes();
         foreach (RenderItem item in AllSceneItems())
             _items.Remove(item);
         _sceneItems.Clear();
@@ -801,8 +822,6 @@ public sealed partial class RendererModule : IUpdatableModule
         _warmedTrailMaterials.Clear();
         _lights.Clear();
         _activeLights = [];
-        SkyColor = scene.SkyColor;
-        _skyboxMode = scene.SkyboxMode;
         _cloudWindPhase = 0f;
         ResetTemporalHistory();
         _scenePreviousModels.Clear();
@@ -877,6 +896,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _context = context;
         _log = context.Logging.CreateLogger(LogCategory);
         ComponentRegistry.RegisterGlobal(() => new MeshRenderer());
+        ComponentRegistry.RegisterGlobal(() => new Terrain());
         ComponentRegistry.RegisterGlobal(() => new SkinnedMeshRenderer());
         ComponentRegistry.RegisterGlobal(() => new PostProcessStack());
         ComponentRegistry.RegisterGlobal(() => new ParticleSystem());
@@ -4031,6 +4051,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 SyncMaterial(component, partIndex, item.Material, part.Properties, part.MaterialAsset, created);
             }
         }
+        SyncTerrains();
         CollectSkinningDispatches();
     }
 
@@ -4163,6 +4184,9 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private IEnumerable<RenderItem> AllSceneItems()
     {
+        foreach (TerrainState state in _terrainStates.Values)
+            foreach (TerrainChunk chunk in state.Chunks.Values)
+                yield return chunk.Item;
         foreach (List<RenderItem?> items in _sceneItems.Values)
         {
             foreach (RenderItem? item in items)
@@ -4790,6 +4814,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 + $"observed {PresentedFrameCount} presents ({PresentedFrameCount - _generatedPresentCount} real, {_generatedPresentCount} generated).");
         StopFrameGeneration("the renderer shut down.");
         _rhi?.WaitIdle();
+        ClearTerrainMeshes();
         DisposePresentationTextures();
         DisposeVendorShaders();
         foreach (List<IDescriptorSet> frameSets in _frameSets)

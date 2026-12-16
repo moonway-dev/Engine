@@ -317,6 +317,7 @@ public static class AssetBundler
             || extension.Equals(".mat", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".anim", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".animlib", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".terrain", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".prefab", StringComparison.OrdinalIgnoreCase);
     }
 

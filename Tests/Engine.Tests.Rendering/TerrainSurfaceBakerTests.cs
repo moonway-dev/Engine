@@ -1,0 +1,111 @@
+using Engine.Mathematics;
+using Engine.Rendering;
+using Engine.Scene;
+using Xunit;
+
+namespace Engine.Tests.Rendering;
+
+public sealed class TerrainSurfaceBakerTests
+{
+    [Fact]
+    public void MissingMaterialsBakeDefaultCheckerPattern()
+    {
+        Terrain terrain = CreateTerrain(5, 5, 4, 4, 4);
+        byte[][] baked = Bake(terrain, DefaultLayers());
+
+        AssertPixel(baked[0], 0, 0, 0.92f, 0.92f, 0.92f);
+        AssertPixel(baked[0], 64, 0, 0.56f, 0.56f, 0.56f);
+        AssertPixel(baked[0], 64, 64, 0.92f, 0.92f, 0.92f);
+        AssertPixel(baked[2], 0, 0, 0.8f, 0.8f, 0.8f);
+        AssertPixel(baked[3], 0, 0, 0.5f, 0.5f, 1f);
+    }
+
+    [Fact]
+    public void PaintedWeightsBlendTwoDistinctTexturedMaterials()
+    {
+        Terrain terrain = CreateTerrain(3, 3, 2, 2, 2);
+        terrain.Data!.SetLayerWeights(1, 1, (0f, 0.5f, 0.5f, 0f));
+        TerrainLayerSource[] layers = DefaultLayers();
+        layers[1] = Source(new MaterialProperties { AlbedoColor = Vector3.One }, Image(255, 0, 0));
+        layers[2] = Source(new MaterialProperties { AlbedoColor = Vector3.One }, Image(0, 0, 255));
+
+        byte[][] baked = Bake(terrain, layers);
+        AssertPixel(baked[0], 64, 64, 0.5f, 0f, 0.5f);
+    }
+
+    [Fact]
+    public void ChunkSeamUsesContinuousTextureCoordinates()
+    {
+        Terrain terrain = CreateTerrain(8, 3, 7, 2, 2);
+        TerrainLayerSource[] layers = DefaultLayers();
+        layers[0] = Source(new MaterialProperties { AlbedoColor = Vector3.One, UvScale = new Vector2(3f, 1f), UvOffset = new Vector2(0.17f, 0f) },
+            new TerrainImage([
+                255, 0, 0, 255, 0, 255, 0, 255,
+                0, 0, 255, 255, 255, 255, 0, 255,
+            ], 2, 2));
+
+        byte[][] left = TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 0, 0, 2, layers);
+        byte[][] right = TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 1, 0, 2, layers);
+
+        Assert.Equal(Pixel(left[0], 127, 64), Pixel(right[0], 0, 64));
+    }
+
+    [Fact]
+    public void BakerCombinesMetallicRoughnessAndNormalMaps()
+    {
+        Terrain terrain = CreateTerrain(2, 2, 1, 1, 1);
+        TerrainLayerSource[] layers = DefaultLayers();
+        layers[0] = Source(new MaterialProperties
+        {
+            AlbedoColor = Vector3.One,
+            Metallic = 0.8f,
+            MetallicChannel = TextureChannel.B,
+            Roughness = 0.6f,
+            RoughnessChannel = TextureChannel.G,
+        }, Image(0, 0, 128), metallic: Image(255, 64, 128), roughness: Image(255, 64, 255), normal: Image(255, 128, 128));
+
+        byte[][] baked = Bake(terrain, layers);
+        AssertPixel(baked[1], 64, 64, 0.4f, 0.4f, 0.4f);
+        AssertPixel(baked[2], 64, 64, 0.15f, 0.15f, 0.15f);
+        AssertPixel(baked[3], 64, 64, 1f, 0.5f, 0.5f);
+    }
+
+    private static Terrain CreateTerrain(int width, int depth, float sizeX, float sizeZ, int resolution)
+    {
+        var scene = new Scene.Scene("Terrain surface baker tests");
+        Terrain terrain = scene.CreateObject("Terrain").AddComponent<Terrain>();
+        terrain.Data = new TerrainData(width, depth);
+        terrain.Width = width;
+        terrain.Depth = depth;
+        terrain.SizeX = sizeX;
+        terrain.SizeZ = sizeZ;
+        terrain.ChunkResolution = resolution;
+        return terrain;
+    }
+
+    private static TerrainLayerSource[] DefaultLayers() => Enumerable.Range(0, TerrainData.LayerCount)
+        .Select(_ => new TerrainLayerSource(null, null, null, null, null, null, null)).ToArray();
+
+    private static byte[][] Bake(Terrain terrain, TerrainLayerSource[] layers) =>
+        TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 0, 0, terrain.ChunkResolution, layers);
+
+    private static TerrainLayerSource Source(MaterialProperties properties, TerrainImage? albedo, TerrainImage? metallic = null,
+        TerrainImage? roughness = null, TerrainImage? normal = null) =>
+        new(properties, albedo, metallic, roughness, normal, null, null);
+
+    private static TerrainImage Image(byte r, byte g, byte b) => new([r, g, b, 255], 1, 1);
+
+    private static byte[] Pixel(byte[] image, int x, int y)
+    {
+        int index = (y * TerrainSurfaceBaker.Size + x) * 4;
+        return image[index..(index + 4)];
+    }
+
+    private static void AssertPixel(byte[] image, int x, int y, float r, float g, float b)
+    {
+        byte[] actual = Pixel(image, x, y);
+        Assert.InRange(Math.Abs(actual[0] / 255f - r), 0f, 0.02f);
+        Assert.InRange(Math.Abs(actual[1] / 255f - g), 0f, 0.02f);
+        Assert.InRange(Math.Abs(actual[2] / 255f - b), 0f, 0.02f);
+    }
+}

@@ -62,6 +62,20 @@ public sealed class EditorOverlay : IDisposable
 
     public bool ViewportHovered => _sceneView.IsHovered;
 
+    internal bool TerrainCursorActive
+    {
+        get
+        {
+            if (!TerrainSculptTool.Enabled || _context.Document.IsPlaying || !_sceneView.IsHovered
+                || _sceneView.Navigating || _sceneView.OverlayItemActive
+                || _context.Document.SelectedObject?.GetComponent<Terrain>() is not { IsActiveInHierarchy: true, Data: not null } terrain)
+                return false;
+            var mouse = _sceneView.MouseNormalized;
+            PickingRay ray = ScenePicking.CreateRay(_renderer.EditorCamera, new Vector2(mouse.X, mouse.Y));
+            return terrain.Raycast(ray.Origin, ray.Direction, out _);
+        }
+    }
+
     public System.Numerics.Vector2 SceneViewCenter => _sceneView.ImageMinimum + _sceneView.ImageSize * 0.5f;
 
     public System.Numerics.Vector2 GameViewCenter => _gameView.ImageMinimum + _gameView.ImageSize * 0.5f;

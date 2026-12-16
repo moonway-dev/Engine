@@ -20,6 +20,7 @@ public enum AssetKind
     Audio,
     InputActions,
     PanelSettings,
+    TerrainData,
 }
 
 public sealed record AssetEntry(
@@ -164,6 +165,7 @@ public sealed class ProjectBrowserModel
             ".cs" => AssetKind.Script,
             ".xaml" => AssetKind.Xaml,
             ".actions" => AssetKind.InputActions,
+            ".terrain" => AssetKind.TerrainData,
             UiPanelSettings.Extension => AssetKind.PanelSettings,
             _ when AudioFormats.IsSupportedExtension(extension) => AssetKind.Audio,
             _ when ModelImporter.IsSupportedExtension(extension) => AssetKind.Mesh,

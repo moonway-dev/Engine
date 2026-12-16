@@ -11,4 +11,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Smaa/*.gz;Smaa/LICENSE.txt" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="StbImageSharp" />
+  </ItemGroup>
 </Project>

@@ -2,6 +2,7 @@ using Engine.Assets;
 using Engine.Scene;
 using Engine.Rendering;
 using Engine.Physics;
+using Engine.Core;
 
 namespace Engine.Editor;
 
@@ -24,6 +25,17 @@ internal sealed class EditorSceneAssetSource(AssetDatabase? assets, Scene.Scene 
         }
         foreach (GameObject item in Objects(scene))
         {
+            foreach (Terrain terrain in item.Components.OfType<Terrain>())
+            {
+                if (terrain.Data is not null || terrain.HeightDataAsset.IsEmpty)
+                    continue;
+                _requests.Add(() =>
+                {
+                    using Stream stream = VirtualFileSystem.OpenRead(assets.Catalog.ResolvePath(terrain.HeightDataAsset));
+                    terrain.LoadData(stream);
+                    return true;
+                });
+            }
             foreach (MeshRenderer renderer in item.Components.OfType<MeshRenderer>())
             {
                 if (string.IsNullOrEmpty(renderer.ResourceKey)) continue;

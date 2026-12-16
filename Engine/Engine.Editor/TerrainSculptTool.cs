@@ -1,0 +1,248 @@
+using Engine.Editor.Commands;
+using Engine.Mathematics;
+using Engine.Rendering;
+using Engine.Scene;
+using Engine.Core;
+
+namespace Engine.Editor;
+
+internal enum TerrainBrush { Raise, Lower, Smooth, Flatten, Paint }
+
+internal sealed class TerrainSculptTool(EditorContext context)
+{
+    internal static bool Enabled;
+    internal static TerrainBrush Brush;
+    internal static TerrainBrushPreset Preset;
+    internal static AssetReference BrushTexture;
+    internal static int PaintLayer = 1;
+    internal static float Radius = 5f;
+    internal static float Strength = 0.25f;
+    private Terrain? _terrain;
+    private TerrainData? _data;
+    private readonly Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> _before = [];
+    private Vector3 _last;
+    private float _flatten;
+    private bool _dragging;
+    private TerrainBrushMask? _customMask;
+    private AssetReference _loadedBrush;
+    private (long Length, long LastWriteTicks)? _brushStamp;
+
+    internal bool Update(Terrain? terrain, SceneHandles handles, bool hovered, bool clicked, bool down, bool cancel)
+    {
+        bool enabled = Enabled && !context.Document.IsPlaying && terrain is { IsActiveInHierarchy: true, Data: not null };
+        if (_terrain is not null && (!enabled || !ReferenceEquals(_terrain, terrain)))
+            Cancel();
+        if (terrain is not null)
+        {
+            terrain.BrushPreview = enabled && hovered;
+            terrain.BrushRadius = Radius;
+            terrain.BrushSquare = Preset == TerrainBrushPreset.Texture;
+        }
+        if (!enabled || terrain is null)
+            return false;
+        if (cancel)
+        {
+            bool consumed = _dragging;
+            Cancel();
+            return consumed;
+        }
+        bool hit = terrain.Raycast(handles.RayOrigin, handles.RayDirection, out Vector3 point);
+        if (clicked && hovered && hit && !_dragging)
+        {
+            AssetReference targetMaterial = PaintLayer switch
+            {
+                1 => terrain.Layer1Material,
+                2 => terrain.Layer2Material,
+                3 => terrain.Layer3Material,
+                _ => terrain.BaseMaterial,
+            };
+            if (Brush == TerrainBrush.Paint && PaintLayer != 0 && targetMaterial.IsEmpty)
+            {
+                context.Error = "Assign a material to the selected terrain layer first.";
+                return true;
+            }
+            _terrain = terrain;
+            _data = terrain.Data;
+            _before.Clear();
+            _dragging = true;
+            _last = point;
+            Vector3 local = Vector3.TransformPoint(point, terrain.Transform.WorldMatrix.Invert());
+            _flatten = local.Y / MathF.Max(MathF.Abs(terrain.HeightScale), 1e-6f);
+            Stamp(point);
+        }
+        else if (_dragging && down && hit)
+        {
+            Vector3 delta = point - _last;
+            float distance = delta.Length;
+            float step = MathF.Max(Radius * 0.2f, 0.01f);
+            int count = Math.Min((int)(distance / step), 1024);
+            if (count > 0)
+            {
+                Vector3 direction = delta / distance;
+                for (int i = 1; i <= count; i++)
+                    Stamp(_last + direction * (i * step));
+                _last += direction * (count * step);
+            }
+        }
+        if (_dragging && !down)
+        {
+            Commit();
+            return true;
+        }
+        return _dragging || clicked && hovered && hit;
+    }
+
+    internal void Cancel()
+    {
+        if (_terrain is not null)
+            _terrain.BrushPreview = false;
+        if (_data is not null)
+            foreach (var (position, value) in _before)
+            {
+                _data.SetHeight(position.X, position.Z, value.Height);
+                _data.SetLayerWeights(position.X, position.Z, value.Weights);
+            }
+        _before.Clear();
+        _dragging = false;
+        _terrain = null;
+        _data = null;
+    }
+
+    private void Stamp(Vector3 world)
+    {
+        Terrain terrain = _terrain!;
+        TerrainData data = _data!;
+        Vector3 local = Vector3.TransformPoint(world, terrain.Transform.WorldMatrix.Invert());
+        float sx = terrain.SizeX / (data.Width - 1);
+        float sz = terrain.SizeZ / (data.Depth - 1);
+        float radius = MathF.Max(Radius, 0.01f);
+        TerrainBrushMask mask;
+        if (Preset == TerrainBrushPreset.Texture)
+        {
+            if (BrushTexture.IsEmpty)
+                return;
+            try
+            {
+                string path = context.Materials.ResolvePath(BrushTexture);
+                var stamp = VirtualFileSystem.TryGetStamp(path);
+                if (_customMask is null || _loadedBrush != BrushTexture || _brushStamp != stamp)
+                {
+                    _customMask = TerrainBrushMask.Load(context, BrushTexture);
+                    _loadedBrush = BrushTexture;
+                    _brushStamp = stamp;
+                }
+                mask = _customMask;
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                context.Error = $"Brush texture: {exception.Message}";
+                return;
+            }
+        }
+        else
+            mask = Preset == TerrainBrushPreset.Hard ? TerrainBrushMask.Hard : TerrainBrushMask.Soft;
+        int minX = Math.Clamp((int)MathF.Floor((local.X - radius) / sx), 0, data.Width - 1);
+        int maxX = Math.Clamp((int)MathF.Ceiling((local.X + radius) / sx), 0, data.Width - 1);
+        int minZ = Math.Clamp((int)MathF.Floor((local.Z - radius) / sz), 0, data.Depth - 1);
+        int maxZ = Math.Clamp((int)MathF.Ceiling((local.Z + radius) / sz), 0, data.Depth - 1);
+        List<(int X, int Z, float Height, float Paint)> changes = [];
+        for (int z = minZ; z <= maxZ; z++)
+        for (int x = minX; x <= maxX; x++)
+        {
+            float dx = (x * sx - local.X) / radius;
+            float dz = (z * sz - local.Z) / radius;
+            float weight = Math.Clamp(Strength, 0f, 1f) * mask.Sample(dx * 0.5f + 0.5f, dz * 0.5f + 0.5f);
+            if (weight <= 0f)
+                continue;
+            float height = data.GetHeight(x, z);
+            int layer = Math.Clamp(PaintLayer, 0, TerrainData.LayerCount - 1);
+            float paint = data.GetLayerWeight(x, z, layer);
+            float target = Brush switch
+            {
+                TerrainBrush.Raise => height + weight,
+                TerrainBrush.Lower => height - weight,
+                TerrainBrush.Flatten => float.Lerp(height, _flatten, weight),
+                TerrainBrush.Smooth => float.Lerp(height, Average(data, x, z), weight),
+                _ => height,
+            };
+            float nextPaint = Brush == TerrainBrush.Paint ? Math.Clamp(paint + weight, 0f, 1f) : paint;
+            if (target != height || nextPaint != paint)
+                changes.Add((x, z, target, nextPaint));
+        }
+        foreach (var change in changes)
+        {
+            _before.TryAdd((change.X, change.Z), (data.GetHeight(change.X, change.Z), data.GetLayerWeights(change.X, change.Z)));
+            data.SetHeight(change.X, change.Z, change.Height);
+            if (Brush == TerrainBrush.Paint)
+                data.SetLayerWeight(change.X, change.Z, Math.Clamp(PaintLayer, 0, TerrainData.LayerCount - 1), change.Paint);
+        }
+    }
+
+    private static float Average(TerrainData data, int x, int z)
+    {
+        float sum = 0f;
+        int count = 0;
+        for (int dz = -1; dz <= 1; dz++)
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            int sx = Math.Clamp(x + dx, 0, data.Width - 1);
+            int sz = Math.Clamp(z + dz, 0, data.Depth - 1);
+            sum += data.GetHeight(sx, sz);
+            count++;
+        }
+        return sum / count;
+    }
+
+    private void Commit()
+    {
+        if (_terrain is not null && _data is not null && _before.Count != 0)
+        {
+            var after = _before.Keys.ToDictionary(key => key, key => (_data.GetHeight(key.X, key.Z), _data.GetLayerWeights(key.X, key.Z)));
+            try
+            {
+                string path = context.Materials.ResolvePath(_terrain.HeightDataAsset);
+                context.Document.Execute(new Stroke(_data, path, new(_before), after), false);
+            }
+            catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException)
+            {
+                context.Error = exception.Message;
+                Cancel();
+                return;
+            }
+        }
+        _before.Clear();
+        _dragging = false;
+        _terrain = null;
+        _data = null;
+    }
+
+    private sealed class Stroke(TerrainData data, string path,
+        Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> before,
+        Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> after) : IEditorCommand
+    {
+        public string Name => "Terrain stroke";
+        public void Execute() => Apply(after);
+        public void Undo() => Apply(before);
+
+        private void Apply(Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> values)
+        {
+            foreach (var (position, value) in values)
+            {
+                data.SetHeight(position.X, position.Z, value.Height);
+                data.SetLayerWeights(position.X, position.Z, value.Weights);
+            }
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (FileStream stream = File.Create(temporary))
+                    data.Save(stream);
+                File.Move(temporary, path, true);
+            }
+            finally
+            {
+                if (File.Exists(temporary))
+                    File.Delete(temporary);
+            }
+        }
+    }
+}

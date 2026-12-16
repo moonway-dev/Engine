@@ -70,4 +70,8 @@ public abstract class Component
     protected internal virtual void OnDetach()
     {
     }
+
+    protected internal virtual void OnPlayStop()
+    {
+    }
 }

@@ -9,20 +9,31 @@ public static class SteamPlatform
     private static Callback<GameRichPresenceJoinRequested_t>? _joinCallback;
     private static Callback<NewUrlLaunchParameters_t>? _launchCallback;
     private static CancellationTokenSource? _stop;
+    private static Task? _pump;
+    private static bool _stopping;
     private static uint _appId;
     private static string? _pending;
     private static bool _endpointActive;
     private static bool _hosting;
     private static bool _shutdownRequested;
     private static int _hostPort;
+    private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(2);
+    private static long _generation;
 
     public static bool IsInitialized { get { lock (Gate) return _stop is not null; } }
     public static ulong LocalSteamId { get { lock (Gate) return _stop is null ? 0 : SteamUser.GetSteamID().m_SteamID; } }
 
     public static void Initialize(uint appId)
     {
-        lock (Gate)
+        Interlocked.Increment(ref _generation);
+        if (!Monitor.TryEnter(Gate, GateTimeout))
+            throw new TimeoutException("Steam API is busy; a previous operation has not completed.");
+        try
         {
+            if (_stopping && !Monitor.Wait(Gate, GateTimeout))
+                throw new TimeoutException("Steam shutdown has not completed.");
+            if (_stopping)
+                throw new InvalidOperationException("Steam shutdown is still in progress.");
             if (_stop is not null)
             {
                 if (_appId != appId) throw new InvalidOperationException("Steam is already initialized with another App ID.");
@@ -51,9 +62,20 @@ public static class SteamPlatform
                     _stop = new CancellationTokenSource();
                     QueueLaunchInvite();
                     CancellationToken token = _stop.Token;
-                    _ = Task.Run(() => PumpAsync(token));
+                    _pump = Task.Run(() => PumpAsync(token));
                 }
-                catch { SteamAPI.Shutdown(); throw; }
+                catch
+                {
+                    _joinCallback?.Dispose();
+                    _joinCallback = null;
+                    _launchCallback?.Dispose();
+                    _launchCallback = null;
+                    _stop?.Dispose();
+                    _stop = null;
+                    _appId = 0;
+                    SteamAPI.Shutdown();
+                    throw;
+                }
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
@@ -65,6 +87,7 @@ public static class SteamPlatform
                 Environment.SetEnvironmentVariable("SteamGameId", oldGameId);
             }
         }
+        finally { Monitor.Exit(Gate); }
     }
 
     private static async Task PumpAsync(CancellationToken token)
@@ -80,21 +103,26 @@ public static class SteamPlatform
 
     internal static void AcquireEndpoint(uint appId)
     {
-        lock (Gate)
+        if (!Monitor.TryEnter(Gate, GateTimeout))
+            throw new TimeoutException("Steam API is busy; a previous endpoint has not stopped.");
+        try
         {
             Initialize(appId);
             if (_endpointActive) throw new InvalidOperationException("Only one Steam transport may run in a process.");
             _endpointActive = true;
         }
+        finally { Monitor.Exit(Gate); }
     }
 
     internal static void ReleaseEndpoint()
     {
+        bool shutdown;
         lock (Gate)
         {
             _endpointActive = false;
-            if (_shutdownRequested) Shutdown();
+            shutdown = _shutdownRequested;
         }
+        if (shutdown) Shutdown(true);
     }
 
     internal static void SetHost(int port)
@@ -165,23 +193,54 @@ public static class SteamPlatform
         }
     }
 
-    public static void Shutdown()
+    public static void Shutdown() => Shutdown(false);
+
+    private static void Shutdown(bool deferred)
     {
+        long generation = Volatile.Read(ref _generation);
+        Task shutdown = Task.Run(() => ShutdownCore(deferred, generation));
+        if (Monitor.IsEntered(Gate))
+            return;
+        shutdown.Wait(GateTimeout);
+    }
+
+    private static void ShutdownCore(bool deferred, long generation)
+    {
+        CancellationTokenSource stop;
+        Task? pump;
         lock (Gate)
         {
-            if (_stop is null) return;
+            while (_stopping) Monitor.Wait(Gate);
+            if (generation != Volatile.Read(ref _generation)) return;
+            if (_stop is null || (deferred && !_shutdownRequested)) return;
             if (_endpointActive) { _shutdownRequested = true; return; }
-            _stop.Cancel();
-            _stop.Dispose();
-            _stop = null;
-            _joinCallback?.Dispose();
-            _joinCallback = null;
-            _launchCallback?.Dispose();
-            _launchCallback = null;
-            SteamAPI.Shutdown();
-            _appId = 0;
-            _shutdownRequested = false;
-            Interlocked.Exchange(ref _pending, null);
+            _stopping = true;
+            stop = _stop;
+            pump = _pump;
+            stop.Cancel();
+        }
+        try
+        {
+            pump?.GetAwaiter().GetResult();
+        }
+        finally
+        {
+            lock (Gate)
+            {
+                stop.Dispose();
+                _stop = null;
+                _pump = null;
+                _joinCallback?.Dispose();
+                _joinCallback = null;
+                _launchCallback?.Dispose();
+                _launchCallback = null;
+                SteamAPI.Shutdown();
+                _appId = 0;
+                _shutdownRequested = false;
+                _stopping = false;
+                Interlocked.Exchange(ref _pending, null);
+                Monitor.PulseAll(Gate);
+            }
         }
     }
 }

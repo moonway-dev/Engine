@@ -109,10 +109,14 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
 
     public void Shutdown()
     {
-        Engine.Core.Networking.SteamPlatform.Shutdown();
         _sceneLoadCancellation.Cancel();
         if (_scene is not null)
+        {
             _scene.SceneLoader = null;
+            DetachScene(_scene);
+            _scene = null;
+        }
+        Engine.Core.Networking.SteamPlatform.Shutdown();
         _renderer.FramePresented -= OnFramePresented;
         if (_renderer.ShouldPresentFrame == ShouldPresent)
             _renderer.ShouldPresentFrame = null;
@@ -171,6 +175,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _assets.ApplyVirtualizedGeometrySettings(geometry);
         _scripting.GeometrySettingsChanged = settings => _assets?.ApplyVirtualizedGeometrySettings(settings);
         _renderer.MeshResolver = _assets.LoadMesh;
+        _renderer.TerrainPathResolver = reference => _assets.Catalog.ResolvePath(reference);
         _renderer.MeshRequestResolver = _assets.RequestMesh;
         _renderer.ClusterProxyResolver = _assets.GetClusterProxyMesh;
         _renderer.ClusterResidencyResolver = _assets.TryRestoreClusters;
@@ -348,9 +353,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             next.Loading = previous.Loading;
             request.Prepare?.Invoke(next);
             previous.MoveDontDestroyOnLoadTo(next);
-            _scripting.DetachScene(previous);
-            _behaviours.DetachScene(previous);
             previous.SceneLoader = null;
+            DetachScene(previous);
             request.Completed?.Invoke();
             _scene = next;
             _sceneReady = false;
@@ -363,6 +367,17 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             request.Failed?.Invoke(exception.Message);
             _log?.Error($"Scene transition failed: {exception.Message}");
         }
+    }
+
+    private void DetachScene(SceneModel scene)
+    {
+        _scripting.DetachScene(scene);
+        _behaviours.DetachScene(scene);
+        _physics.DetachScene(scene);
+        _audio.DetachScene(scene);
+        _ui?.DetachScene(scene);
+        _renderer.DetachScene(scene);
+        scene.EndRuntime();
     }
 
     private void UpdateSceneReady(in FrameTime frameTime)

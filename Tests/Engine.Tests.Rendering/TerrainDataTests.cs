@@ -1,0 +1,185 @@
+using Engine.Rendering;
+using Xunit;
+
+namespace Engine.Tests.Rendering;
+
+public sealed class TerrainDataTests
+{
+    [Fact]
+    public void SaveAndLoadPreservesDimensionsAndHeights()
+    {
+        var source = new TerrainData(3, 2);
+        source.SetHeight(2, 1, 12.5f);
+        source.SetPaint(1, 0, 0.75f);
+        using var stream = new MemoryStream();
+        source.Save(stream);
+        stream.Position = 0;
+        TerrainData loaded = TerrainData.FromStream(stream);
+        Assert.Equal(3, loaded.Width);
+        Assert.Equal(2, loaded.Depth);
+        Assert.Equal(12.5f, loaded.GetHeight(2, 1));
+        Assert.Equal(0.75f, loaded.GetPaint(1, 0));
+        Assert.Equal(0f, loaded.SampleHeight(0.5f, 1f));
+    }
+
+    [Fact]
+    public void VersionOneDataLoadsWithZeroPaintWeights()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(0x4E525254u);
+            writer.Write(1);
+            writer.Write(2);
+            writer.Write(2);
+            writer.Write(1f);
+            writer.Write(2f);
+            writer.Write(3f);
+            writer.Write(4f);
+        }
+        stream.Position = 0;
+        TerrainData loaded = TerrainData.FromStream(stream);
+        Assert.Equal(4f, loaded.GetHeight(1, 1));
+        Assert.Equal(0f, loaded.GetPaint(1, 1));
+        Assert.Equal(1f, loaded.GetLayerWeight(1, 1, 0));
+    }
+
+    [Fact]
+    public void VersionTwoPaintMigratesToBaseAndSecondLayer()
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(0x4E525254u);
+            writer.Write(2);
+            writer.Write(2);
+            writer.Write(2);
+            writer.Write(0f); writer.Write(0f); writer.Write(0f); writer.Write(0f);
+            writer.Write(0f); writer.Write(0.35f); writer.Write(1f); writer.Write(0.8f);
+        }
+        stream.Position = 0;
+        TerrainData loaded = TerrainData.FromStream(stream);
+        Assert.Equal(0.65f, loaded.GetLayerWeight(1, 0, 0), 5);
+        Assert.Equal(0.35f, loaded.GetLayerWeight(1, 0, 1), 5);
+        Assert.Equal(0f, loaded.GetLayerWeight(1, 0, 2));
+        Assert.Equal(0f, loaded.GetLayerWeight(0, 0, 1));
+        Assert.Equal(1f, loaded.GetLayerWeight(0, 1, 1));
+        Assert.Equal(0.8f, loaded.GetLayerWeight(1, 1, 1));
+        Assert.Equal(0.2f, loaded.GetLayerWeight(1, 1, 0), 5);
+    }
+
+    [Fact]
+    public void LayerWeightsNormalizeAndRoundTripAllLayers()
+    {
+        var source = new TerrainData(2, 2);
+        source.SetLayerWeight(0, 0, 2, 0.4f);
+        Assert.Equal(0.6f, source.GetLayerWeight(0, 0, 0));
+        source.SetLayerWeight(0, 0, 3, 0.2f);
+        AssertWeights(source.GetLayerWeights(0, 0), 0.48f, 0f, 0.32f, 0.2f);
+        source.SetLayerWeights(1, 1, (0.1f, 0.2f, 0.3f, 0.4f));
+        using var stream = new MemoryStream();
+        source.Save(stream);
+        stream.Position = 0;
+        TerrainData loaded = TerrainData.FromStream(stream);
+        AssertWeights(loaded.GetLayerWeights(0, 0), 0.48f, 0f, 0.32f, 0.2f);
+        AssertWeights(loaded.GetLayerWeights(1, 1), 0.1f, 0.2f, 0.3f, 0.4f);
+    }
+
+    [Fact]
+    public void LayerWeightEditsLeaveHeightRevisionsAloneAndTrackDirtyBounds()
+    {
+        var data = new TerrainData(9, 9);
+        data.GetChunkRevision(0, 0, 4);
+        data.GetChunkRevision(1, 0, 4);
+        Assert.Equal(0, data.GetHeightChunkRevision(0, 0, 4));
+        data.SetLayerWeight(1, 1, 2, 0.5f);
+        Assert.Equal(1, data.GetChunkRevision(0, 0, 4));
+        Assert.Equal(0, data.GetChunkRevision(1, 0, 4));
+        Assert.Equal(0, data.GetHeightChunkRevision(0, 0, 4));
+        data.SetLayerWeight(7, 7, 3, 0.25f);
+        Assert.Single(data.DirtyRegions);
+        Assert.Equal((1, 1, 7, 7), (data.DirtyRegions[0].MinX, data.DirtyRegions[0].MinZ, data.DirtyRegions[0].MaxX, data.DirtyRegions[0].MaxZ));
+        Assert.Equal(0, data.GetHeightChunkRevision(1, 1, 4));
+    }
+
+    [Fact]
+    public void PaintChangesUpdateLocalChunkRevisions()
+    {
+        var data = new TerrainData(9, 9);
+        data.GetChunkRevision(0, 0, 4);
+        data.GetChunkRevision(1, 0, 4);
+        data.SetPaint(1, 1, 0.5f);
+        Assert.Equal(1, data.GetChunkRevision(0, 0, 4));
+        Assert.Equal(0, data.GetChunkRevision(1, 0, 4));
+    }
+
+    [Fact]
+    public void LoadingIntoExistingDataAdvancesRevisionsAndInvalidatesChunks()
+    {
+        var target = new TerrainData(5, 5);
+        target.SetHeight(0, 0, 1f);
+        long before = target.GetChunkRevision(0, 0, 2);
+        var replacement = new TerrainData(5, 5);
+        replacement.SetHeight(4, 4, 7f);
+        using var stream = new MemoryStream();
+        replacement.Save(stream);
+        stream.Position = 0;
+
+        target.Load(stream);
+
+        Assert.True(target.GetChunkRevision(0, 0, 2) > before);
+        Assert.Equal(7f, target.GetHeight(4, 4));
+        Assert.Single(target.DirtyRegions);
+        Assert.Equal((0, 0, 4, 4), (target.DirtyRegions[0].MinX, target.DirtyRegions[0].MinZ, target.DirtyRegions[0].MaxX, target.DirtyRegions[0].MaxZ));
+    }
+
+    [Fact]
+    public void HeightChunkRevisionsIgnorePaintAndOnlyTrackAffectedChunks()
+    {
+        var data = new TerrainData(9, 9);
+        Assert.Equal(0, data.GetHeightChunkRevision(0, 0, 4));
+        Assert.Equal(0, data.GetHeightChunkRevision(1, 0, 4));
+
+        data.SetPaint(1, 1, 0.25f);
+        Assert.Equal(0, data.GetHeightChunkRevision(0, 0, 4));
+
+        data.SetHeight(1, 1, 3f);
+        Assert.Equal(1, data.GetHeightChunkRevision(0, 0, 4));
+        Assert.Equal(0, data.GetHeightChunkRevision(1, 0, 4));
+    }
+
+    [Fact]
+    public void BoundaryEditsReviseChunksAffectedByNormalHalo()
+    {
+        var data = new TerrainData(9, 9);
+        data.SetHeight(4, 4, 1f);
+        Assert.Equal(1, data.GetChunkRevision(0, 0, 4));
+        Assert.Equal(1, data.GetChunkRevision(1, 0, 4));
+        Assert.Equal(1, data.GetChunkRevision(0, 1, 4));
+        Assert.Equal(1, data.GetChunkRevision(1, 1, 4));
+
+        data.SetHeight(1, 1, 2f);
+        Assert.Equal(2, data.GetChunkRevision(0, 0, 4));
+        Assert.Equal(1, data.GetChunkRevision(1, 0, 4));
+        Assert.Equal(1, data.GetChunkRevision(0, 1, 4));
+        Assert.Equal(1, data.GetChunkRevision(1, 1, 4));
+        Assert.Single(data.DirtyRegions);
+        Assert.Equal((1, 1, 4, 4), (data.DirtyRegions[0].MinX, data.DirtyRegions[0].MinZ, data.DirtyRegions[0].MaxX, data.DirtyRegions[0].MaxZ));
+    }
+
+    [Theory]
+    [InlineData(0, 2)]
+    [InlineData(2, 1)]
+    public void DimensionsRequireAtLeastTwoSamples(int width, int depth)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new TerrainData(width, depth));
+    }
+
+    private static void AssertWeights((float Layer0, float Layer1, float Layer2, float Layer3) actual, float layer0, float layer1, float layer2, float layer3)
+    {
+        Assert.Equal(layer0, actual.Layer0, 5);
+        Assert.Equal(layer1, actual.Layer1, 5);
+        Assert.Equal(layer2, actual.Layer2, 5);
+        Assert.Equal(layer3, actual.Layer3, 5);
+    }
+}

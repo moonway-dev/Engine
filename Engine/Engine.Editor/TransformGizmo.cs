@@ -10,6 +10,7 @@ internal sealed class TransformGizmo(EditorContext context, Camera camera)
     private static readonly Color[] AxisColors = [new(0.88f, 0.12f, 0.12f), new(0.12f, 0.72f, 0.17f), new(0.1f, 0.36f, 0.95f)];
     private static readonly string[] Axes = ["X", "Y", "Z"];
     private readonly EditorSceneHandles _handles = new(context.Document, camera);
+    private readonly TerrainSculptTool _terrainTool = new(context);
     private GizmoFrame _frame;
     private GameObject? _selection;
     private Vector3 _startPosition;
@@ -21,6 +22,7 @@ internal sealed class TransformGizmo(EditorContext context, Camera camera)
     public void CancelDrag()
     {
         _handles.Cancel(_selection is not null && ReferenceEquals(_selection.Scene, context.Document.Scene));
+        _terrainTool.Cancel();
         _selection = null;
     }
 
@@ -40,7 +42,10 @@ internal sealed class TransformGizmo(EditorContext context, Camera camera)
             return consumed;
         _selection = selected;
         _handles.Begin(size, mouse, hovered && !cancel);
-        DrawTransform(selected.Transform);
+        bool terrainMode = TerrainSculptTool.Enabled && selected.GetComponent<Terrain>() is { Data: not null } && !context.Document.IsPlaying;
+        bool terrainConsumed = _terrainTool.Update(selected.GetComponent<Terrain>(), _handles, hovered, clicked, down, cancel);
+        if (!terrainMode)
+            DrawTransform(selected.Transform);
         foreach (Component component in selected.Components)
         {
             if (!component.Enabled)
@@ -60,7 +65,7 @@ internal sealed class TransformGizmo(EditorContext context, Camera camera)
                 context.Error = $"{component.ComponentTypeName}.OnSceneGUI: {exception.GetBaseException().Message}";
             }
         }
-        return _handles.End(clicked && !cancel, down) || consumed;
+        return _handles.End(clicked && !cancel && !terrainMode, down) || terrainConsumed || consumed;
     }
 
     private void DrawTransform(Transform transform)

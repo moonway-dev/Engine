@@ -33,6 +33,14 @@ internal sealed class SceneAssetSource(AssetDatabase assets, AudioModule? audio,
             {
                 switch (component)
                 {
+                    case Terrain terrain when terrain.Data is null && !terrain.HeightDataAsset.IsEmpty:
+                        AddRequest(() =>
+                        {
+                            using Stream stream = VirtualFileSystem.OpenRead(assets.Catalog.ResolvePath(terrain.HeightDataAsset));
+                            terrain.LoadData(stream);
+                            return true;
+                        });
+                        break;
                     case SkinnedMeshRenderer skinned:
                         AddMesh(skinned, skinned: true);
                         break;

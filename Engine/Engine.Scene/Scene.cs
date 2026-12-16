@@ -15,6 +15,7 @@ public sealed class Scene
     private readonly List<GameObject> _rootObjects = [];
     private readonly List<UnknownComponentPayload> _unknownComponents = [];
     private readonly List<SceneDiagnostic> _diagnostics = [];
+    private readonly List<Component> _runtimeStartedComponents = [];
     private bool _runtimeActive;
 
     public string Name { get; set; } = "Scene";
@@ -83,17 +84,45 @@ public sealed class Scene
 
     public void BeginRuntime()
     {
+        if (_runtimeActive)
+            return;
         _runtimeActive = true;
         foreach (Component component in _componentsById.Values.ToArray())
             StartRuntimeComponent(component);
     }
 
+    public void EndRuntime()
+    {
+        if (!_runtimeActive)
+            return;
+        _runtimeActive = false;
+        List<Exception>? errors = null;
+        foreach (Component component in _runtimeStartedComponents.ToArray().Reverse())
+        {
+            try { StopRuntimeComponent(component); }
+            catch (Exception exception) { (errors ??= []).Add(exception); }
+        }
+        if (errors is not null)
+            throw new AggregateException("One or more runtime components failed to stop.", errors);
+    }
+
     internal void StartRuntimeComponent(Component component)
     {
-        if (!_runtimeActive || component.PlayStarted || component is not ISceneRuntimeComponent listener)
+        if (!_runtimeActive || component.PlayStarted || component is not ISceneRuntimeComponent listener
+            || !_componentsById.TryGetValue(component.Id, out Component? registered) || !ReferenceEquals(registered, component))
             return;
         component.PlayStarted = true;
+        _runtimeStartedComponents.Add(component);
         listener.OnPlayStart();
+    }
+
+    internal void StopRuntimeComponent(Component component)
+    {
+        if (!component.PlayStarted)
+            return;
+        component.PlayStarted = false;
+        _runtimeStartedComponents.Remove(component);
+        component.OnPlayStop();
     }
 
     public GameObject CreateObject(string name = "GameObject", GameObject? parent = null)
@@ -172,6 +201,7 @@ public sealed class Scene
 
     internal void Unregister(Component component)
     {
+        StopRuntimeComponent(component);
         if (_componentsById.TryGetValue(component.Id, out Component? registered) && ReferenceEquals(registered, component))
             _componentsById.Remove(component.Id);
     }
@@ -226,7 +256,12 @@ public sealed class Scene
         {
             destination.Register(item);
             foreach (Component component in item.Components)
+            {
+                _runtimeStartedComponents.Remove(component);
                 destination.Register(component);
+                if (component.PlayStarted && !destination._runtimeStartedComponents.Contains(component))
+                    destination._runtimeStartedComponents.Add(component);
+            }
         }
         destination.AddToRoots(root);
     }

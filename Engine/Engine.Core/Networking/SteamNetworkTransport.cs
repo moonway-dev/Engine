@@ -50,6 +50,9 @@ internal sealed class SteamEndpoint : INetworkListener
     private HSteamListenSocket _listener = HSteamListenSocket.Invalid;
     private HSteamNetConnection _outgoing = HSteamNetConnection.Invalid;
     private bool _closed;
+    private Task? _pump;
+    private readonly TaskCompletionSource _closeCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _closeScheduled;
 
     public static ulong LocalSteamId => SteamPlatform.LocalSteamId;
     public Task<INetworkConnection> Connected => _connected.Task;
@@ -76,8 +79,8 @@ internal sealed class SteamEndpoint : INetworkListener
             _listener = SteamNetworkingSockets.CreateListenSocketP2P(_port, 0, []);
             if (_listener == HSteamListenSocket.Invalid) throw new IOException("Could not create the Steam P2P listener.");
             SteamPlatform.SetHost(_port);
+            _pump = Task.Run(PumpAsync);
         }
-        _ = Task.Run(PumpAsync);
     }
 
     public void Connect(ulong steamId)
@@ -88,8 +91,8 @@ internal sealed class SteamEndpoint : INetworkListener
             identity.SetSteamID64(steamId);
             _outgoing = SteamNetworkingSockets.ConnectP2P(ref identity, _port, 0, []);
             if (_outgoing == HSteamNetConnection.Invalid) throw new IOException("Could not start the Steam P2P connection.");
+            _pump = Task.Run(PumpAsync);
         }
-        _ = Task.Run(PumpAsync);
     }
 
     public async ValueTask<INetworkConnection> AcceptAsync(CancellationToken cancellationToken = default)
@@ -121,12 +124,15 @@ internal sealed class SteamEndpoint : INetworkListener
                 }
             } while (await _timer.WaitForNextTickAsync().ConfigureAwait(false));
         }
-        catch (Exception ex) { Close(ex); }
+        catch (Exception ex) { _ = Task.Run(() => Close(ex)); }
     }
 
     private void OnStatusChanged(SteamNetConnectionStatusChangedCallback_t status)
     {
+        if (_closed) return;
         var handle = status.m_hConn;
+        if (handle != _outgoing && !_connections.ContainsKey(handle) &&
+            (_listener == HSteamListenSocket.Invalid || status.m_info.m_hListenSocket != _listener)) return;
         switch (status.m_info.m_eState)
         {
             case ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connecting:
@@ -158,15 +164,16 @@ internal sealed class SteamEndpoint : INetworkListener
 
     private void Receive(SteamPacketConnection connection)
     {
-        var messages = new IntPtr[32];
-        int count = SteamNetworkingSockets.ReceiveMessagesOnConnection(connection.Handle, messages, messages.Length);
-        if (count < 0) { Disconnect(connection, new IOException("Steam receive failed.")); return; }
-        for (int i = 0; i < count; i++)
+        var messages = new IntPtr[1];
+        for (int i = 0; i < 32 && !connection.IsBackpressured; i++)
         {
+            int count = SteamNetworkingSockets.ReceiveMessagesOnConnection(connection.Handle, messages, 1);
+            if (count < 0) { Disconnect(connection, new IOException("Steam receive failed.")); return; }
+            if (count == 0) return;
             try
             {
                 if (!_connections.ContainsKey(connection.Handle)) continue;
-                var message = SteamNetworkingMessage_t.FromIntPtr(messages[i]);
+                var message = SteamNetworkingMessage_t.FromIntPtr(messages[0]);
                 if (message.m_cbSize <= 0 || message.m_cbSize > SteamPacketConnection.ChunkBytes)
                     throw new InvalidDataException("Invalid Steam packet chunk size.");
                 var data = new byte[message.m_cbSize];
@@ -174,12 +181,13 @@ internal sealed class SteamEndpoint : INetworkListener
                 connection.ReceiveChunk(data);
             }
             catch (InvalidDataException ex) { Disconnect(connection, ex); }
-            finally { SteamNetworkingMessage_t.Release(messages[i]); }
+            finally { SteamNetworkingMessage_t.Release(messages[0]); }
         }
     }
 
     internal async ValueTask SendAsync(SteamPacketConnection connection, byte[] data, CancellationToken cancellationToken)
     {
+        long deadline = Environment.TickCount64 + 10000;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -194,14 +202,20 @@ internal sealed class SteamEndpoint : INetworkListener
             }
             if (result == EResult.k_EResultOK) return;
             if (result != EResult.k_EResultLimitExceeded) throw new IOException($"Steam send failed: {result}.");
+            if (Environment.TickCount64 >= deadline) throw new TimeoutException("Steam send queue remained full.");
             await Task.Delay(10, cancellationToken).ConfigureAwait(false);
         }
     }
 
     internal void Disconnect(SteamPacketConnection peer, Exception? error = null)
     {
+        if (!Monitor.TryEnter(_gate, TimeSpan.FromSeconds(2)))
+        {
+            _ = Task.Run(() => { lock (_gate) Disconnect(peer, error); });
+            return;
+        }
         bool closeEndpoint = false;
-        lock (_gate)
+        try
         {
             if (_connections.Remove(peer.Handle))
             {
@@ -210,6 +224,7 @@ internal sealed class SteamEndpoint : INetworkListener
                 closeEndpoint = peer.OwnsEndpoint;
             }
         }
+        finally { Monitor.Exit(_gate); }
         if (closeEndpoint)
         {
             if (Monitor.IsEntered(_gate)) _ = Task.Run(() => Close(error));
@@ -219,27 +234,58 @@ internal sealed class SteamEndpoint : INetworkListener
 
     private void Close(Exception? error)
     {
+        if (Interlocked.Exchange(ref _closeScheduled, 1) == 0)
+            _ = Task.Run(() => CloseCore(error));
+        if (Monitor.IsEntered(_gate))
+            return;
+        _closeCompletion.Task.Wait(TimeSpan.FromSeconds(2));
+    }
+
+    private void CloseCore(Exception? error)
+    {
+        Task? pump;
         lock (_gate)
         {
-            if (_closed) return;
             _closed = true;
             _timer.Dispose();
             _accepted.Writer.TryComplete(error);
             _connected.TrySetException(error ?? new IOException("Steam endpoint closed."));
-            foreach (var peer in _connections.Values)
+            pump = _pump;
+        }
+        try
+        {
+            if (pump is not null)
             {
-                SteamNetworkingSockets.CloseConnection(peer.Handle, 0, "", false);
-                peer.Close(error);
+                try { pump.GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) { }
             }
-            _connections.Clear();
-            if (_outgoing != HSteamNetConnection.Invalid) SteamNetworkingSockets.CloseConnection(_outgoing, 0, "", false);
-            if (_listener != HSteamListenSocket.Invalid)
+            lock (_gate)
             {
-                SteamPlatform.ClearHost();
-                SteamNetworkingSockets.CloseListenSocket(_listener);
+                foreach (var peer in _connections.Values)
+                {
+                    SteamNetworkingSockets.CloseConnection(peer.Handle, 0, "", false);
+                    peer.Close(error);
+                }
+                _connections.Clear();
+                if (_outgoing != HSteamNetConnection.Invalid) SteamNetworkingSockets.CloseConnection(_outgoing, 0, "", false);
+                if (_listener != HSteamListenSocket.Invalid)
+                {
+                    SteamPlatform.ClearHost();
+                    SteamNetworkingSockets.CloseListenSocket(_listener);
+                }
+                _callback.Dispose();
             }
-            _callback.Dispose();
             SteamPlatform.ReleaseEndpoint();
+        }
+        finally { _closeCompletion.TrySetResult(); }
+    }
+
+    internal void FlushPending(SteamPacketConnection peer)
+    {
+        lock (_gate)
+        {
+            if (!_closed && _connections.TryGetValue(peer.Handle, out var current) && current == peer)
+                peer.FlushPending();
         }
     }
 
@@ -256,6 +302,8 @@ internal sealed class SteamPacketConnection(SteamEndpoint endpoint, HSteamNetCon
     private NetworkPacketHeader _header;
     private byte[]? _payload;
     private int _received;
+    private NetworkPacket? _pending;
+    internal bool IsBackpressured => _pending is not null;
     internal HSteamNetConnection Handle { get; } = handle;
     internal bool OwnsEndpoint { get; } = ownsEndpoint;
 
@@ -279,6 +327,7 @@ internal sealed class SteamPacketConnection(SteamEndpoint endpoint, HSteamNetCon
         {
             var packet = await _incoming.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
             Interlocked.Add(ref _queued, -packet.Payload.Length);
+            endpoint.FlushPending(this);
             return packet;
         }
         catch (ChannelClosedException ex) { throw new EndOfStreamException("The Steam connection is closed.", ex.InnerException); }
@@ -307,11 +356,23 @@ internal sealed class SteamPacketConnection(SteamEndpoint endpoint, HSteamNetCon
 
     private void Publish(byte[] data)
     {
-        if (Interlocked.Add(ref _queued, data.Length) > _queueLimit || !_incoming.Writer.TryWrite(new NetworkPacket(_header.Kind, _header.Tick, data)))
+        var packet = new NetworkPacket(_header.Kind, _header.Tick, data);
+        if (Interlocked.Add(ref _queued, data.Length) > _queueLimit || !_incoming.Writer.TryWrite(packet))
         {
             Interlocked.Add(ref _queued, -data.Length);
-            throw new InvalidDataException("The Steam receive queue is full.");
+            _pending = packet;
         }
+    }
+
+    internal void FlushPending()
+    {
+        if (_pending is not { } packet) return;
+        if (Interlocked.Add(ref _queued, packet.Payload.Length) > _queueLimit || !_incoming.Writer.TryWrite(packet))
+        {
+            Interlocked.Add(ref _queued, -packet.Payload.Length);
+            return;
+        }
+        _pending = null;
     }
 
     internal void Close(Exception? error) => _incoming.Writer.TryComplete(error);

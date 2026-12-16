@@ -241,6 +241,7 @@ public sealed class GameObject
         ArgumentNullException.ThrowIfNull(component);
         if (!_components.Contains(component))
             return false;
+        Scene.StopRuntimeComponent(component);
         component.OnDetach();
         _components.Remove(component);
         Scene.Unregister(component);

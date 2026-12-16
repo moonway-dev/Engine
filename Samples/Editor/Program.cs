@@ -569,6 +569,7 @@ internal sealed class EditorAppModule(
         _assets.Diagnostic += message => _log!.Warning(message);
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
+        renderer.TerrainPathResolver = reference => _assets.Catalog.ResolvePath(reference);
         renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
         renderer.ParticleSweepQuery = (origin, direction, distance, radius, layerMask, includeDynamic) =>
         {

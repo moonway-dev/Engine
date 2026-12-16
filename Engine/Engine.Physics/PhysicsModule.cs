@@ -68,7 +68,7 @@ public sealed class PhysicsRollbackSnapshot
     }
 }
 
-public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFramePreparationModule, IFixedPreparationModule, INetworkLocalStateStore
+public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFramePreparationModule, IFixedPreparationModule, INetworkLocalStateStore
 {
     public const string LogCategory = "Physics";
     private static readonly ConditionalWeakTable<Type, FieldInfo[]> RollbackFields = new();
@@ -467,11 +467,24 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         _attachedScene = scene;
         _lastReplayTick = 0;
         _networkManagers = scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).ToArray();
-        if (_world is not null)
+        if (_world is not null || _log is not null)
         {
-            _world.Dispose();
+            _world?.Dispose();
             _world = CreateWorld();
         }
+    }
+
+    public void DetachScene(Scene.Scene scene)
+    {
+        if (!ReferenceEquals(_attachedScene, scene))
+            return;
+        StopNetworking();
+        RemoveOfflinePlayer();
+        _networkManagers = [];
+        ClearRegistrations();
+        _world?.Dispose();
+        _world = null;
+        _attachedScene = null;
     }
 
     public void Initialize(IEngineContext context)
@@ -482,6 +495,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
         ComponentRegistry.RegisterGlobal(() => new SphereCollider());
         ComponentRegistry.RegisterGlobal(() => new CapsuleCollider());
         ComponentRegistry.RegisterGlobal(() => new MeshCollider());
+        ComponentRegistry.RegisterGlobal(() => new TerrainCollider());
         ComponentRegistry.RegisterGlobal(() => new FixedJoint());
         ComponentRegistry.RegisterGlobal(() => new HingeJoint());
         ComponentRegistry.RegisterGlobal(() => new SpringJoint());
@@ -1059,6 +1073,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
     private void SyncBodies()
     {
         _world!.Gravity = Gravity;
+        SyncTerrainBodies();
         var network = _networkSession?.Manager;
         if (network is null && SimulationActive)
             network = _networkManagers.FirstOrDefault(manager => manager.Owner is not null
@@ -1448,6 +1463,7 @@ public sealed class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFrame
 
     private void ClearRegistrations()
     {
+        ClearTerrainBodies();
         foreach ((GameObject gameObject, Registration registration) in _bodies)
         {
             gameObject.Transform.ClearRenderPose();

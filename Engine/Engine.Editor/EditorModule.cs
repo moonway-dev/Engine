@@ -333,6 +333,7 @@ public sealed class EditorModule : IUpdatableModule
         Inspection.ScriptComponentInspector.Register();
         Inspection.PostProcessStackInspector.Register();
         Inspection.MeshRendererInspector.Register();
+        Inspection.TerrainInspector.Register();
         Inspection.ParticleSystemInspector.Register();
         Inspection.DecalInspector.Register();
         _backend = new ImGuiBackend(rhi.Device, _window, _log, _shaderDirectory, _renderer.OverlayFormat, ResolveLayoutPath(), Path.Combine(ResolveAssetsPath(), "Cache", "Shaders"));
@@ -643,6 +644,25 @@ public sealed class EditorModule : IUpdatableModule
     }
 
     private bool _playModeCursorLockDesired;
+    private bool _terrainCursorHidden;
+
+    private void UpdateTerrainCursor()
+    {
+        if (_window is null)
+            return;
+        bool hide = !IsPlayModeActive && _overlay?.TerrainCursorActive == true;
+        if (hide && !_terrainCursorHidden && _window.CursorMode == CursorMode.Normal)
+        {
+            _window.CursorMode = CursorMode.Hidden;
+            _terrainCursorHidden = true;
+        }
+        else if (!hide && _terrainCursorHidden)
+        {
+            if (_window.CursorMode == CursorMode.Hidden)
+                _window.CursorMode = CursorMode.Normal;
+            _terrainCursorHidden = false;
+        }
+    }
 
     private void TrackPlayModeCursorLock()
     {
@@ -719,6 +739,7 @@ public sealed class EditorModule : IUpdatableModule
         if (_overlay is not null)
             _overlay.SuppressViewportClicks = ResolveMousePositionOverride() is not null;
         TrackPlayModeCursorLock();
+        UpdateTerrainCursor();
         if (_overlay is not null && _renderer.ViewTexture is ITexture viewTexture)
         {
             if (_viewTexture is not null && !ReferenceEquals(_viewTexture, viewTexture))
@@ -745,6 +766,9 @@ public sealed class EditorModule : IUpdatableModule
 
     public void Shutdown()
     {
+        if (_terrainCursorHidden && _window is { CursorMode: CursorMode.Hidden })
+            _window.CursorMode = CursorMode.Normal;
+        _terrainCursorHidden = false;
         StopMcp();
         _rhiModule.Instance?.WaitIdle();
         _renderer.PrepareEditorResources = null;

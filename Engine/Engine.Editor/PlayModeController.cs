@@ -120,6 +120,13 @@ public sealed class PlayModeController : IDisposable
         _editMasterVolume = _audio?.MasterVolume ?? 1f;
         SceneModel playScene = _editScene.Clone(CloneIdPolicy.PreserveIds);
         _playScene = playScene;
+        foreach (Engine.Rendering.Terrain terrain in playScene.AllComponents.OfType<Engine.Rendering.Terrain>())
+        {
+            if (terrain.HeightDataAsset.IsEmpty)
+                continue;
+            using Stream stream = VirtualFileSystem.OpenRead(_context.Materials.ResolvePath(terrain.HeightDataAsset));
+            terrain.LoadData(stream);
+        }
         yield return ("Attaching the play scene", 0.55f);
         document.EnterPlayMode(playScene);
         yield return ("Starting scripts and simulation", 0.8f);
@@ -186,7 +193,11 @@ public sealed class PlayModeController : IDisposable
             transition.Request.Prepare?.Invoke(next);
             previous.MoveDontDestroyOnLoadTo(next);
             _scripts?.DetachScene(previous);
+            _behaviours?.DetachScene(previous);
+            _physics?.DetachScene(previous);
+            _audio?.DetachScene(previous);
             previous.SceneLoader = null;
+            previous.EndRuntime();
             next.SceneLoader = RequestSceneTransition;
             next.BeginRuntime();
             transition.Request.Completed?.Invoke();
@@ -232,9 +243,10 @@ public sealed class PlayModeController : IDisposable
 
     private void ExitAttachedScene()
     {
-        Engine.Core.Networking.SteamPlatform.Shutdown();
         if (_playScene is null || _editScene is null || !ReferenceEquals(_context.Document.Scene, _playScene))
         {
+            _playScene?.EndRuntime();
+            Engine.Core.Networking.SteamPlatform.Shutdown();
             RestoreMixerVolumes();
             _playScene = null;
             _editScene = null;
@@ -245,6 +257,11 @@ public sealed class PlayModeController : IDisposable
         {
             _context.Document.Scene.SceneLoader = null;
             _scripts?.EndPlay(_context.Document.Scene);
+            _behaviours?.DetachScene(_playScene);
+            _physics?.DetachScene(_playScene);
+            _audio?.DetachScene(_playScene);
+            _playScene.EndRuntime();
+            Engine.Core.Networking.SteamPlatform.Shutdown();
             _context.Document.ExitPlayMode(_editScene!);
             if (_physics is not null)
                 _physics.SimulationActive = false;
@@ -280,8 +297,9 @@ public sealed class PlayModeController : IDisposable
             return;
         }
         ClearStartup();
-        Engine.Core.Networking.SteamPlatform.Shutdown();
         _scripts?.EndPlay(_playScene!);
+        _playScene?.EndRuntime();
+        Engine.Core.Networking.SteamPlatform.Shutdown();
         if (_physics is not null)
             _physics.SimulationActive = false;
         if (_behaviours is not null)
