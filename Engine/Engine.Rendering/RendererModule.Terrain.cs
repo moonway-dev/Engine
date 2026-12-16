@@ -4,19 +4,28 @@ using Engine.Scene;
 using Engine.RHI;
 using StbImageSharp;
 using System.Text;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 namespace Engine.Rendering;
 
 public sealed partial class RendererModule
 {
-    private sealed class TerrainChunk(Mesh mesh, Material material, ITexture[] textures, RenderItem item, long revision, int lod)
+    private sealed class TerrainMesh(Mesh mesh, long revision, int lod)
     {
         public Mesh Mesh = mesh;
-        public Material Material = material;
-        public ITexture[] Textures = textures;
-        public RenderItem Item = item;
         public long Revision = revision;
         public int Lod = lod;
+    }
+
+    private sealed class TerrainChunk(Material material, RenderItem item, int frameCount)
+    {
+        public Material Material = material;
+        public ITexture[] Textures = [];
+        public RenderItem Item = item;
+        public long PaintRevision = -1;
+        public long RequestNumber;
+        public readonly TerrainMesh?[] Meshes = new TerrainMesh?[frameCount];
     }
 
     private sealed class TerrainState
@@ -35,15 +44,30 @@ public sealed partial class RendererModule
         public readonly Dictionary<(int X, int Z), TerrainChunk> Chunks = [];
     }
 
+    private sealed record TerrainBake(Terrain Terrain, TerrainState State, TerrainChunk Chunk, TerrainData Data,
+        int X, int Z, long Revision, string Signature, TerrainSurfaceKey Key, Task<byte[][]> Task);
+
+    private sealed record TerrainSurfaceKey(int Width, int Depth, float SizeX, float SizeZ,
+        int StartX, int StartZ, int Columns, int Rows, string Signature, string Weights);
+
     private readonly Dictionary<Terrain, TerrainState> _terrainStates = [];
     private readonly Dictionary<string, ((long Length, long LastWriteTicks)? Stamp, TerrainImage Image)> _terrainImages = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _terrainImageFailures = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<int, List<IDisposable>> _retiredTerrainResources = [];
+    private readonly List<TerrainBake> _terrainBakes = [];
+    private readonly Dictionary<TerrainSurfaceKey, byte[][]> _terrainSurfaceCache = [];
+    private readonly Queue<TerrainSurfaceKey> _terrainSurfaceOrder = [];
+    private long _terrainBakeNumber;
+    internal static int TerrainBakeConcurrency => Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+    internal int TerrainGeometryUpdateCount { get; private set; }
+    internal int TerrainTextureBakeCount { get; private set; }
     public Func<AssetReference, string>? TerrainPathResolver { get; set; }
 
     private void SyncTerrains()
     {
         if (_attachedScene is null || _device is null)
             return;
+        ReleaseTerrainResources(_activeFrameSlot);
         HashSet<Terrain> active = [];
         int rebuildBudget = 8;
         foreach (Terrain terrain in _attachedScene.AllComponents.OfType<Terrain>())
@@ -76,19 +100,16 @@ public sealed partial class RendererModule
                 }
             }
             TerrainData? data = terrain.Data;
-            if (!terrain.Enabled)
+            if (!terrain.Enabled || data is null)
             {
                 RemoveTerrainChunks(state);
                 continue;
             }
-            if (data is null)
-                continue;
             TerrainLayerSource[] layers = ResolveTerrainLayers(terrain, out string materialSignature);
             int resolution = Math.Clamp(terrain.ChunkResolution, 2, 1024);
             if (!ReferenceEquals(data, state.Data) || state.Width != data.Width || state.Depth != data.Depth
                 || state.Resolution != resolution || state.SizeX != terrain.SizeX
-                || state.SizeZ != terrain.SizeZ || state.HeightScale != terrain.HeightScale
-                || state.MaterialSignature != materialSignature)
+                || state.SizeZ != terrain.SizeZ || state.HeightScale != terrain.HeightScale)
             {
                 RemoveTerrainChunks(state);
                 state.Data = data;
@@ -98,9 +119,12 @@ public sealed partial class RendererModule
                 state.SizeX = terrain.SizeX;
                 state.SizeZ = terrain.SizeZ;
                 state.HeightScale = terrain.HeightScale;
-                state.MaterialSignature = materialSignature;
-                state.Layers = layers;
             }
+            if (state.MaterialSignature != materialSignature)
+                foreach (TerrainChunk chunk in state.Chunks.Values)
+                    chunk.PaintRevision = -1;
+            state.MaterialSignature = materialSignature;
+            state.Layers = layers;
             int countX = (data.Width - 2) / resolution + 1;
             int countZ = (data.Depth - 2) / resolution + 1;
             Vector3 viewPosition = _editorMode ? EditorCamera.Position : Camera.Position;
@@ -111,64 +135,47 @@ public sealed partial class RendererModule
             for (int z = 0; z < countZ; z++)
             for (int x = 0; x < countX; x++)
             {
-                long revision = data.GetChunkRevision(x, z, resolution);
-                if (state.Chunks.TryGetValue((x, z), out TerrainChunk? chunk) && chunk.Revision == revision && chunk.Lod == lod)
+                long revision = data.GetHeightChunkRevision(x, z, resolution);
+                state.Chunks.TryGetValue((x, z), out TerrainChunk? chunk);
+                int meshSlot = _device.Features.SupportsAccelerationStructures ? 0 : _activeFrameSlot;
+                TerrainMesh? current = chunk?.Meshes[meshSlot];
+                if (current is not null)
+                    chunk!.Item.Mesh = current.Mesh;
+                if (current is not null && current.Revision == revision && current.Lod == lod)
+                {
+                    chunk!.Item.Mesh = current.Mesh;
                     continue;
-                if (rebuildBudget == 0)
+                }
+                if (rebuildBudget <= 0 && (chunk is null || current is not null))
                 {
                     LoadingMeshCount++;
                     continue;
                 }
                 rebuildBudget--;
                 TerrainGeometry.BuildChunk(terrain, x, z, lod, out Vertex[] vertices, out uint[] indices);
-                Mesh mesh = new(_device, vertices, indices, $"Terrain {terrain.Id} {x},{z}");
-                Material? material = null;
-                ITexture[]? textures = null;
-                try
+                if (current is not null && current.Lod == lod && !_device.Features.SupportsAccelerationStructures)
                 {
-                    material = CreateMaterial();
-                    textures = CreateTerrainTextures(terrain, data, x, z, resolution, state.Layers);
-                    material.AlbedoColor = Vector3.One;
-                    material.Metallic = 1f;
-                    material.Roughness = 1f;
-                    material.EmissiveIntensity = 1f;
-                    material.LegacyEmission = false;
-                    material.AlbedoTexture = textures[0];
-                    material.MetallicTexture = textures[1];
-                    material.RoughnessTexture = textures[2];
-                    material.NormalTexture = textures[3];
-                    material.AmbientOcclusionTexture = textures[4];
-                    material.EmissionTexture = textures[5];
-                    foreach (var set in new[] { material.Set, material.RtSet })
-                        if (set is not null)
-                        {
-                            for (int slot = 0; slot < 5; slot++) set.WriteTexture((uint)(slot + 1), textures[slot]);
-                            set.WriteTexture(7, textures[5]);
-                        }
-                    foreach (var set in new[] { material.RtPrepassSet, material.RtGiPrepassSet })
-                        if (set is not null)
-                        {
-                            set.WriteTexture(3, textures[2]);
-                            set.WriteTexture(4, textures[3]);
-                        }
-                    if (chunk is not null)
-                        RemoveTerrainChunk(state, (x, z), chunk);
-                    RenderItem item = AddMesh(mesh, material, terrain.Transform.Position);
-                    item.BoundTransform = terrain.Transform;
-                    state.Chunks[(x, z)] = new TerrainChunk(mesh, material, textures, item, revision, lod);
+                    current.Mesh.UpdateVertices(vertices);
+                    current.Revision = revision;
                 }
-                catch
+                else
                 {
-                    if (material is not null)
+                    Mesh mesh = new(_device, vertices, indices, $"Terrain {terrain.Id} {x},{z}");
+                    if (chunk is null)
                     {
-                        _materials.Remove(material);
-                        material.Dispose();
+                        Material material = CreateMaterial();
+                        RenderItem item = AddMesh(mesh, material, terrain.Transform.Position);
+                        item.BoundTransform = terrain.Transform;
+                        chunk = new TerrainChunk(material, item, Math.Max(_frameSets.Length, 1));
+                        state.Chunks.Add((x, z), chunk);
                     }
-                    if (textures is not null)
-                        foreach (ITexture texture in textures) texture.Dispose();
-                    mesh.Dispose();
-                    throw;
+                    if (current is not null)
+                        RetireTerrainResource(current.Mesh);
+                    current = new TerrainMesh(mesh, revision, lod);
+                    chunk.Meshes[meshSlot] = current;
                 }
+                chunk!.Item.Mesh = current.Mesh;
+                TerrainGeometryUpdateCount++;
             }
         }
         foreach (Terrain terrain in _terrainStates.Keys.Where(item => !active.Contains(item)).ToArray())
@@ -176,11 +183,131 @@ public sealed partial class RendererModule
             RemoveTerrainChunks(_terrainStates[terrain]);
             _terrainStates.Remove(terrain);
         }
+        CompleteTerrainBake();
+        StartTerrainBake();
     }
 
-    private ITexture[] CreateTerrainTextures(Terrain terrain, TerrainData data, int chunkX, int chunkZ, int resolution, TerrainLayerSource[] layers)
+    private void StartTerrainBake()
     {
-        byte[][] pixels = TerrainSurfaceBaker.Bake(terrain, data, chunkX, chunkZ, resolution, layers);
+        var pending = _terrainBakes.Select(bake => bake.Chunk).ToHashSet();
+        var requests = _terrainStates.SelectMany(pair => pair.Value.Chunks.Select(chunk =>
+            (Terrain: pair.Key, State: pair.Value, Chunk: chunk.Value, X: chunk.Key.X, Z: chunk.Key.Z)))
+            .Where(request => request.State.Data is { } data && !pending.Contains(request.Chunk)
+                && request.Chunk.PaintRevision != data.GetPaintChunkRevision(request.X, request.Z, request.State.Resolution))
+            .OrderByDescending(request => request.State.Data!.GetPaintChunkRevision(request.X, request.Z, request.State.Resolution))
+            .ThenBy(request => request.Chunk.RequestNumber);
+        int applied = 0;
+        foreach (var request in requests)
+        {
+            if (_terrainBakes.Count + _preparedTerrains.Values.Sum(preparation => preparation.PendingBakeCount)
+                >= TerrainBakeConcurrency || applied >= 4)
+                break;
+            TerrainData source = request.State.Data!;
+            long revision = source.GetPaintChunkRevision(request.X, request.Z, request.State.Resolution);
+            TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(request.Terrain, source, request.X, request.Z, request.State.Resolution);
+            TerrainSurfaceKey key = CreateTerrainSurfaceKey(snapshot, request.State.MaterialSignature);
+            request.Chunk.RequestNumber = ++_terrainBakeNumber;
+            TerrainLayerSource[] layers = request.State.Layers;
+            if (_terrainSurfaceCache.TryGetValue(key, out byte[][]? pixels))
+            {
+                ApplyTerrainSurface(request.Chunk, revision, pixels);
+                applied++;
+                continue;
+            }
+            Task<byte[][]> task = _terrainBakes.FirstOrDefault(bake => bake.Key == key)?.Task
+                ?? Task.Run(() => TerrainSurfaceBaker.Bake(snapshot, layers));
+            _terrainBakes.Add(new(request.Terrain, request.State, request.Chunk, source, request.X, request.Z,
+                revision, request.State.MaterialSignature, key, task));
+            TerrainTextureBakeCount++;
+        }
+    }
+
+    private void CompleteTerrainBake()
+    {
+        foreach (TerrainBake bake in _terrainBakes.Where(bake => bake.Task.IsCompleted).ToArray())
+        {
+            _terrainBakes.Remove(bake);
+            if (!bake.Task.IsCompletedSuccessfully)
+            {
+                _log?.Warning($"Terrain surface could not be baked: {bake.Task.Exception?.GetBaseException().Message}");
+                continue;
+            }
+            if (!_terrainStates.TryGetValue(bake.Terrain, out TerrainState? state) || state != bake.State
+                || !ReferenceEquals(state.Data, bake.Data) || state.MaterialSignature != bake.Signature
+                || !state.Chunks.TryGetValue((bake.X, bake.Z), out TerrainChunk? chunk) || chunk != bake.Chunk)
+                continue;
+            CacheTerrainSurface(bake.Key, bake.Task.Result);
+            ApplyTerrainSurface(chunk, bake.Revision, bake.Task.Result);
+        }
+    }
+
+    private static TerrainSurfaceKey CreateTerrainSurfaceKey(TerrainSurfaceSnapshot snapshot, string signature) =>
+        new(snapshot.Width, snapshot.Depth, snapshot.SizeX, snapshot.SizeZ,
+            snapshot.StartX, snapshot.StartZ, snapshot.Weights.GetLength(1), snapshot.Weights.GetLength(0),
+            signature, Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(
+                MemoryMarshal.CreateReadOnlySpan(ref snapshot.Weights[0, 0, 0], snapshot.Weights.Length)))));
+
+    private void CacheTerrainSurface(TerrainSurfaceKey key, byte[][] pixels)
+    {
+        if (!_terrainSurfaceCache.TryAdd(key, pixels))
+            return;
+        _terrainSurfaceOrder.Enqueue(key);
+        while (_terrainSurfaceOrder.Count > 16)
+            _terrainSurfaceCache.Remove(_terrainSurfaceOrder.Dequeue());
+    }
+
+    private void ApplyTerrainSurface(TerrainChunk chunk, long revision, byte[][] pixels)
+    {
+        ITexture[] textures = CreateTerrainTextures(pixels);
+        Material? material = null;
+        try
+        {
+            material = CreateMaterial();
+            material.AlbedoColor = Vector3.One;
+            material.Metallic = 1f;
+            material.Roughness = 1f;
+            material.EmissiveIntensity = 1f;
+            material.LegacyEmission = false;
+            material.AlbedoTexture = textures[0];
+            material.MetallicTexture = textures[1];
+            material.RoughnessTexture = textures[2];
+            material.NormalTexture = textures[3];
+            material.AmbientOcclusionTexture = textures[4];
+            material.EmissionTexture = textures[5];
+            foreach (var set in new[] { material.Set, material.RtSet })
+                if (set is not null)
+                {
+                    for (int slot = 0; slot < 5; slot++) set.WriteTexture((uint)(slot + 1), textures[slot]);
+                    set.WriteTexture(7, textures[5]);
+                }
+            foreach (var set in new[] { material.RtPrepassSet, material.RtGiPrepassSet })
+                if (set is not null)
+                {
+                    set.WriteTexture(3, textures[2]);
+                    set.WriteTexture(4, textures[3]);
+                }
+        }
+        catch
+        {
+            if (material is not null)
+            {
+                _materials.Remove(material);
+                material.Dispose();
+            }
+            foreach (ITexture texture in textures) texture.Dispose();
+            throw;
+        }
+        _materials.Remove(chunk.Material);
+        RetireTerrainResource(chunk.Material);
+        foreach (ITexture texture in chunk.Textures) RetireTerrainResource(texture);
+        chunk.Material = material;
+        chunk.Textures = textures;
+        chunk.Item.Material = material;
+        chunk.PaintRevision = revision;
+    }
+
+    private ITexture[] CreateTerrainTextures(byte[][] pixels)
+    {
         List<ITexture> textures = [];
         try
         {
@@ -215,7 +342,7 @@ public sealed partial class RendererModule
             builder.Append(reference.Key).Append('|');
             ResolvedMaterial? resolved = reference.IsEmpty ? null : MaterialResolver?.Invoke(reference);
             MaterialProperties? properties = resolved?.Properties;
-            builder.Append(resolved?.Revision ?? 0).Append('|');
+            builder.Append(resolved?.Revision ?? 0).Append('|').Append(properties).Append('|');
             if (properties is null)
             {
                 layers[i] = new TerrainLayerSource(null, null, null, null, null, null, null);
@@ -262,32 +389,42 @@ public sealed partial class RendererModule
         }
     }
 
-    private void RemoveTerrainChunk(TerrainState state, (int X, int Z) key, TerrainChunk chunk)
+    private void RetireTerrainResource(IDisposable resource)
     {
-        EnsureMaterialIdle();
-        _items.Remove(chunk.Item);
-        _materials.Remove(chunk.Material);
-        chunk.Material.Dispose();
-        foreach (ITexture texture in chunk.Textures) texture.Dispose();
-        chunk.Mesh.Dispose();
-        state.Chunks.Remove(key);
+        if (!_retiredTerrainResources.TryGetValue(_activeFrameSlot, out List<IDisposable>? retired))
+            _retiredTerrainResources.Add(_activeFrameSlot, retired = []);
+        retired.Add(resource);
+    }
+
+    private void ReleaseTerrainResources(int slot)
+    {
+        if (!_retiredTerrainResources.Remove(slot, out List<IDisposable>? retired))
+            return;
+        foreach (IDisposable resource in retired) resource.Dispose();
     }
 
     private void RemoveTerrainChunks(TerrainState state)
     {
-        foreach (var pair in state.Chunks.ToArray())
-            RemoveTerrainChunk(state, pair.Key, pair.Value);
+        foreach (TerrainChunk chunk in state.Chunks.Values)
+        {
+            _items.Remove(chunk.Item);
+            _materials.Remove(chunk.Material);
+            RetireTerrainResource(chunk.Material);
+            foreach (ITexture texture in chunk.Textures) RetireTerrainResource(texture);
+            foreach (TerrainMesh? mesh in chunk.Meshes)
+                if (mesh is not null) RetireTerrainResource(mesh.Mesh);
+        }
+        state.Chunks.Clear();
     }
 
     private void ClearTerrainMeshes()
     {
-        if (_terrainStates.Count != 0)
-        {
+        if (_terrainStates.Count != 0 || _retiredTerrainResources.Count != 0)
             _rhi?.WaitIdle();
-            _materialIdle = true;
-        }
         foreach (TerrainState state in _terrainStates.Values)
             RemoveTerrainChunks(state);
+        foreach (int slot in _retiredTerrainResources.Keys.ToArray())
+            ReleaseTerrainResources(slot);
         _terrainStates.Clear();
         _terrainImages.Clear();
         _terrainImageFailures.Clear();

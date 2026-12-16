@@ -334,8 +334,8 @@ public sealed class RenderItem
     private ulong _modelMatrixVersion;
     private bool _modelMatrixHadParent;
 
-    public required Mesh Mesh { get; init; }
-    public required Material Material { get; init; }
+    public required Mesh Mesh { get; set; }
+    public required Material Material { get; set; }
     public Vector3 Position { get; set; } = Vector3.Zero;
     public Quaternion Rotation { get; set; } = Quaternion.Identity;
     public Vector3 Scale { get; set; } = Vector3.One;

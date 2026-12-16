@@ -313,9 +313,30 @@ public sealed class Mesh : IDisposable
 
     public int VertexCount { get; }
 
-    public Vector3 BoundsMin { get; }
+    public Vector3 BoundsMin { get; private set; }
 
-    public Vector3 BoundsMax { get; }
+    public Vector3 BoundsMax { get; private set; }
+
+    internal void UpdateVertices(Vertex[] vertices)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (vertices.Length != VertexCount)
+            throw new ArgumentException("Vertex count must match the existing mesh.", nameof(vertices));
+        if (RayTracingVertices is not null)
+            throw new InvalidOperationException("Static ray tracing geometry must be replaced when vertices change.");
+        _device.UploadBufferData(VertexBuffer, MemoryMarshal.AsBytes(vertices.AsSpan()));
+        Vector3 minimum = vertices.Length == 0 ? Vector3.Zero : vertices[0].Position;
+        Vector3 maximum = minimum;
+        foreach (Vertex vertex in vertices)
+        {
+            minimum = Vector3.Min(minimum, vertex.Position);
+            maximum = Vector3.Max(maximum, vertex.Position);
+        }
+        BoundsMin = minimum;
+        BoundsMax = maximum;
+        _hullPoints = BuildHullPoints(vertices);
+        MarkVertexBufferWritten();
+    }
 
     public Mesh(IDevice device, Vertex[] vertices, uint[] indices, string debugName)
         : this(device, vertices, indices, null, debugName)

@@ -101,6 +101,41 @@ public sealed class SceneLoadAsyncTests : IDisposable
             Pump(dispatcher);
 
         Assert.True(task.IsCanceled);
+        Assert.Equal(false, assets.Completed);
+        Assert.Equal(1, assets.EndCount);
+    }
+
+    [Fact]
+    public void LoadAsyncReportsPreparationStagesAndEndsSourceAfterAllRequests()
+    {
+        StubAssetSource assets = new(pending: 4);
+        MainThreadDispatcher dispatcher = new();
+        List<SceneLoadProgress> reported = [];
+        Task<SceneModel> task = SceneManager.LoadAsync(ScenePath, assets, dispatcher, progress: new Relay(reported.Add));
+        for (int index = 0; index < 200 && !task.IsCompleted; index++)
+            Pump(dispatcher);
+        Assert.True(task.IsCompletedSuccessfully);
+        Assert.Contains(reported, progress => progress.Stage == "preparing terrain" && progress.Value < 1f);
+        Assert.Contains(reported, progress => progress.Stage == "preparing audio" && progress.Value < 1f);
+        Assert.Equal(true, assets.Completed);
+        Assert.Equal(1, assets.EndCount);
+        Assert.Equal(1f, reported[^1].Value);
+    }
+
+    [Fact]
+    public void SourceFailureReleasesPreparationWithoutReportingReady()
+    {
+        StubAssetSource assets = new(pending: 3, fail: true);
+        MainThreadDispatcher dispatcher = new();
+        List<SceneLoadProgress> reported = [];
+        Task<SceneModel> task = SceneManager.LoadAsync(ScenePath, assets, dispatcher, progress: new Relay(reported.Add));
+        for (int index = 0; index < 200 && !task.IsCompleted; index++)
+            Pump(dispatcher);
+        Assert.True(task.IsFaulted);
+        Assert.IsType<InvalidOperationException>(task.Exception!.GetBaseException());
+        Assert.Equal(false, assets.Completed);
+        Assert.Equal(1, assets.EndCount);
+        Assert.DoesNotContain(reported, progress => progress.Value == 1f || progress.Stage == "scene ready");
     }
 
     [Fact]
@@ -143,13 +178,25 @@ public sealed class SceneLoadAsyncTests : IDisposable
         public void Report(SceneLoadProgress value) => handler(value);
     }
 
-    private sealed class StubAssetSource(int pending) : ISceneAssetSource
+    private sealed class StubAssetSource(int pending, bool fail = false) : ISceneAssetSource
     {
         private int _pending;
 
         public int BeginCount { get; private set; }
 
         public int PumpCount { get; private set; }
+
+        public int EndCount { get; private set; }
+
+        public bool? Completed { get; private set; }
+
+        public string Stage => _pending > 2 ? "preparing terrain" : "preparing audio";
+
+        public void EndSceneAssets(bool completed)
+        {
+            EndCount++;
+            Completed = completed;
+        }
 
         public int TotalAssets { get; private set; }
 
@@ -167,6 +214,8 @@ public sealed class SceneLoadAsyncTests : IDisposable
         public void PumpSceneAssets()
         {
             PumpCount++;
+            if (fail)
+                throw new InvalidOperationException("Preparation failed.");
             if (_pending > 0)
                 _pending--;
         }

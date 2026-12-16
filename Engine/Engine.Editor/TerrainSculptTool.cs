@@ -6,7 +6,7 @@ using Engine.Core;
 
 namespace Engine.Editor;
 
-internal enum TerrainBrush { Raise, Lower, Smooth, Flatten, Paint }
+internal enum TerrainBrush { Raise, Smooth, Flatten, Paint }
 
 internal sealed class TerrainSculptTool(EditorContext context)
 {
@@ -32,6 +32,38 @@ internal sealed class TerrainSculptTool(EditorContext context)
     private TerrainBrushMask? _customMask;
     private AssetReference _loadedBrush;
     private (long Length, long LastWriteTicks)? _brushStamp;
+    private TerrainBrushMask? _mask;
+    private long _maskCheckTime;
+    private bool _maskFailed;
+
+    private TerrainBrushMask? ResolveMask()
+    {
+        if (Preset != TerrainBrushPreset.Texture)
+            return Preset == TerrainBrushPreset.Hard ? TerrainBrushMask.Hard : TerrainBrushMask.Soft;
+        if (BrushTexture.IsEmpty)
+            return null;
+        long now = Environment.TickCount64;
+        if (_loadedBrush == BrushTexture && now - _maskCheckTime < 500)
+            return _maskFailed ? null : _customMask;
+        _maskCheckTime = now;
+        try
+        {
+            var stamp = VirtualFileSystem.TryGetStamp(context.Materials.ResolvePath(BrushTexture));
+            if (_customMask is null || _loadedBrush != BrushTexture || _brushStamp != stamp)
+                _customMask = TerrainBrushMask.Load(context, BrushTexture);
+            _loadedBrush = BrushTexture;
+            _brushStamp = stamp;
+            _maskFailed = false;
+            return _customMask;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _loadedBrush = BrushTexture;
+            _maskFailed = true;
+            context.Error = $"Brush texture: {exception.Message}";
+            return null;
+        }
+    }
 
     internal bool Update(Terrain? terrain, SceneHandles handles, bool hovered, bool clicked, bool down, bool cancel, bool shift = false)
     {
@@ -56,7 +88,11 @@ internal sealed class TerrainSculptTool(EditorContext context)
             Cancel();
             return consumed;
         }
+        _mask = ResolveMask();
         bool hit = terrain.Raycast(handles.RayOrigin, handles.RayDirection, out Vector3 point);
+        terrain.BrushPreview = false;
+        if (hovered && hit && _mask is not null)
+            DrawPreview(terrain, handles, point, _mask);
         if (clicked && hovered && hit && !_dragging)
         {
             AssetReference targetMaterial = PaintLayer switch
@@ -72,6 +108,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
                 return true;
             }
             _terrain = terrain;
+            terrain.IsEditing = true;
             _data = terrain.Data;
             _before.Clear();
             _dragging = true;
@@ -105,13 +142,12 @@ internal sealed class TerrainSculptTool(EditorContext context)
     internal void Cancel()
     {
         if (_terrain is not null)
+        {
             _terrain.BrushPreview = false;
+            _terrain.IsEditing = false;
+        }
         if (_data is not null)
-            foreach (var (position, value) in _before)
-            {
-                _data.SetHeight(position.X, position.Z, value.Height);
-                _data.SetLayerWeights(position.X, position.Z, value.Weights);
-            }
+            ApplyValues(_data, _before);
         _before.Clear();
         _dragging = false;
         _terrain = null;
@@ -126,31 +162,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
         float sx = terrain.SizeX / (data.Width - 1);
         float sz = terrain.SizeZ / (data.Depth - 1);
         float radius = MathF.Max(Radius, 0.01f);
-        TerrainBrushMask mask;
-        if (Preset == TerrainBrushPreset.Texture)
-        {
-            if (BrushTexture.IsEmpty)
-                return;
-            try
-            {
-                string path = context.Materials.ResolvePath(BrushTexture);
-                var stamp = VirtualFileSystem.TryGetStamp(path);
-                if (_customMask is null || _loadedBrush != BrushTexture || _brushStamp != stamp)
-                {
-                    _customMask = TerrainBrushMask.Load(context, BrushTexture);
-                    _loadedBrush = BrushTexture;
-                    _brushStamp = stamp;
-                }
-                mask = _customMask;
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                context.Error = $"Brush texture: {exception.Message}";
-                return;
-            }
-        }
-        else
-            mask = Preset == TerrainBrushPreset.Hard ? TerrainBrushMask.Hard : TerrainBrushMask.Soft;
+        if (_mask is not { } mask)
+            return;
         float scaleX = MathF.Max(Vector3.TransformDirection(Vector3.UnitX, terrain.Transform.WorldMatrix).Length, 1e-6f);
         float scaleZ = MathF.Max(Vector3.TransformDirection(Vector3.UnitZ, terrain.Transform.WorldMatrix).Length, 1e-6f);
         float extent = Preset == TerrainBrushPreset.Texture ? radius * 1.414214f : radius;
@@ -180,7 +193,6 @@ internal sealed class TerrainSculptTool(EditorContext context)
             float target = _strokeBrush switch
             {
                 TerrainBrush.Raise => height + weight * heightStep * direction,
-                TerrainBrush.Lower => height - weight * heightStep * direction,
                 TerrainBrush.Flatten => float.Lerp(height, _flatten, weight),
                 TerrainBrush.Smooth => float.Lerp(height, Average(data, x, z), weight),
                 _ => height,
@@ -189,13 +201,156 @@ internal sealed class TerrainSculptTool(EditorContext context)
             if (target != height || nextPaint != paint)
                 changes.Add((x, z, target, nextPaint));
         }
+        if (changes.Count == 0)
+            return;
+        float[,]? heights = _strokeBrush == TerrainBrush.Paint ? null
+            : data.GetHeights(minX, minZ, maxX - minX + 1, maxZ - minZ + 1);
+        float[,,]? weights = _strokeBrush == TerrainBrush.Paint
+            ? data.GetAlphamaps(minX, minZ, maxX - minX + 1, maxZ - minZ + 1) : null;
         foreach (var change in changes)
         {
             _before.TryAdd((change.X, change.Z), (data.GetHeight(change.X, change.Z), data.GetLayerWeights(change.X, change.Z)));
-            data.SetHeight(change.X, change.Z, change.Height);
-            if (_strokeBrush == TerrainBrush.Paint)
-                data.SetLayerWeight(change.X, change.Z, Math.Clamp(PaintLayer, 0, TerrainData.LayerCount - 1), change.Paint);
+            if (heights is not null)
+                heights[change.Z - minZ, change.X - minX] = change.Height;
+            if (weights is null)
+                continue;
+            int layer = Math.Clamp(PaintLayer, 0, TerrainData.LayerCount - 1);
+            int x = change.X - minX;
+            int z = change.Z - minZ;
+            float otherTotal = 1f - weights[z, x, layer];
+            float remainder = 1f - change.Paint;
+            for (int i = 0; i < TerrainData.LayerCount; i++)
+                if (i != layer)
+                    weights[z, x, i] = otherTotal > 0f ? weights[z, x, i] * (remainder / otherTotal)
+                        : i == (layer == 0 ? 1 : 0) ? remainder : 0f;
+            weights[z, x, layer] = change.Paint;
         }
+        if (heights is not null)
+            data.SetHeights(minX, minZ, heights);
+        if (weights is not null)
+            data.SetAlphamaps(minX, minZ, weights);
+    }
+
+    private static void ApplyValues(TerrainData data,
+        Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> values)
+    {
+        foreach (var group in values.GroupBy(pair => (pair.Key.X / 64, pair.Key.Z / 64)))
+        {
+            int minX = group.Min(pair => pair.Key.X);
+            int minZ = group.Min(pair => pair.Key.Z);
+            int width = group.Max(pair => pair.Key.X) - minX + 1;
+            int depth = group.Max(pair => pair.Key.Z) - minZ + 1;
+            float[,] heights = data.GetHeights(minX, minZ, width, depth);
+            float[,,] weights = data.GetAlphamaps(minX, minZ, width, depth);
+            foreach (var (position, value) in group)
+            {
+                int x = position.X - minX;
+                int z = position.Z - minZ;
+                heights[z, x] = value.Height;
+                weights[z, x, 0] = value.Weights.Layer0;
+                weights[z, x, 1] = value.Weights.Layer1;
+                weights[z, x, 2] = value.Weights.Layer2;
+                weights[z, x, 3] = value.Weights.Layer3;
+            }
+            data.SetHeights(minX, minZ, heights);
+            data.SetAlphamaps(minX, minZ, weights);
+        }
+    }
+
+    private static void DrawPreview(Terrain terrain, SceneHandles handles, Vector3 world, TerrainBrushMask mask)
+    {
+        TerrainData data = terrain.Data!;
+        Matrix4x4 matrix = terrain.Transform.WorldMatrix;
+        Vector3 local = Vector3.TransformPoint(world, matrix.Invert());
+        float scaleX = MathF.Max(Vector3.TransformDirection(Vector3.UnitX, matrix).Length, 1e-6f);
+        float scaleZ = MathF.Max(Vector3.TransformDirection(Vector3.UnitZ, matrix).Length, 1e-6f);
+        float radius = MathF.Max(Radius, 0.01f);
+        float extent = Preset == TerrainBrushPreset.Texture ? radius * 1.414214f : radius;
+        float minX = MathF.Max(0f, local.X - extent / scaleX);
+        float maxX = MathF.Min(terrain.SizeX, local.X + extent / scaleX);
+        float minZ = MathF.Max(0f, local.Z - extent / scaleZ);
+        float maxZ = MathF.Min(terrain.SizeZ, local.Z + extent / scaleZ);
+        const int segments = 48;
+        Span<Vector3> positions = stackalloc Vector3[(segments + 1) * (segments + 1)];
+        Span<Color> colors = stackalloc Color[(segments + 1) * (segments + 1)];
+        float radians = Rotation * (MathF.PI / 180f);
+        float cosine = MathF.Cos(radians);
+        float sine = MathF.Sin(radians);
+        for (int z = 0; z <= segments; z++)
+        for (int x = 0; x <= segments; x++)
+        {
+            float px = float.Lerp(minX, maxX, (float)x / segments);
+            float pz = float.Lerp(minZ, maxZ, (float)z / segments);
+            float dx = (px - local.X) * scaleX / radius;
+            float dz = (pz - local.Z) * scaleZ / radius;
+            float weight = mask.Sample((dx * cosine + dz * sine) * 0.5f + 0.5f,
+                (-dx * sine + dz * cosine) * 0.5f + 0.5f) * Math.Clamp(Strength, 0f, 1f);
+            int index = z * (segments + 1) + x;
+            positions[index] = Vector3.TransformPoint(new(px, SurfaceHeight(data, px / terrain.SizeX, pz / terrain.SizeZ) * terrain.HeightScale + 0.01f, pz), matrix);
+            colors[index] = new(0.65f, 0.85f, 1f, weight * 0.65f);
+        }
+        bool previousDepth = handles.DepthTest;
+        Color previousColor = handles.Color;
+        handles.DepthTest = true;
+        for (int z = 0; z < segments; z++)
+        for (int x = 0; x < segments; x++)
+        {
+            int a = z * (segments + 1) + x;
+            int b = a + 1;
+            int c = a + segments + 1;
+            int d = c + 1;
+            if (colors[a].A + colors[b].A + colors[c].A + colors[d].A <= 0f)
+                continue;
+            handles.FilledTriangle(positions[a], positions[c], positions[b], colors[a], colors[c], colors[b]);
+            handles.FilledTriangle(positions[b], positions[c], positions[d], colors[b], colors[c], colors[d]);
+        }
+        handles.Color = new(0.7f, 0.9f, 1f, 0.7f);
+        const int outline = 96;
+        Vector3? previous = null;
+        for (int i = 0; i <= outline; i++)
+        {
+            float x;
+            float z;
+            if (Preset == TerrainBrushPreset.Texture)
+            {
+                float t = (float)i / outline * 4f;
+                x = t < 1f ? float.Lerp(-1f, 1f, t) : t < 2f ? 1f : t < 3f ? float.Lerp(1f, -1f, t - 2f) : -1f;
+                z = t < 1f ? -1f : t < 2f ? float.Lerp(-1f, 1f, t - 1f) : t < 3f ? 1f : float.Lerp(1f, -1f, t - 3f);
+            }
+            else
+            {
+                (z, x) = MathF.SinCos(i * MathF.Tau / outline);
+            }
+            float px = local.X + (x * cosine - z * sine) * radius / scaleX;
+            float pz = local.Z + (x * sine + z * cosine) * radius / scaleZ;
+            if (px < 0f || px > terrain.SizeX || pz < 0f || pz > terrain.SizeZ)
+            {
+                previous = null;
+                continue;
+            }
+            Vector3 point = Vector3.TransformPoint(new(px, SurfaceHeight(data, px / terrain.SizeX, pz / terrain.SizeZ) * terrain.HeightScale + 0.015f, pz), matrix);
+            if (previous is { } start)
+                handles.Line(start, point, 1f);
+            previous = point;
+        }
+        handles.Color = previousColor;
+        handles.DepthTest = previousDepth;
+    }
+
+    private static float SurfaceHeight(TerrainData data, float u, float v)
+    {
+        float x = Math.Clamp(u, 0f, 1f) * (data.Width - 1);
+        float z = Math.Clamp(v, 0f, 1f) * (data.Depth - 1);
+        int x0 = Math.Min((int)x, data.Width - 2);
+        int z0 = Math.Min((int)z, data.Depth - 2);
+        float tx = x - x0;
+        float tz = z - z0;
+        float a = data.GetHeight(x0, z0);
+        float b = data.GetHeight(x0 + 1, z0);
+        float c = data.GetHeight(x0, z0 + 1);
+        float d = data.GetHeight(x0 + 1, z0 + 1);
+        return tx + tz <= 1f ? a + (b - a) * tx + (c - a) * tz
+            : d + (c - d) * (1f - tx) + (b - d) * (1f - tz);
     }
 
     private static float Average(TerrainData data, int x, int z)
@@ -232,6 +387,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
         }
         _before.Clear();
         _dragging = false;
+        if (_terrain is not null)
+            _terrain.IsEditing = false;
         _terrain = null;
         _data = null;
     }
@@ -246,11 +403,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
 
         private void Apply(Dictionary<(int X, int Z), (float Height, (float Layer0, float Layer1, float Layer2, float Layer3) Weights)> values)
         {
-            foreach (var (position, value) in values)
-            {
-                data.SetHeight(position.X, position.Z, value.Height);
-                data.SetLayerWeights(position.X, position.Z, value.Weights);
-            }
+            ApplyValues(data, values);
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {

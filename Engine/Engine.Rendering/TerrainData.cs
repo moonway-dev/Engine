@@ -10,11 +10,13 @@ public sealed class TerrainData
     private const int MaximumSamples = 268_435_456;
     private readonly Dictionary<int, long[,]> _chunkRevisions = [];
     private readonly Dictionary<int, long[,]> _heightChunkRevisions = [];
+    private readonly Dictionary<int, long[,]> _paintChunkRevisions = [];
     private readonly List<TerrainDirtyRegion> _dirtyRegions = [];
     private float[] _heights;
     private float[] _layerWeights;
     private long _revision;
     private long _heightRevision;
+    private long _paintRevision;
 
     public TerrainData(int width, int depth)
     {
@@ -245,6 +247,12 @@ public sealed class TerrainData
         if (heightChanged)
             foreach ((int resolution, long[,] revisions) in _heightChunkRevisions)
                 MarkAffectedChunks(revisions, resolution, minX, minZ, maxX, maxZ, heightRevision);
+        else
+        {
+            long paintRevision = ++_paintRevision;
+            foreach ((int resolution, long[,] revisions) in _paintChunkRevisions)
+                MarkAffectedChunks(revisions, resolution, minX, minZ, maxX, maxZ, paintRevision);
+        }
     }
 
     public float SampleHeight(float u, float v)
@@ -304,6 +312,26 @@ public sealed class TerrainData
         return revisions[chunkX, chunkZ];
     }
 
+    public long GetPaintChunkRevision(int chunkX, int chunkZ, int chunkResolution)
+    {
+        if (chunkResolution <= 0)
+            throw new ArgumentOutOfRangeException(nameof(chunkResolution));
+        int chunksX = GetChunkCount(Width, chunkResolution);
+        int chunksZ = GetChunkCount(Depth, chunkResolution);
+        if ((uint)chunkX >= (uint)chunksX || (uint)chunkZ >= (uint)chunksZ)
+            throw new ArgumentOutOfRangeException(chunkX < 0 || chunkX >= chunksX ? nameof(chunkX) : nameof(chunkZ));
+        if (!_paintChunkRevisions.TryGetValue(chunkResolution, out long[,]? revisions))
+        {
+            revisions = new long[chunksX, chunksZ];
+            if (_paintRevision != 0)
+                for (int z = 0; z < chunksZ; z++)
+                    for (int x = 0; x < chunksX; x++)
+                        revisions[x, z] = _paintRevision;
+            _paintChunkRevisions.Add(chunkResolution, revisions);
+        }
+        return revisions[chunkX, chunkZ];
+    }
+
     public void ClearDirtyRegions() => _dirtyRegions.Clear();
 
     public void Save(Stream stream)
@@ -331,8 +359,10 @@ public sealed class TerrainData
         _layerWeights = loaded._layerWeights;
         _revision++;
         _heightRevision++;
+        _paintRevision++;
         _chunkRevisions.Clear();
         _heightChunkRevisions.Clear();
+        _paintChunkRevisions.Clear();
         _dirtyRegions.Clear();
         _dirtyRegions.Add(new TerrainDirtyRegion(0, 0, Width - 1, Depth - 1, _revision));
     }

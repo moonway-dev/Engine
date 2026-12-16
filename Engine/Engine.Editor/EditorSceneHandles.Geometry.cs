@@ -24,6 +24,14 @@ internal sealed partial class EditorSceneHandles
         return (u, Vector3.Cross(axis, u));
     }
 
+    public override void FilledTriangle(Vector3 a, Vector3 b, Vector3 c, Color colorA, Color colorB, Color colorC)
+    {
+        var vertices = Vertices;
+        vertices.Add(new(a, new Vector4(colorA.ToVector3(), colorA.A)));
+        vertices.Add(new(b, new Vector4(colorB.ToVector3(), colorB.A)));
+        vertices.Add(new(c, new Vector4(colorC.ToVector3(), colorC.A)));
+    }
+
     private void Triangle(Vector3 a, Vector3 b, Vector3 c, float light = 1f)
     {
         Vector4 color = new(Color.ToVector3() * light, Color.A);

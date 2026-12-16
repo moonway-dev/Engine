@@ -460,7 +460,7 @@ public sealed class EditorModule : IUpdatableModule
         }
         PlayMode?.Dispose();
         PlayMode = new PlayModeController(editorContext, ScriptRuntime, Physics, Behaviours,
-            () => projectSettings.LayerCollisionMasks, Audio);
+            () => projectSettings.LayerCollisionMasks, Audio, _renderer);
         _overlay = new EditorOverlay(
             _renderer,
             editorContext,

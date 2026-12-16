@@ -788,6 +788,7 @@ public sealed partial class RendererModule : IUpdatableModule
         ArgumentNullException.ThrowIfNull(scene);
         ClearScene();
         _attachedScene = scene;
+        AttachPreparedTerrains(scene);
         SkyColor = scene.SkyColor;
         _skyboxMode = scene.SkyboxMode;
     }
@@ -1077,6 +1078,9 @@ public sealed partial class RendererModule : IUpdatableModule
         ActiveFrameGeneration = FrameGenerationMode.Off;
 
         _activeFrameSlot = (int)_rhi.CurrentFrameSlot;
+        long terrainStart = System.Diagnostics.Stopwatch.GetTimestamp();
+        SyncTerrains();
+        SceneSyncMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(terrainStart).TotalMilliseconds;
         if (DebugDraw.HasLines)
             UploadDebugLines();
         else
@@ -4051,7 +4055,6 @@ public sealed partial class RendererModule : IUpdatableModule
                 SyncMaterial(component, partIndex, item.Material, part.Properties, part.MaterialAsset, created);
             }
         }
-        SyncTerrains();
         CollectSkinningDispatches();
     }
 
@@ -4814,6 +4817,8 @@ public sealed partial class RendererModule : IUpdatableModule
                 + $"observed {PresentedFrameCount} presents ({PresentedFrameCount - _generatedPresentCount} real, {_generatedPresentCount} generated).");
         StopFrameGeneration("the renderer shut down.");
         _rhi?.WaitIdle();
+        foreach (TerrainPreparation preparation in _preparedTerrains.Values.ToArray())
+            preparation.Dispose();
         ClearTerrainMeshes();
         DisposePresentationTextures();
         DisposeVendorShaders();

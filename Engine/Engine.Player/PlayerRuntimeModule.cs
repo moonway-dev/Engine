@@ -110,6 +110,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     public void Shutdown()
     {
         _sceneLoadCancellation.Cancel();
+        _assetSource?.Dispose();
         if (_scene is not null)
         {
             _scene.SceneLoader = null;
@@ -208,7 +209,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         Engine.Animation.AnimationModelResolver.ClipResolver = _assets.GetClip;
         Engine.Animation.AnimationModelResolver.LibraryResolver = _assets.GetAnimationLibrary;
 
-        _assetSource = new SceneAssetSource(_assets, _audio, _log);
+        _assetSource = new SceneAssetSource(_assets, _audio, _log, _renderer);
         _renderer.AttachScene(new SceneModel("Loading")
         {
             SkyColor = _options.SplashEnabled ? Vector4.Zero : new Vector4(0.35f, 0.55f, 0.85f, 1f),
@@ -288,6 +289,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         scene.SceneLoader = StartSceneTransition;
         scene.BeginRuntime();
         _renderer.AttachScene(scene);
+        _assetSource?.Dispose();
         foreach (var manager in scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<Engine.Scene.NetworkManager>()))
         {
             manager.Mode = applyNetworkOptions ? _options.NetworkMode ?? manager.Mode : manager.Mode;

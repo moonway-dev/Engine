@@ -8,7 +8,7 @@ internal sealed class DecalTrailChunk(int first, Vector3 start)
     internal const int VerticesPerSegment = 6;
     internal const int VertexCapacity = Capacity * VerticesPerSegment;
     private const float MaxSpan = 16f;
-    private static readonly Vector3 Lift = Vector3.Up * 0.015f;
+    private const float Lift = 0.002f;
     private Vector3 _min = start;
     private Vector3 _max = start;
 
@@ -34,8 +34,8 @@ internal sealed class DecalTrailChunk(int first, Vector3 start)
 
     internal bool IsVisible(float halfWidth, in Matrix4x4 viewProjection)
     {
-        Vector3 padding = new(halfWidth, 0f, halfWidth);
-        return FrustumCulling.IsVisible(_min + Lift - padding, _max + Lift + padding, viewProjection);
+        Vector3 padding = Vector3.One * (halfWidth + Lift);
+        return FrustumCulling.IsVisible(_min - padding, _max + padding, viewProjection);
     }
 
     internal void WriteVertices(DecalTrail trail, int from, Span<ParticleTrailVertex> destination)
@@ -45,21 +45,27 @@ internal sealed class DecalTrailChunk(int first, Vector3 start)
         for (int i = First + from; i < First + Count; i++)
         {
             DecalTrailSegment segment = segments[i];
-            Vector3 side = Side(segment);
-            Vector3 startSide = segment.JoinsPrevious ? Join(side, Side(segments[i - 1])) : side;
-            Vector3 endSide = i + 1 < segments.Count && segments[i + 1].JoinsPrevious ? Join(side, Side(segments[i + 1])) : side;
+            Vector3 direction = segment.End - segment.Start;
+            Vector3 startSide = Vector3.Cross(segment.StartNormal, direction).Normalized;
+            Vector3 endSide = Vector3.Cross(segment.EndNormal, direction).Normalized;
+            if (segment.JoinsPrevious)
+                startSide = Join(startSide, Side(segments[i - 1], segment.StartNormal));
+            if (i + 1 < segments.Count && segments[i + 1].JoinsPrevious)
+                endSide = Join(endSide, Side(segments[i + 1], segment.EndNormal));
+            Vector3 start = segment.Start + segment.StartNormal * Lift;
+            Vector3 end = segment.End + segment.EndNormal * Lift;
             Color tint = new(1f, 1f, 1f, segment.Strength);
-            destination[0] = new() { Position = segment.Start + startSide * width + Lift, Color = tint, Uv = new Vector2(0, 0) };
-            destination[1] = new() { Position = segment.Start - startSide * width + Lift, Color = tint, Uv = new Vector2(1, 0) };
-            destination[2] = new() { Position = segment.End - endSide * width + Lift, Color = tint, Uv = new Vector2(1, 1) };
+            destination[0] = new() { Position = start + startSide * width, Color = tint, Uv = new Vector2(0, 0) };
+            destination[1] = new() { Position = start - startSide * width, Color = tint, Uv = new Vector2(1, 0) };
+            destination[2] = new() { Position = end - endSide * width, Color = tint, Uv = new Vector2(1, 1) };
             destination[3] = destination[0];
             destination[4] = destination[2];
-            destination[5] = new() { Position = segment.End + endSide * width + Lift, Color = tint, Uv = new Vector2(0, 1) };
+            destination[5] = new() { Position = end + endSide * width, Color = tint, Uv = new Vector2(0, 1) };
             destination = destination[VerticesPerSegment..];
         }
     }
 
-    private static Vector3 Side(DecalTrailSegment segment) => Vector3.Cross(Vector3.Up, segment.End - segment.Start).Normalized;
+    private static Vector3 Side(DecalTrailSegment segment, Vector3 normal) => Vector3.Cross(normal, segment.End - segment.Start).Normalized;
 
     private static Vector3 Join(Vector3 side, Vector3 other)
     {

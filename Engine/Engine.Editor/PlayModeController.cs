@@ -33,6 +33,8 @@ public sealed class PlayModeController : IDisposable
     private CancellationTokenSource? _transitionCancellation;
     private Task<SceneModel>? _transitionLoad;
     private bool _transitionShown;
+    private EditorSceneAssetSource? _transitionAssets;
+    private readonly Engine.Rendering.RendererModule? _renderer;
 
 
     public (string Label, float Fraction)? StartupProgress { get; private set; }
@@ -45,8 +47,9 @@ public sealed class PlayModeController : IDisposable
 
     private readonly Func<IReadOnlyList<long>?>? _layerMasksProvider;
 
-    public PlayModeController(EditorContext context, ScriptingModule? scripts, Engine.Physics.PhysicsModule? physics = null, Engine.Scene.SceneBehavioursModule? behaviours = null, Func<IReadOnlyList<long>?>? layerMasksProvider = null, Engine.Audio.AudioModule? audio = null)
+    public PlayModeController(EditorContext context, ScriptingModule? scripts, Engine.Physics.PhysicsModule? physics = null, Engine.Scene.SceneBehavioursModule? behaviours = null, Func<IReadOnlyList<long>?>? layerMasksProvider = null, Engine.Audio.AudioModule? audio = null, Engine.Rendering.RendererModule? renderer = null)
     {
+        _renderer = renderer;
         _layerMasksProvider = layerMasksProvider;
         _context = context ?? throw new ArgumentNullException(nameof(context));
         _scripts = scripts;
@@ -172,8 +175,9 @@ public sealed class PlayModeController : IDisposable
         {
             _transitionCancellation = new CancellationTokenSource();
             SceneModel current = _playScene;
+            _transitionAssets = new EditorSceneAssetSource(_context.ModelAssets, current, _renderer, _audio);
             _transitionLoad = SceneManager.LoadAsync(transition.Path,
-                new EditorSceneAssetSource(_context.ModelAssets, current), _loadDispatcher,
+                _transitionAssets, _loadDispatcher,
                 current.ComponentRegistry, progress: new LoadProgressRelay(current.Loading),
                 cancellationToken: _transitionCancellation.Token);
         }
@@ -220,6 +224,11 @@ public sealed class PlayModeController : IDisposable
             transition.Request.Failed?.Invoke(exception.Message);
             _context.Error = $"Scene transition failed: {exception.Message}";
         }
+        finally
+        {
+            _transitionAssets?.Dispose();
+            _transitionAssets = null;
+        }
     }
 
     private sealed class LoadProgressRelay(SceneLoadingState state) : IProgress<SceneLoadProgress>
@@ -237,6 +246,8 @@ public sealed class PlayModeController : IDisposable
         _transitionCancellation?.Dispose();
         _transitionCancellation = null;
         _transitionLoad = null;
+        _transitionAssets?.Dispose();
+        _transitionAssets = null;
         _playScene?.Loading.End();
         ExitAttachedScene();
     }
@@ -386,8 +397,9 @@ public sealed class PlayModeController : IDisposable
 
     public void Dispose()
     {
-        if (_startup is not null)
+        if (_startup is not null || _sceneTransition is not null)
             ExitPlay();
+        _transitionAssets?.Dispose();
         _context.Document.SceneChanged -= OnDocumentSceneChanged;
     }
 }

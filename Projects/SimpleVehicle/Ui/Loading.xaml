@@ -1,9 +1,5 @@
 <Grid xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid x:Name="LoadingRoot" IsVisible="False" Background="#FF000000">
-        <StackPanel Width="420" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16">
-            <TextBlock Text="LOADING" Foreground="White" FontSize="30" FontWeight="Bold" HorizontalAlignment="Center" />
-            <ProgressBar x:Name="LoadingProgress" Minimum="0" Maximum="100" Height="6" />
-            <TextBlock x:Name="LoadingPercent" Text="0%" Foreground="#FFB5BAC5" FontSize="16" HorizontalAlignment="Center" />
-        </StackPanel>
+        <Path x:Name="LoadingProgress" Width="24" Height="24" Margin="0,0,16,16" HorizontalAlignment="Right" VerticalAlignment="Bottom" Stroke="#FFF2F2F2" StrokeThickness="2" StrokeLineCap="Round" Data="M 12,2 A 10,10 0 0 1 12,2" />
     </Grid>
 </Grid>

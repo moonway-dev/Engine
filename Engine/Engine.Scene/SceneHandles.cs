@@ -18,6 +18,7 @@ public abstract class SceneHandles
     public abstract bool IsActive(string id);
     public abstract float GetHandleSize(Vector3 position, float pixels = 90f);
     public abstract void Line(Vector3 start, Vector3 end, float width = 2f);
+    public virtual void FilledTriangle(Vector3 a, Vector3 b, Vector3 c, Color colorA, Color colorB, Color colorC) { }
     public abstract void Circle(Vector3 center, Vector3 normal, float radius, float width = 2f);
     public abstract void Arrow(Vector3 start, Vector3 end);
     public abstract void Cube(Vector3 center, Quaternion rotation, float size);

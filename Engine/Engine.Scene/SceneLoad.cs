@@ -25,4 +25,10 @@ public interface ISceneAssetSource
     int PendingAssets { get; }
 
     void PumpSceneAssets();
+
+    string Stage => "loading assets";
+
+    float PreparationProgress => TotalAssets > 0 ? (float)ResolvedAssets / TotalAssets : 1f;
+
+    void EndSceneAssets(bool completed) { }
 }

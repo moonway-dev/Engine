@@ -523,6 +523,127 @@ public sealed class VehicleScriptTests : IDisposable
     }
 
     [Fact]
+    public void TireTrailsFollowSurfaceHeightAndDoNotAccumulateFastMovement()
+    {
+        GameObject car = _scene.CreateObject("Car");
+        WheelCollider wheel = _scene.CreateObject("Wheel", car).AddComponent<WheelCollider>();
+        wheel.LocalAnchor = new Vector3(0.7f, -0.2f, 1.5f);
+        CarController controller = Attach<CarController>(car);
+        controller.OnStart();
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        MethodInfo update = typeof(CarController).GetMethod("UpdateTireMarks", flags)!;
+        typeof(CarController).GetField("_smokeIntensity", flags)!.SetValue(controller, 1f);
+        typeof(WheelCollider).GetProperty(nameof(WheelCollider.IsGrounded))!.SetValue(wheel, true);
+        Vector3 normal = new Vector3(-0.5f, 1f, 0f).Normalized;
+        Engine.Scripting.Physics.RayCaster = (origin, direction, distance, ignore) =>
+        {
+            Assert.Same(car, ignore);
+            float travel = (origin.Y - origin.X * 0.5f) / (direction.X * 0.5f - direction.Y);
+            Assert.InRange(travel, 0f, distance);
+            return new ScriptRayHit(origin + direction * travel, normal, travel);
+        };
+        typeof(WheelCollider).GetField("_smoothedNormal", flags)!.SetValue(wheel, normal);
+        void Sample(float x)
+        {
+            typeof(WheelCollider).GetProperty(nameof(WheelCollider.ContactPoint))!.SetValue(wheel, new Vector3(x, x * 0.5f, 0f));
+            update.Invoke(controller, null);
+        }
+        Sample(0f);
+        Sample(3f);
+        DecalTrail trail = Assert.Single(_scene.AllComponents.OfType<DecalTrail>());
+        Assert.Equal(24, trail.Segments.Count);
+        Assert.Equal(3f, trail.Segments[^1].End.X, 5);
+        Assert.All(trail.Segments, segment =>
+        {
+            Assert.Equal(segment.End.X * 0.5f, segment.End.Y, 5);
+            Assert.InRange(Vector3.Distance(segment.EndNormal, normal), 0f, 1e-5f);
+        });
+        Sample(3f);
+        Assert.Equal(24, trail.Segments.Count);
+        Sample(20f);
+        Assert.Equal(24, trail.Segments.Count);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RemoteTireTrailsFollowRenderedPoseBetweenNetworkSnapshots(bool ownerPhysics, bool prediction)
+    {
+        NetworkManager manager = _scene.CreateObject("Manager").AddComponent<NetworkManager>();
+        manager.Mode = NetworkMode.Client;
+        manager.ClientPrediction = prediction;
+        typeof(NetworkManager).GetProperty(nameof(NetworkManager.LocalPlayerId))!.SetValue(manager, 2);
+        GameObject car = _scene.CreateObject("Remote car");
+        car.AddComponent<Rigidbody>();
+        NetworkIdentity identity = car.AddComponent<NetworkIdentity>();
+        identity.OwnerId = 1;
+        car.AddComponent<NetworkTransform>().OwnerSimulatesPhysics = ownerPhysics;
+        WheelCollider wheel = _scene.CreateObject("Wheel", car).AddComponent<WheelCollider>();
+        wheel.LocalAnchor = new Vector3(0.7f, -0.2f, 1.5f);
+        CarController controller = Attach<CarController>(car);
+        controller.OnStart();
+        identity.SetState(new VehicleState("Remote", 1f, [new(0f, 0f, 0f)]));
+        car.Transform.Position = new Vector3(100f, 0f, 0f);
+        Engine.Scripting.Physics.RayCaster = (origin, direction, distance, ignore) =>
+        {
+            Assert.Same(car, ignore);
+            Assert.InRange(origin.X, 0f, 2f);
+            return new ScriptRayHit(new Vector3(origin.X, 0f, origin.Z), Vector3.Up, 0.1f);
+        };
+        SetTime(1f / 144f);
+        for (int frame = 0; frame <= 10; frame++)
+        {
+            car.Transform.SetRenderPose(new Vector3(frame * 0.1f, 0f, 0f), Quaternion.Identity);
+            controller.OnUpdate();
+        }
+        DecalTrail trail = Assert.Single(_scene.AllComponents.OfType<DecalTrail>());
+        Assert.True(trail.Segments.Count >= 10);
+        Assert.InRange(trail.Segments[^1].End.X, 1.64f, 1.701f);
+        Assert.False(wheel.IsGrounded);
+        int count = trail.Segments.Count;
+        controller.OnFixedUpdate();
+        Assert.Equal(count, trail.Segments.Count);
+        Engine.Scripting.Physics.RayCaster = (_, _, _, _) => null;
+        car.Transform.SetRenderPose(new Vector3(1.2f, 0f, 0f), Quaternion.Identity);
+        controller.OnUpdate();
+        Assert.Equal(count, trail.Segments.Count);
+    }
+
+    [Theory]
+    [InlineData(0f, true)]
+    [InlineData(0.04f, true)]
+    [InlineData(0.06f, true)]
+    [InlineData(0f, false)]
+    public void IdleVehiclePreservesRigidbodyDampingAndInterpolation(float speed, bool grounded)
+    {
+        GameObject car = _scene.CreateObject("Car");
+        Rigidbody body = car.AddComponent<Rigidbody>();
+        body.LinearDamping = 0.02f;
+        body.AngularDamping = 0.1f;
+        body.Interpolation = RigidbodyInterpolation.Interpolate;
+        WheelCollider wheel = _scene.CreateObject("Wheel", car).AddComponent<WheelCollider>();
+        typeof(WheelCollider).GetProperty(nameof(WheelCollider.IsGrounded))!.SetValue(wheel, grounded);
+        CarController controller = Attach<CarController>(car);
+        Engine.Scripting.Physics.BodyChecker = _ => true;
+        Engine.Scripting.Physics.LinearVelocityGetter = _ => new Vector3(speed, 0f, 0f);
+        controller.OnStart();
+        SetTime(1f / 144f, 1f / 60f);
+        controller.OnFixedUpdate();
+        Assert.Equal(0.02f, body.LinearDamping);
+        Assert.Equal(0.1f, body.AngularDamping);
+        Assert.Equal(RigidbodyInterpolation.Interpolate, body.Interpolation);
+        body.LinearDamping = 0.03f;
+        body.AngularDamping = 0.2f;
+        controller.OnFixedUpdate();
+        controller.OnDisable();
+        Assert.Equal(0.03f, body.LinearDamping);
+        Assert.Equal(0.2f, body.AngularDamping);
+        Assert.Equal(RigidbodyInterpolation.Interpolate, body.Interpolation);
+    }
+
+    [Fact]
     public void VehicleForcesRunOnlyAtFixedRate()
     {
         GameObject owner = _scene.CreateObject("Car");
@@ -1061,6 +1182,7 @@ public sealed class VehicleScriptTests : IDisposable
         Engine.Scripting.Physics.InterpolatedPoseGetter = null;
         Engine.Scripting.Physics.LinearVelocityGetter = null;
         Engine.Scripting.Physics.SphereCaster = null;
+        Engine.Scripting.Physics.RayCaster = null;
         Engine.Scripting.Physics.ImpulseApplier = null;
         Engine.Scripting.Physics.BodyChecker = null;
         SetTime(1f / 60f);

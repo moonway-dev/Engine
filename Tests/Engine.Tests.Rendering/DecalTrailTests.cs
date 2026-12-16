@@ -17,6 +17,43 @@ public sealed class DecalTrailTests
         MemoryMarshal.Cast<byte, ParticleTrailVertex>(upload.Data.AsSpan()).ToArray();
 
     [Fact]
+    public void SurfaceNormalsKeepVerticesOnBankedAndVerticalSurfaces()
+    {
+        using NullDevice device = new();
+        using DecalTrailFrame frame = new();
+        Vector3 normal = new Vector3(0f, 1f, 1f).Normalized;
+        DecalTrail bank = new() { Width = 0.4f };
+        bank.AddPoint(new Vector3(-0.5f, 0f, 0f), normal);
+        bank.AddPoint(new Vector3(0.5f, 0f, 0f), normal);
+        DecalTrail wall = new() { Width = 0.4f };
+        wall.AddPoint(new Vector3(0f, -0.5f, 0.5f), Vector3.Right);
+        wall.AddPoint(new Vector3(0f, 0.5f, 0.5f), Vector3.Right);
+        frame.Prepare(device, [bank, wall], Matrix4x4.Identity, null);
+        Assert.Equal(2, device.BufferUploads.Count);
+        Assert.All(Vertices(device.BufferUploads[0]), vertex =>
+            Assert.Equal(0.002f, Vector3.Dot(vertex.Position, normal), 5));
+        Assert.All(Vertices(device.BufferUploads[1]), vertex => Assert.Equal(0.002f, vertex.Position.X, 5));
+        Assert.Equal(0.4f, Vector3.Distance(Vertices(device.BufferUploads[0])[0].Position,
+            Vertices(device.BufferUploads[0])[1].Position), 5);
+    }
+
+    [Fact]
+    public void ChangingSurfaceNormalsKeepsSharedEdgesConnected()
+    {
+        using NullDevice device = new();
+        using DecalTrailFrame frame = new();
+        DecalTrail trail = new();
+        trail.AddPoint(new Vector3(-0.5f, 0f, 0.5f), Vector3.Up);
+        trail.AddPoint(new Vector3(0f, 0f, 0.5f), new Vector3(0f, 1f, 1f).Normalized);
+        trail.AddPoint(new Vector3(0.5f, -0.2f, 0.7f), new Vector3(0f, 1f, 0.5f).Normalized);
+        frame.Prepare(device, [trail], Matrix4x4.Identity, null);
+        var vertices = Vertices(Assert.Single(device.BufferUploads));
+        Assert.Equal(vertices[5].Position, vertices[6].Position);
+        Assert.Equal(vertices[2].Position, vertices[7].Position);
+        Assert.All(vertices, vertex => Assert.True(float.IsFinite(vertex.Position.LengthSquared)));
+    }
+
+    [Fact]
     public void EmptyTrailsWarmSharedMaterialOncePerScene()
     {
         DirectoryInfo? root = new(AppContext.BaseDirectory);

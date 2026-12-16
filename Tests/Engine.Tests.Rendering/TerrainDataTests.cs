@@ -182,6 +182,29 @@ public sealed class TerrainDataTests
     }
 
     [Fact]
+    public void PaintRevisionsIgnoreHeightsAndTrackOnlyChangedChunks()
+    {
+        TerrainData data = new(9, 9);
+        Assert.Equal(0, data.GetPaintChunkRevision(0, 0, 4));
+        Assert.Equal(0, data.GetPaintChunkRevision(1, 1, 4));
+        data.SetHeight(1, 1, 3f);
+        Assert.Equal(0, data.GetPaintChunkRevision(0, 0, 4));
+        data.SetPaint(1, 1, 0.5f);
+        Assert.Equal(1, data.GetPaintChunkRevision(0, 0, 4));
+        Assert.Equal(0, data.GetPaintChunkRevision(1, 1, 4));
+        long revision = data.GetHeightChunkRevision(0, 0, 4);
+        data.SetAlphamaps(0, 0, data.GetAlphamaps(0, 0, 3, 3));
+        Assert.Equal(1, data.GetPaintChunkRevision(0, 0, 4));
+        Assert.Equal(revision, data.GetHeightChunkRevision(0, 0, 4));
+        using MemoryStream stream = new();
+        new TerrainData(9, 9).Save(stream);
+        stream.Position = 0;
+        data.Load(stream);
+        Assert.Equal(2, data.GetPaintChunkRevision(0, 0, 4));
+        Assert.Equal(2, data.GetPaintChunkRevision(1, 1, 4));
+    }
+
+    [Fact]
     public void BoundaryEditsReviseChunksAffectedByNormalHalo()
     {
         var data = new TerrainData(9, 9);

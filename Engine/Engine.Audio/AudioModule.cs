@@ -155,6 +155,36 @@ public sealed partial class AudioModule : IUpdatableModule, IDisposable, Engine.
         return path.Length == 0 || _clips.TryGetValue(path, out ClipEntry? entry) && (entry.Clip is not null || entry.Failed);
     }
 
+    public bool PrepareClip(string clip)
+    {
+        if (!_initialized || _disposed || !_enabled || _backend is not { IsAvailable: true })
+            return true;
+        string path = ResolveClipPath(clip);
+        if (path.Length == 0)
+            return true;
+        ClipEntry entry = GetClipEntry(path);
+        if (entry.Failed)
+            return true;
+        if (entry.Clip is null)
+            return false;
+        if (entry.Buffer == 0)
+        {
+            entry.Buffer = _backend.CreateBuffer();
+            if (entry.Buffer == 0)
+                throw new InvalidOperationException($"Audio buffer for '{clip}' could not be created.");
+            try
+            {
+                _backend.UploadBuffer(entry.Buffer, entry.Clip);
+            }
+            catch
+            {
+                DeleteClipBuffer(entry);
+                throw;
+            }
+        }
+        return true;
+    }
+
     public float? GetClipDuration(string clip)
     {
         string path = ResolveClipPath(clip);

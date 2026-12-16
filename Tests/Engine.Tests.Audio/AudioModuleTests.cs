@@ -93,6 +93,81 @@ public sealed class AudioModuleTests : IDisposable
     }
 
     [Fact]
+    public void PreparationWaitsForDecodeWithoutPlaybackAndReusesUploadedBuffer()
+    {
+        using ManualResetEventSlim release = new();
+        FakeAudioBackend backend = new();
+        using AudioModule module = new(_root, backend, Decode);
+        module.Initialize(ApplicationBuilder.Create().Build().Context);
+        try
+        {
+            Assert.False(module.PrepareClip("Audio/other.wav"));
+            Assert.Empty(backend.Uploads);
+            Assert.Empty(backend.Voices);
+            release.Set();
+            Assert.True(SpinWait.SpinUntil(() => module.PrepareClip("Audio/other.wav"), TimeSpan.FromSeconds(3)));
+            uint buffer = Assert.Single(backend.Uploads).Buffer;
+            Assert.Empty(backend.Voices);
+            Assert.True(module.PrepareClip("Audio/other.wav"));
+            Assert.Single(backend.Uploads);
+            Scene.Scene scene = new("Prepared sound");
+            AudioSource source = scene.CreateObject("Emitter").AddComponent<AudioSource>();
+            source.Clip = "Audio/other.wav";
+            module.AttachScene(scene);
+            module.SimulationActive = true;
+            module.Update(_frame);
+            Assert.True(source.IsPlaying);
+            Assert.Equal(buffer, Assert.Single(backend.Voices).Value.Buffer);
+            Assert.Single(backend.Uploads);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        AudioClip? Decode(string path, out string? error)
+        {
+            if (release.Wait(TimeSpan.FromSeconds(3)))
+                return AudioClipLoader.Load(path, out error);
+            error = "Decode gate timed out";
+            return null;
+        }
+    }
+
+    [Fact]
+    public void PreparationCompletesForMissingOrInvalidClipsWithoutCreatingBuffers()
+    {
+        File.WriteAllText(Path.Combine(_root, "Audio", "invalid.wav"), "invalid audio");
+        Assert.True(_module.PrepareClip("Audio/missing.wav"));
+        Assert.True(SpinWait.SpinUntil(() => _module.PrepareClip("Audio/invalid.wav"), TimeSpan.FromSeconds(3)));
+        Assert.Empty(_backend.Buffers);
+        Assert.Empty(_backend.Voices);
+        Assert.Empty(_backend.Uploads);
+    }
+
+    [Fact]
+    public void DisabledAudioPreparationDoesNotDecodeOrUpload()
+    {
+        _module.Enabled = false;
+        Assert.True(_module.PrepareClip("Audio/other.wav"));
+        Assert.Empty(_backend.Uploads);
+        Assert.Empty(_backend.Voices);
+        Assert.False(_module.IsClipReady("Audio/other.wav"));
+    }
+
+    [Fact]
+    public void UnavailableBackendDoesNotBlockPreparation()
+    {
+        FakeAudioBackend backend = new() { IsAvailable = false };
+        using AudioModule module = new(_root, backend);
+        module.Initialize(ApplicationBuilder.Create().Build().Context);
+        Assert.True(module.PrepareClip("Audio/other.wav"));
+        Assert.Empty(backend.Buffers);
+        Assert.Empty(backend.Uploads);
+        Assert.Empty(backend.Voices);
+    }
+
+    [Fact]
     public void ClipDurationDefaultsToNullForBasicLoader()
     {
         Engine.Scripting.IAudioClipLoader loader = new BasicClipLoader();

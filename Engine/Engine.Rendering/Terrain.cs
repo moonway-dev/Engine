@@ -61,6 +61,10 @@ public sealed class Terrain : Component
 
     [SceneIgnore]
     [InspectorHidden]
+    public bool IsEditing { get; set; }
+
+    [SceneIgnore]
+    [InspectorHidden]
     public bool BrushPreview { get; set; }
 
     [SceneIgnore]

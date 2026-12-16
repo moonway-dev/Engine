@@ -21,6 +21,64 @@ public sealed class TerrainPhysicsTests : IDisposable
     public void Dispose() => _physics.Shutdown();
 
     [Fact]
+    public void ColliderGizmoDrawsUniqueTriangleEdgesAndUpdatesWithTerrainAndTransform()
+    {
+        Terrain terrain = _scene.CreateObject("Terrain").AddComponent<Terrain>();
+        TerrainCollider collider = terrain.Owner.AddComponent<TerrainCollider>();
+        terrain.Data = new TerrainData(5, 4);
+        terrain.SizeX = 8f;
+        terrain.SizeZ = 6f;
+        terrain.HeightScale = 3f;
+        terrain.ChunkResolution = 2;
+        terrain.Transform.LocalPosition = new(4f, 2f, -3f);
+        terrain.Transform.LocalScale = new(2f, 3f, 4f);
+        terrain.Transform.LocalRotation = Quaternion.FromAxisAngle(Vector3.Up, 0.7f);
+        try
+        {
+            Verify();
+            terrain.Data.SetHeight(2, 2, 2f);
+            terrain.Transform.LocalPosition += Vector3.Up;
+            Verify();
+            DebugDraw.Clear();
+            collider.Enabled = false;
+            collider.OnDrawGizmos();
+            Assert.False(DebugDraw.HasLines);
+        }
+        finally
+        {
+            DebugDraw.Clear();
+        }
+
+        void Verify()
+        {
+            DebugDraw.Clear();
+            collider.OnDrawGizmos();
+            DebugLineVertex[] actual = DebugDraw.GetSpan().ToArray();
+            HashSet<(Vector3, Vector3)> expected = [];
+            for (int z = 0; z < 2; z++)
+            for (int x = 0; x < 2; x++)
+            {
+                TerrainGeometry.BuildChunk(terrain, x, z, 0, out Vertex[] vertices, out uint[] indices);
+                for (int index = 0; index < indices.Length; index += 3)
+                for (int edge = 0; edge < 3; edge++)
+                {
+                    Vector3 a = Vector3.TransformPoint(vertices[indices[index + edge]].Position, terrain.Transform.WorldMatrix);
+                    Vector3 b = Vector3.TransformPoint(vertices[indices[index + (edge + 1) % 3]].Position, terrain.Transform.WorldMatrix);
+                    if (!expected.Contains((b, a)))
+                        expected.Add((a, b));
+                }
+            }
+            Assert.Equal(expected.Count * 2, actual.Length);
+            for (int index = 0; index < actual.Length; index += 2)
+            {
+                var edge = (actual[index].Position, actual[index + 1].Position);
+                Assert.True(expected.Remove(edge) || expected.Remove((edge.Item2, edge.Item1)));
+            }
+            Assert.Empty(expected);
+        }
+    }
+
+    [Fact]
     public void TerrainChunkMeshesRaycastUpdateLocallyAndAreRemovedOnDetach()
     {
         Terrain terrain = _scene.CreateObject("Terrain").AddComponent<Terrain>();
@@ -63,6 +121,35 @@ public sealed class TerrainPhysicsTests : IDisposable
         _physics.AttachScene(new Scene.Scene("Empty scene after terrain detach"));
         Assert.False(_physics.World.RayCast(changedChunkRayOrigin, -Vector3.Up, 20f, out _));
         Assert.False(_physics.World.RayCast(untouchedChunkRayOrigin, -Vector3.Up, 20f, out _));
+    }
+
+    [Fact]
+    public void EditingDefersCollisionUpdatesUntilStrokeFinishesOrSimulationStarts()
+    {
+        Terrain terrain = _scene.CreateObject("Terrain").AddComponent<Terrain>();
+        terrain.Owner.AddComponent<TerrainCollider>();
+        terrain.Data = new TerrainData(5, 5);
+        terrain.SizeX = terrain.SizeZ = 4f;
+        terrain.ChunkResolution = 2;
+        _physics.SimulationActive = false;
+        _physics.Synchronize();
+        Vector3 origin = new(0.25f, 10f, 0.25f);
+        Assert.True(_physics.World.RayCast(origin, -Vector3.Up, 20f, out PhysicsRayHit initial));
+        terrain.IsEditing = true;
+        terrain.Data.SetHeight(0, 0, 2f);
+        _physics.Synchronize();
+        Assert.True(_physics.World.RayCast(origin, -Vector3.Up, 20f, out PhysicsRayHit deferred));
+        Assert.Equal(initial.Distance, deferred.Distance);
+        terrain.IsEditing = false;
+        _physics.Synchronize();
+        Assert.True(_physics.World.RayCast(origin, -Vector3.Up, 20f, out PhysicsRayHit committed));
+        Assert.True(committed.Distance < initial.Distance);
+        terrain.IsEditing = true;
+        terrain.Data.SetHeight(0, 0, 4f);
+        _physics.SimulationActive = true;
+        _physics.Synchronize();
+        Assert.True(_physics.World.RayCast(origin, -Vector3.Up, 20f, out PhysicsRayHit simulated));
+        Assert.True(simulated.Distance < committed.Distance);
     }
 
     [Fact]

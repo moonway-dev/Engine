@@ -61,7 +61,7 @@
   "RayTracingReflectionQuality": 3,
   "RayTracingGiQuality": 3,
   "RayTracingAdaptiveQuality": false,
-  "LastScene": "Scenes/SimpleVehicle.scene",
+  "LastScene": "Scenes/Menu.scene",
   "VSync": false,
   "PhysicsLayers": [
     "Default",

@@ -21,7 +21,7 @@ internal sealed class FakeAudioBackend : IAudioBackend
     private uint _nextBuffer = 100;
     private uint _nextSource = 1000;
 
-    public bool IsAvailable => true;
+    public bool IsAvailable { get; set; } = true;
 
     public string DeviceName => "Fake OpenAL";
 

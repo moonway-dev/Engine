@@ -23,7 +23,7 @@ internal static class TerrainInspector
     }
 
     private static readonly ConditionalWeakTable<EditorContext, BrushState> States = new();
-    private static readonly string[] ToolNames = ["Raise / Lower", "Lower", "Smooth", "Set Height", "Paint Texture"];
+    private static readonly string[] ToolNames = ["Raise / Lower", "Smooth", "Set Height", "Paint Texture"];
     private static bool _registered;
 
     public static void Register()
@@ -121,7 +121,13 @@ internal static class TerrainInspector
         ImGui.SliderFloat("##rotation", ref TerrainSculptTool.Rotation, -180f, 180f, "%.0f deg");
         InspectorEditing.PrepareField("Spacing");
         ImGui.SliderFloat("##spacing", ref TerrainSculptTool.Spacing, 0.02f, 1f, "%.2f");
-        ImGui.TextDisabled("LMB: paint | Shift: reverse / smooth | Esc: cancel");
+        ImGui.TextDisabled(TerrainSculptTool.Brush switch
+        {
+            TerrainBrush.Raise => "LMB: raise | Shift + LMB: lower | Esc: cancel",
+            TerrainBrush.Smooth => "LMB: smooth | Esc: cancel",
+            TerrainBrush.Flatten => "LMB: set height | Shift + LMB: smooth | Esc: cancel",
+            _ => "LMB: paint layer | Shift + LMB: erase layer | Esc: cancel",
+        });
     }
 
     private static void DrawLayers(EditorContext context, Terrain terrain)
@@ -237,7 +243,8 @@ internal static class TerrainInspector
         for (int y = 0; y < samples; y++)
             for (int x = 0; x < samples; x++)
             {
-                float value = mask?.Sample((x + 0.5f) / samples, (y + 0.5f) / samples, TerrainSculptTool.Rotation) ?? 0f;
+                float value = (mask?.Sample((x + 0.5f) / samples, (y + 0.5f) / samples, TerrainSculptTool.Rotation) ?? 0f)
+                    * Math.Clamp(TerrainSculptTool.Strength, 0f, 1f);
                 uint color = ImGui.ColorConvertFloat4ToU32(new(value, value, value, 1f));
                 Vector2 start = origin + new Vector2(x * cell, y * cell);
                 ImGui.GetWindowDrawList().AddRectFilled(start, start + new Vector2(cell), color);

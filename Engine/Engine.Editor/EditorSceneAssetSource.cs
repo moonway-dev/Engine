@@ -2,56 +2,40 @@ using Engine.Assets;
 using Engine.Scene;
 using Engine.Rendering;
 using Engine.Physics;
-using Engine.Core;
+using Engine.Audio;
 
 namespace Engine.Editor;
 
-internal sealed class EditorSceneAssetSource(AssetDatabase? assets, Scene.Scene current) : ISceneAssetSource
+internal sealed class EditorSceneAssetSource(AssetDatabase? assets, Scene.Scene current, RendererModule? renderer = null, AudioModule? audio = null) : ISceneAssetSource, IDisposable
 {
-    private readonly List<Func<bool>> _requests = [];
-    private int _resolved;
-    public int TotalAssets { get; private set; }
-    public int ResolvedAssets => _resolved;
-    public int PendingAssets => TotalAssets - _resolved;
+    private readonly SceneAssetPreparation _preparation = new(assets, renderer);
+    public int TotalAssets => _preparation.Total;
+    public int ResolvedAssets => _preparation.Resolved;
+    public int PendingAssets => _preparation.Pending;
+    public string Stage => _preparation.Stage;
+    public float PreparationProgress => _preparation.Progress;
 
     public void BeginSceneAssets(Scene.Scene scene)
     {
-        _requests.Clear();
-        _resolved = 0;
-        if (assets is null)
+        _preparation.Dispose();
+        GameObject[] objects = Objects(scene).ToArray();
+        _preparation.AddObjects(objects);
+        foreach (GameObject item in objects)
         {
-            TotalAssets = 0;
-            return;
-        }
-        foreach (GameObject item in Objects(scene))
-        {
-            foreach (Terrain terrain in item.Components.OfType<Terrain>())
-            {
-                if (terrain.Data is not null || terrain.HeightDataAsset.IsEmpty)
-                    continue;
-                _requests.Add(() =>
-                {
-                    using Stream stream = VirtualFileSystem.OpenRead(assets.Catalog.ResolvePath(terrain.HeightDataAsset));
-                    terrain.LoadData(stream);
-                    return true;
-                });
-            }
-            foreach (MeshRenderer renderer in item.Components.OfType<MeshRenderer>())
-            {
-                if (string.IsNullOrEmpty(renderer.ResourceKey)) continue;
-                string key = renderer.ResourceKey;
-                bool skinned = renderer is SkinnedMeshRenderer;
-                IEnumerable<string> parts = renderer.Parts.Count == 0
-                    ? [renderer.PartId] : renderer.Parts.Select(part => part.PartId);
-                foreach (string part in parts)
-                    _requests.Add(() => (skinned ? assets.RequestSkinnedMesh(key, part) : assets.RequestMesh(key, part)) is not null
-                        || assets.IsMeshImportFailed(key));
-            }
-            if (item.GetComponent<MeshCollider>() is { Enabled: true }
+            if (assets is not null && item.GetComponent<MeshCollider>() is { Enabled: true }
                 && item.GetComponent<MeshRenderer>() is { ResourceKey.Length: > 0 } mesh)
-                _requests.Add(() => assets.RequestPhysicsMesh(item) is not null || assets.IsMeshImportFailed(mesh.ResourceKey));
+                _preparation.Add("preparing colliders", ("collider", mesh.ResourceKey, mesh.PartId),
+                    () => assets.RequestPhysicsMesh(item) is not null || assets.IsMeshImportFailed(mesh.ResourceKey));
+            if (audio is null)
+                continue;
+            foreach (AudioSource source in item.Components.OfType<AudioSource>())
+            {
+                if (!source.Enabled || !source.Preload && !source.PlayOnAwake || string.IsNullOrEmpty(source.Clip))
+                    continue;
+                string clip = source.Clip;
+                _preparation.Add("preparing audio", ("audio", clip), () => audio.PrepareClip(clip));
+            }
         }
-        TotalAssets = _requests.Count;
     }
 
     private IEnumerable<GameObject> Objects(Scene.Scene scene)
@@ -80,17 +64,11 @@ internal sealed class EditorSceneAssetSource(AssetDatabase? assets, Scene.Scene 
         }
     }
 
-    public void PumpSceneAssets()
+    public void PumpSceneAssets() => _preparation.Pump();
+    public void EndSceneAssets(bool completed)
     {
-        for (int i = _requests.Count - 1; i >= 0; i--)
-        {
-            bool ready;
-            try { ready = _requests[i](); }
-            catch (Exception exception) when (exception is not OutOfMemoryException) { ready = true; }
-            if (!ready) continue;
-            _requests.RemoveAt(i);
-            _resolved++;
-        }
-        assets?.PumpClusterUploads();
+        if (!completed)
+            Dispose();
     }
+    public void Dispose() => _preparation.Dispose();
 }

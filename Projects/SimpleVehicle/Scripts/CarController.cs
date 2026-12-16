@@ -104,11 +104,6 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     [InspectorRange(0f, 20f)]
     public float PostBurnoutLaunchAccel = 9.5f;
 
-    [InspectorRange(0f, 1000f)]
-    [InspectorTooltip("Extra damping applied when the car is standing still, so it does not creep.")]
-    public float ParkingDamping = 400f;
-
-
     private NetworkManager? _network;
     private NetworkIdentity? _identity;
     private string _username = "Player";
@@ -117,9 +112,6 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     private IDisposable? _inputSubscription;
     private byte _driveFlags;
     private WheelCollider[] _wheels = [];
-    private Rigidbody? _rigidbody;
-    private float _restLinearDamping;
-    private float _restAngularDamping;
     private Quaternion _steeringWheelRestRotation = Quaternion.Identity;
     private readonly record struct EngineAudioLayer(AudioSource Source, float Rpm);
     private EngineAudioLayer[] _engineLayers = [];
@@ -230,12 +222,6 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _hasLastTireMarkPosition = new bool[_wheels.Length];
         if (_wheels.Length > 0)
             EnsureTireMarkTrails();
-        _rigidbody = GetComponent<Rigidbody>();
-        if (_rigidbody is not null)
-        {
-            _restLinearDamping = _rigidbody.LinearDamping;
-            _restAngularDamping = _rigidbody.AngularDamping;
-        }
         if (SteeringWheel is not null)
             _steeringWheelRestRotation = SteeringWheel.LocalRotation;
         _engineLayers = FindEngineLayers("EngineRPM_");
@@ -334,6 +320,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         if (float.IsFinite(state.Throttle))
             _throttle = Math.Clamp(state.Throttle, -1f, 1f);
         UpdateTireSmoke();
+        if (!Time.IsReplaying)
+            UpdateTireMarkTrails(true);
     }
 
     public override void OnUpdate()
@@ -485,11 +473,6 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             layer.Source.Volume = 0f;
         _inputSubscription?.Dispose();
         _inputSubscription = null;
-        if (_rigidbody is not null)
-        {
-            _rigidbody.LinearDamping = _restLinearDamping;
-            _rigidbody.AngularDamping = _restAngularDamping;
-        }
         _throttle = 0f;
         _steeringInput = 0f;
         _handbrake = false;
@@ -756,7 +739,6 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             UpdateTireMarks();
             UpdateSteeringWheel();
         }
-        HoldAtRest(throttle, steerInput, handbrake);
 
         float mass = Physics.GetMass(Owner);
 
@@ -800,16 +782,27 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
     private void UpdateTireMarks()
     {
+        if (_network?.IsNetworked == true && _identity is not null
+            && (Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true
+                ? !_identity.IsLocalPlayer
+                : _network.IsClientOnly && !(_identity.IsLocalPlayer && _network.ClientPrediction)))
+            return;
+        UpdateTireMarkTrails(false);
+    }
+
+    private void UpdateTireMarkTrails(bool interpolated)
+    {
         const float spacing = 0.06f;
         const int maximumPerTick = 24;
         int wheelCount = _wheels.Length;
-        int created = 0;
+        int maximumPerWheel = Math.Max(1, maximumPerTick / Math.Max(1, wheelCount));
         int firstWheel = _nextWheelForTireMark;
         for (int offset = 0; offset < wheelCount; offset++)
         {
             int index = (firstWheel + offset) % wheelCount;
             WheelCollider wheel = _wheels[index];
-            if (!TryGetTireMarkIntensity(wheel, out _))
+            float intensity = wheel.LocalAnchor.Z < 0f ? _frontSmokeIntensity : _smokeIntensity;
+            if (intensity <= 0.01f || !TryGetTireMarkContact(wheel, interpolated, out Vector3 position, out Vector3 normal))
             {
                 if (index < _tireTrails.Length)
                     _tireTrails[index].Break();
@@ -817,48 +810,75 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
                 continue;
             }
             EnsureTireMarkTrails();
-
-            Vector3 position = wheel.ContactPoint;
-            if (!_hasLastTireMarkPosition[index])
+            DecalTrail trail = _tireTrails[index];
+            Vector3 movement = position - _lastTireMarkPositions[index];
+            float distance = movement.Length;
+            if (!_hasLastTireMarkPosition[index] || distance > 8f)
             {
                 _lastTireMarkPositions[index] = position;
                 _hasLastTireMarkPosition[index] = true;
-                DecalTrail trail = _tireTrails[index];
                 trail.Break();
-                trail.AddPoint(position);
-                _nextWheelForTireMark = (index + 1) % wheelCount;
+                trail.AddPoint(position, normal);
+                continue;
             }
-        }
+            if (distance < spacing)
+                continue;
 
-        while (created < maximumPerTick)
-        {
-            bool emitted = false;
-            for (int offset = 0; offset < wheelCount; offset++)
+            int count = Math.Min(maximumPerWheel, (int)(distance / spacing));
+            float step = distance >= maximumPerWheel * spacing ? distance / count : spacing;
+            Vector3 start = _lastTireMarkPositions[index];
+            float strength = MathUtil.Lerp(0.5f, 0.7f, MathUtil.Clamp(intensity, 0f, 1f));
+            for (int sample = 1; sample <= count; sample++)
             {
-                int index = (_nextWheelForTireMark + offset) % wheelCount;
-                WheelCollider wheel = _wheels[index];
-                if (!_hasLastTireMarkPosition[index] || !TryGetTireMarkIntensity(wheel, out float smoke))
-                    continue;
-
-                Vector3 normal = GetTireMarkNormal(wheel);
-                Vector3 movement = wheel.ContactPoint - _lastTireMarkPositions[index];
-                movement -= normal * Vector3.Dot(movement, normal);
-                float distance = movement.Length;
-                if (distance < spacing)
-                    continue;
-
-                Vector3 position = _lastTireMarkPositions[index] + movement * (spacing / distance);
-                _lastTireMarkPositions[index] = position;
-                float strength = MathUtil.Lerp(0.5f, 0.7f, MathUtil.Clamp(smoke, 0f, 1f));
-                _tireTrails[index].AddPoint(position, strength);
-                created++;
-                emitted = true;
-                _nextWheelForTireMark = (index + 1) % wheelCount;
-                break;
+                Vector3 point = start + movement * (sample * step / distance);
+                Vector3 surfaceNormal = normal;
+                if (Physics.RayCaster is not null)
+                {
+                    if (Physics.RayCast(point + normal * 0.2f, -normal, 0.4f, Owner) is not { } hit
+                        || Vector3.Dot(hit.Normal, normal) < 0.35f)
+                    {
+                        trail.Break();
+                        _hasLastTireMarkPosition[index] = false;
+                        break;
+                    }
+                    point = hit.Point;
+                    surfaceNormal = hit.Normal;
+                }
+                trail.AddPoint(point, surfaceNormal, strength);
+                _lastTireMarkPositions[index] = point;
             }
-            if (!emitted)
-                break;
+            _nextWheelForTireMark = (index + 1) % wheelCount;
         }
+    }
+
+    private bool TryGetTireMarkContact(WheelCollider wheel, bool interpolated, out Vector3 position, out Vector3 normal)
+    {
+        normal = GetTireMarkNormal(wheel);
+        position = wheel.ContactPoint;
+        if (!interpolated)
+        {
+            if (!wheel.IsGrounded)
+                return false;
+            if (Physics.RayCaster is null)
+                return true;
+            if (Physics.RayCast(position + normal * 0.2f, -normal, 0.4f, Owner) is not { } contact
+                || Vector3.Dot(contact.Normal, normal) < 0.35f)
+                return false;
+            position = contact.Point;
+            normal = contact.Normal;
+            return true;
+        }
+
+        Transform.RenderWorldMatrix.Decompose(out _, out Quaternion rotation, out _);
+        normal = rotation.Rotate(Vector3.Up);
+        wheel.Transform.RenderWorldMatrix.Decompose(out _, out _, out Vector3 center);
+        float reach = wheel.Radius + 0.05f;
+        if (Physics.RayCast(center + normal * reach, -normal, reach * 2f, Owner) is not { } hit
+            || Vector3.Dot(hit.Normal, normal) < 0.35f)
+            return false;
+        position = hit.Point;
+        normal = hit.Normal;
+        return true;
     }
 
     private void BreakTireMarks()
@@ -867,12 +887,6 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _nextWheelForTireMark = 0;
         foreach (DecalTrail trail in _tireTrails)
             trail.Break();
-    }
-
-    private bool TryGetTireMarkIntensity(WheelCollider wheel, out float intensity)
-    {
-        intensity = wheel.LocalAnchor.Z < 0f ? _frontSmokeIntensity : _smokeIntensity;
-        return intensity > 0.01f && wheel.IsGrounded;
     }
 
     private Vector3 GetTireMarkNormal(WheelCollider wheel)
@@ -1236,20 +1250,6 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _rightAttackRes3Sin = _rightAttackRes3Cos = 0f;
         _leftAttackTime = 0.0018f;
         _rightAttackTime = 0.0018f;
-    }
-
-    private void HoldAtRest(float throttle, float steerInput, bool handbrake)
-    {
-        if (_rigidbody is null)
-            return;
-        bool idle = MathF.Abs(throttle) <= 0.02f && MathF.Abs(steerInput) <= 0.02f && !handbrake && !_burnoutInput
-            && Physics.GetLinearVelocity(Owner).LengthSquared <= 0.0025f;
-        float linear = idle ? ParkingDamping : _restLinearDamping;
-        float angular = idle ? ParkingDamping : _restAngularDamping;
-        if (_rigidbody.LinearDamping != linear)
-            _rigidbody.LinearDamping = linear;
-        if (_rigidbody.AngularDamping != angular)
-            _rigidbody.AngularDamping = angular;
     }
 
     private void UpdateSteeringWheel()

@@ -8,6 +8,31 @@ namespace Engine.Tests.Rendering;
 public sealed class TerrainSurfaceBakerTests
 {
     [Fact]
+    public void ConstantAndCheckerFastPathsMatchFullSurfaceBaking()
+    {
+        Terrain terrain = CreateTerrain(5, 5, 25f, 17f, 2);
+        TerrainLayerSource[] layers = DefaultLayers();
+        Compare(layers);
+        layers[0] = Source(new MaterialProperties
+        {
+            AlbedoColor = new(0.2f, 0.4f, 0.7f), Metallic = 0.3f, Roughness = 0.6f,
+            EmissionColor = new(0.1f, 0.2f, 0.3f), EmissiveIntensity = 0.4f,
+        }, null);
+        layers[1] = Source(new MaterialProperties(), Image(255, 0, 0));
+        Compare(layers);
+
+        void Compare(TerrainLayerSource[] sources)
+        {
+            TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(terrain, terrain.Data!, 1, 1, 2);
+            var full = typeof(TerrainSurfaceBaker).GetMethod("Bake", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+            byte[][] expected = (byte[][])full.Invoke(null, [snapshot, sources, TerrainSurfaceBaker.Size])!;
+            byte[][] actual = TerrainSurfaceBaker.Bake(snapshot, sources);
+            for (int slot = 0; slot < TerrainSurfaceBaker.Slots; slot++)
+                Assert.Equal(expected[slot], actual[slot]);
+        }
+    }
+
+    [Fact]
     public void MissingMaterialsBakeDefaultCheckerPattern()
     {
         Terrain terrain = CreateTerrain(5, 5, 16, 16, 4);
@@ -49,6 +74,22 @@ public sealed class TerrainSurfaceBakerTests
 
         Assert.Equal(Pixel(left[0], TerrainSurfaceBaker.Size - 1, TerrainSurfaceBaker.Size / 2),
             Pixel(right[0], 0, TerrainSurfaceBaker.Size / 2));
+    }
+
+    [Fact]
+    public void SnapshotKeepsOriginalWeightsAndCoordinatesWhileTerrainChanges()
+    {
+        Terrain terrain = CreateTerrain(9, 5, 8, 4, 4);
+        TerrainLayerSource[] layers = DefaultLayers();
+        layers[0] = Source(new MaterialProperties { AlbedoColor = new(1f, 0f, 0f) }, null);
+        layers[1] = Source(new MaterialProperties { AlbedoColor = new(0f, 0f, 1f) }, null);
+        TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(terrain, terrain.Data!, 1, 0, 4);
+        terrain.Data!.SetPaint(8, 4, 1f);
+        terrain.SizeX = 100f;
+        byte[][] baked = TerrainSurfaceBaker.Bake(snapshot, layers);
+        AssertPixel(baked[0], TerrainSurfaceBaker.Size - 1, TerrainSurfaceBaker.Size - 1, 1f, 0f, 0f);
+        Assert.Equal(4, snapshot.StartX);
+        Assert.Equal(8f, snapshot.SizeX);
     }
 
     [Fact]

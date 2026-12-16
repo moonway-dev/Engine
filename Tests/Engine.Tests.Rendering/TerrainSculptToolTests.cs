@@ -64,11 +64,144 @@ public sealed class TerrainSculptToolTests
         });
     }
 
+    [Fact]
+    public void HeightStampMarksOneRegionAndEditingEndsOnCommitOrCancel()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            long revision = terrain.Data!.Revision;
+            tool.Update(terrain, handles, true, true, true, false);
+            Assert.True(terrain.IsEditing);
+            Assert.Equal(revision + 1, terrain.Data.Revision);
+            tool.Update(terrain, handles, true, false, false, false);
+            Assert.False(terrain.IsEditing);
+            tool.Update(terrain, handles, true, true, true, false);
+            Assert.True(terrain.IsEditing);
+            tool.Cancel();
+            Assert.False(terrain.IsEditing);
+        });
+    }
+
+    [Fact]
+    public void PreviewMatchesMaskOpacityAndSurfaceWithoutChangingData()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            TerrainSculptTool.Preset = TerrainBrushPreset.Soft;
+            TerrainSculptTool.Strength = 0.8f;
+            terrain.HeightScale = 3f;
+            terrain.Transform.LocalScale = new(2f, 1f, 2f);
+            for (int z = 0; z < terrain.Data!.Depth; z++)
+                for (int x = 0; x < terrain.Data.Width; x++)
+                    terrain.Data.SetHeight(x, z, x * 0.1f);
+            handles.Origin = new(8f, 20f, 8f);
+            long revision = terrain.Data.Revision;
+            tool.Update(terrain, handles, true, false, false, false);
+            Assert.NotEmpty(handles.Preview);
+            float maximum = handles.Preview.Max(vertex => vertex.Color.A);
+            Assert.InRange(maximum, 0.49f, 0.53f);
+            Assert.Contains(handles.Preview, vertex => vertex.Color.A < maximum * 0.3f);
+            Assert.All(handles.Preview, vertex =>
+            {
+                Assert.InRange(vertex.Position.X, 0f, 16f);
+                Assert.InRange(vertex.Position.Z, 0f, 16f);
+                Assert.InRange(MathF.Abs(vertex.Position.X * 0.15f + 0.01f - vertex.Position.Y), 0f, 0.00001f);
+            });
+            handles.Preview.Clear();
+            TerrainSculptTool.Strength = 0.2f;
+            tool.Update(terrain, handles, true, false, false, false);
+            Assert.Equal(maximum * 0.25f, handles.Preview.Max(vertex => vertex.Color.A), 5);
+            Assert.Equal(revision, terrain.Data.Revision);
+        });
+    }
+
+    [Fact]
+    public void CustomPreviewAndStampUseSameRotatedAlphaMask()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            byte[] image = new byte[18 + 16];
+            image[2] = 2;
+            image[12] = image[14] = 2;
+            image[16] = 32;
+            image[17] = 0x28;
+            byte[] pixels = [255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 128, 0, 0, 0, 255];
+            pixels.CopyTo(image, 18);
+            string texture = Path.Combine(Path.GetDirectoryName(path)!, "mask.tga");
+            File.WriteAllBytes(texture, image);
+            TerrainSculptTool.BrushTexture = context.Materials.GetReference(texture);
+            TerrainSculptTool.Preset = TerrainBrushPreset.Texture;
+            TerrainSculptTool.Radius = 2f;
+            TerrainSculptTool.Rotation = 90f;
+            TerrainSculptTool.Strength = 0.4f;
+            TerrainBrushMask mask = TerrainBrushMask.Load(context, TerrainSculptTool.BrushTexture);
+            tool.Update(terrain, handles, true, true, true, false);
+            Assert.All(handles.Preview, vertex =>
+            {
+                float u = (vertex.Position.X - 4f) / 4f + 0.5f;
+                float v = (vertex.Position.Z - 4f) / 4f + 0.5f;
+                Assert.InRange(MathF.Abs(mask.Sample(u, v, 90f) * 0.4f * 0.65f - vertex.Color.A), 0f, 0.00001f);
+            });
+            Assert.NotEmpty(handles.Preview);
+            for (int z = 2; z <= 6; z++)
+                for (int x = 2; x <= 6; x++)
+                {
+                    float expected = mask.Sample((x - 4f) / 4f + 0.5f, (z - 4f) / 4f + 0.5f, 90f) * 0.4f;
+                    Assert.InRange(MathF.Abs(expected - terrain.Data!.GetHeight(x, z)), 0f, 0.00001f);
+                }
+            tool.Cancel();
+        });
+    }
+
+    [Fact]
+    public void AssignedTextureLayerStrokePaintsErasesAndPersistsThroughUndoRedo()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            TerrainSculptTool.Brush = TerrainBrush.Paint;
+            TerrainSculptTool.PaintLayer = 1;
+            TerrainSculptTool.Strength = 0.4f;
+            terrain.Layer1Material = new AssetReference("blue.mat");
+            long heightRevision = terrain.Data!.GetHeightChunkRevision(0, 0, 8);
+            tool.Update(terrain, handles, true, true, true, false);
+            Assert.Equal(0.4f, terrain.Data.GetLayerWeight(4, 4, 1), 5);
+            tool.Update(terrain, handles, true, false, false, false);
+            using (FileStream stream = File.OpenRead(path))
+                Assert.Equal(0.4f, TerrainData.FromStream(stream).GetLayerWeight(4, 4, 1), 5);
+            Assert.True(context.Undo());
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(4, 4, 1));
+            Assert.True(context.Redo());
+            Assert.Equal(0.4f, terrain.Data.GetLayerWeight(4, 4, 1), 5);
+            tool.Update(terrain, handles, true, true, true, false, true);
+            tool.Update(terrain, handles, true, false, false, false, true);
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(4, 4, 1));
+            Assert.Equal(heightRevision, terrain.Data.GetHeightChunkRevision(0, 0, 8));
+        });
+    }
+
+    [Fact]
+    public void PaintStrokeLeavesHeightsUnchangedAndRestoresNormalizedWeights()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            TerrainSculptTool.Brush = TerrainBrush.Paint;
+            TerrainSculptTool.PaintLayer = 0;
+            terrain.Data!.SetLayerWeight(4, 4, 1, 1f);
+            long heightRevision = terrain.Data.GetHeightChunkRevision(0, 0, 8);
+            tool.Update(terrain, handles, true, true, true, false);
+            tool.Update(terrain, handles, true, false, false, false);
+            Assert.Equal((1f, 0f, 0f, 0f), terrain.Data.GetLayerWeights(4, 4));
+            Assert.Equal(heightRevision, terrain.Data.GetHeightChunkRevision(0, 0, 8));
+            Assert.True(context.Undo());
+            Assert.Equal((0f, 1f, 0f, 0f), terrain.Data.GetLayerWeights(4, 4));
+        });
+    }
+
     private static void WithTerrain(Action<EditorContext, Terrain, TerrainSculptTool, Handles, string> action)
     {
         var previous = (TerrainSculptTool.Enabled, TerrainSculptTool.Brush, TerrainSculptTool.Preset,
             TerrainSculptTool.Radius, TerrainSculptTool.Strength, TerrainSculptTool.Rotation,
-            TerrainSculptTool.SampleHeight, TerrainSculptTool.TargetHeight);
+            TerrainSculptTool.SampleHeight, TerrainSculptTool.TargetHeight, TerrainSculptTool.PaintLayer, TerrainSculptTool.BrushTexture);
         string root = Directory.CreateTempSubdirectory("terrain-stroke-").FullName;
         try
         {
@@ -95,7 +228,7 @@ public sealed class TerrainSculptToolTests
         {
             (TerrainSculptTool.Enabled, TerrainSculptTool.Brush, TerrainSculptTool.Preset,
                 TerrainSculptTool.Radius, TerrainSculptTool.Strength, TerrainSculptTool.Rotation,
-                TerrainSculptTool.SampleHeight, TerrainSculptTool.TargetHeight) = previous;
+                TerrainSculptTool.SampleHeight, TerrainSculptTool.TargetHeight, TerrainSculptTool.PaintLayer, TerrainSculptTool.BrushTexture) = previous;
             Directory.Delete(root, true);
         }
     }
@@ -108,6 +241,13 @@ public sealed class TerrainSculptToolTests
         public override bool IsDragging => false;
         public override bool IsActive(string id) => false;
         public override float GetHandleSize(Vector3 position, float pixels = 90f) => 1f;
+        public override void FilledTriangle(Vector3 a, Vector3 b, Vector3 c, Color colorA, Color colorB, Color colorC)
+        {
+            Preview.Add((a, colorA));
+            Preview.Add((b, colorB));
+            Preview.Add((c, colorC));
+        }
+        internal readonly List<(Vector3 Position, Color Color)> Preview = [];
         public override void Line(Vector3 start, Vector3 end, float width = 2f) { }
         public override void Circle(Vector3 center, Vector3 normal, float radius, float width = 2f) { }
         public override void Arrow(Vector3 start, Vector3 end) { }

@@ -31,6 +31,8 @@ public sealed partial class PhysicsModule
             {
                 var key = (terrain, x, z);
                 active.Add(key);
+                if (!SimulationActive && terrain.IsEditing && _terrainBodies.ContainsKey(key))
+                    continue;
                 long revision = data.GetHeightChunkRevision(x, z, resolution);
                 if (_terrainBodies.TryGetValue(key, out TerrainBody? body)
                     && ReferenceEquals(body.Data, data) && body.Revision == revision && body.Resolution == resolution

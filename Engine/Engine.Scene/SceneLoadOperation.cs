@@ -26,6 +26,9 @@ internal sealed class SceneLoadOperation
     private Scene? _scene;
     private int _sourceVersion;
     private long _assetStart;
+    private float _lastPreparationProgress = -1f;
+    private bool _assetsStarted;
+    private bool _assetsEnded;
 
     private SceneLoadOperation(
         string path,
@@ -124,12 +127,13 @@ internal sealed class SceneLoadOperation
     {
         try
         {
+            _assetsStarted = true;
             _assets.BeginSceneAssets(_scene!);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             _log?.Warning($"Scene assets of '{Path.GetFileName(_path)}' could not be requested: {exception.Message}");
-            Complete();
+            Fail(exception);
             return;
         }
         _assetStart = Stopwatch.GetTimestamp();
@@ -138,6 +142,8 @@ internal sealed class SceneLoadOperation
 
     private void PumpAssets()
     {
+        if (_completion.Task.IsCompleted)
+            return;
         if (_cancellationToken.IsCancellationRequested)
         {
             Cancel();
@@ -150,7 +156,7 @@ internal sealed class SceneLoadOperation
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
             _log?.Warning($"Scene assets of '{Path.GetFileName(_path)}' failed to load: {exception.Message}");
-            Complete();
+            Fail(exception);
             return;
         }
         if (_assets.PendingAssets <= 0)
@@ -158,12 +164,17 @@ internal sealed class SceneLoadOperation
             Complete();
             return;
         }
-        Report(AssetProgress(), "loading assets");
+        float preparationProgress = _assets.PreparationProgress;
+        if (preparationProgress > _lastPreparationProgress)
+        {
+            _lastPreparationProgress = preparationProgress;
+            _assetStart = Stopwatch.GetTimestamp();
+        }
+        Report(AssetProgress(), _assets.Stage);
         if (Stopwatch.GetElapsedTime(_assetStart) >= AssetTimeout)
         {
-            _log?.Warning($"Scene '{Path.GetFileName(_path)}' still waits for {_assets.PendingAssets} asset(s) after " +
-                          $"{AssetTimeout.TotalSeconds:F0}s; the scene is presented with what is loaded.");
-            Complete();
+            Fail(new TimeoutException($"Scene '{Path.GetFileName(_path)}' made no preparation progress for " +
+                $"{AssetTimeout.TotalSeconds:F0}s while waiting for {_assets.PendingAssets} asset(s)."));
             return;
         }
         SchedulePump();
@@ -193,24 +204,45 @@ internal sealed class SceneLoadOperation
         int total = _assets.TotalAssets;
         if (total <= 0)
             return RestoreEnd;
-        float fraction = Math.Clamp((float)_assets.ResolvedAssets / total, 0f, 1f);
-        return RestoreEnd + (AssetsEnd - RestoreEnd) * fraction;
+        float fraction = Math.Clamp(_assets.PreparationProgress, 0f, 1f);
+        return MathF.Min(MathF.BitDecrement(AssetsEnd), RestoreEnd + (AssetsEnd - RestoreEnd) * fraction);
     }
 
     private void Complete()
     {
+        EndAssets(_assets.PendingAssets <= 0);
         Report(AssetsEnd, "scene ready");
         _completion.TrySetResult(_scene!);
     }
 
+    private void EndAssets(bool completed)
+    {
+        if (!_assetsStarted || _assetsEnded)
+            return;
+        _assetsEnded = true;
+        try
+        {
+            _assets.EndSceneAssets(completed);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            _log?.Warning($"Scene preparation cleanup failed: {exception.Message}");
+        }
+    }
+
     private void Fail(Exception exception)
     {
+        EndAssets(false);
         _completion.TrySetException(exception);
     }
 
     private void Cancel()
     {
-        _completion.TrySetCanceled(_cancellationToken);
+        _dispatcher.Post(() =>
+        {
+            EndAssets(false);
+            _completion.TrySetCanceled(_cancellationToken);
+        });
     }
 
     private void Report(float value, string stage) =>

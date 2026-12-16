@@ -1,3 +1,4 @@
+using System.Globalization;
 using Engine.Scene;
 using Engine.Scripting;
 
@@ -24,8 +25,14 @@ public sealed class LoadingScreen : ScriptBehaviour
         document.Enabled = loading.IsLoading;
         document.SetVisible("LoadingRoot", loading.IsLoading);
         if (!loading.IsLoading) return;
-        int percent = (int)Math.Clamp(loading.Progress.Value * 100f, 0f, 100f);
-        document.SetValue("LoadingProgress", percent);
-        document.SetText("LoadingPercent", $"{percent}%");
+        float progress = Math.Clamp(loading.Progress.Value, 0f, 1f);
+        document.SetVisible("LoadingProgress", progress > 0f);
+        float angle = progress * MathF.Tau;
+        float middleX = 12f + MathF.Sin(angle * 0.5f) * 10f;
+        float middleY = 12f - MathF.Cos(angle * 0.5f) * 10f;
+        float endX = 12f + MathF.Sin(angle) * 10f;
+        float endY = 12f - MathF.Cos(angle) * 10f;
+        document.SetPathData("LoadingProgress", string.Create(CultureInfo.InvariantCulture,
+            $"M 12,2 A 10,10 0 0 1 {middleX:F3},{middleY:F3} A 10,10 0 0 1 {endX:F3},{endY:F3}"));
     }
 }
