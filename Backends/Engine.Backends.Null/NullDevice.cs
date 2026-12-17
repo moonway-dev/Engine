@@ -67,6 +67,9 @@ public sealed class NullDevice : IDevice
     public void UploadTextureSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources) =>
         TextureUploadValidation.ValidateSubresources(texture, subresources);
 
+    public void UploadTextureRegion(ITexture texture, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data) =>
+        TextureUploadValidation.ValidateRegion(texture, mipLevel, arrayLayer, x, y, width, height, data);
+
     public void FlushUploads()
     {
     }
@@ -471,6 +474,9 @@ public sealed class NullCommandBuffer : ICommandBuffer
         TextureSubresourceRange subresources = default)
     {
     }
+
+    public void CopyImageSubresource(ITexture source, uint sourceMip, uint sourceLayer, ITexture destination, uint destinationMip, uint destinationLayer) =>
+        TextureCopyValidation.Validate(source, sourceMip, sourceLayer, destination, destinationMip, destinationLayer);
 
     public void CopyImage(ITexture source, ImageLayout sourceLayout, ITexture destination, ImageLayout destinationLayout)
     {

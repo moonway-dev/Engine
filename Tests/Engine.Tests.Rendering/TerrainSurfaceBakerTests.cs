@@ -7,6 +7,7 @@ namespace Engine.Tests.Rendering;
 
 public sealed class TerrainSurfaceBakerTests
 {
+    private const int TextureSize = 128;
     [Fact]
     public void ConstantAndCheckerFastPathsMatchFullSurfaceBaking()
     {
@@ -25,7 +26,7 @@ public sealed class TerrainSurfaceBakerTests
         {
             TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(terrain, terrain.Data!, 1, 1, 2);
             var full = typeof(TerrainSurfaceBaker).GetMethod("Bake", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-            byte[][] expected = (byte[][])full.Invoke(null, [snapshot, sources, TerrainSurfaceBaker.Size])!;
+            byte[][] expected = (byte[][])full.Invoke(null, [snapshot, sources, TextureSize])!;
             byte[][] actual = TerrainSurfaceBaker.Bake(snapshot, sources);
             for (int slot = 0; slot < TerrainSurfaceBaker.Slots; slot++)
                 Assert.Equal(expected[slot], actual[slot]);
@@ -39,8 +40,8 @@ public sealed class TerrainSurfaceBakerTests
         byte[][] baked = Bake(terrain, DefaultLayers());
 
         AssertPixel(baked[0], 0, 0, 0.97f, 0.97f, 0.97f);
-        AssertPixel(baked[0], TerrainSurfaceBaker.Size / 2, 0, 0.78f, 0.78f, 0.78f);
-        AssertPixel(baked[0], TerrainSurfaceBaker.Size / 2, TerrainSurfaceBaker.Size / 2, 0.97f, 0.97f, 0.97f);
+        AssertPixel(baked[0], TextureSize / 2, 0, 0.78f, 0.78f, 0.78f);
+        AssertPixel(baked[0], TextureSize / 2, TextureSize / 2, 0.97f, 0.97f, 0.97f);
         AssertPixel(baked[2], 0, 0, 0.8f, 0.8f, 0.8f);
         AssertPixel(baked[3], 0, 0, 0.5f, 0.5f, 1f);
     }
@@ -55,7 +56,7 @@ public sealed class TerrainSurfaceBakerTests
         layers[2] = Source(new MaterialProperties { AlbedoColor = Vector3.One }, Image(0, 0, 255));
 
         byte[][] baked = Bake(terrain, layers);
-        AssertPixel(baked[0], TerrainSurfaceBaker.Size / 2, TerrainSurfaceBaker.Size / 2, 0.5f, 0f, 0.5f);
+        AssertPixel(baked[0], TextureSize / 2, TextureSize / 2, 0.5f, 0f, 0.5f);
     }
 
     [Fact]
@@ -72,8 +73,8 @@ public sealed class TerrainSurfaceBakerTests
         byte[][] left = TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 0, 0, 2, layers);
         byte[][] right = TerrainSurfaceBaker.Bake(terrain, terrain.Data!, 1, 0, 2, layers);
 
-        Assert.Equal(Pixel(left[0], TerrainSurfaceBaker.Size - 1, TerrainSurfaceBaker.Size / 2),
-            Pixel(right[0], 0, TerrainSurfaceBaker.Size / 2));
+        Assert.Equal(Pixel(left[0], TextureSize - 1, TextureSize / 2),
+            Pixel(right[0], 0, TextureSize / 2));
     }
 
     [Fact]
@@ -87,7 +88,7 @@ public sealed class TerrainSurfaceBakerTests
         terrain.Data!.SetPaint(8, 4, 1f);
         terrain.SizeX = 100f;
         byte[][] baked = TerrainSurfaceBaker.Bake(snapshot, layers);
-        AssertPixel(baked[0], TerrainSurfaceBaker.Size - 1, TerrainSurfaceBaker.Size - 1, 1f, 0f, 0f);
+        AssertPixel(baked[0], TextureSize - 1, TextureSize - 1, 1f, 0f, 0f);
         Assert.Equal(4, snapshot.StartX);
         Assert.Equal(8f, snapshot.SizeX);
     }
@@ -112,6 +113,27 @@ public sealed class TerrainSurfaceBakerTests
         AssertPixel(baked[3], 64, 64, 1f, 0.5f, 0.5f);
     }
 
+    [Fact]
+    public void MaterialUvScaleSamplesGradientAtFractionalWorldPosition()
+    {
+        Terrain terrain = CreateTerrain(2, 2, 3f, 1f, 1);
+        TerrainLayerSource[] layers = DefaultLayers();
+        layers[0] = Source(new MaterialProperties
+        {
+            AlbedoColor = Vector3.One,
+            UvScale = new Vector2(0.3f, 1f),
+        }, new TerrainImage([
+            0, 0, 0, 255,
+            85, 85, 85, 255,
+            170, 170, 170, 255,
+            255, 255, 255, 255,
+        ], 4, 1));
+
+        byte[][] baked = Bake(terrain, layers);
+
+        AssertPixel(baked[0], TextureSize / 2, TextureSize / 2, 110.5f / 255f, 110.5f / 255f, 110.5f / 255f);
+    }
+
     private static Terrain CreateTerrain(int width, int depth, float sizeX, float sizeZ, int resolution)
     {
         var scene = new Scene.Scene("Terrain surface baker tests");
@@ -122,6 +144,7 @@ public sealed class TerrainSurfaceBakerTests
         terrain.SizeX = sizeX;
         terrain.SizeZ = sizeZ;
         terrain.ChunkResolution = resolution;
+        terrain.TextureResolution = TextureSize;
         return terrain;
     }
 
@@ -139,7 +162,7 @@ public sealed class TerrainSurfaceBakerTests
 
     private static byte[] Pixel(byte[] image, int x, int y)
     {
-        int index = (y * TerrainSurfaceBaker.Size + x) * 4;
+        int index = (y * TextureSize + x) * 4;
         return image[index..(index + 4)];
     }
 

@@ -2,16 +2,18 @@ namespace Engine.Rendering;
 
 public readonly record struct TerrainDirtyRegion(int MinX, int MinZ, int MaxX, int MaxZ, long Revision);
 
-public sealed class TerrainData
+public sealed partial class TerrainData
 {
     private const uint Magic = 0x4E525254;
-    private const int Version = 3;
+    private const int Version = 5;
     public const int LayerCount = 4;
     private const int MaximumSamples = 268_435_456;
     private readonly Dictionary<int, long[,]> _chunkRevisions = [];
     private readonly Dictionary<int, long[,]> _heightChunkRevisions = [];
     private readonly Dictionary<int, long[,]> _paintChunkRevisions = [];
     private readonly List<TerrainDirtyRegion> _dirtyRegions = [];
+    private readonly Queue<TerrainDirtyRegion> _paintChanges = new();
+    private const int PaintChangeHistoryLimit = 256;
     private float[] _heights;
     private float[] _layerWeights;
     private long _revision;
@@ -23,16 +25,43 @@ public sealed class TerrainData
         ValidateDimensions(width, depth);
         Width = width;
         Depth = depth;
+        AlphamapWidth = width;
+        AlphamapDepth = depth;
         _heights = new float[checked(width * depth)];
-        _layerWeights = new float[checked(_heights.Length * LayerCount)];
+        _layerWeights = new float[checked(_heights.Length * WeightLayerCount)];
         for (int i = 0; i < _heights.Length; i++)
-            _layerWeights[i * LayerCount] = 1f;
+            _layerWeights[i * WeightLayerCount] = 1f;
     }
 
+    public int WeightLayerCount { get; private set; } = LayerCount;
     public int Width { get; private set; }
     public int Depth { get; private set; }
+    public int AlphamapWidth { get; private set; }
+    public int AlphamapDepth { get; private set; }
     public long Revision => _revision;
+    internal long PaintRevision => _paintRevision;
     public IReadOnlyList<TerrainDirtyRegion> DirtyRegions => _dirtyRegions;
+
+    public void ResizeLayers(int count)
+    {
+        if (count < 4 || (long)(AlphamapWidth * AlphamapDepth) * count > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        if (count == WeightLayerCount)
+            return;
+        float[] weights = new float[checked((AlphamapWidth * AlphamapDepth) * count)];
+        for (int i = 0; i < (AlphamapWidth * AlphamapDepth); i++)
+        {
+            int oldStart = i * WeightLayerCount;
+            int newStart = i * count;
+            int copied = Math.Min(count, WeightLayerCount);
+            Array.Copy(_layerWeights, oldStart, weights, newStart, copied);
+            for (int layer = count; layer < WeightLayerCount; layer++)
+                weights[newStart] += _layerWeights[oldStart + layer];
+        }
+        _layerWeights = weights;
+        WeightLayerCount = count;
+        MarkRegionDirty(0, 0, AlphamapWidth - 1, AlphamapDepth - 1);
+    }
 
     public float GetHeight(int x, int z)
     {
@@ -81,12 +110,12 @@ public sealed class TerrainData
 
     public float[,,] GetAlphamaps(int xBase, int zBase, int width, int depth)
     {
-        ValidateRegion(xBase, zBase, width, depth);
-        float[,,] weights = new float[depth, width, LayerCount];
+        ValidateAlphamapRegion(xBase, zBase, width, depth);
+        float[,,] weights = new float[depth, width, WeightLayerCount];
         for (int z = 0; z < depth; z++)
             for (int x = 0; x < width; x++)
-                for (int layer = 0; layer < LayerCount; layer++)
-                    weights[z, x, layer] = _layerWeights[((zBase + z) * Width + xBase + x) * LayerCount + layer];
+                for (int layer = 0; layer < WeightLayerCount; layer++)
+                    weights[z, x, layer] = _layerWeights[((zBase + z) * AlphamapWidth + xBase + x) * WeightLayerCount + layer];
         return weights;
     }
 
@@ -95,14 +124,14 @@ public sealed class TerrainData
         ArgumentNullException.ThrowIfNull(weights);
         int depth = weights.GetLength(0);
         int width = weights.GetLength(1);
-        ValidateRegion(xBase, zBase, width, depth);
-        if (weights.GetLength(2) != LayerCount)
-            throw new ArgumentException($"Expected {LayerCount} terrain layers.", nameof(weights));
+        ValidateAlphamapRegion(xBase, zBase, width, depth);
+        if (weights.GetLength(2) != WeightLayerCount)
+            throw new ArgumentException($"Expected {WeightLayerCount} terrain layers.", nameof(weights));
         for (int z = 0; z < depth; z++)
             for (int x = 0; x < width; x++)
             {
                 float total = 0f;
-                for (int layer = 0; layer < LayerCount; layer++)
+                for (int layer = 0; layer < WeightLayerCount; layer++)
                 {
                     float weight = weights[z, x, layer];
                     if (!float.IsFinite(weight) || weight < 0f || weight > 1f)
@@ -112,16 +141,16 @@ public sealed class TerrainData
                 if (MathF.Abs(total - 1f) > 0.0001f)
                     throw new ArgumentException("Layer weights must sum to one.", nameof(weights));
             }
-        int minX = Width;
-        int minZ = Depth;
+        int minX = AlphamapWidth;
+        int minZ = AlphamapDepth;
         int maxX = -1;
         int maxZ = -1;
         for (int z = 0; z < depth; z++)
             for (int x = 0; x < width; x++)
             {
-                int start = ((zBase + z) * Width + xBase + x) * LayerCount;
+                int start = ((zBase + z) * AlphamapWidth + xBase + x) * WeightLayerCount;
                 bool changed = false;
-                for (int layer = 0; layer < LayerCount; layer++)
+                for (int layer = 0; layer < WeightLayerCount; layer++)
                 {
                     changed |= _layerWeights[start + layer] != weights[z, x, layer];
                     _layerWeights[start + layer] = weights[z, x, layer];
@@ -156,21 +185,21 @@ public sealed class TerrainData
 
     public float GetLayerWeight(int x, int z, int layer)
     {
-        ValidateSample(x, z);
+        ValidateAlphamapSample(x, z);
         ValidateLayer(layer);
-        return _layerWeights[(z * Width + x) * LayerCount + layer];
+        return _layerWeights[(z * AlphamapWidth + x) * WeightLayerCount + layer];
     }
 
     public (float Layer0, float Layer1, float Layer2, float Layer3) GetLayerWeights(int x, int z)
     {
-        ValidateSample(x, z);
-        int start = (z * Width + x) * LayerCount;
+        ValidateAlphamapSample(x, z);
+        int start = (z * AlphamapWidth + x) * WeightLayerCount;
         return (_layerWeights[start], _layerWeights[start + 1], _layerWeights[start + 2], _layerWeights[start + 3]);
     }
 
     public void SetLayerWeights(int x, int z, (float Layer0, float Layer1, float Layer2, float Layer3) weights)
     {
-        ValidateSample(x, z);
+        ValidateAlphamapSample(x, z);
         ReadOnlySpan<float> values = [weights.Layer0, weights.Layer1, weights.Layer2, weights.Layer3];
         float total = 0f;
         foreach (float weight in values)
@@ -181,35 +210,38 @@ public sealed class TerrainData
         }
         if (MathF.Abs(total - 1f) > 0.0001f)
             throw new ArgumentException("Layer weights must sum to one.", nameof(weights));
-        int start = (z * Width + x) * LayerCount;
-        if (_layerWeights.AsSpan(start, LayerCount).SequenceEqual(values))
+        int start = (z * AlphamapWidth + x) * WeightLayerCount;
+        if (WeightLayerCount == LayerCount && _layerWeights.AsSpan(start, LayerCount).SequenceEqual(values))
             return;
+        _layerWeights.AsSpan(start, WeightLayerCount).Clear();
         values.CopyTo(_layerWeights.AsSpan(start, LayerCount));
         MarkSampleDirty(x, z);
     }
 
     public void SetLayerWeight(int x, int z, int layer, float value)
     {
-        ValidateSample(x, z);
+        ValidateAlphamapSample(x, z);
         ValidateLayer(layer);
         if (!float.IsFinite(value) || value < 0f || value > 1f)
             throw new ArgumentOutOfRangeException(nameof(value));
-        int start = (z * Width + x) * LayerCount;
+        int start = (z * AlphamapWidth + x) * WeightLayerCount;
         float old = _layerWeights[start + layer];
         if (old == value)
             return;
-        float otherTotal = 1f - old;
+        double otherTotal = 0;
+        for (int i = 0; i < WeightLayerCount; i++)
+            if (i != layer)
+                otherTotal += _layerWeights[start + i];
         float remainder = 1f - value;
-        if (otherTotal > 0f)
+        if (otherTotal > 0)
         {
-            float scale = remainder / otherTotal;
-            for (int i = 0; i < LayerCount; i++)
+            for (int i = 0; i < WeightLayerCount; i++)
                 if (i != layer)
-                    _layerWeights[start + i] *= scale;
+                    _layerWeights[start + i] = (float)(_layerWeights[start + i] / otherTotal * remainder);
         }
         else
         {
-            for (int i = 0; i < LayerCount; i++)
+            for (int i = 0; i < WeightLayerCount; i++)
                 _layerWeights[start + i] = 0f;
             _layerWeights[start + (layer == 0 ? 1 : 0)] = remainder;
         }
@@ -233,6 +265,14 @@ public sealed class TerrainData
 
     private void MarkRegionDirty(int minX, int minZ, int maxX, int maxZ, bool heightChanged = false)
     {
+        int paintMinX = minX, paintMinZ = minZ, paintMaxX = maxX, paintMaxZ = maxZ;
+        if (!heightChanged)
+        {
+            minX = (int)Math.Floor((double)minX * (Width - 1) / (AlphamapWidth - 1));
+            minZ = (int)Math.Floor((double)minZ * (Depth - 1) / (AlphamapDepth - 1));
+            maxX = (int)Math.Ceiling((double)maxX * (Width - 1) / (AlphamapWidth - 1));
+            maxZ = (int)Math.Ceiling((double)maxZ * (Depth - 1) / (AlphamapDepth - 1));
+        }
         long revision = ++_revision;
         long heightRevision = heightChanged ? ++_heightRevision : _heightRevision;
         if (_dirtyRegions.Count == 0)
@@ -250,9 +290,33 @@ public sealed class TerrainData
         else
         {
             long paintRevision = ++_paintRevision;
+            _paintChanges.Enqueue(new TerrainDirtyRegion(paintMinX, paintMinZ, paintMaxX, paintMaxZ, paintRevision));
+            if (_paintChanges.Count > PaintChangeHistoryLimit)
+                _paintChanges.Dequeue();
             foreach ((int resolution, long[,] revisions) in _paintChunkRevisions)
                 MarkAffectedChunks(revisions, resolution, minX, minZ, maxX, maxZ, paintRevision);
         }
+    }
+
+    internal TerrainDirtyRegion? GetPaintDirtyRegionSince(long revision)
+    {
+        if (revision < -1 || revision > _paintRevision)
+            throw new ArgumentOutOfRangeException(nameof(revision));
+        if (revision == _paintRevision)
+            return null;
+        if (revision < 0 || _paintChanges.Count == 0 || revision < _paintChanges.Peek().Revision - 1)
+            return new TerrainDirtyRegion(0, 0, AlphamapWidth - 1, AlphamapDepth - 1, _paintRevision);
+        int minX = AlphamapWidth, minZ = AlphamapDepth, maxX = -1, maxZ = -1;
+        foreach (TerrainDirtyRegion change in _paintChanges)
+        {
+            if (change.Revision <= revision)
+                continue;
+            minX = Math.Min(minX, change.MinX);
+            minZ = Math.Min(minZ, change.MinZ);
+            maxX = Math.Max(maxX, change.MaxX);
+            maxZ = Math.Max(maxZ, change.MaxZ);
+        }
+        return new TerrainDirtyRegion(minX, minZ, maxX, maxZ, _paintRevision);
     }
 
     public float SampleHeight(float u, float v)
@@ -344,10 +408,21 @@ public sealed class TerrainData
         writer.Write(Version);
         writer.Write(Width);
         writer.Write(Depth);
-        foreach (float height in _heights)
-            writer.Write(height);
-        foreach (float weight in _layerWeights)
-            writer.Write(weight);
+        writer.Write(WeightLayerCount);
+        writer.Write(AlphamapWidth);
+        writer.Write(AlphamapDepth);
+        if (BitConverter.IsLittleEndian)
+        {
+            writer.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(_heights.AsSpan()));
+            writer.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(_layerWeights.AsSpan()));
+        }
+        else
+        {
+            foreach (float height in _heights)
+                writer.Write(height);
+            foreach (float weight in _layerWeights)
+                writer.Write(weight);
+        }
     }
 
     public void Load(Stream stream)
@@ -355,11 +430,16 @@ public sealed class TerrainData
         TerrainData loaded = FromStream(stream);
         Width = loaded.Width;
         Depth = loaded.Depth;
+        WeightLayerCount = loaded.WeightLayerCount;
+        AlphamapWidth = loaded.AlphamapWidth;
+        AlphamapDepth = loaded.AlphamapDepth;
         _heights = loaded._heights;
         _layerWeights = loaded._layerWeights;
         _revision++;
         _heightRevision++;
         _paintRevision++;
+        _paintChanges.Clear();
+        _paintChanges.Enqueue(new TerrainDirtyRegion(0, 0, AlphamapWidth - 1, AlphamapDepth - 1, _paintRevision));
         _chunkRevisions.Clear();
         _heightChunkRevisions.Clear();
         _paintChunkRevisions.Clear();
@@ -382,6 +462,19 @@ public sealed class TerrainData
         int depth = reader.ReadInt32();
         ValidateDimensions(width, depth);
         var data = new TerrainData(width, depth);
+        if (version >= 4)
+            data.ResizeLayers(reader.ReadInt32());
+        if (version >= 5)
+        {
+            int alphaWidth = reader.ReadInt32();
+            int alphaDepth = reader.ReadInt32();
+            ValidateDimensions(alphaWidth, alphaDepth);
+            if ((long)alphaWidth * alphaDepth * data.WeightLayerCount > int.MaxValue)
+                throw new InvalidDataException("Terrain alphamap exceeds the supported sample count.");
+            data.AlphamapWidth = alphaWidth;
+            data.AlphamapDepth = alphaDepth;
+            data._layerWeights = new float[checked(alphaWidth * alphaDepth * data.WeightLayerCount)];
+        }
         for (int i = 0; i < data._heights.Length; i++)
         {
             float height = reader.ReadSingle();
@@ -396,17 +489,17 @@ public sealed class TerrainData
                 float paint = reader.ReadSingle();
                 if (!float.IsFinite(paint) || paint < 0f || paint > 1f)
                     throw new InvalidDataException("Terrain data contains an invalid paint weight.");
-                data._layerWeights[i * LayerCount] = 1f - paint;
-                data._layerWeights[i * LayerCount + 1] = paint;
+                data._layerWeights[i * data.WeightLayerCount] = 1f - paint;
+                data._layerWeights[i * data.WeightLayerCount + 1] = paint;
             }
         }
         else if (version >= 3)
         {
-            for (int i = 0; i < data._heights.Length; i++)
+            for (int i = 0; i < data.AlphamapWidth * data.AlphamapDepth; i++)
             {
                 float total = 0f;
-                int start = i * LayerCount;
-                for (int layer = 0; layer < LayerCount; layer++)
+                int start = i * data.WeightLayerCount;
+                for (int layer = 0; layer < data.WeightLayerCount; layer++)
                 {
                     float weight = reader.ReadSingle();
                     if (!float.IsFinite(weight) || weight < 0f || weight > 1f)
@@ -427,9 +520,9 @@ public sealed class TerrainData
             throw new ArgumentOutOfRangeException(x < 0 || x >= Width ? nameof(x) : nameof(z));
     }
 
-    private static void ValidateLayer(int layer)
+    private void ValidateLayer(int layer)
     {
-        if ((uint)layer >= LayerCount)
+        if ((uint)layer >= WeightLayerCount)
             throw new ArgumentOutOfRangeException(nameof(layer));
     }
 

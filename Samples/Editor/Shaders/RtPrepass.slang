@@ -14,6 +14,10 @@ import Common;
 #include "VirtualizedGeometry.slang"
 #endif
 
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+#include "TerrainLayers.slang"
+#endif
+
 [[vk::push_constant]] ModelConstants pushConstants;
 
 struct FragmentInput
@@ -23,6 +27,9 @@ struct FragmentInput
     float3 tangent : TANGENT;
     float handedness : TANGENT_HANDEDNESS;
     float2 uv : TEXCOORD;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    float3 terrainPosition : TERRAIN_POSITION;
+#endif
     float3 worldPosition : WORLD_POSITION;
     float4 currentClipPosition : CURRENT_CLIP_POSITION;
     float4 previousClipPosition : PREVIOUS_CLIP_POSITION;
@@ -62,6 +69,9 @@ static FragmentInput shadeVertex(VertexInput input)
     output.tangent = normalize(orthogonalTangent);
     output.handedness = input.tangent.w;
     output.uv = input.uv * material.uvScale + material.uvOffset;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    output.terrainPosition = input.position;
+#endif
     return output;
 }
 
@@ -85,9 +95,18 @@ FragmentOutput psMain(FragmentInput input)
     float3 geometryNormal = normalize(input.normal);
     float3 tangent = normalize(input.tangent - geometryNormal * dot(geometryNormal, input.tangent));
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * input.handedness;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    TerrainSurface terrain = sampleTerrain(input.terrainPosition);
+    float3 tangentNormal = terrain.normal;
+#else
     float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale);
+#endif
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    float roughness = terrain.roughness;
+#else
     float roughness = clamp(material.roughness * roughnessTexture.Sample(materialSampler, input.uv)[min(material.roughnessChannel, 3u)], 0.045, 1.0);
+#endif
     FragmentOutput output;
     output.normalRoughness = float4(normal, roughness);
     float2 currentNdc = input.currentClipPosition.xy / max(abs(input.currentClipPosition.w), 1e-6);

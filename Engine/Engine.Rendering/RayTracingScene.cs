@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Engine.Mathematics;
 using Engine.RHI;
@@ -25,6 +25,16 @@ public struct RayTracingSurfaceData
     public uint Padding;
     public MaterialData Material;
     public Vector4 Padding1;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RayTracingTerrainData
+{
+    public TerrainLayerConstants Parameters;
+    public uint LayerOffset;
+    public uint WeightTexture;
+    public uint Padding0;
+    public uint Padding1;
 }
 
 public readonly record struct RayTracingDrawItem(RenderItem Item, Mesh Mesh);
@@ -78,6 +88,17 @@ public sealed class RayTracingScene : IDisposable
         public ulong GeometryScratchOffset { get; internal set; }
         public uint InstanceCount { get; internal set; }
         public IReadOnlyList<ITexture> Textures { get; internal set; } = [];
+        internal IReadOnlyList<ITexture> TerrainTextures = [];
+        internal IBuffer? TerrainLayers;
+        internal IBuffer? Terrains;
+        internal byte[] TerrainLayerBytes = [];
+        internal byte[] TerrainBytes = [];
+        internal void ClearShadingSets()
+        {
+            foreach (ShadingSet set in _shadingSets.Values)
+                set.Set.Dispose();
+            _shadingSets.Clear();
+        }
         private readonly Dictionary<IShaderProgram, ShadingSet> _shadingSets = [];
 
         private sealed record ShadingSet(IBuffer Surfaces, IBuffer Vertices, IBuffer Indices,
@@ -101,6 +122,9 @@ public sealed class RayTracingScene : IDisposable
                 set.WriteStorageBuffer(2, Indices!);
                 set.WriteTextureArray(3, Textures.Count > 0 ? Textures : [fallback]);
                 set.WriteSampler(4, sampler);
+                set.WriteStorageBuffer(5, TerrainLayers!);
+                set.WriteStorageBuffer(6, Terrains!);
+                set.WriteTextureArray(7, TerrainTextures);
                 _shadingSets.Add(program, new ShadingSet(Surfaces!, Vertices!, Indices!, Textures, sampler, set));
                 return set;
             }
@@ -124,6 +148,7 @@ public sealed class RayTracingScene : IDisposable
         internal RayTracingSurfaceData[] SurfaceData = [];
         internal bool InstancesHostWritten;
         internal bool SurfacesHostWritten;
+        internal bool TerrainHostWritten;
 
         internal void ReleaseGeometry()
         {
@@ -154,6 +179,8 @@ public sealed class RayTracingScene : IDisposable
             Indices?.Dispose();
             Surfaces?.Dispose();
             GeometryScratch?.Dispose();
+            TerrainLayers?.Dispose();
+            Terrains?.Dispose();
             TopLevel = null;
             Instances = null;
             Scratch = null;
@@ -183,6 +210,7 @@ public sealed class RayTracingScene : IDisposable
     private readonly Dictionary<Mesh, Geometry> _geometry = [];
     private readonly FrameResources[] _frames;
     private readonly MaterialDefaultTextures _defaults;
+    private readonly ITexture _terrainFallback;
     private Mesh[] _activeMeshes = [];
     private RenderItem[] _activeItems = [];
     private readonly Queue<Mesh> _pendingGeometry = new();
@@ -275,6 +303,13 @@ public sealed class RayTracingScene : IDisposable
             throw new ArgumentOutOfRangeException(nameof(materialTextureCapacity));
         _device = device;
         _defaults = defaults;
+        _terrainFallback = device.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(1, 1), Format = TextureFormat.R8G8B8A8UNorm,
+            Dimension = TextureDimension.Texture2DArray, ArrayLayers = 1,
+            Usage = TextureUsage.Sampled | TextureUsage.TransferDestination,
+        });
+        device.UploadTextureData(_terrainFallback, new byte[] { 255, 0, 0, 0 });
         _materialTextureCapacity = materialTextureCapacity;
         _frames = Enumerable.Range(0, framesInFlight).Select(_ => new FrameResources()).ToArray();
     }
@@ -488,8 +523,8 @@ public sealed class RayTracingScene : IDisposable
             commandBuffer.MemoryBarrier(PipelineStages.Host, ResourceAccess.HostWrite,
                 PipelineStages.AccelerationStructureBuild, ResourceAccess.AccelerationStructureRead);
         if (frame.Vertices is not null && frame.Indices is not null && frame.Surfaces is not null)
-            commandBuffer.MemoryBarrier(PipelineStages.Transfer | (frame.SurfacesHostWritten ? PipelineStages.Host : PipelineStages.None),
-                ResourceAccess.TransferWrite | (frame.SurfacesHostWritten ? ResourceAccess.HostWrite : ResourceAccess.None),
+            commandBuffer.MemoryBarrier(PipelineStages.Transfer | ((frame.SurfacesHostWritten || frame.TerrainHostWritten) ? PipelineStages.Host : PipelineStages.None),
+                ResourceAccess.TransferWrite | ((frame.SurfacesHostWritten || frame.TerrainHostWritten) ? ResourceAccess.HostWrite : ResourceAccess.None),
                 PipelineStages.RayTracingShader, ResourceAccess.ShaderRead);
         commandBuffer.BuildAccelerationStructure(frame.TopLevel!, frame.BuildDescription!, frame.Scratch!, frame.ScratchOffset, frame.CanUpdate);
         if (frame.CanUpdate)
@@ -600,6 +635,7 @@ public sealed class RayTracingScene : IDisposable
     {
         if (frame.Vertices is null || frame.Indices is null || !frame.ShadingMeshOrder.SequenceEqual(meshes))
             PrepareShadingGeometry(frame, meshes);
+        Dictionary<TerrainMaterialResources, uint> terrainIndices = PrepareTerrainShading(frame, items);
         List<ITexture> textures = [];
         RayTracingMaterialTexturePool texturePool = new(_materialTextureCapacity);
         RayTracingSurfaceData[] surfaces = new RayTracingSurfaceData[items.Length];
@@ -607,7 +643,8 @@ public sealed class RayTracingScene : IDisposable
         {
             RayTracingDrawItem draw = items[index];
             RenderItem item = draw.Item;
-            (uint textureOffset, bool allocateTextures) = texturePool.Assign(item.Material);
+            (uint textureOffset, bool allocateTextures) = item.TerrainMaterials is null
+                ? texturePool.Assign(item.Material) : ((uint)texturePool.DefaultTextureOffset, false);
             if (allocateTextures)
             {
                 MaterialTextureSet materialTextures = item.Material.ResolveTextures(_defaults);
@@ -624,6 +661,7 @@ public sealed class RayTracingScene : IDisposable
             {
                 Model = model, InverseModel = model.Invert(), VertexOffset = vertexOffset,
                 IndexOffset = indexOffset, TextureOffset = textureOffset, Material = item.Material.ToData(),
+                Padding = item.TerrainMaterials is { } terrain ? terrainIndices[terrain] + 1u : 0u,
             };
         }
         while (textures.Count < texturePool.DefaultTextureOffset)
@@ -646,6 +684,78 @@ public sealed class RayTracingScene : IDisposable
             frame.SurfacesHostWritten = WriteDynamic(surfaceBuffer, surfaceBytes);
             frame.SurfaceData = surfaces;
         }
+    }
+
+    private Dictionary<TerrainMaterialResources, uint> PrepareTerrainShading(FrameResources frame, RayTracingDrawItem[] items)
+    {
+        Dictionary<TerrainMaterialResources, uint> terrainIndices = [];
+        Dictionary<ITexture, uint> textureIndices = [];
+        List<ITexture> textures = [];
+        List<TerrainLayerData> layers = [];
+        List<RayTracingTerrainData> terrains = [];
+        uint AssignTexture(ITexture texture)
+        {
+            if (textureIndices.TryGetValue(texture, out uint existing))
+                return existing;
+            uint index = (uint)textures.Count;
+            if (index >= TerrainMaterialResources.RayTracingBankCapacity)
+                throw new NotSupportedException("The ray tracing scene exceeds the terrain texture bank capacity.");
+            textureIndices.Add(texture, index);
+            textures.Add(texture);
+            return index;
+        }
+        foreach (RayTracingDrawItem draw in items)
+        {
+            if (draw.Item.TerrainMaterials is not { } terrain || terrainIndices.ContainsKey(terrain))
+                continue;
+            terrainIndices.Add(terrain, (uint)terrains.Count);
+            terrains.Add(new RayTracingTerrainData
+            {
+                Parameters = terrain.Parameters,
+                LayerOffset = (uint)layers.Count,
+                WeightTexture = AssignTexture(terrain.Weights.Texture),
+            });
+            uint[] banks = terrain.Textures.Select(AssignTexture).ToArray();
+            uint Remap(uint reference) => (banks[reference >> 16] << 16) | (reference & 65535u);
+            foreach (TerrainLayerData source in terrain.LayerData)
+            {
+                TerrainLayerData layer = source;
+                layer.Albedo = Remap(layer.Albedo);
+                layer.Metallic = Remap(layer.Metallic);
+                layer.Roughness = Remap(layer.Roughness);
+                layer.Normal = Remap(layer.Normal);
+                layer.AmbientOcclusion = Remap(layer.AmbientOcclusion);
+                layer.Emission = Remap(layer.Emission);
+                layers.Add(layer);
+            }
+        }
+        while (textures.Count < TerrainMaterialResources.RayTracingBankCapacity)
+            textures.Add(_terrainFallback);
+        bool texturesChanged = !frame.TerrainTextures.SequenceEqual(textures);
+        if (texturesChanged)
+            frame.TerrainTextures = textures.ToArray();
+        ReadOnlySpan<byte> layerBytes = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(layers));
+        ReadOnlySpan<byte> terrainBytes = MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(terrains));
+        bool layersGrown = EnsureBuffer(frame.TerrainLayers, Math.Max((ulong)Unsafe.SizeOf<TerrainLayerData>(), (ulong)layerBytes.Length),
+            BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer layerBuffer, MemoryUsage.CpuToGpu);
+        bool terrainsGrown = EnsureBuffer(frame.Terrains, Math.Max((ulong)Unsafe.SizeOf<RayTracingTerrainData>(), (ulong)terrainBytes.Length),
+            BufferUsage.Storage | BufferUsage.TransferDestination, out IBuffer terrainBuffer, MemoryUsage.CpuToGpu);
+        frame.TerrainLayers = layerBuffer;
+        frame.Terrains = terrainBuffer;
+        frame.TerrainHostWritten = false;
+        if (layersGrown || !layerBytes.SequenceEqual(frame.TerrainLayerBytes))
+        {
+            frame.TerrainHostWritten |= WriteDynamic(layerBuffer, layerBytes);
+            frame.TerrainLayerBytes = layerBytes.ToArray();
+        }
+        if (terrainsGrown || !terrainBytes.SequenceEqual(frame.TerrainBytes))
+        {
+            frame.TerrainHostWritten |= WriteDynamic(terrainBuffer, terrainBytes);
+            frame.TerrainBytes = terrainBytes.ToArray();
+        }
+        if (layersGrown || terrainsGrown || texturesChanged)
+            frame.ClearShadingSets();
+        return terrainIndices;
     }
 
     private void PrepareShadingGeometry(FrameResources frame, Mesh[] meshes)
@@ -784,5 +894,6 @@ public sealed class RayTracingScene : IDisposable
         _pendingGeometry.Clear();
         _pendingGeometrySet.Clear();
         _activeMeshes = [];
+        _terrainFallback.Dispose();
     }
 }

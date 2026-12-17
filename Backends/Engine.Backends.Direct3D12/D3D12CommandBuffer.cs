@@ -1,4 +1,4 @@
-﻿using Engine.Mathematics;
+using Engine.Mathematics;
 using Engine.RHI;
 using Silk.NET.Core;
 using Silk.NET.Core.Native;
@@ -650,6 +650,28 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
         _list.CopyResource(destinationTexture.Resource, sourceTexture.Resource);
     }
 
+    public void CopyImageSubresource(ITexture source, uint sourceMip, uint sourceLayer, ITexture destination, uint destinationMip, uint destinationLayer)
+    {
+        TextureCopyValidation.Validate(source, sourceMip, sourceLayer, destination, destinationMip, destinationLayer);
+        D3D12Texture sourceTexture = (D3D12Texture)source;
+        D3D12Texture destinationTexture = (D3D12Texture)destination;
+        Transition(sourceTexture, ResourceStates.CopySource);
+        Transition(destinationTexture, ResourceStates.CopyDest);
+        TextureCopyLocation sourceLocation = new()
+        {
+            PResource = sourceTexture.Resource.Handle,
+            Type = TextureCopyType.SubresourceIndex,
+            Anonymous = new TextureCopyLocationUnion { SubresourceIndex = sourceMip + sourceLayer * source.MipLevels },
+        };
+        TextureCopyLocation destinationLocation = new()
+        {
+            PResource = destinationTexture.Resource.Handle,
+            Type = TextureCopyType.SubresourceIndex,
+            Anonymous = new TextureCopyLocationUnion { SubresourceIndex = destinationMip + destinationLayer * destination.MipLevels },
+        };
+        _list.CopyTextureRegion(ref destinationLocation, 0, 0, 0, ref sourceLocation, (Box*)null);
+    }
+
     public void BufferBarrier(IBuffer buffer, ulong size, ulong offset = 0)
     {
         D3D12Buffer d3d12 = (D3D12Buffer)buffer;
@@ -781,7 +803,7 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
                 Transition = new ResourceTransitionBarrier
                 {
                     PResource = texture.Resource.Handle,
-                    Subresource = 0,
+                    Subresource = uint.MaxValue,
                     StateBefore = texture.State,
                     StateAfter = state,
                 },

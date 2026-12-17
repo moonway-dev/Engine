@@ -97,6 +97,7 @@ internal sealed unsafe class D3D11DescriptorSet : IDescriptorSet
         UniformBuffer,
         StorageBuffer,
         Texture,
+        TextureArray,
         StorageImage,
         Sampler,
     }
@@ -133,8 +134,18 @@ internal sealed unsafe class D3D11DescriptorSet : IDescriptorSet
     public void WriteTexture(uint binding, ITextureView view, ISampler? sampler = null) =>
         _writes.Add(new Write(binding, WriteKind.Texture, view, sampler, 0, 0));
 
-    public void WriteTextureArray(uint binding, IReadOnlyList<ITexture> textures) =>
-        throw new NotSupportedException("Direct3D 11 does not support unbounded texture array descriptors.");
+    public void WriteTextureArray(uint binding, IReadOnlyList<ITexture> textures)
+    {
+        ArgumentNullException.ThrowIfNull(textures);
+        DescriptorBinding descriptor = FindBinding(binding);
+        if (descriptor.ArrayCount == 0 || textures.Count == 0 || (uint)textures.Count > descriptor.ArrayCount
+            || descriptor.Register is not { } register || (ulong)register.Index + (uint)textures.Count > 128)
+            throw new D3D11Exception($"Binding {binding} cannot accept {textures.Count} textures.");
+        ITexture[] copy = new ITexture[textures.Count];
+        for (int i = 0; i < copy.Length; i++)
+            copy[i] = textures[i] is D3D11Texture ? textures[i] : throw new D3D11Exception("Texture was created by another backend.");
+        _writes.Add(new Write(binding, WriteKind.TextureArray, copy, null, 0, 0));
+    }
 
     public void WriteStorageImage(uint binding, ITexture texture) =>
         _writes.Add(new Write(binding, WriteKind.StorageImage, texture, null, 0, 0));
@@ -168,6 +179,9 @@ internal sealed unsafe class D3D11DescriptorSet : IDescriptorSet
                     break;
                 case WriteKind.Texture:
                     WriteTextureBinding(sink, binding, register, write);
+                    break;
+                case WriteKind.TextureArray:
+                    WriteTextureArrayBinding(sink, binding, register, write);
                     break;
                 case WriteKind.StorageImage:
                     WriteStorageImageBinding(sink, binding, register, write);
@@ -259,6 +273,16 @@ internal sealed unsafe class D3D11DescriptorSet : IDescriptorSet
             return;
         uint samplerIndex = samplerRegister?.Index ?? register.Index;
         sink.SetSampler(binding.Stages, samplerIndex, ((D3D11Sampler)write.Sampler).Handle);
+    }
+
+    private static void WriteTextureArrayBinding(ID3D11BindingSink sink, DescriptorBinding binding, ShaderRegister register, in Write write)
+    {
+        ITexture[] textures = (ITexture[])write.Resource;
+        for (int index = 0; index < textures.Length; index++)
+        {
+            D3D11Texture texture = (D3D11Texture)textures[index];
+            sink.SetShaderResource(binding.Stages, checked(register.Index + (uint)index), texture.IsDisposed ? null : texture.ShaderResourceView);
+        }
     }
 
     private static void WriteStorageImageBinding(ID3D11BindingSink sink, DescriptorBinding binding, ShaderRegister register, in Write write)

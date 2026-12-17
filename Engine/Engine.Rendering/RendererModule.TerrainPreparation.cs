@@ -52,7 +52,8 @@ public sealed partial class RendererModule
             if (!ReferenceEquals(_terrain.Data, _state.Data) || _terrain.Data?.Revision != _revision
                 || _terrain.HeightDataAsset != _state.Asset || _terrain.SizeX != _state.SizeX
                 || _terrain.SizeZ != _state.SizeZ || _terrain.HeightScale != _state.HeightScale
-                || Math.Clamp(_terrain.ChunkResolution, 2, 1024) != _state.Resolution)
+                || Math.Clamp(_terrain.ChunkResolution, 2, 1024) != _state.Resolution
+                || TerrainSurfaceBaker.NormalizeResolution(_terrain.TextureResolution) != _state.TextureResolution)
                 return false;
             _renderer.ResolveTerrainLayers(_terrain, out string signature);
             return signature == _state.MaterialSignature;
@@ -69,9 +70,12 @@ public sealed partial class RendererModule
             _state = new TerrainState
             {
                 Data = data, Asset = terrain.HeightDataAsset, Resolution = resolution,
+                TextureResolution = TerrainSurfaceBaker.NormalizeResolution(terrain.TextureResolution),
                 Width = data.Width, Depth = data.Depth, SizeX = terrain.SizeX, SizeZ = terrain.SizeZ,
                 HeightScale = terrain.HeightScale, MaterialSignature = signature, Layers = layers,
             };
+            if (renderer.CanUseTerrainMaterials(terrain, data))
+                _state.Gpu = renderer.CreateTerrainMaterialResources(terrain, _state);
             Total = ((data.Width - 2) / resolution + 1) * ((data.Depth - 2) / resolution + 1);
         }
 
@@ -107,9 +111,21 @@ public sealed partial class RendererModule
             chunk.Meshes[0] = new(mesh, data.GetHeightChunkRevision(x, z, _state.Resolution), 0);
             _state.Chunks.Add((x, z), chunk);
             _next++;
+            if (_state.Gpu is not null)
+            {
+                material.AlbedoColor = Vector3.One;
+                chunk.Gpu = true;
+                Resolved++;
+                return;
+            }
             TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(_terrain, data, x, z, _state.Resolution);
+            long revision = GetTerrainSurfaceRevision(_terrain, data, x, z, _state.Resolution);
+            if (_renderer.TryApplyUniformTerrainSurface(chunk, revision, snapshot, _state.Layers))
+            {
+                Resolved++;
+                return;
+            }
             TerrainSurfaceKey key = CreateTerrainSurfaceKey(snapshot, _state.MaterialSignature);
-            long revision = data.GetPaintChunkRevision(x, z, _state.Resolution);
             if (_renderer._terrainSurfaceCache.TryGetValue(key, out byte[][]? cachedPixels))
             {
                 _renderer.ApplyTerrainSurface(chunk, revision, cachedPixels);
@@ -146,6 +162,8 @@ public sealed partial class RendererModule
                 foreach (var texture in chunk.Textures) texture.Dispose();
                 foreach (TerrainMesh? mesh in chunk.Meshes) mesh?.Mesh.Dispose();
             }
+            _state.Gpu?.Dispose();
+            _state.Gpu = null;
             _state.Chunks.Clear();
         }
     }

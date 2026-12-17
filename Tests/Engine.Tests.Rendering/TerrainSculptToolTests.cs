@@ -13,6 +13,84 @@ public sealed class TerrainPaintingCollection;
 [Collection("Terrain painting")]
 public sealed class TerrainSculptToolTests
 {
+    [Theory]
+    [InlineData(0.00000008f)]
+    [InlineData(0.00000004f)]
+    [InlineData(0.00000001f)]
+    public void ErasingNearlyOpaqueLayerPreservesNormalizedWeights(float remainingWeight)
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            TerrainSculptTool.Brush = TerrainBrush.Paint;
+            TerrainSculptTool.PaintLayer = 1;
+            terrain.Layer1Material = new AssetReference("blue.mat");
+            float[,,] weights = new float[1, 1, 4];
+            weights[0, 0, 0] = remainingWeight;
+            weights[0, 0, 1] = MathF.BitDecrement(1f);
+            terrain.Data!.SetAlphamaps(8, 8, weights);
+            tool.Update(terrain, handles, true, true, true, false, true);
+            tool.Update(terrain, handles, true, false, false, false, true);
+            Assert.Equal((1f, 0f, 0f, 0f), terrain.Data.GetLayerWeights(8, 8));
+            using (FileStream stream = File.OpenRead(path))
+                Assert.Equal((1f, 0f, 0f, 0f), TerrainData.FromStream(stream).GetLayerWeights(8, 8));
+            Assert.True(context.Undo());
+            Assert.Equal(remainingWeight, terrain.Data.GetLayerWeight(8, 8, 0));
+            Assert.True(context.Redo());
+            Assert.Equal((1f, 0f, 0f, 0f), terrain.Data.GetLayerWeights(8, 8));
+        });
+    }
+
+    [Fact]
+    public void TextureResolutionAllowsPaintingBetweenHeightVerticesAndUndoRedo()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            terrain.TextureResolution = 64;
+            TerrainSculptTool.Brush = TerrainBrush.Paint;
+            TerrainSculptTool.PaintLayer = 1;
+            TerrainSculptTool.Radius = 0.08f;
+            terrain.Layer1Material = new AssetReference("blue.mat");
+            handles.Origin = new(30f / 63f * 8f, 20f, 31f / 63f * 8f);
+            long heightRevision = terrain.Data!.GetHeightChunkRevision(0, 0, 8);
+            tool.Update(terrain, handles, true, true, true, false);
+            tool.Update(terrain, handles, true, false, false, false);
+            Assert.Equal((64, 64), (terrain.Data.AlphamapWidth, terrain.Data.AlphamapDepth));
+            Assert.Equal(1f, terrain.Data.GetLayerWeight(30, 31, 1));
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(31, 31, 1));
+            Assert.Equal(heightRevision, terrain.Data.GetHeightChunkRevision(0, 0, 8));
+            using (FileStream stream = File.OpenRead(path))
+                Assert.Equal(1f, TerrainData.FromStream(stream).GetLayerWeight(30, 31, 1));
+            Assert.True(context.Undo());
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(30, 31, 1));
+            Assert.True(context.Redo());
+            Assert.Equal(1f, terrain.Data.GetLayerWeight(30, 31, 1));
+        });
+    }
+
+    [Fact]
+    public void PaintUndoRestoresStrokeCoordinatesAfterAlphamapResize()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            terrain.TextureResolution = 64;
+            TerrainSculptTool.Brush = TerrainBrush.Paint;
+            TerrainSculptTool.PaintLayer = 1;
+            TerrainSculptTool.Radius = 0.08f;
+            terrain.Layer1Material = new AssetReference("blue.mat");
+            handles.Origin = new(50f / 63f * 8f, 20f, 51f / 63f * 8f);
+            tool.Update(terrain, handles, true, true, true, false);
+            tool.Update(terrain, handles, true, false, false, false);
+            terrain.Data!.ResizeAlphamaps(16, 16);
+            Assert.True(context.Undo());
+            Assert.Equal((64, 64), (terrain.Data.AlphamapWidth, terrain.Data.AlphamapDepth));
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(50, 51, 1));
+            Assert.True(context.Redo());
+            Assert.Equal(1f, terrain.Data.GetLayerWeight(50, 51, 1));
+            using FileStream stream = File.OpenRead(path);
+            Assert.Equal(1f, TerrainData.FromStream(stream).GetLayerWeight(50, 51, 1));
+        });
+    }
+
     [Fact]
     public void ScaledTerrainStrokeSavesAndUndoesAsOneCommand()
     {
@@ -164,17 +242,17 @@ public sealed class TerrainSculptToolTests
             terrain.Layer1Material = new AssetReference("blue.mat");
             long heightRevision = terrain.Data!.GetHeightChunkRevision(0, 0, 8);
             tool.Update(terrain, handles, true, true, true, false);
-            Assert.Equal(0.4f, terrain.Data.GetLayerWeight(4, 4, 1), 5);
+            Assert.Equal(0.4f, terrain.Data.GetLayerWeight(8, 8, 1), 5);
             tool.Update(terrain, handles, true, false, false, false);
             using (FileStream stream = File.OpenRead(path))
-                Assert.Equal(0.4f, TerrainData.FromStream(stream).GetLayerWeight(4, 4, 1), 5);
+                Assert.Equal(0.4f, TerrainData.FromStream(stream).GetLayerWeight(8, 8, 1), 5);
             Assert.True(context.Undo());
-            Assert.Equal(0f, terrain.Data.GetLayerWeight(4, 4, 1));
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(8, 8, 1));
             Assert.True(context.Redo());
-            Assert.Equal(0.4f, terrain.Data.GetLayerWeight(4, 4, 1), 5);
+            Assert.Equal(0.4f, terrain.Data.GetLayerWeight(8, 8, 1), 5);
             tool.Update(terrain, handles, true, true, true, false, true);
             tool.Update(terrain, handles, true, false, false, false, true);
-            Assert.Equal(0f, terrain.Data.GetLayerWeight(4, 4, 1));
+            Assert.Equal(0f, terrain.Data.GetLayerWeight(8, 8, 1));
             Assert.Equal(heightRevision, terrain.Data.GetHeightChunkRevision(0, 0, 8));
         });
     }
@@ -186,14 +264,14 @@ public sealed class TerrainSculptToolTests
         {
             TerrainSculptTool.Brush = TerrainBrush.Paint;
             TerrainSculptTool.PaintLayer = 0;
-            terrain.Data!.SetLayerWeight(4, 4, 1, 1f);
+            terrain.Data!.SetLayerWeight(8, 8, 1, 1f);
             long heightRevision = terrain.Data.GetHeightChunkRevision(0, 0, 8);
             tool.Update(terrain, handles, true, true, true, false);
             tool.Update(terrain, handles, true, false, false, false);
-            Assert.Equal((1f, 0f, 0f, 0f), terrain.Data.GetLayerWeights(4, 4));
+            Assert.Equal((1f, 0f, 0f, 0f), terrain.Data.GetLayerWeights(8, 8));
             Assert.Equal(heightRevision, terrain.Data.GetHeightChunkRevision(0, 0, 8));
             Assert.True(context.Undo());
-            Assert.Equal((0f, 1f, 0f, 0f), terrain.Data.GetLayerWeights(4, 4));
+            Assert.Equal((0f, 1f, 0f, 0f), terrain.Data.GetLayerWeights(8, 8));
         });
     }
 
@@ -209,6 +287,8 @@ public sealed class TerrainSculptToolTests
             using var context = new EditorContext(new SceneDocument(new DelegatingSceneHost(scene), scene), root);
             Terrain terrain = scene.CreateObject("Terrain").AddComponent<Terrain>();
             terrain.Data = new TerrainData(9, 9);
+            terrain.TextureResolution = 16;
+            terrain.Data.ResizeAlphamaps(16, 16);
             terrain.SizeX = terrain.SizeZ = 8f;
             string path = Path.Combine(root, "test.terrain");
             using (FileStream stream = File.Create(path))

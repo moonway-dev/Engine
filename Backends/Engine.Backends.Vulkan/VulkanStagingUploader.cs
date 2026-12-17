@@ -179,19 +179,37 @@ internal unsafe sealed class VulkanStagingUploader : IDisposable
 
     private void UploadTextureSubresourceCore(ITexture destination, TextureSubresourceData subresource)
     {
-        ulong stagingOffset = ReserveSpace((ulong)subresource.Data.Length);
+        IVulkanTexture texture = GetVkTexture(destination);
+        uint width = Math.Max(1u, texture.Width >> checked((int)subresource.MipLevel));
+        uint height = Math.Max(1u, texture.Height >> checked((int)subresource.MipLevel));
+        uint depth = Math.Max(1u, texture.Depth >> checked((int)subresource.MipLevel));
+        UploadTextureRegionCore(destination, subresource.MipLevel, subresource.ArrayLayer, 0, 0, width, height, depth, subresource.Data.Span);
+    }
+
+    public void UploadTextureRegion(ITexture destination, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data)
+    {
+        lock (_operationLock)
+        {
+            EnsureUsable();
+            UploadTextureRegionCore(destination, mipLevel, arrayLayer, x, y, width, height, 1, data);
+        }
+    }
+
+    private void UploadTextureRegionCore(ITexture destination, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, uint depth, ReadOnlySpan<byte> data)
+    {
+        ulong stagingOffset = ReserveSpace((ulong)data.Length);
         BeginRecording();
         StagingBuffer staging = _staging!.Value;
-        subresource.Data.Span.CopyTo(new Span<byte>((byte*)staging.Mapped + stagingOffset, subresource.Data.Length));
+        data.CopyTo(new Span<byte>((byte*)staging.Mapped + stagingOffset, data.Length));
 
         IVulkanTexture vkTexture = GetVkTexture(destination);
-        bool initialized = _initializedSubresources.Contains((destination, subresource.MipLevel, subresource.ArrayLayer));
+        bool initialized = _initializedSubresources.Contains((destination, mipLevel, arrayLayer));
         ImageSubresourceRange range = new()
         {
             AspectMask = ImageAspectFlags.ColorBit,
-            BaseMipLevel = subresource.MipLevel,
+            BaseMipLevel = mipLevel,
             LevelCount = 1,
-            BaseArrayLayer = subresource.ArrayLayer,
+            BaseArrayLayer = arrayLayer,
             LayerCount = 1,
         };
         ImageMemoryBarrier preBarrier = new()
@@ -208,14 +226,11 @@ internal unsafe sealed class VulkanStagingUploader : IDisposable
         };
         _vk.CmdPipelineBarrier(
             _commandBuffer,
-            initialized ? PipelineStageFlags.FragmentShaderBit : PipelineStageFlags.TopOfPipeBit,
+            initialized ? PipelineStageFlags.AllCommandsBit : PipelineStageFlags.TopOfPipeBit,
             PipelineStageFlags.TransferBit,
             DependencyFlags.None,
             0, null, 0, null, 1, &preBarrier);
 
-        uint width = Math.Max(1u, vkTexture.Width >> checked((int)subresource.MipLevel));
-        uint height = Math.Max(1u, vkTexture.Height >> checked((int)subresource.MipLevel));
-        uint depth = Math.Max(1u, vkTexture.Depth >> checked((int)subresource.MipLevel));
         BufferImageCopy copy = new()
         {
             BufferOffset = stagingOffset,
@@ -224,11 +239,11 @@ internal unsafe sealed class VulkanStagingUploader : IDisposable
             ImageSubresource = new ImageSubresourceLayers
             {
                 AspectMask = ImageAspectFlags.ColorBit,
-                MipLevel = subresource.MipLevel,
-                BaseArrayLayer = subresource.ArrayLayer,
+                MipLevel = mipLevel,
+                BaseArrayLayer = arrayLayer,
                 LayerCount = 1,
             },
-            ImageOffset = new Offset3D(0, 0, 0),
+            ImageOffset = new Offset3D(checked((int)x), checked((int)y), 0),
             ImageExtent = new Extent3D(width, height, depth),
         };
         _vk.CmdCopyBufferToImage(
@@ -254,10 +269,10 @@ internal unsafe sealed class VulkanStagingUploader : IDisposable
         _vk.CmdPipelineBarrier(
             _commandBuffer,
             PipelineStageFlags.TransferBit,
-            PipelineStageFlags.FragmentShaderBit | PipelineStageFlags.ComputeShaderBit,
+            PipelineStageFlags.AllCommandsBit,
             DependencyFlags.None,
             0, null, 0, null, 1, &postBarrier);
-        _initializedSubresources.Add((destination, subresource.MipLevel, subresource.ArrayLayer));
+        _initializedSubresources.Add((destination, mipLevel, arrayLayer));
         _hasCommands = true;
     }
 

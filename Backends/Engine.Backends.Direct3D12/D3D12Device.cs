@@ -220,12 +220,12 @@ internal sealed unsafe class D3D12Device : IDevice
     {
         Silk.NET.Direct3D12.SamplerDesc sampler = new()
         {
-            Filter = D3D12Map.Filter(description.MinFilter, description.MagFilter, description.CompareEnabled),
+            Filter = D3D12Map.Filter(description.MinFilter, description.MagFilter, description.CompareEnabled, description.MaxAnisotropy),
             AddressU = D3D12Map.Address(description.AddressMode),
             AddressV = D3D12Map.Address(description.AddressMode),
             AddressW = D3D12Map.Address(description.AddressMode),
             MipLODBias = 0,
-            MaxAnisotropy = Math.Max(1u, description.MaxAnisotropy),
+            MaxAnisotropy = Math.Clamp(description.MaxAnisotropy, 1u, 16u),
             ComparisonFunc = description.CompareEnabled ? D3D12Map.Comparison(description.CompareOp) : ComparisonFunc.Always,
             MinLOD = 0,
             MaxLOD = float.MaxValue,
@@ -544,7 +544,56 @@ internal sealed unsafe class D3D12Device : IDevice
             };
             _uploadList.CopyTextureRegion(ref destinationLocation, 0, 0, 0, ref sourceLocation, (Box*)null);
         }
-        Transition(destination, ResourceStates.PixelShaderResource);
+        Transition(destination, ResourceStates.PixelShaderResource | ResourceStates.NonPixelShaderResource);
+    }
+
+    public void UploadTextureRegion(ITexture texture, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data)
+    {
+        TextureUploadValidation.ValidateRegion(texture, mipLevel, arrayLayer, x, y, width, height, data);
+        if (texture is not D3D12Texture destination || destination.Dimension == TextureDimension.Texture3D)
+            throw new ArgumentException("A two-dimensional Direct3D 12 texture is required.", nameof(texture));
+        if (destination.Description.SampleCount > 1)
+            throw new NotSupportedException("Texture region uploads require a single-sample texture.");
+        uint bytesPerPixel = D3D12Map.BytesPerPixel(destination.Format);
+        uint rowPitch = D3D12Map.AlignRow(width, bytesPerPixel);
+        ComPtr<ID3D12Resource> staging = CreateStaging((ulong)rowPitch * height);
+        void* pointer = null;
+        D3D12Map.Throw(D3D12ResourceNative.Map(staging, 0, &pointer), "Map staging texture");
+        int sourceRow = checked((int)(width * bytesPerPixel));
+        for (uint row = 0; row < height; row++)
+            data.Slice(checked((int)row * sourceRow), sourceRow).CopyTo(new Span<byte>((byte*)pointer + (ulong)row * rowPitch, sourceRow));
+        D3D12ResourceNative.Unmap(staging, 0);
+        BeginUploadList();
+        _staging.Add(staging);
+        Transition(destination, ResourceStates.CopyDest);
+        TextureCopyLocation sourceLocation = new()
+        {
+            PResource = staging.Handle,
+            Type = TextureCopyType.PlacedFootprint,
+            Anonymous = new TextureCopyLocationUnion
+            {
+                PlacedFootprint = new PlacedSubresourceFootprint
+                {
+                    Offset = 0,
+                    Footprint = new SubresourceFootprint
+                    {
+                        Format = D3D12Map.Format(destination.Format),
+                        Width = width,
+                        Height = height,
+                        Depth = 1,
+                        RowPitch = rowPitch,
+                    },
+                },
+            },
+        };
+        TextureCopyLocation destinationLocation = new()
+        {
+            PResource = destination.Resource.Handle,
+            Type = TextureCopyType.SubresourceIndex,
+            Anonymous = new TextureCopyLocationUnion { SubresourceIndex = mipLevel + arrayLayer * destination.MipLevels },
+        };
+        _uploadList.CopyTextureRegion(ref destinationLocation, x, y, 0, ref sourceLocation, (Box*)null);
+        Transition(destination, ResourceStates.PixelShaderResource | ResourceStates.NonPixelShaderResource);
     }
 
     public void FlushUploads()
@@ -696,7 +745,7 @@ internal sealed unsafe class D3D12Device : IDevice
     {
         if (texture.State == state)
             return;
-        ResourceBarrier barrier = D3D12Map.Transition(texture.Resource.Handle, 0, texture.State, state);
+        ResourceBarrier barrier = D3D12Map.Transition(texture.Resource.Handle, uint.MaxValue, texture.State, state);
         _uploadList.ResourceBarrier(1, ref barrier);
         texture.State = state;
     }

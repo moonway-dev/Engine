@@ -226,12 +226,23 @@ internal unsafe sealed class VulkanDeviceAdapter : IDevice
         _uploader.Execute();
     }
 
+    public void UploadTextureRegion(ITexture texture, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data)
+    {
+        TextureUploadValidation.ValidateRegion(texture, mipLevel, arrayLayer, x, y, width, height, data);
+        if (texture is not VulkanTexture destination)
+            throw new ArgumentException("Texture does not belong to the Vulkan backend.", nameof(texture));
+        if (destination.SampleCount > 1)
+            throw new NotSupportedException("Texture region uploads require a single-sample texture.");
+        _uploader.UploadTextureRegion(texture, mipLevel, arrayLayer, x, y, width, height, data);
+    }
+
     public void FlushUploads() => _uploader.Execute();
 
     public void Submit(ICommandBuffer commandBuffer)
     {
         if (commandBuffer is not VulkanCommandBuffer vkCommandBuffer)
             throw new ArgumentException("Command buffer does not belong to the Vulkan backend.", nameof(commandBuffer));
+        _uploader.Execute();
         lock (_submissionLock)
         {
             EnsureUsable();

@@ -128,6 +128,44 @@ public class ShaderCompilerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Compile_TerrainLayeredPbrWithTwentyFourTextures(int targetIndex)
+    {
+        ShaderTargetInfo target = targetIndex switch
+        {
+            0 => ShaderTargetInfo.SpirV,
+            1 => ShaderTargetInfo.Dxil,
+            _ => ShaderTargetInfo.Dxbc,
+        };
+        SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"), target: target);
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "PBR.slang");
+
+        ShaderProgramDescription program = compiler.CompileProgram(shaderPath,
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
+            new Dictionary<string, string?>
+            {
+                ["TERRAIN_LAYERED"] = "1",
+                ["TERRAIN_TEXTURE_COUNT"] = "24",
+            });
+
+        Assert.Equal(2, program.Stages.Count);
+        Assert.All(program.Stages, stage => Assert.NotEmpty(stage.Bytecode));
+        DescriptorSetLayout set1 = Assert.Single(program.Reflection.DescriptorSets, set => set.SetIndex == 1);
+        DescriptorSetLayout set2 = Assert.Single(program.Reflection.DescriptorSets, set => set.SetIndex == 2);
+        Assert.All(set2.Bindings, binding => Assert.InRange(binding.Binding, 0u, 4u));
+        Assert.Equal(5, set2.Bindings.Count);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set2.Bindings, binding => binding.Binding == 0).Type);
+        Assert.Equal(DescriptorType.StorageBuffer, Assert.Single(set2.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(24u, Assert.Single(set2.Bindings, binding => binding.Binding == 2).ArrayCount);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(set2.Bindings, binding => binding.Binding == 2).Type);
+        Assert.Equal(DescriptorType.Sampler, Assert.Single(set2.Bindings, binding => binding.Binding == 3).Type);
+        Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set2.Bindings, binding => binding.Binding == 4).Type);
+        Assert.NotEmpty(set1.Bindings);
+    }
+
     [Fact]
     public void Compile_ProducesSpirVWithReflection()
     {
@@ -427,9 +465,9 @@ public class ShaderCompilerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1024u, 2048u, 1020)]
-    [InlineData(4096u, 160u, 150)]
-    [InlineData(64u, 32u, 24)]
+    [InlineData(1024u, 2048u, 984)]
+    [InlineData(4096u, 160u, 120)]
+    [InlineData(96u, 64u, 24)]
     public void CalculateRtMaterialTextureCapacity_UsesDeviceLimitsAndSixTextureSets(uint perStage, uint descriptorSet, int expected)
     {
         Assert.Equal(expected, Engine.Rendering.RayTracingTextureCapacity.Calculate(perStage, descriptorSet));

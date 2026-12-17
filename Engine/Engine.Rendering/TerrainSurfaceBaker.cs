@@ -31,14 +31,28 @@ internal sealed record TerrainImage(byte[] Pixels, int Width, int Height)
 }
 
 internal sealed record TerrainLayerSource(MaterialProperties? Properties, TerrainImage? Albedo, TerrainImage? Metallic,
-    TerrainImage? Roughness, TerrainImage? Normal, TerrainImage? AmbientOcclusion, TerrainImage? Emission);
+    TerrainImage? Roughness, TerrainImage? Normal, TerrainImage? AmbientOcclusion, TerrainImage? Emission, int AlbedoWidth = 0, int AlbedoHeight = 0);
 
 internal sealed record TerrainSurfaceSnapshot(int Width, int Depth, float SizeX, float SizeZ,
-    int StartX, int StartZ, float[,,] Weights);
+    int StartX, int StartZ, float[,,] Weights, int Resolution, bool Preview = false);
 
 internal static class TerrainSurfaceBaker
 {
-    public const int Size = 512;
+    public const int DefaultSize = 2048;
+    public const int PreviewSize = 128;
+
+    public static int NormalizeResolution(int resolution) => resolution switch
+    {
+        <= 16 => 16,
+        <= 32 => 32,
+        <= 64 => 64,
+        <= 128 => 128,
+        <= 256 => 256,
+        <= 512 => 512,
+        <= 1024 => 1024,
+        <= 2048 => 2048,
+        _ => 4096,
+    };
     public const int Slots = 6;
 
     public static TerrainSurfaceSnapshot Capture(Terrain terrain, TerrainData data, int chunkX, int chunkZ, int resolution)
@@ -47,8 +61,35 @@ internal static class TerrainSurfaceBaker
         int startZ = chunkZ * resolution;
         int width = Math.Min(resolution + 1, data.Width - startX);
         int depth = Math.Min(resolution + 1, data.Depth - startZ);
-        return new(data.Width, data.Depth, terrain.SizeX, terrain.SizeZ, startX, startZ,
-            data.GetAlphamaps(startX, startZ, width, depth));
+        float[,,] weights;
+        if (data.AlphamapWidth == data.Width && data.AlphamapDepth == data.Depth)
+            weights = data.GetAlphamaps(startX, startZ, width, depth);
+        else
+        {
+            weights = new float[depth, width, data.WeightLayerCount];
+            for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+            for (int layer = 0; layer < data.WeightLayerCount; layer++)
+                weights[z, x, layer] = data.SampleLayerWeight((float)(startX + x) / (data.Width - 1), (float)(startZ + z) / (data.Depth - 1), layer);
+        }
+        if (terrain.AutoTextureByHeight)
+        {
+            int count = weights.GetLength(2);
+            float interval = MathF.Max(terrain.AutoTextureHeightInterval, 0.001f);
+            float blend = Math.Clamp(terrain.AutoTextureBlendDistance, 0.001f, interval);
+            for (int z = 0; z < depth; z++)
+            for (int x = 0; x < width; x++)
+            {
+                float height = data.GetHeight(startX + x, startZ + z) * terrain.HeightScale;
+                float position = (height - terrain.AutoTextureStartHeight) / interval;
+                int lower = Math.Clamp((int)MathF.Floor(position), 0, count - 1);
+                int upper = Math.Min(lower + 1, count - 1);
+                float fraction = Math.Clamp((height - (terrain.AutoTextureStartHeight + (lower + 1) * interval) + blend) / blend, 0f, 1f);
+                for (int layer = 0; layer < count; layer++)
+                    weights[z, x, layer] = layer == lower ? 1f - (upper == lower ? 0f : fraction) : layer == upper ? fraction : 0f;
+            }
+        }
+        return new(data.Width, data.Depth, terrain.SizeX, terrain.SizeZ, startX, startZ, weights, NormalizeResolution(terrain.TextureResolution), terrain.IsEditing);
     }
 
     public static byte[][] Bake(Terrain terrain, TerrainData data, int chunkX, int chunkZ, int resolution, TerrainLayerSource[] layers) =>
@@ -70,9 +111,12 @@ internal static class TerrainSurfaceBaker
             .All(layer => layer.Properties is not null && layer.Albedo is null && layer.Metallic is null
                 && layer.Roughness is null && layer.Normal is null && layer.AmbientOcclusion is null && layer.Emission is null);
         if (!checker && !constant)
-            return Bake(snapshot, layers, Size);
+        {
+            return Bake(snapshot, layers, snapshot.Preview ? PreviewSize : snapshot.Resolution);
+        }
         byte[][] pixel = Bake(snapshot, layers, 1);
-        byte[][] output = Enumerable.Range(0, Slots).Select(_ => new byte[Size * Size * 4]).ToArray();
+        int outputSize = snapshot.Preview ? PreviewSize : snapshot.Resolution;
+        byte[][] output = Enumerable.Range(0, Slots).Select(_ => new byte[outputSize * outputSize * 4]).ToArray();
         for (int slot = 0; slot < Slots; slot++)
         for (int offset = 0; offset < output[slot].Length; offset += 4)
             pixel[slot].CopyTo(output[slot], offset);
@@ -80,14 +124,14 @@ internal static class TerrainSurfaceBaker
         {
             float endX = snapshot.StartX + snapshot.Weights.GetLength(1) - 1;
             float endZ = snapshot.StartZ + snapshot.Weights.GetLength(0) - 1;
-            for (int z = 0; z < Size; z++)
+            for (int z = 0; z < outputSize; z++)
             {
-                float worldZ = float.Lerp(snapshot.StartZ, endZ, (float)z / (Size - 1)) / (snapshot.Depth - 1) * snapshot.SizeZ;
-                for (int x = 0; x < Size; x++)
+                float worldZ = float.Lerp(snapshot.StartZ, endZ, (float)z / (outputSize - 1)) / (snapshot.Depth - 1) * snapshot.SizeZ;
+                for (int x = 0; x < outputSize; x++)
                 {
-                    float worldX = float.Lerp(snapshot.StartX, endX, (float)x / (Size - 1)) / (snapshot.Width - 1) * snapshot.SizeX;
+                    float worldX = float.Lerp(snapshot.StartX, endX, (float)x / (outputSize - 1)) / (snapshot.Width - 1) * snapshot.SizeX;
                     byte value = (byte)((((int)MathF.Floor(worldX / 8f) + (int)MathF.Floor(worldZ / 8f)) & 1) == 0 ? 0.97f * 255f : 0.78f * 255f);
-                    int offset = (z * Size + x) * 4;
+                    int offset = (z * outputSize + x) * 4;
                     output[0][offset] = output[0][offset + 1] = output[0][offset + 2] = value;
                 }
             }
@@ -115,6 +159,7 @@ internal static class TerrainSurfaceBaker
             float tz = sampleZ - z0;
             float worldX = sampleX / (snapshot.Width - 1) * snapshot.SizeX;
             float worldZ = sampleZ / (snapshot.Depth - 1) * snapshot.SizeZ;
+
             Vector3 albedo = Vector3.Zero;
             Vector3 normal = Vector3.Zero;
             Vector3 emission = Vector3.Zero;
@@ -137,8 +182,8 @@ internal static class TerrainSurfaceBaker
                     ao += weight;
                     continue;
                 }
-                float u = sampleX / (snapshot.Width - 1) * p.UvScale.X + p.UvOffset.X;
-                float v = sampleZ / (snapshot.Depth - 1) * p.UvScale.Y + p.UvOffset.Y;
+                float u = worldX * p.UvScale.X + p.UvOffset.X;
+                float v = worldZ * p.UvScale.Y + p.UvOffset.Y;
                 Vector4 a = source.Albedo?.Sample(u, v) ?? Vector4.One;
                 Vector3 color = new(a.X * p.AlbedoColor.X, a.Y * p.AlbedoColor.Y, a.Z * p.AlbedoColor.Z);
                 albedo += color * weight;

@@ -52,7 +52,14 @@ internal static class TerrainInspector
             if (ImGui.BeginTabItem("Settings"))
             {
                 DrawProperties(context, terrain, "Size", nameof(Terrain.SizeX), nameof(Terrain.SizeZ), nameof(Terrain.HeightScale));
-                DrawProperties(context, terrain, "Rendering", nameof(Terrain.ChunkResolution), nameof(Terrain.LodCount));
+                DrawProperties(context, terrain, "Rendering", nameof(Terrain.ChunkResolution), nameof(Terrain.LodCount), nameof(Terrain.TextureResolution));
+                ImGui.SeparatorText("Automatic texture by height");
+                ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(nameof(Terrain.AutoTextureByHeight))!);
+                if (terrain.AutoTextureByHeight)
+                {
+                    DrawProperties(context, terrain, "Height transitions", nameof(Terrain.AutoTextureStartHeight), nameof(Terrain.AutoTextureHeightInterval), nameof(Terrain.AutoTextureBlendDistance));
+                    ImGui.TextWrapped("Layers follow terrain height in order. The interval sets the height between layers; blend distance softens each transition.");
+                }
                 ImGui.EndTabItem();
             }
             ImGui.EndTabBar();
@@ -65,7 +72,7 @@ internal static class TerrainInspector
     {
         ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(nameof(Terrain.HeightDataAsset))!);
         if (terrain.Data is { } data)
-            ImGui.TextDisabled($"Heightmap: {data.Width} x {data.Depth} | Layers: {TerrainData.LayerCount}");
+            ImGui.TextDisabled($"Heightmap: {data.Width} x {data.Depth} | Weights: {data.AlphamapWidth} x {data.AlphamapDepth} | Layers: {data.WeightLayerCount}");
         if (!terrain.HeightDataAsset.IsEmpty)
             return;
         DrawProperties(context, terrain, "New heightmap", nameof(Terrain.Width), nameof(Terrain.Depth));
@@ -88,7 +95,11 @@ internal static class TerrainInspector
 
     private static void DrawTools(EditorContext context, Terrain terrain)
     {
+        if (terrain.AutoTextureByHeight && TerrainSculptTool.Brush == TerrainBrush.Paint)
+            ImGui.TextWrapped("Texture painting is disabled while automatic height layers are enabled.");
+        ImGui.BeginDisabled(terrain.AutoTextureByHeight && TerrainSculptTool.Brush == TerrainBrush.Paint);
         ImGui.Checkbox("Enable painting", ref TerrainSculptTool.Enabled);
+        ImGui.EndDisabled();
         InspectorEditing.PrepareField("Tool");
         int tool = (int)TerrainSculptTool.Brush;
         if (ImGui.Combo("##tool", ref tool, ToolNames, ToolNames.Length))
@@ -123,10 +134,10 @@ internal static class TerrainInspector
         ImGui.SliderFloat("##spacing", ref TerrainSculptTool.Spacing, 0.02f, 1f, "%.2f");
         ImGui.TextDisabled(TerrainSculptTool.Brush switch
         {
-            TerrainBrush.Raise => "LMB: raise | Shift + LMB: lower | Esc: cancel",
+            TerrainBrush.Raise => "LMB: raise | RMB: lower | Esc: cancel",
             TerrainBrush.Smooth => "LMB: smooth | Esc: cancel",
-            TerrainBrush.Flatten => "LMB: set height | Shift + LMB: smooth | Esc: cancel",
-            _ => "LMB: paint layer | Shift + LMB: erase layer | Esc: cancel",
+            TerrainBrush.Flatten => "LMB: set height | RMB: smooth | Esc: cancel",
+            _ => "LMB: paint layer | RMB: erase layer | Esc: cancel",
         });
     }
 
@@ -142,6 +153,37 @@ internal static class TerrainInspector
             ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(properties[i])!);
             ImGui.PopID();
         }
+        for (int i = 0; i < terrain.AdditionalMaterials.Count; i++)
+        {
+            ImGui.PushID(i + properties.Length);
+            if (ImGui.RadioButton($"Layer {i + properties.Length}", TerrainSculptTool.PaintLayer == i + properties.Length))
+                TerrainSculptTool.PaintLayer = i + properties.Length;
+            AssetReference reference = terrain.AdditionalMaterials[i];
+            string name = reference.IsEmpty ? string.Empty : Path.GetFileName(context.Materials.ResolvePath(reference));
+            AssetDragPayload? dropped = AssetDropField.Draw("Material", name, AssetKind.Material);
+            if (dropped is { } material)
+            {
+                List<AssetReference> materials = [.. terrain.AdditionalMaterials];
+                materials[i] = context.Materials.GetReference(material.RelativePath);
+                SetAdditionalMaterials(context, terrain, materials);
+            }
+            ImGui.PopID();
+        }
+        if (ImGui.Button("Add texture layer") && terrain.Data is { } data)
+        {
+            List<AssetReference> materials = [.. terrain.AdditionalMaterials, default];
+            if (data.WeightLayerCount < properties.Length + materials.Count)
+                data.ResizeLayers(properties.Length + materials.Count);
+            SetAdditionalMaterials(context, terrain, materials);
+        }
+
+    }
+
+    private static void SetAdditionalMaterials(EditorContext context, Terrain terrain, List<AssetReference> materials)
+    {
+        InspectorEditing.SetComponentProperty(context, terrain.Id, nameof(Terrain.AdditionalMaterials),
+            component => ((Terrain)component).AdditionalMaterials,
+            (component, value) => ((Terrain)component).AdditionalMaterials = value, materials, false);
     }
 
     private static void DrawTexture(EditorContext context, BrushState state)

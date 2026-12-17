@@ -178,6 +178,44 @@ public class NullRHITests
     }
 
     [Fact]
+    public void TextureRegion_ValidatesBoundsAndPayload()
+    {
+        NullDevice device = new();
+        using ITexture texture = device.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(8, 4),
+            Format = TextureFormat.R8G8B8A8UNorm,
+            Dimension = TextureDimension.Texture2DArray,
+            MipLevels = 3,
+            ArrayLayers = 2,
+        });
+        device.UploadTextureRegion(texture, 0, 1, 2, 1, 3, 2, new byte[24]);
+        device.UploadTextureRegion(texture, 2, 0, 0, 0, 1, 1, new byte[4]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => device.UploadTextureRegion(texture, 3, 0, 0, 0, 1, 1, new byte[4]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => device.UploadTextureRegion(texture, 0, 2, 0, 0, 1, 1, new byte[4]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => device.UploadTextureRegion(texture, 0, 0, 7, 0, 2, 1, new byte[8]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => device.UploadTextureRegion(texture, 0, 0, 0, 0, 0, 1, []));
+        Assert.Throws<ArgumentException>(() => device.UploadTextureRegion(texture, 0, 0, 0, 0, 2, 2, new byte[15]));
+
+        using ITexture volume = device.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(4, 4),
+            Depth = 2,
+            Format = TextureFormat.R8G8B8A8UNorm,
+            Dimension = TextureDimension.Texture3D,
+        });
+        Assert.Throws<NotSupportedException>(() => device.UploadTextureRegion(volume, 0, 0, 0, 0, 1, 1, new byte[4]));
+
+        using ITexture depth = device.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(4, 4),
+            Format = TextureFormat.D32Float,
+            Dimension = TextureDimension.Texture2D,
+        });
+        Assert.Throws<NotSupportedException>(() => device.UploadTextureRegion(depth, 0, 0, 0, 0, 1, 1, new byte[4]));
+    }
+
+    [Fact]
     public void CommandBuffer_EnforcesState()
     {
         using NullRHI rhi = CreateInitialized(out _);

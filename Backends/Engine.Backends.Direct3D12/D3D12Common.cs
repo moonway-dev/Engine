@@ -1,4 +1,4 @@
-﻿using Engine.RHI;
+using Engine.RHI;
 using Silk.NET.Direct3D12;
 
 namespace Engine.Backends.Direct3D12;
@@ -89,7 +89,7 @@ internal static unsafe class D3D12Map
         ImageLayout.ColorAttachmentOptimal => ResourceStates.RenderTarget,
         ImageLayout.DepthAttachmentOptimal or ImageLayout.DepthStencilAttachmentOptimal => ResourceStates.DepthWrite,
         ImageLayout.DepthStencilReadOnlyOptimal or ImageLayout.DepthReadOnly => ResourceStates.DepthRead,
-        ImageLayout.ShaderReadOnlyOptimal => ResourceStates.PixelShaderResource,
+        ImageLayout.ShaderReadOnlyOptimal => ResourceStates.PixelShaderResource | ResourceStates.NonPixelShaderResource,
         ImageLayout.TransferSrcOptimal => ResourceStates.CopySource,
         ImageLayout.TransferDstOptimal => ResourceStates.CopyDest,
         ImageLayout.PresentSrcKhr => ResourceStates.Present,
@@ -161,11 +161,13 @@ internal static unsafe class D3D12Map
         _ => Silk.NET.Direct3D12.StencilOp.DecrSat,
     };
 
-    public static Filter Filter(RHI.FilterMode min, RHI.FilterMode mag, bool compare) => (min, mag, compare) switch
+    public static Filter Filter(RHI.FilterMode min, RHI.FilterMode mag, bool compare, uint anisotropy = 1) => (min, mag, compare, anisotropy > 1) switch
     {
-        (RHI.FilterMode.Nearest, RHI.FilterMode.Nearest, true) => Silk.NET.Direct3D12.Filter.ComparisonMinMagMipPoint,
-        (RHI.FilterMode.Nearest, RHI.FilterMode.Nearest, false) => Silk.NET.Direct3D12.Filter.MinMagMipPoint,
-        (_, _, true) => Silk.NET.Direct3D12.Filter.ComparisonMinMagMipLinear,
+        (_, _, true, true) => Silk.NET.Direct3D12.Filter.ComparisonAnisotropic,
+        (_, _, false, true) => Silk.NET.Direct3D12.Filter.Anisotropic,
+        (RHI.FilterMode.Nearest, RHI.FilterMode.Nearest, true, false) => Silk.NET.Direct3D12.Filter.ComparisonMinMagMipPoint,
+        (RHI.FilterMode.Nearest, RHI.FilterMode.Nearest, false, false) => Silk.NET.Direct3D12.Filter.MinMagMipPoint,
+        (_, _, true, false) => Silk.NET.Direct3D12.Filter.ComparisonMinMagMipLinear,
         _ => Silk.NET.Direct3D12.Filter.MinMagMipLinear,
     };
 

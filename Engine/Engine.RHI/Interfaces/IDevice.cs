@@ -45,6 +45,9 @@ public interface IDevice : IDisposable
 
     void UploadTextureSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources);
 
+    void UploadTextureRegion(ITexture texture, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data) =>
+        throw new NotSupportedException("Texture region uploads are unavailable.");
+
     void FlushUploads();
 
     void Submit(ICommandBuffer commandBuffer);

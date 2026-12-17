@@ -32,6 +32,7 @@ public sealed class TerrainCollider : Component
         }
         int countX = (data.Width - 2) / resolution + 1;
         int countZ = (data.Depth - 2) / resolution + 1;
+        int gridStep = Math.Max(1, (int)Math.Ceiling((double)Math.Max(data.Width - 1, data.Depth - 1) / 128));
         Matrix4x4 matrix = terrain.Transform.WorldMatrix;
         for (int z = 0; z < countZ; z++)
         for (int x = 0; x < countX; x++)
@@ -46,19 +47,18 @@ public sealed class TerrainCollider : Component
             int columns = Math.Min(resolution, data.Width - 1 - x * resolution) + 1;
             int rows = Math.Min(resolution, data.Depth - 1 - z * resolution) + 1;
             Vector3[] points = preview.Points;
-            for (int row = 0; row < rows; row++)
-            for (int column = 0; column < columns; column++)
-            {
-                int index = row * columns + column;
-                Vector3 a = Vector3.TransformPoint(points[index], matrix);
-                if (column + 1 < columns && (row + 1 < rows || z + 1 == countZ))
-                    DebugDraw.DrawLine(a, Vector3.TransformPoint(points[index + 1], matrix), GizmoColor);
-                if (row + 1 < rows && (column + 1 < columns || x + 1 == countX))
-                    DebugDraw.DrawLine(a, Vector3.TransformPoint(points[index + columns], matrix), GizmoColor);
-                if (column + 1 < columns && row + 1 < rows)
-                    DebugDraw.DrawLine(Vector3.TransformPoint(points[index + 1], matrix),
-                        Vector3.TransformPoint(points[index + columns], matrix), GizmoColor);
-            }
+            int[] selectedColumns = Enumerable.Range(0, columns).Where(i => i == 0 || i == columns - 1 || (x * resolution + i) % gridStep == 0).ToArray();
+            int[] selectedRows = Enumerable.Range(0, rows).Where(i => i == 0 || i == rows - 1 || (z * resolution + i) % gridStep == 0).ToArray();
+            foreach (int row in selectedRows)
+                if (row != rows - 1 || z == countZ - 1)
+                    for (int i = 0; i + 1 < selectedColumns.Length; i++)
+                        DebugDraw.DrawLine(Vector3.TransformPoint(points[row * columns + selectedColumns[i]], matrix),
+                            Vector3.TransformPoint(points[row * columns + selectedColumns[i + 1]], matrix), GizmoColor);
+            foreach (int column in selectedColumns)
+                if (column != columns - 1 || x == countX - 1)
+                    for (int i = 0; i + 1 < selectedRows.Length; i++)
+                        DebugDraw.DrawLine(Vector3.TransformPoint(points[selectedRows[i] * columns + column], matrix),
+                            Vector3.TransformPoint(points[selectedRows[i + 1] * columns + column], matrix), GizmoColor);
         }
     }
 }

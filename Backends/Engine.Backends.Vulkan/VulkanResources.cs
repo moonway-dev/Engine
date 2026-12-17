@@ -196,6 +196,8 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
 
     public ImageUsageFlags NativeUsage { get; }
 
+    public uint SampleCount { get; }
+
     public TextureFormat Format { get; }
 
     public uint Width { get; }
@@ -217,6 +219,7 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
         _vk = vk;
         _device = device;
         _memory = memory;
+        SampleCount = description.SampleCount;
         Format = description.Format;
         Width = (uint)description.Extent.Width;
         Height = (uint)description.Extent.Height;
@@ -1543,6 +1546,30 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
             VulkanHelpers.ToVulkanLayout(dstLayout),
             1,
             &copy);
+        HasRecorded = true;
+    }
+
+    public unsafe void CopyImageSubresource(ITexture source, uint sourceMip, uint sourceLayer, ITexture destination, uint destinationMip, uint destinationLayer)
+    {
+        TextureCopyValidation.Validate(source, sourceMip, sourceLayer, destination, destinationMip, destinationLayer);
+        IVulkanTexture sourceTexture = ResolveTexture(source);
+        IVulkanTexture destinationTexture = ResolveTexture(destination);
+        ImageCopy copy = new()
+        {
+            SrcSubresource = new ImageSubresourceLayers
+            {
+                AspectMask = VulkanTexture.AspectMaskFor(source.Format),
+                MipLevel = sourceMip, BaseArrayLayer = sourceLayer, LayerCount = 1,
+            },
+            DstSubresource = new ImageSubresourceLayers
+            {
+                AspectMask = VulkanTexture.AspectMaskFor(destination.Format),
+                MipLevel = destinationMip, BaseArrayLayer = destinationLayer, LayerCount = 1,
+            },
+            Extent = new Extent3D(Math.Max(1u, source.Width >> (int)sourceMip), Math.Max(1u, source.Height >> (int)sourceMip), 1),
+        };
+        _vk.CmdCopyImage(_handle, sourceTexture.Handle, VkImageLayout.TransferSrcOptimal,
+            destinationTexture.Handle, VkImageLayout.TransferDstOptimal, 1, &copy);
         HasRecorded = true;
     }
 

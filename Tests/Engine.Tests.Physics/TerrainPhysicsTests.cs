@@ -21,7 +21,7 @@ public sealed class TerrainPhysicsTests : IDisposable
     public void Dispose() => _physics.Shutdown();
 
     [Fact]
-    public void ColliderGizmoDrawsUniqueTriangleEdgesAndUpdatesWithTerrainAndTransform()
+    public void ColliderGizmoDrawsDecimatedGridEdgesAndUpdatesWithTerrainAndTransform()
     {
         Terrain terrain = _scene.CreateObject("Terrain").AddComponent<Terrain>();
         TerrainCollider collider = terrain.Owner.AddComponent<TerrainCollider>();
@@ -55,18 +55,15 @@ public sealed class TerrainPhysicsTests : IDisposable
             collider.OnDrawGizmos();
             DebugLineVertex[] actual = DebugDraw.GetSpan().ToArray();
             HashSet<(Vector3, Vector3)> expected = [];
-            for (int z = 0; z < 2; z++)
-            for (int x = 0; x < 2; x++)
+            for (int z = 0; z < terrain.Data!.Depth; z++)
+            for (int x = 0; x < terrain.Data.Width; x++)
             {
-                TerrainGeometry.BuildChunk(terrain, x, z, 0, out Vertex[] vertices, out uint[] indices);
-                for (int index = 0; index < indices.Length; index += 3)
-                for (int edge = 0; edge < 3; edge++)
-                {
-                    Vector3 a = Vector3.TransformPoint(vertices[indices[index + edge]].Position, terrain.Transform.WorldMatrix);
-                    Vector3 b = Vector3.TransformPoint(vertices[indices[index + (edge + 1) % 3]].Position, terrain.Transform.WorldMatrix);
-                    if (!expected.Contains((b, a)))
-                        expected.Add((a, b));
-                }
+                Vector3 Point(int px, int pz) => Vector3.TransformPoint(new Vector3(
+                    px * terrain.SizeX / (terrain.Data.Width - 1), terrain.Data.GetHeight(px, pz) * terrain.HeightScale,
+                    pz * terrain.SizeZ / (terrain.Data.Depth - 1)), terrain.Transform.WorldMatrix);
+                Vector3 a = Point(x, z);
+                if (x + 1 < terrain.Data.Width) expected.Add((a, Point(x + 1, z)));
+                if (z + 1 < terrain.Data.Depth) expected.Add((a, Point(x, z + 1)));
             }
             Assert.Equal(expected.Count * 2, actual.Length);
             for (int index = 0; index < actual.Length; index += 2)

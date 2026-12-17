@@ -454,6 +454,17 @@ internal sealed unsafe class D3D11CommandBuffer : ICommandBuffer, ID3D11BindingS
         _commands.Add(() => _device.ContextPointer->CopyResource(destinationTexture.Resource, sourceTexture.Resource));
     }
 
+    public void CopyImageSubresource(ITexture source, uint sourceMip, uint sourceLayer, ITexture destination, uint destinationMip, uint destinationLayer)
+    {
+        TextureCopyValidation.Validate(source, sourceMip, sourceLayer, destination, destinationMip, destinationLayer);
+        D3D11Texture sourceTexture = (D3D11Texture)source;
+        D3D11Texture destinationTexture = (D3D11Texture)destination;
+        uint sourceIndex = sourceMip + sourceLayer * source.MipLevels;
+        uint destinationIndex = destinationMip + destinationLayer * destination.MipLevels;
+        _commands.Add(() => _device.ContextPointer->CopySubresourceRegion(destinationTexture.Resource, destinationIndex, 0, 0, 0,
+            sourceTexture.Resource, sourceIndex, null));
+    }
+
     public void SetConstantBuffer(ShaderStages stages, uint index, ID3D11Buffer* buffer, uint firstConstant, uint constantCount)
     {
         long key = unchecked((long)(ulong)buffer) ^ ((long)firstConstant << 40) ^ constantCount;

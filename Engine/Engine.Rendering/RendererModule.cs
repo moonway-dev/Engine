@@ -926,7 +926,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _sceneRtReadiness = new RayTracingFrameSlotReadiness(framesInFlight);
             _gameRtReadiness = new RayTracingFrameSlotReadiness(framesInFlight);
         }
-        _linearSampler = _device.CreateSampler(new SamplerDescription { MagFilter = FilterMode.Linear, MinFilter = FilterMode.Linear, MaxAnisotropy = 1 });
+        _linearSampler = _device.CreateSampler(new SamplerDescription { MagFilter = FilterMode.Linear, MinFilter = FilterMode.Linear, MaxAnisotropy = 8 });
         _shadowCompareSampler = _device.CreateSampler(new SamplerDescription
         {
             MagFilter = FilterMode.Linear,
@@ -1979,6 +1979,8 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         _frameSets[_activeFrameSlot].Add(frameSet);
         commandBuffer.BindDescriptorSet(frameSet, 0);
+        Dictionary<IShaderProgram, IDescriptorSet> terrainFrameSets = [];
+        IShaderProgram? boundTerrainProgram = null;
         IDescriptorSet? virtualGeometryFrameSet = CreateVirtualGeometryFrameSet(gameView, cameraAllocation,
             shadowAllocation, shadowDepth);
 
@@ -2019,6 +2021,54 @@ public sealed partial class RendererModule : IUpdatableModule
                 MaterialData materialData = renderItem.Material.ToData();
                 _device!.UploadBufferData(renderItem.Material.ParamsBuffer, StructuredSpan(in materialData));
                 renderItem.Material.ParamsDirty = false;
+            }
+            if (!transparent && _terrainMaterialItems.TryGetValue(renderItem, out TerrainMaterialResources? terrainResources))
+            {
+                TerrainMaterialPipeline terrainPipeline = GetTerrainMaterialPipeline(terrainResources.Textures.Length, rtActive, ssgiActive,
+                    MsaaActive ? ActiveMsaaSamples : 1u);
+                if (!ReferenceEquals(boundTerrainProgram, terrainPipeline.Program))
+                {
+                    commandBuffer.BindGraphicsPipeline(terrainPipeline.Pipeline);
+                    if (!terrainFrameSets.TryGetValue(terrainPipeline.Program, out IDescriptorSet? terrainFrame))
+                    {
+                        terrainFrame = terrainPipeline.Program.CreateDescriptorSet(0);
+                        terrainFrame.WriteUniformBuffer(0, _uniformRing!.Buffer, cameraAllocation.Offset, (ulong)CameraData.SizeInBytes);
+                        terrainFrame.WriteUniformBuffer(1, _uniformRing.Buffer, shadowAllocation.Offset, (ulong)Marshal.SizeOf<ShadowData>());
+                        terrainFrame.WriteTexture(2, _graph!.GetTexture(shadowDepth));
+                        terrainFrame.WriteSampler(3, _shadowCompareSampler!);
+                        BindClusteredLighting(terrainFrame, gameView, 4, 11, 12);
+                        terrainFrame.WriteTexture(5, _iblResources!.Irradiance);
+                        terrainFrame.WriteTexture(6, _iblResources.PrefilteredSpecular);
+                        terrainFrame.WriteTexture(7, _iblResources.BrdfLut);
+                        terrainFrame.WriteSampler(8, _iblResources.Sampler);
+                        if (rtActive)
+                        {
+                            terrainFrame.WriteTexture(9, _graph.GetTexture(gameView ? _gameRtResolvedVisibility! : _rtResolvedVisibility!));
+                            FrameAllocation control = gameView ? _rtGameControlAllocation : _rtSceneControlAllocation;
+                            terrainFrame.WriteUniformBuffer(10, _uniformRing.Buffer, control.Offset, (ulong)RtShadowControl.SizeInBytes);
+                        }
+                        terrainFrameSets.Add(terrainPipeline.Program, terrainFrame);
+                        _frameSets[_activeFrameSlot].Add(terrainFrame);
+                    }
+                    commandBuffer.BindDescriptorSet(terrainFrame, 0);
+                    boundTerrainProgram = terrainPipeline.Program;
+                    geometryPipelineBound = false;
+                }
+                commandBuffer.BindDescriptorSet(GetTerrainParameterSet(terrainResources, terrainPipeline.Program, renderItem.Material.ParamsBuffer), 1);
+                commandBuffer.BindDescriptorSet(GetTerrainMaterialSet(terrainResources, terrainPipeline.Program), 2);
+                Matrix4x4 terrainModel = renderItem.ModelMatrix;
+                Matrix4x4 terrainPrevious = previousModels.TryGetValue(renderItem, out Matrix4x4 previousTerrainModel) ? previousTerrainModel : terrainModel;
+                ModelConstants terrainModelConstants = ModelConstants.FromModel(terrainModel, terrainPrevious);
+                commandBuffer.PushConstants(StructuredSpan(in terrainModelConstants), _pbrPushStages);
+                drawMesh.Draw(commandBuffer);
+                (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
+                continue;
+            }
+            if (boundTerrainProgram is not null)
+            {
+                commandBuffer.BindGraphicsPipeline(pipeline);
+                commandBuffer.BindDescriptorSet(frameSet, 0);
+                boundTerrainProgram = null;
             }
             if (virtualGeometryDraw && !geometryPipelineBound)
             {
@@ -2432,6 +2482,7 @@ public sealed partial class RendererModule : IUpdatableModule
         IReadOnlyList<RayTracingDrawItem> preparedDrawItems = gameView ? _gamePreparedDrawItems : _scenePreparedDrawItems;
         IDescriptorSet? vgCameraSet = null;
         bool virtualGeometryBound = false;
+        IShaderProgram? terrainProgram = null;
         foreach (RayTracingDrawItem preparedDraw in preparedDrawItems)
         {
             RenderItem renderItem = preparedDraw.Item;
@@ -2447,6 +2498,31 @@ public sealed partial class RendererModule : IUpdatableModule
             Matrix4x4 model = renderItem.ModelMatrix;
             Matrix4x4 previous = models.TryGetValue(renderItem, out Matrix4x4 previousModel) ? previousModel : model;
             ModelConstants modelConstants = ModelConstants.FromModel(model, previous);
+            if (_terrainMaterialItems.TryGetValue(renderItem, out TerrainMaterialResources? terrainResources))
+            {
+                TerrainMaterialPipeline terrainPipeline = GetTerrainMaterialPipeline(terrainResources.Textures.Length, false, false, 1, prepass: true, gi: giSurface);
+                if (!ReferenceEquals(terrainProgram, terrainPipeline.Program))
+                {
+                    commandBuffer.BindGraphicsPipeline(terrainPipeline.Pipeline);
+                    IDescriptorSet terrainCamera = terrainPipeline.Program.CreateDescriptorSet(0);
+                    terrainCamera.WriteUniformBuffer(0, _uniformRing.Buffer, cameraAllocation.Offset, (ulong)CameraData.SizeInBytes);
+                    _frameSets[_activeFrameSlot].Add(terrainCamera);
+                    commandBuffer.BindDescriptorSet(terrainCamera, 0);
+                    terrainProgram = terrainPipeline.Program;
+                    virtualGeometryBound = false;
+                }
+                commandBuffer.BindDescriptorSet(GetTerrainParameterSet(terrainResources, terrainPipeline.Program, renderItem.Material.ParamsBuffer), 1);
+                commandBuffer.BindDescriptorSet(GetTerrainMaterialSet(terrainResources, terrainPipeline.Program), 2);
+                commandBuffer.PushConstants(StructuredSpan(in modelConstants), _rtPrepassPushStages);
+                preparedDraw.Mesh.Draw(commandBuffer);
+                continue;
+            }
+            if (terrainProgram is not null)
+            {
+                commandBuffer.BindGraphicsPipeline(pipeline);
+                commandBuffer.BindDescriptorSet(cameraSet, 0);
+                terrainProgram = null;
+            }
             bool useVirtualGeometry = VirtualGeometryDrawsFor(gameView, renderItem, out VirtualGeometryDraw draw)
                 && draw.RtPrepassSet is not null;
             if (useVirtualGeometry != virtualGeometryBound)
@@ -4820,6 +4896,9 @@ public sealed partial class RendererModule : IUpdatableModule
         foreach (TerrainPreparation preparation in _preparedTerrains.Values.ToArray())
             preparation.Dispose();
         ClearTerrainMeshes();
+        foreach (TerrainMaterialPipeline terrainPipeline in _terrainMaterialPipelines.Values)
+            terrainPipeline.Dispose();
+        _terrainMaterialPipelines.Clear();
         DisposePresentationTextures();
         DisposeVendorShaders();
         foreach (List<IDescriptorSet> frameSets in _frameSets)

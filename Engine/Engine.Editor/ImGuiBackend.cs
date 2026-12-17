@@ -447,12 +447,12 @@ public sealed class ImGuiBackend : IDisposable
         [KeyCode.Y] = ImGuiKey.Y,
         [KeyCode.Z] = ImGuiKey.Z,
         [KeyCode.F2] = ImGuiKey.F2,
-        [KeyCode.LeftControl] = ImGuiKey.ModCtrl,
-        [KeyCode.RightControl] = ImGuiKey.ModCtrl,
-        [KeyCode.LeftShift] = ImGuiKey.ModShift,
-        [KeyCode.RightShift] = ImGuiKey.ModShift,
-        [KeyCode.LeftAlt] = ImGuiKey.ModAlt,
-        [KeyCode.RightAlt] = ImGuiKey.ModAlt,
+        [KeyCode.LeftControl] = ImGuiKey.LeftCtrl,
+        [KeyCode.RightControl] = ImGuiKey.RightCtrl,
+        [KeyCode.LeftShift] = ImGuiKey.LeftShift,
+        [KeyCode.RightShift] = ImGuiKey.RightShift,
+        [KeyCode.LeftAlt] = ImGuiKey.LeftAlt,
+        [KeyCode.RightAlt] = ImGuiKey.RightAlt,
     };
 
     public void Render(ICommandBuffer commandBuffer)

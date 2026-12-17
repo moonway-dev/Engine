@@ -26,6 +26,10 @@ import Common;
 [[vk::binding(7, 1)]] Texture2D emissionTexture;
 [[vk::binding(8, 1)]] Texture2D heightTexture;
 
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+#include "TerrainLayers.slang"
+#endif
+
 #if defined(VIRTUALIZED_GEOMETRY) && VIRTUALIZED_GEOMETRY
 #include "VirtualizedGeometry.slang"
 #endif
@@ -40,6 +44,9 @@ struct FragmentInput
     float3 tangent : TANGENT;
     float handedness : TANGENT_HANDEDNESS;
     float2 uv : TEXCOORD;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    float3 terrainPosition : TERRAIN_POSITION;
+#endif
     float4 currentClipPosition : CURRENT_CLIP_POSITION;
     float4 previousClipPosition : PREVIOUS_CLIP_POSITION;
 };
@@ -83,6 +90,9 @@ static FragmentInput shadeVertex(VertexInput input)
     output.tangent = normalize(orthogonalTangent);
     output.handedness = input.tangent.w;
     output.uv = input.uv * material.uvScale + material.uvOffset;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    output.terrainPosition = input.position;
+#endif
     return output;
 }
 
@@ -129,7 +139,12 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     float3 geometryNormal = normalize(input.normal);
     float3 tangent = normalize(input.tangent - geometryNormal * dot(geometryNormal, input.tangent));
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * input.handedness;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    TerrainSurface terrain = sampleTerrain(input.terrainPosition);
+    float3 tangentNormal = terrain.normal;
+#else
     float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale);
+#endif
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
 #if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS
     if (!isFrontFace)
@@ -140,15 +155,25 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 #endif
     float3 viewDirection = normalize(camera.cameraPosition - input.worldPosition);
 
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    float4 albedoSample = float4(terrain.albedo, 1.0);
+#else
     float4 albedoSample = albedoTexture.Sample(materialSampler, input.uv);
+#endif
     float baseAlpha = material.transparent != 0u || material.opacity < 0.999
         ? saturate(material.opacity * albedoSample.a) : 1.0;
     float alpha = baseAlpha;
     float3 albedo = material.albedoColor * albedoSample.rgb;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    float metallic = terrain.metallic;
+    float roughness = terrain.roughness;
+    float ambientOcclusion = terrain.ambientOcclusion;
+#else
     float metallic = saturate(material.metallic * metallicTexture.Sample(materialSampler, input.uv)[min(material.metallicChannel, 3u)]);
     float roughness = clamp(material.roughness * roughnessTexture.Sample(materialSampler, input.uv)[min(material.roughnessChannel, 3u)], 0.045, 1.0);
     float sampledAo = ambientOcclusionTexture.Sample(materialSampler, input.uv)[min(material.ambientOcclusionChannel, 3u)];
     float ambientOcclusion = lerp(1.0, sampledAo, saturate(material.aoStrength));
+#endif
     float3 fresnelBase = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
     float fresnel = fresnelBase.r + (1.0 - fresnelBase.r) * pow(1.0 - saturate(dot(normal, viewDirection)), 5.0);
     alpha = saturate(baseAlpha + fresnel * (1.0 - baseAlpha));
@@ -186,8 +211,12 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     float2 brdf = brdfLut.SampleLevel(iblSampler, float2(nDotV, roughness), 0).rg;
     float3 specularIndirect = prefiltered * (fresnelBase * brdf.x + brdf.y);
     float3 indirect = diffuseIndirect * ambientOcclusion + specularIndirect;
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    float3 emissive = terrain.emission;
+#else
     float3 emission = material.legacyEmission != 0 ? albedo : material.emissionColor * emissionTexture.Sample(materialSampler, input.uv).rgb;
     float3 emissive = emission * material.emissiveIntensity;
+#endif
     float3 diffuseLighting;
     float3 direct = applyLighting(
         input.worldPosition,

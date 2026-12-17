@@ -7,6 +7,8 @@ import RtData;
 [[vk::binding(3, 1)]] Texture2D materialTextures[RtMaterialTextureCount];
 [[vk::binding(4, 1)]] SamplerState materialSampler;
 
+#include "RtTerrain.slang"
+
 struct RtHitPayload
 {
     float3 position;
@@ -95,7 +97,20 @@ void closestHitMain(inout RtHitPayload payload, BuiltInTriangleIntersectionAttri
     float3 tangent = rtSafeNormal(transformedTangent - geometryNormal * dot(geometryNormal, transformedTangent), fallbackTangent);
     float handedness = localTangent.w < 0.0 ? -1.0 : 1.0;
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * handedness;
-    float3 tangentNormal = decodeNormalMap(materialTextures[NonUniformResourceIndex(surface.textureOffset + 3u)].SampleLevel(materialSampler, uv, 0).xyz, surface.material.normalScale);
+    TerrainSurface terrain = (TerrainSurface)0;
+    bool terrainSurface = surface.padding != 0u;
+    if (terrainSurface)
+    {
+        float3 localPosition = v0.position.xyz * barycentric.x + v1.position.xyz * barycentric.y + v2.position.xyz * barycentric.z;
+        float3 inverseX = mul((float3x3)surface.inverseModel, float3(1.0, 0.0, 0.0));
+        float3 inverseY = mul((float3x3)surface.inverseModel, float3(0.0, 1.0, 0.0));
+        float3 inverseZ = mul((float3x3)surface.inverseModel, float3(0.0, 0.0, 1.0));
+        float localScale = max(length(inverseX), max(length(inverseY), length(inverseZ)));
+        float distance = length(WorldRayOrigin() + WorldRayDirection() * RayTCurrent() - view.cameraPositionAndMaxDistance.xyz);
+        float footprint = distance / max(view.extentAndFrame.y * abs(view.viewProjection[1][1]), 1.0) * localScale;
+        terrain = sampleRayTerrain(surface.padding - 1u, localPosition, footprint);
+    }
+    float3 tangentNormal = terrainSurface ? terrain.normal : decodeNormalMap(materialTextures[NonUniformResourceIndex(surface.textureOffset + 3u)].SampleLevel(materialSampler, uv, 0).xyz, surface.material.normalScale);
     float3 normal = rtSafeNormal(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z, geometryNormal);
     if (dot(normal, -WorldRayDirection()) < 0.0)
         normal = -normal;
@@ -105,6 +120,8 @@ void closestHitMain(inout RtHitPayload payload, BuiltInTriangleIntersectionAttri
     payload.distance = RayTCurrent();
     payload.normal = normal;
     payload.geometryNormal = faceNormal;
+    if (!terrainSurface)
+    {
     payload.albedo = surface.material.albedoColor * materialTextures[NonUniformResourceIndex(surface.textureOffset)].SampleLevel(materialSampler, uv, 0).rgb;
     payload.metallic = saturate(surface.material.metallic * materialTextures[NonUniformResourceIndex(surface.textureOffset + 1u)].SampleLevel(materialSampler, uv, 0)[min(surface.material.metallicChannel, 3u)]);
     payload.roughness = clamp(surface.material.roughness * materialTextures[NonUniformResourceIndex(surface.textureOffset + 2u)].SampleLevel(materialSampler, uv, 0)[min(surface.material.roughnessChannel, 3u)], 0.045, 1.0);
@@ -113,4 +130,13 @@ void closestHitMain(inout RtHitPayload payload, BuiltInTriangleIntersectionAttri
     float3 emission = surface.material.legacyEmission != 0u ? payload.albedo
         : surface.material.emissionColor * materialTextures[NonUniformResourceIndex(surface.textureOffset + 5u)].SampleLevel(materialSampler, uv, 0).rgb;
     payload.emission = emission * surface.material.emissiveIntensity;
+    }
+    else
+    {
+        payload.albedo = terrain.albedo;
+        payload.metallic = terrain.metallic;
+        payload.roughness = terrain.roughness;
+        payload.ambientOcclusion = terrain.ambientOcclusion;
+        payload.emission = terrain.emission;
+    }
 }

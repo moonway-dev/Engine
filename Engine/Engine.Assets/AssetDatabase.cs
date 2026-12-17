@@ -924,14 +924,21 @@ public sealed class AssetDatabase : IDisposable
         {
             throw new InvalidDataException($"Cannot decode texture '{path}'.", exception);
         }
+        byte[][] mipmaps = TextureMipmaps.Create(image.Pixels, image.Width, image.Height,
+            semantic is TextureSemantic.Albedo or TextureSemantic.Emission);
         ITexture texture = _device.CreateTexture(new TextureDescription
         {
             Extent = new Size2D(image.Width, image.Height),
             Format = GetTextureFormat(semantic),
+            MipLevels = (uint)mipmaps.Length,
+            Usage = TextureUsage.Sampled | TextureUsage.TransferSource | TextureUsage.TransferDestination,
         });
         try
         {
-            _device.UploadTextureData(texture, image.Pixels);
+            TextureSubresourceData[] subresources = new TextureSubresourceData[mipmaps.Length];
+            for (int mip = 0; mip < mipmaps.Length; mip++)
+                subresources[mip] = new TextureSubresourceData { MipLevel = (uint)mip, ArrayLayer = 0, Data = mipmaps[mip] };
+            _device.UploadTextureSubresources(texture, subresources);
             return texture;
         }
         catch

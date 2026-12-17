@@ -5,6 +5,80 @@ namespace Engine.Tests.Rendering;
 
 public sealed class TerrainDataTests
 {
+    [Theory]
+    [InlineData(0.00000008f)]
+    [InlineData(0.00000004f)]
+    [InlineData(0.00000001f)]
+    public void ChangingNearlyOpaqueLayerUsesActualRemainingWeights(float remainingWeight)
+    {
+        TerrainData data = new(3, 3);
+        float[,,] weights = new float[1, 1, 4];
+        weights[0, 0, 0] = remainingWeight;
+        weights[0, 0, 1] = MathF.BitDecrement(1f);
+        data.SetAlphamaps(1, 1, weights);
+        data.SetLayerWeight(1, 1, 1, 0f);
+        Assert.Equal((1f, 0f, 0f, 0f), data.GetLayerWeights(1, 1));
+        using MemoryStream stream = new();
+        data.Save(stream);
+        stream.Position = 0;
+        Assert.Equal((1f, 0f, 0f, 0f), TerrainData.FromStream(stream).GetLayerWeights(1, 1));
+    }
+
+    [Fact]
+    public void IndependentAlphamapsPreserveHeightsAndRoundTripHighResolutionPaint()
+    {
+        TerrainData data = new(5, 3);
+        data.SetHeight(2, 1, 8f);
+        long heightRevision = data.GetHeightChunkRevision(0, 0, 4);
+        data.ResizeLayers(7);
+        data.ResizeAlphamaps(33, 17);
+        data.SetLayerWeight(23, 9, 6, 1f);
+        Assert.Equal(0f, data.GetLayerWeight(22, 9, 6));
+        Assert.Equal(1f, data.GetLayerWeight(23, 9, 6));
+        Assert.Equal(heightRevision, data.GetHeightChunkRevision(0, 0, 4));
+        using MemoryStream stream = new();
+        data.Save(stream);
+        stream.Position = 0;
+        TerrainData loaded = TerrainData.FromStream(stream);
+        Assert.Equal((5, 3, 33, 17, 7), (loaded.Width, loaded.Depth, loaded.AlphamapWidth, loaded.AlphamapDepth, loaded.WeightLayerCount));
+        Assert.Equal(1f, loaded.GetLayerWeight(23, 9, 6));
+        Assert.Equal(0f, loaded.GetLayerWeight(22, 9, 6));
+        Assert.Equal(8f, loaded.GetHeight(2, 1));
+        long cursor = loaded.PaintRevision;
+        loaded.SetLayerWeight(24, 10, 5, 1f);
+        TerrainDirtyRegion dirty = loaded.GetPaintDirtyRegionSince(cursor)!.Value;
+        Assert.Equal((24, 10, 24, 10), (dirty.MinX, dirty.MinZ, dirty.MaxX, dirty.MaxZ));
+    }
+
+    [Fact]
+    public void ResizingAlphamapsInterpolatesNormalizedWeightsAndInvalidatesFullMap()
+    {
+        TerrainData data = new(3, 3);
+        data.SetLayerWeight(2, 2, 1, 1f);
+        long cursor = data.PaintRevision;
+        data.ResizeAlphamaps(5, 5);
+        Assert.Equal(0.25f, data.GetLayerWeight(3, 3, 1));
+        Assert.Equal(0.75f, data.GetLayerWeight(3, 3, 0));
+        Assert.Equal(1f, data.GetLayerWeight(4, 4, 1));
+        TerrainDirtyRegion dirty = data.GetPaintDirtyRegionSince(cursor)!.Value;
+        Assert.Equal((0, 0, 4, 4), (dirty.MinX, dirty.MinZ, dirty.MaxX, dirty.MaxZ));
+    }
+
+    [Fact]
+    public void AdditionalLayersSurviveSaveAndLoad()
+    {
+        TerrainData data = new(3, 3);
+        data.ResizeLayers(6);
+        data.SetLayerWeight(1, 1, 5, 0.7f);
+        using MemoryStream stream = new();
+        data.Save(stream);
+        stream.Position = 0;
+        TerrainData loaded = TerrainData.FromStream(stream);
+        Assert.Equal(6, loaded.WeightLayerCount);
+        Assert.Equal(0.7f, loaded.GetLayerWeight(1, 1, 5));
+        Assert.Equal(0.3f, loaded.GetLayerWeight(1, 1, 0), 5);
+    }
+
     [Fact]
     public void HeightRegionsUseRowMajorCoordinatesAndRejectInvalidWritesAtomically()
     {
@@ -144,6 +218,65 @@ public sealed class TerrainDataTests
         data.SetPaint(1, 1, 0.5f);
         Assert.Equal(1, data.GetChunkRevision(0, 0, 4));
         Assert.Equal(0, data.GetChunkRevision(1, 0, 4));
+    }
+
+    [Fact]
+    public void PaintDirtyRegionsUseIndependentRevisionCursorsAndUnionEdits()
+    {
+        TerrainData data = new(12, 10);
+        long firstCursor = data.PaintRevision;
+        data.SetPaint(2, 3, 0.25f);
+        long secondCursor = data.PaintRevision;
+        data.SetPaint(8, 7, 0.5f);
+
+        TerrainDirtyRegion? first = data.GetPaintDirtyRegionSince(firstCursor);
+        TerrainDirtyRegion? second = data.GetPaintDirtyRegionSince(secondCursor);
+        Assert.Equal((2, 3, 8, 7), (first!.Value.MinX, first.Value.MinZ, first.Value.MaxX, first.Value.MaxZ));
+        Assert.Equal((8, 7, 8, 7), (second!.Value.MinX, second.Value.MinZ, second.Value.MaxX, second.Value.MaxZ));
+        Assert.Null(data.GetPaintDirtyRegionSince(data.PaintRevision));
+    }
+
+    [Fact]
+    public void PaintDirtyRegionsIgnoreHeightEditsAndInitialCursorRequestsFullBounds()
+    {
+        TerrainData data = new(7, 5);
+        data.SetHeight(3, 2, 1f);
+        Assert.Equal(0, data.PaintRevision);
+        Assert.Null(data.GetPaintDirtyRegionSince(data.PaintRevision));
+
+        data.SetPaint(1, 1, 0.5f);
+        TerrainDirtyRegion? initial = data.GetPaintDirtyRegionSince(-1);
+        Assert.Equal((0, 0, 6, 4), (initial!.Value.MinX, initial.Value.MinZ, initial.Value.MaxX, initial.Value.MaxZ));
+        Assert.Equal((1, 1, 1, 1), (data.GetPaintDirtyRegionSince(0)!.Value.MinX,
+            data.GetPaintDirtyRegionSince(0)!.Value.MinZ, data.GetPaintDirtyRegionSince(0)!.Value.MaxX,
+            data.GetPaintDirtyRegionSince(0)!.Value.MaxZ));
+    }
+
+    [Fact]
+    public void PaintDirtyRegionHistoryOverflowFallsBackToFullBounds()
+    {
+        TerrainData data = new(4, 3);
+        for (int i = 0; i < 257; i++)
+            data.SetPaint(1, 1, (i & 1) == 0 ? 0.25f : 0.5f);
+
+        TerrainDirtyRegion? dirty = data.GetPaintDirtyRegionSince(0);
+        Assert.Equal((0, 0, 3, 2), (dirty!.Value.MinX, dirty.Value.MinZ, dirty.Value.MaxX, dirty.Value.MaxZ));
+    }
+
+    [Fact]
+    public void PaintDirtyRegionAfterLoadUsesReplacementDimensions()
+    {
+        TerrainData target = new(3, 3);
+        long cursor = target.PaintRevision;
+        TerrainData replacement = new(8, 6);
+        using MemoryStream stream = new();
+        replacement.Save(stream);
+        stream.Position = 0;
+
+        target.Load(stream);
+
+        TerrainDirtyRegion? dirty = target.GetPaintDirtyRegionSince(cursor);
+        Assert.Equal((0, 0, 7, 5), (dirty!.Value.MinX, dirty.Value.MinZ, dirty.Value.MaxX, dirty.Value.MaxZ));
     }
 
     [Fact]

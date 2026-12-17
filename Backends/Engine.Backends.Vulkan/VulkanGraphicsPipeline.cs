@@ -472,7 +472,9 @@ internal unsafe sealed class VulkanSampler : ISampler
             AddressModeV = addressMode,
             AddressModeW = addressMode,
             MipLodBias = 0f,
-            MaxAnisotropy = description.MaxAnisotropy,
+            AnisotropyEnable = device.SupportsSamplerAnisotropy && description.MaxAnisotropy > 1,
+            MaxAnisotropy = device.SupportsSamplerAnisotropy
+                ? Math.Clamp((float)description.MaxAnisotropy, 1f, device.Physical.Properties.Limits.MaxSamplerAnisotropy) : 1f,
             CompareEnable = description.CompareEnabled,
             CompareOp = description.CompareOp switch
             {

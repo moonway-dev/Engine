@@ -168,6 +168,7 @@ public sealed class MaterialDefaultTextures : IDisposable
         {
             Extent = new Size2D(1, 1),
             Format = format,
+            Usage = TextureUsage.Sampled | TextureUsage.TransferSource | TextureUsage.TransferDestination,
         });
         try
         {
@@ -341,6 +342,7 @@ public sealed class RenderItem
     public Vector3 Scale { get; set; } = Vector3.One;
     public MeshRenderingMode RenderingMode { get; set; } = MeshRenderingMode.Full;
 
+    internal TerrainMaterialResources? TerrainMaterials { get; set; }
     internal Transform? BoundTransform { get; set; }
     internal Transform? MeshTransform { get; set; }
     internal MeshRenderer? SourceRenderer { get; set; }

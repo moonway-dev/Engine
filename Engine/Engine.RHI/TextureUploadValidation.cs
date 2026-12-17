@@ -50,6 +50,26 @@ public static class TextureUploadValidation
         }
     }
 
+    public static void ValidateRegion(ITexture texture, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data)
+    {
+        ArgumentNullException.ThrowIfNull(texture);
+        if (texture.Dimension == TextureDimension.Texture3D)
+            throw new NotSupportedException("Texture region uploads require a two-dimensional texture.");
+        if (texture.Format is TextureFormat.D16Unorm or TextureFormat.D32Float or TextureFormat.D24UnormS8Uint or TextureFormat.D32FloatS8Uint)
+            throw new NotSupportedException("Texture region uploads require a color texture.");
+        if (mipLevel >= texture.MipLevels)
+            throw new ArgumentOutOfRangeException(nameof(mipLevel));
+        if (arrayLayer >= texture.ArrayLayers)
+            throw new ArgumentOutOfRangeException(nameof(arrayLayer));
+        uint mipWidth = Math.Max(1u, texture.Width >> checked((int)mipLevel));
+        uint mipHeight = Math.Max(1u, texture.Height >> checked((int)mipLevel));
+        if (width == 0 || height == 0 || x > mipWidth || y > mipHeight || width > mipWidth - x || height > mipHeight - y)
+            throw new ArgumentOutOfRangeException(nameof(width), "Texture region is empty or outside the mip extent.");
+        ulong expectedSize = checked((ulong)width * height * (uint)BytesPerPixel(texture.Format));
+        if ((ulong)data.Length != expectedSize)
+            throw new ArgumentException($"Texture region requires {expectedSize} bytes, got {data.Length}.", nameof(data));
+    }
+
     private static int BytesPerPixel(TextureFormat format) => format switch
     {
         TextureFormat.R8Unorm => 1,

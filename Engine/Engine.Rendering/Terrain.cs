@@ -27,6 +27,13 @@ public sealed class Terrain : Component
     [InspectorRange(0.01f, 100000f)]
     public float SizeZ { get; set; } = 256f;
 
+    [InspectorGroup("Rendering")]
+    public int TextureResolution { get; set; } = 2048;
+
+    [SceneIgnore]
+    [InspectorHidden]
+    public int WeightMapResolution => TerrainSurfaceBaker.NormalizeResolution(TextureResolution);
+
     [InspectorGroup("Terrain")]
     [InspectorRange(1f, 1024f)]
     public int ChunkResolution { get; set; } = 64;
@@ -55,6 +62,21 @@ public sealed class Terrain : Component
     [InspectorAssetDrop("Material")]
     public AssetReference Layer3Material { get; set; }
 
+    [InspectorHidden]
+    public List<AssetReference> AdditionalMaterials { get; set; } = [];
+
+    [InspectorHidden]
+    public bool AutoTextureByHeight { get; set; }
+
+    [InspectorHidden]
+    public float AutoTextureStartHeight { get; set; }
+
+    [InspectorHidden]
+    public float AutoTextureHeightInterval { get; set; } = 10f;
+
+    [InspectorHidden]
+    public float AutoTextureBlendDistance { get; set; } = 2f;
+
     [SceneIgnore]
     [InspectorHidden]
     public TerrainData? Data { get; set; }
@@ -78,6 +100,16 @@ public sealed class Terrain : Component
     [SceneIgnore]
     [InspectorHidden]
     public float BrushRotation { get; set; }
+
+    public AssetReference GetLayerMaterial(int index) => index switch
+    {
+        0 => BaseMaterial,
+        1 => Layer1Material,
+        2 => Layer2Material,
+        3 => Layer3Material,
+        _ when index >= 4 && index - 4 < AdditionalMaterials.Count => AdditionalMaterials[index - 4],
+        _ => default,
+    };
 
     public override void OnSceneGUI(SceneHandles handles)
     {
@@ -103,6 +135,8 @@ public sealed class Terrain : Component
     {
         ArgumentNullException.ThrowIfNull(stream);
         Data = TerrainData.FromStream(stream);
+        if (Data.WeightLayerCount < 4 + AdditionalMaterials.Count)
+            Data.ResizeLayers(4 + AdditionalMaterials.Count);
         Width = Data.Width;
         Depth = Data.Depth;
     }

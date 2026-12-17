@@ -1,0 +1,211 @@
+using System.Runtime.InteropServices;
+using Engine.Mathematics;
+using Engine.RHI;
+using Engine.Scene;
+
+namespace Engine.Rendering;
+
+public sealed partial class RendererModule
+{
+    private sealed record TerrainMaterialPipeline(IShaderProgram Program, IGraphicsPipeline Pipeline) : IDisposable
+    {
+        public void Dispose()
+        {
+            Pipeline.Dispose();
+            Program.Dispose();
+        }
+    }
+
+    private readonly Dictionary<(int Banks, bool Rt, bool Ssgi, uint Samples, bool Prepass, bool Gi), TerrainMaterialPipeline> _terrainMaterialPipelines = [];
+    private readonly Dictionary<RenderItem, TerrainMaterialResources> _terrainMaterialItems = [];
+
+    private bool CanUseTerrainMaterials(Terrain terrain, TerrainData data) =>
+        _device is not null && _compiler is not null && _defaultMaterialTextures is not null;
+
+    private void SetTerrainLayeredMaterial(TerrainChunk chunk)
+    {
+        Material material = CreateMaterial();
+        material.AlbedoColor = Vector3.One;
+        _materials.Remove(chunk.Material);
+        RetireTerrainResource(chunk.Material);
+        foreach (ITexture texture in chunk.Textures)
+            RetireTerrainResource(texture);
+        chunk.Textures = [];
+        chunk.Material = material;
+        chunk.Item.Material = material;
+        chunk.Gpu = true;
+        chunk.Preview = false;
+    }
+
+    private TerrainMaterialPipeline GetTerrainMaterialPipeline(int banks, bool rt, bool ssgi, uint samples, bool prepass = false, bool gi = false)
+    {
+        var key = (banks, rt, ssgi, samples, prepass, gi);
+        if (_terrainMaterialPipelines.TryGetValue(key, out TerrainMaterialPipeline? existing))
+            return existing;
+        Dictionary<string, string?> defines = prepass ? [] : PbrDefines(ssgi);
+        defines["TERRAIN_LAYERED"] = "1";
+        defines["TERRAIN_TEXTURE_COUNT"] = banks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (rt)
+            defines["RT_SHADOWS"] = "1";
+        if (gi)
+            defines["RT_GI_SURFACE"] = "1";
+        IShaderProgram program = _device!.CreateShaderProgram(_compiler!.CompileProgram(
+            Path.Combine(_shaderDirectory, prepass ? "RtPrepass.slang" : "PBR.slang"),
+            [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")], defines));
+        try
+        {
+            IGraphicsPipeline pipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
+            {
+                Name = prepass ? "TerrainPrepass" : "TerrainLayered",
+                ShaderProgram = program,
+                VertexLayouts = [Vertex.Layout],
+                CullMode = CullMode.None,
+                DepthTest = true,
+                DepthWrite = true,
+                ColorAttachmentFormats = prepass
+                    ? gi ? [TextureFormat.R16G16B16A16Float, TextureFormat.R16G16B16A16Float, TextureFormat.R32G32B32A32Float]
+                        : [TextureFormat.R16G16B16A16Float, TextureFormat.R16G16B16A16Float]
+                    : ssgi ? SsgiColorFormats() : PbrColorFormats(),
+                DepthAttachmentFormat = TextureFormat.D32Float,
+                SampleCount = samples,
+            });
+            TerrainMaterialPipeline result = new(program, pipeline);
+            _terrainMaterialPipelines.Add(key, result);
+            return result;
+        }
+        catch
+        {
+            program.Dispose();
+            throw;
+        }
+    }
+
+    private TerrainMaterialResources CreateTerrainMaterialResources(Terrain terrain, TerrainState state)
+    {
+        TerrainData data = state.Data!;
+        int count = data.WeightLayerCount;
+        TerrainLayerData[] layers = new TerrainLayerData[count];
+        ITexture[] sources = new ITexture[checked(count * 6)];
+        MaterialTextureSet defaults = _defaultMaterialTextures!.TextureSet;
+        for (int i = 0; i < count; i++)
+        {
+            MaterialProperties properties = state.Layers[i].Properties ?? new MaterialProperties();
+            layers[i] = new TerrainLayerData
+            {
+                AlbedoMetallic = new Vector4(properties.AlbedoColor.X, properties.AlbedoColor.Y, properties.AlbedoColor.Z, properties.Metallic),
+                EmissionRoughness = new Vector4(properties.EmissionColor.X, properties.EmissionColor.Y, properties.EmissionColor.Z, properties.Roughness),
+                UvScaleOffset = new Vector4(properties.UvScale.X, properties.UvScale.Y, properties.UvOffset.X, properties.UvOffset.Y),
+                NormalAoEmissionLegacy = new Vector4(properties.NormalScale, properties.AoStrength, properties.EmissiveIntensity, properties.LegacyEmission ? 1f : 0f),
+                MetallicChannel = (uint)properties.MetallicChannel,
+                RoughnessChannel = (uint)properties.RoughnessChannel,
+                AoChannel = (uint)properties.AmbientOcclusionChannel,
+                MissingMaterial = state.Layers[i].Properties is null ? 1u : 0u,
+            };
+            int start = i * 6;
+            sources[start] = ResolveTexture(properties.AlbedoTexture, MaterialTextureSlot.Albedo) ?? defaults.Albedo;
+            sources[start + 1] = ResolveTexture(properties.MetallicTexture, MaterialTextureSlot.Metallic) ?? defaults.Metallic;
+            sources[start + 2] = ResolveTexture(properties.RoughnessTexture, MaterialTextureSlot.Roughness) ?? defaults.Roughness;
+            sources[start + 3] = ResolveTexture(properties.NormalTexture, MaterialTextureSlot.Normal) ?? defaults.Normal;
+            sources[start + 4] = ResolveTexture(properties.AmbientOcclusionTexture, MaterialTextureSlot.AmbientOcclusion) ?? defaults.AmbientOcclusion;
+            sources[start + 5] = ResolveTexture(properties.EmissionTexture, MaterialTextureSlot.Emission) ?? defaults.Emission!;
+        }
+        TerrainWeightMap? weights = null;
+        IBuffer? layerBuffer = null;
+        IBuffer? constantsBuffer = null;
+        ITexture[] banks = [];
+        try
+        {
+            uint[] references;
+            (banks, references) = TerrainMaterialResources.CreateTextureBanks(_device!, sources);
+            for (int i = 0; i < count; i++)
+            {
+                layers[i].Albedo = references[i * 6];
+                layers[i].Metallic = references[i * 6 + 1];
+                layers[i].Roughness = references[i * 6 + 2];
+                layers[i].Normal = references[i * 6 + 3];
+                layers[i].AmbientOcclusion = references[i * 6 + 4];
+                layers[i].Emission = references[i * 6 + 5];
+            }
+            weights = new TerrainWeightMap(_device!, data, state.TextureResolution);
+            weights.Update();
+            layerBuffer = _device!.CreateBuffer(new BufferDescription
+            {
+                Size = checked((ulong)(Marshal.SizeOf<TerrainLayerData>() * count)),
+                Usage = BufferUsage.Storage | BufferUsage.TransferDestination,
+                Memory = MemoryUsage.CpuToGpu,
+                ElementStride = (uint)Marshal.SizeOf<TerrainLayerData>(),
+            });
+            _device.UploadBufferData(layerBuffer, MemoryMarshal.AsBytes(layers.AsSpan()));
+            TerrainLayerConstants constants = new()
+            {
+                Size = new Vector2(terrain.SizeX, terrain.SizeZ),
+                LayerCount = (uint)count,
+                WeightResolution = (uint)state.TextureResolution,
+                AutoTexture = new Vector4(terrain.AutoTextureStartHeight, MathF.Max(terrain.AutoTextureHeightInterval, 0.001f),
+                    Math.Clamp(terrain.AutoTextureBlendDistance, 0.001f, MathF.Max(terrain.AutoTextureHeightInterval, 0.001f)), terrain.AutoTextureByHeight ? 1f : 0f),
+            };
+            constantsBuffer = _device.CreateBuffer(new BufferDescription
+            {
+                Size = (ulong)Marshal.SizeOf<TerrainLayerConstants>(),
+                Usage = BufferUsage.Uniform | BufferUsage.TransferDestination,
+                Memory = MemoryUsage.CpuToGpu,
+            });
+            _device.UploadBufferData(constantsBuffer, StructuredSpan(in constants));
+            return new TerrainMaterialResources
+            {
+                Weights = weights, Layers = layerBuffer, Constants = constantsBuffer, Textures = banks,
+                LayerData = layers, Parameters = constants,
+            };
+        }
+        catch
+        {
+            weights?.Dispose();
+            layerBuffer?.Dispose();
+            constantsBuffer?.Dispose();
+            foreach (ITexture bank in banks)
+                bank.Dispose();
+            throw;
+        }
+    }
+
+    private static IDescriptorSet GetTerrainParameterSet(TerrainMaterialResources resources, IShaderProgram program, IBuffer parameters)
+    {
+        var key = (program, parameters);
+        if (resources.MaterialSets.TryGetValue(key, out IDescriptorSet? existing))
+            return existing;
+        IDescriptorSet set = program.CreateDescriptorSet(1);
+        try
+        {
+            set.WriteUniformBuffer(0, parameters);
+            resources.MaterialSets.Add(key, set);
+            return set;
+        }
+        catch
+        {
+            set.Dispose();
+            throw;
+        }
+    }
+
+    private IDescriptorSet GetTerrainMaterialSet(TerrainMaterialResources resources, IShaderProgram program)
+    {
+        if (resources.Sets.TryGetValue(program, out IDescriptorSet? existing))
+            return existing;
+        IDescriptorSet set = program.CreateDescriptorSet(2);
+        try
+        {
+            set.WriteTexture(0, resources.Weights.Texture);
+            set.WriteStorageBuffer(1, resources.Layers);
+            set.WriteTextureArray(2, resources.Textures);
+            set.WriteSampler(3, _linearSampler!);
+            set.WriteUniformBuffer(4, resources.Constants);
+            resources.Sets.Add(program, set);
+            return set;
+        }
+        catch
+        {
+            set.Dispose();
+            throw;
+        }
+    }
+}

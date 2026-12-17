@@ -90,6 +90,9 @@ public interface ICommandBuffer : IDisposable
 
     void CopyImage(ITexture source, ImageLayout sourceLayout, ITexture destination, ImageLayout destinationLayout);
 
+    void CopyImageSubresource(ITexture source, uint sourceMip, uint sourceLayer, ITexture destination, uint destinationMip, uint destinationLayer) =>
+        throw new NotSupportedException("Texture subresource copies are unavailable.");
+
     void BufferBarrier(IBuffer buffer, ulong size, ulong offset = 0);
 
     void BufferBarrier(

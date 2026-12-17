@@ -14,6 +14,7 @@ internal sealed unsafe class D3D11Buffer : IBuffer
     private ComPtr<ID3D11UnorderedAccessView> _unorderedAccess;
     private IntPtr _mapped;
     private readonly byte[]? _uploadData;
+    internal readonly byte[]? UniformData;
     private GCHandle _uploadPin;
     private bool _disposed;
 
@@ -23,6 +24,8 @@ internal sealed unsafe class D3D11Buffer : IBuffer
         _buffer = buffer;
         Description = description;
         Size = size;
+        if (description.Usage.HasFlag(BufferUsage.Uniform) && description.Memory == MemoryUsage.GpuOnly)
+            UniformData = new byte[checked((int)size)];
         if (description.Memory == MemoryUsage.CpuToGpu && description.Usage == BufferUsage.TransferSource)
             _uploadData = new byte[checked((int)size)];
     }

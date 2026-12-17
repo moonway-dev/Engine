@@ -6,8 +6,8 @@ internal static class RayTracingTextureCapacity
 {
     public const int TexturesPerMaterial = 6;
     public const int MaxMaterialSets = 256;
-    private const uint ReflectionClosestHitFixedSampledImages = 3;
-    private const uint ReflectionPipelineFixedSampledImages = 6;
+    private const uint ReflectionClosestHitFixedSampledImages = 3 + TerrainMaterialResources.RayTracingBankCapacity;
+    private const uint ReflectionPipelineFixedSampledImages = 6 + TerrainMaterialResources.RayTracingBankCapacity;
 
     public static int Calculate(FeatureInfo features)
     {

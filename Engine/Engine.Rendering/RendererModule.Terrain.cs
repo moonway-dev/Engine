@@ -24,6 +24,8 @@ public sealed partial class RendererModule
         public ITexture[] Textures = [];
         public RenderItem Item = item;
         public long PaintRevision = -1;
+        public bool Preview;
+        public bool Gpu;
         public long RequestNumber;
         public readonly TerrainMesh?[] Meshes = new TerrainMesh?[frameCount];
     }
@@ -33,6 +35,7 @@ public sealed partial class RendererModule
         public TerrainData? Data;
         public AssetReference Asset;
         public int Resolution;
+        public int TextureResolution;
         public int Width;
         public int Depth;
         public float SizeX;
@@ -40,7 +43,9 @@ public sealed partial class RendererModule
         public float HeightScale;
         public string MaterialSignature = string.Empty;
         public TerrainLayerSource[] Layers = [];
+        public TerrainMaterialResources? Gpu;
         public bool LoadAttempted;
+        public bool WasEditing;
         public readonly Dictionary<(int X, int Z), TerrainChunk> Chunks = [];
     }
 
@@ -48,7 +53,7 @@ public sealed partial class RendererModule
         int X, int Z, long Revision, string Signature, TerrainSurfaceKey Key, Task<byte[][]> Task);
 
     private sealed record TerrainSurfaceKey(int Width, int Depth, float SizeX, float SizeZ,
-        int StartX, int StartZ, int Columns, int Rows, string Signature, string Weights);
+        int StartX, int StartZ, int Columns, int Rows, int Resolution, string Signature, string Weights, bool Preview);
 
     private readonly Dictionary<Terrain, TerrainState> _terrainStates = [];
     private readonly Dictionary<string, ((long Length, long LastWriteTicks)? Stamp, TerrainImage Image)> _terrainImages = new(StringComparer.OrdinalIgnoreCase);
@@ -68,6 +73,7 @@ public sealed partial class RendererModule
         if (_attachedScene is null || _device is null)
             return;
         ReleaseTerrainResources(_activeFrameSlot);
+        _terrainMaterialItems.Clear();
         HashSet<Terrain> active = [];
         int rebuildBudget = 8;
         foreach (Terrain terrain in _attachedScene.AllComponents.OfType<Terrain>())
@@ -105,26 +111,64 @@ public sealed partial class RendererModule
                 RemoveTerrainChunks(state);
                 continue;
             }
+            if (data.WeightLayerCount < 4 + terrain.AdditionalMaterials.Count)
+                data.ResizeLayers(4 + terrain.AdditionalMaterials.Count);
             TerrainLayerSource[] layers = ResolveTerrainLayers(terrain, out string materialSignature);
             int resolution = Math.Clamp(terrain.ChunkResolution, 2, 1024);
             if (!ReferenceEquals(data, state.Data) || state.Width != data.Width || state.Depth != data.Depth
-                || state.Resolution != resolution || state.SizeX != terrain.SizeX
+                || state.Resolution != resolution || state.TextureResolution != TerrainSurfaceBaker.NormalizeResolution(terrain.TextureResolution) || state.SizeX != terrain.SizeX
                 || state.SizeZ != terrain.SizeZ || state.HeightScale != terrain.HeightScale)
             {
                 RemoveTerrainChunks(state);
                 state.Data = data;
                 state.Resolution = resolution;
+                state.TextureResolution = TerrainSurfaceBaker.NormalizeResolution(terrain.TextureResolution);
                 state.Width = data.Width;
                 state.Depth = data.Depth;
                 state.SizeX = terrain.SizeX;
                 state.SizeZ = terrain.SizeZ;
                 state.HeightScale = terrain.HeightScale;
             }
+            if (state.WasEditing && !terrain.IsEditing)
+                foreach (TerrainChunk chunk in state.Chunks.Values)
+                    if (chunk.Preview) chunk.PaintRevision = -1;
+            state.WasEditing = terrain.IsEditing;
             if (state.MaterialSignature != materialSignature)
+            {
+                if (state.Gpu is not null)
+                {
+                    RetireTerrainResource(state.Gpu);
+                    state.Gpu = null;
+                }
                 foreach (TerrainChunk chunk in state.Chunks.Values)
                     chunk.PaintRevision = -1;
+            }
             state.MaterialSignature = materialSignature;
             state.Layers = layers;
+            bool useGpu = CanUseTerrainMaterials(terrain, data);
+            if (state.Gpu is not null && (!useGpu || state.Gpu.Weights.LayerCount != data.WeightLayerCount))
+            {
+                RetireTerrainResource(state.Gpu);
+                state.Gpu = null;
+            }
+            if (useGpu)
+            {
+                state.Gpu ??= CreateTerrainMaterialResources(terrain, state);
+                state.Gpu.Weights.Update();
+            }
+            foreach (TerrainChunk existingChunk in state.Chunks.Values)
+            {
+                if (existingChunk.Gpu == useGpu)
+                    continue;
+                if (useGpu)
+                    SetTerrainLayeredMaterial(existingChunk);
+                else
+                {
+                    existingChunk.Item.TerrainMaterials = null;
+                    existingChunk.Gpu = false;
+                    existingChunk.PaintRevision = -1;
+                }
+            }
             int countX = (data.Width - 2) / resolution + 1;
             int countZ = (data.Depth - 2) / resolution + 1;
             Vector3 viewPosition = _editorMode ? EditorCamera.Position : Camera.Position;
@@ -167,6 +211,11 @@ public sealed partial class RendererModule
                         RenderItem item = AddMesh(mesh, material, terrain.Transform.Position);
                         item.BoundTransform = terrain.Transform;
                         chunk = new TerrainChunk(material, item, Math.Max(_frameSets.Length, 1));
+                        if (useGpu)
+                        {
+                            material.AlbedoColor = Vector3.One;
+                            chunk.Gpu = true;
+                        }
                         state.Chunks.Add((x, z), chunk);
                     }
                     if (current is not null)
@@ -177,6 +226,12 @@ public sealed partial class RendererModule
                 chunk!.Item.Mesh = current.Mesh;
                 TerrainGeometryUpdateCount++;
             }
+            if (state.Gpu is not null)
+                foreach (TerrainChunk gpuChunk in state.Chunks.Values)
+                {
+                    gpuChunk.Item.TerrainMaterials = state.Gpu;
+                    _terrainMaterialItems[gpuChunk.Item] = state.Gpu;
+                }
         }
         foreach (Terrain terrain in _terrainStates.Keys.Where(item => !active.Contains(item)).ToArray())
         {
@@ -187,13 +242,17 @@ public sealed partial class RendererModule
         StartTerrainBake();
     }
 
+    private static long GetTerrainSurfaceRevision(Terrain terrain, TerrainData data, int x, int z, int resolution) =>
+        terrain.AutoTextureByHeight ? data.GetChunkRevision(x, z, resolution) : data.GetPaintChunkRevision(x, z, resolution);
+
     private void StartTerrainBake()
     {
         var pending = _terrainBakes.Select(bake => bake.Chunk).ToHashSet();
         var requests = _terrainStates.SelectMany(pair => pair.Value.Chunks.Select(chunk =>
             (Terrain: pair.Key, State: pair.Value, Chunk: chunk.Value, X: chunk.Key.X, Z: chunk.Key.Z)))
             .Where(request => request.State.Data is { } data && !pending.Contains(request.Chunk)
-                && request.Chunk.PaintRevision != data.GetPaintChunkRevision(request.X, request.Z, request.State.Resolution))
+                && request.State.Gpu is null
+                && request.Chunk.PaintRevision != GetTerrainSurfaceRevision(request.Terrain, data, request.X, request.Z, request.State.Resolution))
             .OrderByDescending(request => request.State.Data!.GetPaintChunkRevision(request.X, request.Z, request.State.Resolution))
             .ThenBy(request => request.Chunk.RequestNumber);
         int applied = 0;
@@ -203,14 +262,19 @@ public sealed partial class RendererModule
                 >= TerrainBakeConcurrency || applied >= 4)
                 break;
             TerrainData source = request.State.Data!;
-            long revision = source.GetPaintChunkRevision(request.X, request.Z, request.State.Resolution);
+            long revision = GetTerrainSurfaceRevision(request.Terrain, source, request.X, request.Z, request.State.Resolution);
             TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(request.Terrain, source, request.X, request.Z, request.State.Resolution);
+            if (TryApplyUniformTerrainSurface(request.Chunk, revision, snapshot, request.State.Layers))
+            {
+                applied++;
+                continue;
+            }
             TerrainSurfaceKey key = CreateTerrainSurfaceKey(snapshot, request.State.MaterialSignature);
             request.Chunk.RequestNumber = ++_terrainBakeNumber;
             TerrainLayerSource[] layers = request.State.Layers;
             if (_terrainSurfaceCache.TryGetValue(key, out byte[][]? pixels))
             {
-                ApplyTerrainSurface(request.Chunk, revision, pixels);
+                ApplyTerrainSurface(request.Chunk, revision, pixels, key.Preview);
                 applied++;
                 continue;
             }
@@ -220,6 +284,82 @@ public sealed partial class RendererModule
                 revision, request.State.MaterialSignature, key, task));
             TerrainTextureBakeCount++;
         }
+    }
+
+    private bool TryApplyUniformTerrainSurface(TerrainChunk chunk, long revision, TerrainSurfaceSnapshot snapshot, TerrainLayerSource[] layers)
+    {
+        int layer = FindUniformTerrainLayer(snapshot.Weights);
+        if (layer < 0 || layer >= layers.Length || TextureResolver is null || layers[layer].Properties is not { } properties
+            || layers[layer].AlbedoWidth <= 0 || layers[layer].AlbedoHeight <= 0
+            || ResolveTexture(properties.AlbedoTexture, MaterialTextureSlot.Albedo) is null)
+            return false;
+        ApplyUniformTerrainSurface(chunk, revision, snapshot, properties);
+        return true;
+    }
+
+    internal static int FindUniformTerrainLayer(float[,,] weights)
+    {
+        int layers = weights.GetLength(2);
+        int selected = -1;
+        for (int layer = 0; layer < layers; layer++)
+            if (weights[0, 0, layer] == 1f)
+            {
+                selected = layer;
+                break;
+            }
+        if (selected < 0)
+            return -1;
+        for (int z = 0; z < weights.GetLength(0); z++)
+            for (int x = 0; x < weights.GetLength(1); x++)
+                for (int layer = 0; layer < layers; layer++)
+                    if (weights[z, x, layer] != (layer == selected ? 1f : 0f))
+                        return -1;
+        return selected;
+    }
+
+    private void ApplyUniformTerrainSurface(TerrainChunk chunk, long revision, TerrainSurfaceSnapshot snapshot,
+        MaterialProperties properties)
+    {
+        Material material = CreateMaterial();
+        try
+        {
+            material.AlbedoColor = properties.AlbedoColor;
+            material.Metallic = properties.Metallic;
+            material.Roughness = properties.Roughness;
+            material.EmissiveIntensity = properties.EmissiveIntensity;
+            material.EmissionColor = properties.EmissionColor;
+            material.LegacyEmission = properties.LegacyEmission;
+            material.NormalScale = properties.NormalScale;
+            material.AoStrength = properties.AoStrength;
+            material.MetallicChannel = properties.MetallicChannel;
+            material.RoughnessChannel = properties.RoughnessChannel;
+            material.AmbientOcclusionChannel = properties.AmbientOcclusionChannel;
+            float startX = snapshot.StartX * snapshot.SizeX / (snapshot.Width - 1);
+            float startZ = snapshot.StartZ * snapshot.SizeZ / (snapshot.Depth - 1);
+            float extentX = (snapshot.Weights.GetLength(1) - 1) * snapshot.SizeX / (snapshot.Width - 1);
+            float extentZ = (snapshot.Weights.GetLength(0) - 1) * snapshot.SizeZ / (snapshot.Depth - 1);
+            float tileX = properties.UvScale.X;
+            float tileZ = properties.UvScale.Y;
+            material.UvScale = new Vector2(extentX * (128f / 127f) * tileX, extentZ * (128f / 127f) * tileZ);
+            material.UvOffset = new Vector2(properties.UvOffset.X + (startX - extentX * (0.5f / 127f)) * tileX,
+                properties.UvOffset.Y + (startZ - extentZ * (0.5f / 127f)) * tileZ);
+            ApplyMaterialTextures(MaterialTextureReferences.From(properties), material);
+        }
+        catch
+        {
+            _materials.Remove(material);
+            material.Dispose();
+            throw;
+        }
+        _materials.Remove(chunk.Material);
+        RetireTerrainResource(chunk.Material);
+        foreach (ITexture texture in chunk.Textures)
+            RetireTerrainResource(texture);
+        chunk.Material = material;
+        chunk.Textures = [];
+        chunk.Item.Material = material;
+        chunk.PaintRevision = revision;
+        chunk.Preview = snapshot.Preview;
     }
 
     private void CompleteTerrainBake()
@@ -233,19 +373,21 @@ public sealed partial class RendererModule
                 continue;
             }
             if (!_terrainStates.TryGetValue(bake.Terrain, out TerrainState? state) || state != bake.State
+                || state.Gpu is not null
                 || !ReferenceEquals(state.Data, bake.Data) || state.MaterialSignature != bake.Signature
+                || bake.Key.Preview != bake.Terrain.IsEditing
                 || !state.Chunks.TryGetValue((bake.X, bake.Z), out TerrainChunk? chunk) || chunk != bake.Chunk)
                 continue;
             CacheTerrainSurface(bake.Key, bake.Task.Result);
-            ApplyTerrainSurface(chunk, bake.Revision, bake.Task.Result);
+            ApplyTerrainSurface(chunk, bake.Revision, bake.Task.Result, bake.Key.Preview);
         }
     }
 
     private static TerrainSurfaceKey CreateTerrainSurfaceKey(TerrainSurfaceSnapshot snapshot, string signature) =>
         new(snapshot.Width, snapshot.Depth, snapshot.SizeX, snapshot.SizeZ,
             snapshot.StartX, snapshot.StartZ, snapshot.Weights.GetLength(1), snapshot.Weights.GetLength(0),
-            signature, Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(
-                MemoryMarshal.CreateReadOnlySpan(ref snapshot.Weights[0, 0, 0], snapshot.Weights.Length)))));
+            snapshot.Resolution, signature, Convert.ToHexString(SHA256.HashData(MemoryMarshal.AsBytes(
+                MemoryMarshal.CreateReadOnlySpan(ref snapshot.Weights[0, 0, 0], snapshot.Weights.Length)))), snapshot.Preview);
 
     private void CacheTerrainSurface(TerrainSurfaceKey key, byte[][] pixels)
     {
@@ -256,9 +398,9 @@ public sealed partial class RendererModule
             _terrainSurfaceCache.Remove(_terrainSurfaceOrder.Dequeue());
     }
 
-    private void ApplyTerrainSurface(TerrainChunk chunk, long revision, byte[][] pixels)
+    private void ApplyTerrainSurface(TerrainChunk chunk, long revision, byte[][] pixels, bool preview = false)
     {
-        ITexture[] textures = CreateTerrainTextures(pixels);
+        ITexture[] textures = CreateTerrainTextures(pixels, preview);
         Material? material = null;
         try
         {
@@ -304,18 +446,24 @@ public sealed partial class RendererModule
         chunk.Textures = textures;
         chunk.Item.Material = material;
         chunk.PaintRevision = revision;
+        chunk.Preview = preview;
     }
 
-    private ITexture[] CreateTerrainTextures(byte[][] pixels)
+    private static int TextureSize(byte[] pixels) => pixels.Length == TerrainSurfaceBaker.PreviewSize * TerrainSurfaceBaker.PreviewSize * 4
+        ? TerrainSurfaceBaker.PreviewSize
+        : (int)Math.Sqrt(pixels.Length / 4);
+
+    private ITexture[] CreateTerrainTextures(byte[][] pixels, bool preview)
     {
         List<ITexture> textures = [];
         try
         {
             for (int slot = 0; slot < pixels.Length; slot++)
             {
+                int textureSize = TextureSize(pixels[slot]);
                 ITexture texture = _device!.CreateTexture(new TextureDescription
                 {
-                    Extent = new Size2D(TerrainSurfaceBaker.Size, TerrainSurfaceBaker.Size),
+                    Extent = new Size2D(textureSize, textureSize),
                     Format = slot is 0 or 5 ? TextureFormat.R8G8B8A8Srgb : TextureFormat.R8G8B8A8UNorm,
                     Usage = TextureUsage.Sampled | TextureUsage.TransferDestination,
                 });
@@ -333,9 +481,11 @@ public sealed partial class RendererModule
 
     private TerrainLayerSource[] ResolveTerrainLayers(Terrain terrain, out string signature)
     {
-        AssetReference[] references = [terrain.BaseMaterial, terrain.Layer1Material, terrain.Layer2Material, terrain.Layer3Material];
+        AssetReference[] references = Enumerable.Range(0, terrain.Data?.WeightLayerCount ?? 4).Select(terrain.GetLayerMaterial).ToArray();
         TerrainLayerSource[] layers = new TerrainLayerSource[references.Length];
         StringBuilder builder = new();
+        builder.Append(terrain.AutoTextureByHeight).Append('|').Append(terrain.AutoTextureStartHeight).Append('|')
+            .Append(terrain.AutoTextureHeightInterval).Append('|').Append(terrain.AutoTextureBlendDistance).Append('|');
         for (int i = 0; i < references.Length; i++)
         {
             AssetReference reference = references[i];
@@ -348,13 +498,34 @@ public sealed partial class RendererModule
                 layers[i] = new TerrainLayerSource(null, null, null, null, null, null, null);
                 continue;
             }
+            if (terrain.Data is { } terrainData && CanUseTerrainMaterials(terrain, terrainData))
+            {
+                foreach (AssetReference texture in new[] { properties.AlbedoTexture, properties.MetallicTexture,
+                    properties.RoughnessTexture, properties.NormalTexture, properties.AmbientOcclusionTexture, properties.EmissionTexture })
+                {
+                    if (texture.IsEmpty)
+                        continue;
+                    if (TextureRevisionResolver is not null)
+                    {
+                        builder.Append(texture.Key).Append(':').Append(TextureRevisionResolver(texture, MaterialTextureSlot.Albedo)).Append('|');
+                        continue;
+                    }
+                    string path = TerrainPathResolver?.Invoke(texture) ?? texture.Key;
+                    var stamp = VirtualFileSystem.TryGetStamp(path);
+                    builder.Append(path).Append(':').Append(stamp?.Length).Append(':').Append(stamp?.LastWriteTicks).Append('|');
+                }
+                layers[i] = new TerrainLayerSource(properties, null, null, null, null, null, null);
+                continue;
+            }
+            TerrainImage? albedo = ResolveTerrainImage(properties.AlbedoTexture, builder);
             layers[i] = new TerrainLayerSource(properties,
-                ResolveTerrainImage(properties.AlbedoTexture, builder),
+                albedo,
                 ResolveTerrainImage(properties.MetallicTexture, builder),
                 ResolveTerrainImage(properties.RoughnessTexture, builder),
                 ResolveTerrainImage(properties.NormalTexture, builder),
                 ResolveTerrainImage(properties.AmbientOcclusionTexture, builder),
-                ResolveTerrainImage(properties.EmissionTexture, builder));
+                ResolveTerrainImage(properties.EmissionTexture, builder),
+                albedo?.Width ?? 0, albedo?.Height ?? 0);
         }
         signature = builder.ToString();
         return layers;
@@ -405,6 +576,11 @@ public sealed partial class RendererModule
 
     private void RemoveTerrainChunks(TerrainState state)
     {
+        if (state.Gpu is not null)
+        {
+            RetireTerrainResource(state.Gpu);
+            state.Gpu = null;
+        }
         foreach (TerrainChunk chunk in state.Chunks.Values)
         {
             _items.Remove(chunk.Item);
@@ -426,6 +602,7 @@ public sealed partial class RendererModule
         foreach (int slot in _retiredTerrainResources.Keys.ToArray())
             ReleaseTerrainResources(slot);
         _terrainStates.Clear();
+        _terrainMaterialItems.Clear();
         _terrainImages.Clear();
         _terrainImageFailures.Clear();
     }

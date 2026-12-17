@@ -984,15 +984,30 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
             {
                 TextureDimension.Cube => SrvDimension.Texturecube,
                 TextureDimension.Texture3D => SrvDimension.Texture3D,
-                TextureDimension.Texture2DArray when d3d.ArrayLayers > 1 => SrvDimension.Texture2Darray,
+                TextureDimension.Texture2DArray => SrvDimension.Texture2Darray,
                 _ => SrvDimension.Texture2D,
             },
             Shader4ComponentMapping = 5768,
             Anonymous = multisampled
                 ? new ShaderResourceViewDescUnion { Texture2DMS = new Tex2DmsSrv() }
-                : new ShaderResourceViewDescUnion
+                : d3d.Dimension switch
                 {
-                    Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = d3d.MipLevels, PlaneSlice = 0 },
+                    TextureDimension.Texture2DArray => new ShaderResourceViewDescUnion
+                    {
+                        Texture2DArray = new Tex2DArraySrv { MostDetailedMip = 0, MipLevels = d3d.MipLevels, FirstArraySlice = 0, ArraySize = d3d.ArrayLayers },
+                    },
+                    TextureDimension.Cube => new ShaderResourceViewDescUnion
+                    {
+                        TextureCube = new TexcubeSrv { MostDetailedMip = 0, MipLevels = d3d.MipLevels },
+                    },
+                    TextureDimension.Texture3D => new ShaderResourceViewDescUnion
+                    {
+                        Texture3D = new Tex3DSrv { MostDetailedMip = 0, MipLevels = d3d.MipLevels },
+                    },
+                    _ => new ShaderResourceViewDescUnion
+                    {
+                        Texture2D = new Tex2DSrv { MostDetailedMip = 0, MipLevels = d3d.MipLevels, PlaneSlice = 0 },
+                    },
                 },
         };
         _device.Device.CreateShaderResourceView(d3d.Resource, in srvDescription, handle);

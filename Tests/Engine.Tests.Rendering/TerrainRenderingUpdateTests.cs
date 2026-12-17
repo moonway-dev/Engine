@@ -65,6 +65,46 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task UniformSourceTextureSkipsBakeAndMixedWeightsUseBakePath()
+    {
+        using Fixture fixture = new(resolution: 4);
+        fixture.Terrain.Data = new TerrainData(9, 5);
+        fixture.Terrain.BaseMaterial = new AssetReference("terrain-uniform.mat");
+        fixture.Terrain.TextureResolution = 64;
+        string texturePath = FindRepositoryRoot().FullName;
+        texturePath = Path.Combine(texturePath, "Projects", "SimpleVehicle", "Textures", "logo.png");
+        ITexture sourceTexture = fixture.Device.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(2, 2),
+            Format = TextureFormat.R8G8B8A8UNorm,
+            Usage = TextureUsage.Sampled,
+        });
+        fixture.Renderer.TerrainPathResolver = _ => texturePath;
+        fixture.Renderer.MaterialResolver = _ => new(new MaterialProperties
+        {
+            AlbedoTexture = new AssetReference("terrain-image.png"),
+            UvScale = Vector2.One,
+        }, 1);
+        fixture.Renderer.TextureResolver = (_, slot) => slot == MaterialTextureSlot.Albedo ? sourceTexture : null;
+
+        await fixture.Settle();
+
+        RenderItem[] items = fixture.Items.ToArray();
+        Assert.Equal(2, items.Length);
+        Assert.Equal(0, fixture.Renderer.TerrainTextureBakeCount);
+        Assert.All(items, item => Assert.Same(sourceTexture, item.Material.AlbedoTexture));
+        float leftSeam = items[0].Material.UvOffset.X + items[0].Material.UvScale.X * (127.5f / 128f);
+        float rightSeam = items[1].Material.UvOffset.X + items[1].Material.UvScale.X * (0.5f / 128f);
+        Assert.Equal(leftSeam, rightSeam, 5);
+
+        fixture.Terrain.Data!.SetPaint(2, 2, 0.5f);
+        await fixture.Settle();
+        Assert.True(fixture.Renderer.TerrainTextureBakeCount > 0);
+        Assert.Contains(fixture.Items, item => !ReferenceEquals(item.Material.AlbedoTexture, sourceTexture));
+        sourceTexture.Dispose();
+    }
+
+    [Fact]
     public async Task ReplacingDataDiscardsPendingSurfaceAndCoalescesPaintRequests()
     {
         using Fixture fixture = new();
@@ -110,13 +150,14 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
     public void SurfaceLoadingBenchmarkKeepsIdenticalPixelsWithLessWork()
     {
         using Fixture fixture = new(resolution: 64);
+        fixture.Terrain.TextureResolution = 64;
         Terrain terrain = fixture.Terrain;
         TerrainLayerSource[] layers = Enumerable.Range(0, TerrainData.LayerCount)
             .Select(_ => new TerrainLayerSource(null, null, null, null, null, null, null)).ToArray();
         TerrainSurfaceSnapshot snapshot = TerrainSurfaceBaker.Capture(terrain, terrain.Data!, 0, 0, 64);
         var full = typeof(TerrainSurfaceBaker).GetMethod("Bake", BindingFlags.NonPublic | BindingFlags.Static)!;
         long started = Stopwatch.GetTimestamp();
-        byte[][] expected = (byte[][])full.Invoke(null, [snapshot, layers, TerrainSurfaceBaker.Size])!;
+        byte[][] expected = (byte[][])full.Invoke(null, [snapshot, layers, 64])!;
         double previous = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         started = Stopwatch.GetTimestamp();
         byte[][] actual = TerrainSurfaceBaker.Bake(snapshot, layers);
@@ -179,7 +220,7 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
         fixture.Sync();
         Assert.NotSame(original, fixture.Items[0].Material);
         byte[] intermediate = (await snapshot)[0];
-        int center = (256 * TerrainSurfaceBaker.Size + 256) * 4;
+        int center = (1024 * 2048 + 1024) * 4;
         Assert.InRange(intermediate[center], (byte)125, (byte)130);
         Assert.InRange(intermediate[center + 2], (byte)125, (byte)130);
         Task<byte[][]> latest = Assert.Single(fixture.Bakes);
@@ -292,6 +333,77 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
         Assert.Throws<InvalidOperationException>(retry.Pump);
     }
 
+    [Fact]
+    public async Task LayeredTerrainUsesOriginalTexturesAndLocalUploadsWithRayTracingEnabled()
+    {
+        using Fixture fixture = new(rayTracing: true, gpuMaterials: true);
+        fixture.Terrain.TextureResolution = 64;
+        fixture.Terrain.AdditionalMaterials = Enumerable.Repeat(new AssetReference("layer.mat"), 44).ToList();
+        fixture.Terrain.BaseMaterial = new AssetReference("layer.mat");
+        fixture.Renderer.MaterialResolver = _ => new(new MaterialProperties { AlbedoTexture = new AssetReference("source.png") }, 1);
+        using ITexture source = fixture.Gpu.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(2048, 2048), Format = TextureFormat.R8G8B8A8Srgb, MipLevels = 12, Usage = TextureUsage.Sampled,
+        });
+        fixture.Renderer.TextureResolver = (_, _) => source;
+        fixture.Renderer.TerrainPathResolver = _ => throw new InvalidOperationException("GPU rendering must not decode source images on the CPU.");
+        fixture.Renderer.TextureRevisionResolver = (_, _) => 1;
+        typeof(RendererModule).GetField("_lastRtMasterEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(fixture.Renderer, true);
+        await fixture.Settle();
+        Assert.Equal(0, fixture.Renderer.TerrainTextureBakeCount);
+        RenderItem[] items = fixture.Items.ToArray();
+        TerrainMaterialResources resources = Assert.IsType<TerrainMaterialResources>(items[0].TerrainMaterials);
+        Assert.All(items, item => Assert.Same(resources, item.TerrainMaterials));
+        Assert.Equal(48, resources.LayerData.Length);
+        Assert.Contains(resources.Textures, texture => texture.Width == 2048 && texture.MipLevels == 12);
+        TestDevice device = (TestDevice)fixture.Gpu;
+        int copies = device.CopiedSubresources;
+        int geometry = fixture.Renderer.TerrainGeometryUpdateCount;
+        device.TextureRegions.Clear();
+        fixture.Terrain.Data!.SetLayerWeight(2, 2, 47, 1f);
+        fixture.Sync();
+        Assert.Equal(12, device.TextureRegions.Count);
+        Assert.All(device.TextureRegions, upload => Assert.True(upload.Width < 64 && upload.Height < 64));
+        Assert.Equal(copies, device.CopiedSubresources);
+        Assert.Equal(geometry, fixture.Renderer.TerrainGeometryUpdateCount);
+        Assert.Same(resources, items[0].TerrainMaterials);
+        Assert.Equal(0, fixture.Renderer.TerrainTextureBakeCount);
+        using MaterialDefaultTextures defaults = MaterialDefaultTextures.Create(fixture.Gpu);
+        using RayTracingScene scene = new(fixture.Gpu, 1, defaults, 48);
+        scene.GeometryBuildBudgetMs = float.PositiveInfinity;
+        Assert.True(scene.Prepare(0, items, true));
+        RayTracingScene.FrameResources frame = scene.GetFrame(0);
+        Assert.All(frame.SurfaceData, surface => Assert.Equal(1u, surface.Padding));
+        Assert.Equal(48, frame.TerrainLayerBytes.Length / System.Runtime.InteropServices.Marshal.SizeOf<TerrainLayerData>());
+        Assert.Contains(resources.Weights.Texture, frame.TerrainTextures);
+        Assert.All(resources.Textures, texture => Assert.Contains(texture, frame.TerrainTextures));
+    }
+
+    [Fact]
+    public async Task GpuTerrainBrushBenchmarkDoesNotRebuildTexturesOrGeometry()
+    {
+        using Fixture fixture = new(resolution: 64, gpuMaterials: true);
+        fixture.Terrain.TextureResolution = 2048;
+        await fixture.Settle();
+        TestDevice device = (TestDevice)fixture.Gpu;
+        device.TextureRegions.Clear();
+        int copies = device.CopiedSubresources;
+        int geometry = fixture.Renderer.TerrainGeometryUpdateCount;
+        long started = Stopwatch.GetTimestamp();
+        for (int i = 0; i < 100; i++)
+        {
+            fixture.Terrain.Data!.SetPaint(32, 32, (i + 1) / 101f);
+            fixture.Sync();
+        }
+        double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        Assert.Equal(100, device.TextureRegions.Count);
+        Assert.All(device.TextureRegions, upload => Assert.True(upload.Width < 100 && upload.Height < 100));
+        Assert.Equal(copies, device.CopiedSubresources);
+        Assert.Equal(geometry, fixture.Renderer.TerrainGeometryUpdateCount);
+        Assert.Equal(0, fixture.Renderer.TerrainTextureBakeCount);
+        output.WriteLine($"2048x2048 weights: 100 paint updates in {elapsed:F2} ms ({elapsed / 100:F3} ms/update); {device.TextureRegions.Sum(upload => upload.Data.Length)} bytes uploaded; no texture rebakes or geometry updates; Null device CPU measurement");
+    }
+
     private sealed class Fixture : IDisposable
     {
         private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -307,9 +419,9 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
         public Task? Pending => Bakes is { Length: > 0 } tasks ? Task.WhenAll(tasks) : null;
         public readonly IDevice Gpu;
 
-        public Fixture(int frameCount = 1, int resolution = 4, bool rayTracing = false)
+        public Fixture(int frameCount = 1, int resolution = 4, bool rayTracing = false, bool gpuMaterials = false)
         {
-            Gpu = rayTracing ? new TestDevice(false) : Device;
+            Gpu = rayTracing || gpuMaterials ? new TestDevice(false) : Device;
             DirectoryInfo? directory = new(AppContext.BaseDirectory);
             while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Samples", "Editor", "Shaders")))
                 directory = directory.Parent;
@@ -318,6 +430,8 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
             _program = Gpu.CreateShaderProgram(new ShaderProgramDescription { Name = "Terrain test", Stages = [] });
             _sampler = Gpu.CreateSampler(new SamplerDescription());
             Set("_device", Gpu);
+            if (gpuMaterials)
+                Set("_compiler", new Engine.Shaders.SlangShaderCompiler(target: Gpu.ShaderTarget));
             Set("_defaultMaterialTextures", _defaults);
             Set("_pbrProgram", _program);
             Set("_linearSampler", _sampler);
@@ -358,5 +472,13 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
             if (!ReferenceEquals(Gpu, Device))
                 Device.Dispose();
         }
+    }
+
+    private static DirectoryInfo FindRepositoryRoot()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Projects", "SimpleVehicle", "Textures")))
+            directory = directory.Parent;
+        return directory ?? throw new DirectoryNotFoundException("Repository root was not found.");
     }
 }

@@ -80,6 +80,8 @@ internal sealed class TestDevice(bool mapped) : IDevice
     private readonly List<TestBuffer> _buffers = [];
     private ulong _address = 4096;
     public IReadOnlyList<NullBufferUpload> Uploads => _inner.BufferUploads;
+    public readonly List<(ITexture Texture, uint X, uint Y, uint Width, uint Height, byte[] Data)> TextureRegions = [];
+    public int CopiedSubresources;
     public int MapCalls => _buffers.Sum(buffer => buffer.MapCalls);
     public int UnmapCalls => _buffers.Sum(buffer => buffer.UnmapCalls);
     public List<(IAccelerationStructure Structure, bool Update, AccelerationStructureBuildDescription Description)> SubmittedBuilds { get; } = [];
@@ -115,9 +117,15 @@ internal sealed class TestDevice(bool mapped) : IDevice
     public void UploadBufferData(IBuffer buffer, ReadOnlySpan<byte> data, ulong bufferOffset = 0) => _inner.UploadBufferData(buffer, data, bufferOffset);
     public void UploadTextureData(ITexture texture, ReadOnlySpan<byte> data) => _inner.UploadTextureData(texture, data);
     public void UploadTextureSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources) => _inner.UploadTextureSubresources(texture, subresources);
+    public void UploadTextureRegion(ITexture texture, uint mip, uint layer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data)
+    {
+        _inner.UploadTextureRegion(texture, mip, layer, x, y, width, height, data);
+        TextureRegions.Add((texture, x, y, width, height, data.ToArray()));
+    }
     public void FlushUploads() => _inner.FlushUploads();
     public void Submit(ICommandBuffer commandBuffer)
     {
+        CopiedSubresources += ((RecordingCommandBuffer)commandBuffer).CopiedSubresources;
         foreach (var build in ((RecordingCommandBuffer)commandBuffer).Builds)
         {
             build.Structure.IsBuilt = true;
@@ -184,6 +192,12 @@ internal sealed class TestStructure(AccelerationStructureType type, ulong size, 
 internal sealed class RecordingCommandBuffer : ICommandBuffer
 {
     private readonly NullCommandBuffer _inner = new();
+    public int CopiedSubresources;
+    public void CopyImageSubresource(ITexture source, uint sourceMip, uint sourceLayer, ITexture destination, uint destinationMip, uint destinationLayer)
+    {
+        _inner.CopyImageSubresource(source, sourceMip, sourceLayer, destination, destinationMip, destinationLayer);
+        CopiedSubresources++;
+    }
     public List<(TestStructure Structure, bool Update, ulong ScratchOffset, AccelerationStructureBuildDescription Description)> Builds { get; } = [];
     public List<(PipelineStages SourceStages, ResourceAccess SourceAccess, PipelineStages DestinationStages, ResourceAccess DestinationAccess)> Barriers { get; } = [];
     public void BuildAccelerationStructure(IAccelerationStructure destination, AccelerationStructureBuildDescription description, IBuffer scratch, ulong scratchOffset = 0, bool update = false) => Builds.Add(((TestStructure)destination, update, scratchOffset, description));

@@ -313,6 +313,13 @@ internal sealed unsafe class D3D11Device : IDevice
 
     private void UploadDefaultBuffer(D3D11Buffer destination, ReadOnlySpan<byte> data, ulong bufferOffset)
     {
+        if (destination.UniformData is { } uniformData)
+        {
+            data.CopyTo(uniformData.AsSpan(checked((int)bufferOffset)));
+            fixed (byte* source = uniformData)
+                _contextPointer->UpdateSubresource(destination.Resource, 0, null, source, 0, 0);
+            return;
+        }
         Box box = new()
         {
             Left = checked((uint)bufferOffset),
@@ -347,6 +354,19 @@ internal sealed unsafe class D3D11Device : IDevice
                 _contextPointer->UpdateSubresource(destination.Resource, subresourceIndex, (Box*)null, pointer, rowPitch, rowPitch * height);
             }
         }
+    }
+
+    public void UploadTextureRegion(ITexture texture, uint mipLevel, uint arrayLayer, uint x, uint y, uint width, uint height, ReadOnlySpan<byte> data)
+    {
+        D3D11Texture destination = texture as D3D11Texture ?? throw new D3D11Exception("Texture was created by another backend.");
+        if (destination.IsMultisampled)
+            throw new NotSupportedException("Direct3D 11 cannot upload pixel data to a multisampled texture.");
+        TextureUploadValidation.ValidateRegion(destination, mipLevel, arrayLayer, x, y, width, height, data);
+        uint rowPitch = checked(width * D3D11Map.BytesPerPixel(destination.Format));
+        Box box = new() { Left = x, Top = y, Front = 0, Right = checked(x + width), Bottom = checked(y + height), Back = 1 };
+        uint subresourceIndex = destination.SubresourceIndex(mipLevel, arrayLayer);
+        fixed (byte* pointer = data)
+            _contextPointer->UpdateSubresource(destination.Resource, subresourceIndex, &box, pointer, rowPitch, checked(rowPitch * height));
     }
 
     public void FlushUploads() => _contextPointer->Flush();
