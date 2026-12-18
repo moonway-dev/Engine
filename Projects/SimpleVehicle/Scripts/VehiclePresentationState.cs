@@ -77,6 +77,6 @@ internal static class VehiclePresentationState
     }
 }
 
-public sealed record VehicleCommand(byte Flags, string Username);
-public sealed record VehicleState(string Username, float Smoke, VehicleWheelPresentation[] Wheels, float EngineRpm = 0f, float Throttle = 0f, float FrontSmoke = 0f);
+public sealed record VehicleCommand(byte Flags, string Username, bool HeadlightsOn = false, bool RespawnRequested = false);
+public sealed record VehicleState(string Username, float Smoke, VehicleWheelPresentation[] Wheels, float EngineRpm = 0f, float Throttle = 0f, float FrontSmoke = 0f, bool Headlights = false);
 public readonly record struct VehicleWheelPresentation(float Travel, float Roll, float Steering);

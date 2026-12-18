@@ -19,6 +19,18 @@ public sealed partial class RendererModule
     private readonly Dictionary<(int Banks, bool Rt, bool Ssgi, uint Samples, bool Prepass, bool Gi), TerrainMaterialPipeline> _terrainMaterialPipelines = [];
     public void RetireTexture(ITexture texture) => RetireTerrainResource(texture);
 
+    public void RetireTexture(ITexture texture, Action completion) =>
+        RetireTerrainResource(new RetiredTexture(texture, completion));
+
+    private sealed class RetiredTexture(ITexture texture, Action completion) : IDisposable
+    {
+        public void Dispose()
+        {
+            texture.Dispose();
+            completion();
+        }
+    }
+
     private TerrainTextureBankPool? _terrainTextureBanks;
     private readonly Dictionary<RenderItem, TerrainMaterialResources> _terrainMaterialItems = [];
 
@@ -88,7 +100,7 @@ public sealed partial class RendererModule
         TerrainData data = state.Data!;
         int count = data.WeightLayerCount;
         TerrainLayerData[] layers = new TerrainLayerData[count];
-        ITexture[] sources = new ITexture[checked(count * 6)];
+        ITexture[] sources = new ITexture[checked(count * 7)];
         MaterialTextureSet defaults = _defaultMaterialTextures!.TextureSet;
         for (int i = 0; i < count; i++)
         {
@@ -104,13 +116,16 @@ public sealed partial class RendererModule
                 AoChannel = (uint)properties.AmbientOcclusionChannel,
                 MissingMaterial = state.Layers[i].Properties is null ? 1u : 0u,
             };
-            int start = i * 6;
+            int start = i * 7;
             sources[start] = ResolveTexture(properties.AlbedoTexture, MaterialTextureSlot.Albedo) ?? defaults.Albedo;
             sources[start + 1] = ResolveTexture(properties.MetallicTexture, MaterialTextureSlot.Metallic) ?? defaults.Metallic;
             sources[start + 2] = ResolveTexture(properties.RoughnessTexture, MaterialTextureSlot.Roughness) ?? defaults.Roughness;
             sources[start + 3] = ResolveTexture(properties.NormalTexture, MaterialTextureSlot.Normal) ?? defaults.Normal;
+            layers[i].Padding0 = sources[start + 3].Format == TextureFormat.BC5Unorm ? 1u : 0u;
             sources[start + 4] = ResolveTexture(properties.AmbientOcclusionTexture, MaterialTextureSlot.AmbientOcclusion) ?? defaults.AmbientOcclusion;
             sources[start + 5] = ResolveTexture(properties.EmissionTexture, MaterialTextureSlot.Emission) ?? defaults.Emission!;
+            sources[start + 6] = terrain.MicroHeightBlend > 0f
+                ? ResolveTexture(properties.HeightTexture, MaterialTextureSlot.Height) ?? defaults.Height! : defaults.Height!;
         }
         TerrainWeightMap? weights = null;
         IBuffer? layerBuffer = null;
@@ -125,14 +140,15 @@ public sealed partial class RendererModule
             uint[] references = bankLease.References;
             for (int i = 0; i < count; i++)
             {
-                layers[i].Albedo = references[i * 6];
-                layers[i].Metallic = references[i * 6 + 1];
-                layers[i].Roughness = references[i * 6 + 2];
-                layers[i].Normal = references[i * 6 + 3];
-                layers[i].AmbientOcclusion = references[i * 6 + 4];
-                layers[i].Emission = references[i * 6 + 5];
+                layers[i].Albedo = references[i * 7];
+                layers[i].Metallic = references[i * 7 + 1];
+                layers[i].Roughness = references[i * 7 + 2];
+                layers[i].Normal = references[i * 7 + 3];
+                layers[i].AmbientOcclusion = references[i * 7 + 4];
+                layers[i].Emission = references[i * 7 + 5];
+                layers[i].Height = references[i * 7 + 6];
             }
-            weights = new TerrainWeightMap(_device!, data, state.TextureResolution);
+            weights = new TerrainWeightMap(_device!, data, state.TextureResolution, compact: true);
             weights.Update();
             layerBuffer = _device!.CreateBuffer(new BufferDescription
             {
@@ -142,11 +158,16 @@ public sealed partial class RendererModule
                 ElementStride = (uint)Marshal.SizeOf<TerrainLayerData>(),
             });
             _device.UploadBufferData(layerBuffer, MemoryMarshal.AsBytes(layers.AsSpan()));
+            float slopeStart = Math.Clamp(terrain.AutoTextureSlopeStart, 0f, 89.9f);
+            float slopeEnd = Math.Clamp(terrain.AutoTextureSlopeEnd, slopeStart + 0.1f, 90f);
             TerrainLayerConstants constants = new()
             {
                 Size = new Vector2(terrain.SizeX, terrain.SizeZ),
                 LayerCount = (uint)count,
                 WeightResolution = (uint)state.TextureResolution,
+                Surface = new Vector4(Math.Clamp(terrain.MicroHeightBlend, 0f, 1f), Math.Clamp(terrain.TriplanarBlend, 0f, 1f),
+                    Math.Clamp(terrain.TilingVariation, 0f, 1f), weights.IsCompact ? 1f : 0f),
+                Slope = new Vector4(slopeStart, slopeEnd, Math.Clamp(terrain.AutoTextureSlopeLayer, 0, count - 1), terrain.AutoTextureBySlope ? 1f : 0f),
                 AutoTexture = new Vector4(terrain.AutoTextureStartHeight, MathF.Max(terrain.AutoTextureHeightInterval, 0.001f),
                     Math.Clamp(terrain.AutoTextureBlendDistance, 0.001f, MathF.Max(terrain.AutoTextureHeightInterval, 0.001f)), terrain.AutoTextureByHeight ? 1f : 0f),
             };

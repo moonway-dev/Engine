@@ -57,6 +57,7 @@ void rayGen()
     uint sampleCount = rtSampleCount(view, 2u);
     uint maximumBounces = view.giQuality.w >= 0.75 ? 2u : 1u;
     float3 radiance = float3(0.0);
+    float3 environment = environmentLighting(lights, grid);
     float occlusion = 0.0;
     for (uint sample = 0; sample < sampleCount; sample++)
     {
@@ -67,14 +68,16 @@ void rayGen()
         ray.TMin = normalOffset;
         ray.TMax = view.cameraPositionAndMaxDistance.w;
         float3 throughput = float3(1.0);
+        float footprint = 0.0;
         for (uint bounce = 0; bounce < maximumBounces; bounce++)
         {
             RtHitPayload hit = (RtHitPayload)0;
+            hit.footprint = footprint;
             TraceRay(scene, RAY_FLAG_FORCE_OPAQUE, RtSurfaceRayMask, 0, 0, 0, ray, hit);
             if (hit.distance < 0.0)
             {
                 if (bounce != 0u)
-                    radiance += throughput * environmentMap.SampleLevel(iblSampler, ray.Direction, 0).rgb;
+                    radiance += throughput * environmentMap.SampleLevel(iblSampler, ray.Direction, 0).rgb * environment;
                 break;
             }
             if (bounce == 0u)
@@ -87,6 +90,7 @@ void rayGen()
             ray.Origin = hit.position + hit.geometryNormal * offset;
             ray.Direction = giBounceDirection(hit.normal, hit.geometryNormal, float2(rtRandom(state), rtRandom(state)));
             ray.TMin = offset;
+            footprint = hit.footprint;
         }
     }
     giOutput[pixel] = float4(radiance, occlusion) / float(sampleCount);

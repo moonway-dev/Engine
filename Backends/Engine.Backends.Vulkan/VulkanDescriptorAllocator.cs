@@ -237,6 +237,11 @@ internal unsafe sealed class VulkanDescriptorSet : IDescriptorSet
 
     public void WriteTexture(uint binding, ITexture texture, ISampler? sampler = null)
     {
+        if (TextureSampling.View(texture) is { } view)
+        {
+            WriteTexture(binding, view, sampler);
+            return;
+        }
         IVulkanTexture vkTexture = texture as IVulkanTexture
             ?? throw new ArgumentException("Texture does not belong to the Vulkan backend.", nameof(texture));
         if (!vkTexture.BelongsTo(_device))
@@ -409,7 +414,7 @@ internal unsafe sealed class VulkanDescriptorSet : IDescriptorSet
         IVulkanTexture[] vkTextures = new IVulkanTexture[textures.Count];
         for (int index = 0; index < textures.Count; index++)
         {
-            vkTextures[index] = textures[index] as IVulkanTexture
+            vkTextures[index] = (TextureSampling.View(textures[index]) as IVulkanTexture) ?? textures[index] as IVulkanTexture
                 ?? throw new ArgumentException($"Texture at index {index} does not belong to the Vulkan backend.", nameof(textures));
             if (!vkTextures[index].BelongsTo(_device))
                 throw new ArgumentException($"Texture at index {index} does not belong to this Vulkan device.", nameof(textures));

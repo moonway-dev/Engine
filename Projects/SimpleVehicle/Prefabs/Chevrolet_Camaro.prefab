@@ -101,10 +101,14 @@
             "SpeedLimiterExponent": 5.0,
             "FrontLateralGrip": 1.15,
             "RearLateralGrip": 1.04,
-            "EngineSamplePitch": 1
+            "EngineSamplePitch": 1,
+            "LeftHeadlight": "e1636480-dde8-5d0f-8efb-813740a3a1b5",
+            "RightHeadlight": "5c6c9383-7ba0-5044-9cd2-3944db935081"
           },
           "referenceKinds": {
-            "SteeringWheel": "Entity"
+            "SteeringWheel": "Entity",
+            "LeftHeadlight": "Entity",
+            "RightHeadlight": "Entity"
           }
         },
         {
@@ -11924,6 +11928,94 @@
         ]
       },
       "components": [],
+      "unknownComponents": []
+    },
+    {
+      "id": "e1636480-dde8-5d0f-8efb-813740a3a1b5",
+      "name": "Headlight Left",
+      "active": false,
+      "parentId": "2840e816-e060-4550-926e-4a3aa749bbfb",
+      "transform": {
+        "position": [
+          0.6981,
+          0.6413,
+          -1.9502
+        ],
+        "rotation": [
+          -0.052336,
+          0,
+          0,
+          0.99863
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "65c8e29e-6ae0-54ad-8100-f2cb1a3ac7fc",
+          "type": "Light",
+          "enabled": true,
+          "properties": {
+            "Kind": "Spot",
+            "Color": [
+              1,
+              0.84,
+              0.62
+            ],
+            "Intensity": 10,
+            "Range": 26,
+            "InnerConeAngle": 6,
+            "OuterConeAngle": 13.5
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "5c6c9383-7ba0-5044-9cd2-3944db935081",
+      "name": "Headlight Right",
+      "active": false,
+      "parentId": "2840e816-e060-4550-926e-4a3aa749bbfb",
+      "transform": {
+        "position": [
+          -0.698,
+          0.6413,
+          -1.9502
+        ],
+        "rotation": [
+          -0.052336,
+          0,
+          0,
+          0.99863
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "ee7e9642-d93d-57f0-8c8f-ff4f65a8c8eb",
+          "type": "Light",
+          "enabled": true,
+          "properties": {
+            "Kind": "Spot",
+            "Color": [
+              1,
+              0.84,
+              0.62
+            ],
+            "Intensity": 10,
+            "Range": 26,
+            "InnerConeAngle": 6,
+            "OuterConeAngle": 13.5
+          }
+        }
+      ],
       "unknownComponents": []
     }
   ]

@@ -50,6 +50,7 @@ internal sealed class ParticleRuntime
     public int BurstCycle = -1;
     public uint RandomState = 1u;
     public int Count;
+    public int GpuCount;
     public int Capacity;
     public int TrailStride = 16;
     public int TotalEmitted;
@@ -98,6 +99,7 @@ internal sealed class ParticleRuntime
         BurstCycle = -1;
         HasEmitterPosition = false;
         Count = 0;
+        GpuCount = 0;
         TotalEmitted = 0;
         PendingSpawns.Clear();
         RandomState = system.Main.AutoRandomSeed ? (uint)(Environment.TickCount * 2654435761u) | 1u : system.Main.RandomSeed | 1u;
@@ -106,6 +108,7 @@ internal sealed class ParticleRuntime
     public void Clear()
     {
         Count = 0;
+        GpuCount = 0;
         PendingSpawns.Clear();
         Age = 0f;
         DelayRemaining = 0f;

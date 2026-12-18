@@ -196,6 +196,7 @@ public sealed class RayTracingLightingTests
         SetField(renderer, "_lastRtMasterEnabled", true);
         List<RayTracingDrawItem> visible = [];
         List<RayTracingDrawItem> traced = [];
+        typeof(RendererModule).GetMethod("PrepareSpatialItems", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null);
         typeof(RendererModule).GetMethod("PrepareViewDrawItems", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(renderer, [visible, traced, new Camera(), new Size2D(640, 480)]);
         Assert.Single(visible);
@@ -280,6 +281,36 @@ public sealed class RayTracingLightingTests
         Assert.Equal(1u, set.SetIndex);
         Assert.Null(material.Set);
         Assert.Null(material.RtSet);
+    }
+
+    [Theory]
+    [InlineData(0f, 1)]
+    [InlineData(0.001f, 1)]
+    [InlineData(0.004f, 4)]
+    [InlineData(1f, 3)]
+    public void AtmosphericLightingTracksAverageDirectionalIntensityAndIgnoresLocalLights(float intensity, int directionalCount)
+    {
+        RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
+        renderer.AddLight(Engine.Rendering.Light.Point(Vector3.Zero, Vector3.One, 100));
+        typeof(RendererModule).GetMethod("UpdateLights", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null);
+        MethodInfo environment = typeof(RendererModule).GetMethod("EnvironmentLightIntensity", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        Assert.Equal(0f, (float)environment.Invoke(renderer, null)!);
+        for (int index = 0; index < directionalCount; index++)
+            renderer.AddLight(Engine.Rendering.Light.Directional(new Vector3(0, -1, 0), Vector3.One, intensity));
+        typeof(RendererModule).GetMethod("UpdateLights", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null);
+        Assert.Equal(intensity, (float)environment.Invoke(renderer, null)!, 5);
+    }
+
+    [Theory]
+    [InlineData(false, 1f, true)]
+    [InlineData(true, 1f, true)]
+    [InlineData(true, 0.35f, false)]
+    [InlineData(false, 0.35f, false)]
+    public void TexturedTransparencyCanRenderOpaqueCoverageBeforeGlass(bool transparent, float opacity, bool expected)
+    {
+        Material material = new() { Transparent = transparent, Opacity = opacity };
+        MethodInfo coverage = typeof(RendererModule).GetMethod("RendersOpaqueCoverage", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Assert.Equal(expected, (bool)coverage.Invoke(null, [material])!);
     }
 
     private static void SetField(RendererModule renderer, string name, object value) =>

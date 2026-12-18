@@ -37,6 +37,14 @@ uint clusterListOffset(ClusteredLightConstants grid, float3 position)
     return ((slice * tiles.y + tile.y) * tiles.x + tile.x) * (ClusterListCapacity + 1u);
 }
 
+float3 environmentLighting(StructuredBuffer<GpuLight> lights, ClusteredLightConstants grid)
+{
+    float3 radiance = float3(0.0);
+    for (uint index = 0u; index < uint(grid.counts.y); index++)
+        radiance += max(lights[index].colorIntensity.rgb, float3(0.0)) * max(lights[index].colorIntensity.w, 0.0);
+    return saturate(radiance);
+}
+
 void evaluateGpuLight(GpuLight light, float3 position, out float3 direction, out float attenuation)
 {
     if (light.parameters.y < 0.5)

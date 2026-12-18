@@ -21,39 +21,57 @@ float4 sampleTerrainTexture(uint reference, float2 uv, float2 uvDx, float2 uvDy)
     return result;
 }
 
-TerrainSurface sampleTerrain(float3 position)
+float4 sampleTerrainProjected(uint reference, float3 position, float3 axes, float4 mapping, float variation, float3 dx, float3 dy)
+{
+    float4 result = float4(0.0);
+    for (uint axis = 0u; axis < 3u; axis++)
+    {
+        if (axes[axis] <= 0.0)
+            continue;
+        float2 uv = terrainProjectionUv(position, axis) * mapping.xy + mapping.zw;
+        float4 value = sampleTerrainTexture(reference, uv, terrainProjectionUv(dx, axis) * mapping.xy, terrainProjectionUv(dy, axis) * mapping.xy);
+        if (variation > 0.0)
+            value = lerp(value, sampleTerrainTexture(reference, terrainRotateUv(uv) + float2(0.314, 0.617), terrainRotateUv(terrainProjectionUv(dx, axis) * mapping.xy), terrainRotateUv(terrainProjectionUv(dy, axis) * mapping.xy)), terrainVariation(uv, variation));
+        result += value * axes[axis];
+    }
+    return result;
+}
+
+TerrainSurface sampleTerrain(float3 position, float3 normal)
 {
     TerrainSurface result = (TerrainSurface)0;
     float2 weightUv = terrainWeightUv(position.xz, terrainConstants);
-    float2 positionDx = ddx(position.xz);
-    float2 positionDy = ddy(position.xz);
+    float3 positionDx = ddx(position);
+    float3 positionDy = ddy(position);
+    float3 axes = terrainProjection(normal, terrainConstants.surface.y);
+    float slope = terrainSlopeBlend(normal, terrainConstants);
     float total = 0.0;
     [loop]
     for (uint groupIndex = 0u; groupIndex < (terrainConstants.layerCount + 3u) / 4u; groupIndex++)
     {
         float4 group = float4(0.0);
         if (terrainConstants.autoTexture.w < 0.5)
-            group = terrainWeights.SampleLevel(terrainSampler, float3(weightUv, float(groupIndex)), 0.0);
+            group = terrainSampleWeightGroup(terrainWeights, terrainSampler, weightUv, groupIndex, terrainConstants);
         [ForceUnroll]
         for (uint channel = 0u; channel < 4u; channel++)
         {
             uint layer = groupIndex * 4u + channel;
             float weight = terrainConstants.autoTexture.w > 0.5
                 ? terrainHeightWeight(position.y, layer, terrainConstants) : group[channel];
+            weight = lerp(weight, layer == uint(terrainConstants.slope.z) ? 1.0 : 0.0, slope);
             [branch]
             if (layer >= terrainConstants.layerCount || weight <= 0.0)
                 continue;
             TerrainLayerData properties = terrainLayers[layer];
-            float2 uv = position.xz * properties.uvScaleOffset.xy + properties.uvScaleOffset.zw;
-            float2 uvDx = positionDx * properties.uvScaleOffset.xy;
-            float2 uvDy = positionDy * properties.uvScaleOffset.xy;
+            if (terrainConstants.surface.x > 0.0)
+                weight = terrainMicroWeight(weight, sampleTerrainProjected(properties.textures1.w, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy).r, terrainConstants.surface.x);
             accumulateTerrain(result, properties, position, weight,
-                sampleTerrainTexture(properties.textures0.x, uv, uvDx, uvDy),
-                sampleTerrainTexture(properties.textures0.y, uv, uvDx, uvDy),
-                sampleTerrainTexture(properties.textures0.z, uv, uvDx, uvDy),
-                sampleTerrainTexture(properties.textures0.w, uv, uvDx, uvDy),
-                sampleTerrainTexture(properties.textures1.x, uv, uvDx, uvDy),
-                sampleTerrainTexture(properties.textures1.y, uv, uvDx, uvDy));
+                sampleTerrainProjected(properties.textures0.x, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy),
+                sampleTerrainProjected(properties.textures0.y, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy),
+                sampleTerrainProjected(properties.textures0.z, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy),
+                sampleTerrainProjected(properties.textures0.w, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy),
+                sampleTerrainProjected(properties.textures1.x, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy),
+                sampleTerrainProjected(properties.textures1.y, position, axes, properties.uvScaleOffset, terrainConstants.surface.z, positionDx, positionDy));
             total += weight;
         }
     }

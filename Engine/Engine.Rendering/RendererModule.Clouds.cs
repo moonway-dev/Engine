@@ -193,6 +193,7 @@ public sealed partial class RendererModule
             Coverage = Math.Clamp(CloudCoverage, 0f, 1f),
             Density = Math.Clamp(CloudDensity, 0f, 2f),
             WindOffset = new Vector2(_cloudWindPhase, _cloudWindPhase * 0.63f),
+            EnvironmentIntensity = EnvironmentLightIntensity(),
         };
         IShaderProgram program = radiance is null ? _cloudMarchProgram! : _cloudCompositeProgram!;
         IDescriptorSet set = program.CreateDescriptorSet(0);

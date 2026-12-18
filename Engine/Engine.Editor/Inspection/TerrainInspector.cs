@@ -53,7 +53,14 @@ internal static class TerrainInspector
             {
                 DrawProperties(context, terrain, "Size", nameof(Terrain.SizeX), nameof(Terrain.SizeZ), nameof(Terrain.HeightScale));
                 DrawProperties(context, terrain, "Rendering", nameof(Terrain.ChunkResolution), nameof(Terrain.LodCount), nameof(Terrain.MaximumPixelError), nameof(Terrain.TextureResolution));
+                DrawProperties(context, terrain, "Surface", nameof(Terrain.MicroHeightBlend), nameof(Terrain.TriplanarBlend), nameof(Terrain.TilingVariation));
+                DrawProperties(context, terrain, "Slope", nameof(Terrain.AutoTextureBySlope), nameof(Terrain.AutoTextureSlopeStart), nameof(Terrain.AutoTextureSlopeEnd), nameof(Terrain.AutoTextureSlopeLayer));
                 DrawProperties(context, terrain, "Tiles", nameof(Terrain.TileGroup), nameof(Terrain.StreamingDistance), nameof(Terrain.ResidentWeightBlockLimit));
+                DrawProperties(context, terrain, "Displacement", nameof(Terrain.DisplacementScale));
+                ImGui.BeginDisabled(terrain.Data is null || terrain.HeightDataAsset.IsEmpty || context.Document.IsPlaying);
+                if (ImGui.Button("Apply layer height maps"))
+                    InspectorEditing.TryMaterialAction(context, () => context.Document.Execute(new TerrainDisplacementCommand(context, terrain), false));
+                ImGui.EndDisabled();
                 ImGui.SeparatorText("Automatic texture by height");
                 ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(nameof(Terrain.AutoTextureByHeight))!);
                 if (terrain.AutoTextureByHeight)

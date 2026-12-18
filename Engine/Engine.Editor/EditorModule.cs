@@ -440,7 +440,7 @@ public sealed class EditorModule : IUpdatableModule
         _sceneHostAdapter.ActiveSceneChanged += OnActiveSceneChanged;
         SceneDocument document = new(_sceneHostAdapter, _scene, _pendingScenePath);
         _pendingScenePath = null;
-        EditorContext editorContext = new(document, ResolveAssetsPath(), MaterialStore) { ModelAssets = ModelAssets, Audio = Audio };
+        EditorContext editorContext = new(document, ResolveAssetsPath(), MaterialStore) { ModelAssets = ModelAssets, Audio = Audio, TerrainRenderer = _renderer };
         OpenDiagnosticClip(editorContext);
         ImGuiBackend? backend = _backend;
         if (backend is not null && _resourceRetirement is not null && _rhiModule.Instance is { } rhi)
@@ -566,6 +566,7 @@ public sealed class EditorModule : IUpdatableModule
         if (_suppressActiveSceneChanged)
             return;
         _scene = args.Current;
+        _renderer.PrefabPreviewLightingEnabled = _overlay?.Context.Document.IsEditingPrefab == true;
         _renderer.AttachScene(args.Current);
         Ui?.AttachScene(args.Current);
         if (args.Current is not null)

@@ -22,8 +22,44 @@ public sealed partial class AssetDatabase
     private readonly SemaphoreSlim _texturePreparationGate = new(2, 2);
     private readonly SemaphoreSlim _textureCompressionGate = new(1, 1);
     private long _texturePumpTick;
+    private bool _textureTwoChannelNormals;
+    public bool TextureTwoChannelNormals
+    {
+        get => _textureTwoChannelNormals;
+        set
+        {
+            if (_textureTwoChannelNormals == value) return;
+            _textureTwoChannelNormals = value;
+            foreach (var key in _textures.Keys.Where(key => key.Semantic == TextureSemantic.Normal).ToArray())
+            {
+                _textureRequests.Remove(key);
+                _textureFailures.Remove(key);
+                int mip = _textureFirstMip.GetValueOrDefault(key);
+                _textureFirstMip[key] = -1;
+                RequestTexture(key.Path, key.Semantic, mip);
+            }
+        }
+    }
+    public long SharedTextureMemoryBytes => TextureMemoryBudget.For(_device).Bytes;
+    public long RecommendedTextureMemoryBudgetBytes => TextureMemoryBudget.RecommendedLimit(_device.Features.DedicatedVideoMemory);
+    public void ApplyTextureSettings(int budgetMiB, bool twoChannelNormals)
+    {
+        TextureMemoryBudgetBytes = budgetMiB <= 0 ? RecommendedTextureMemoryBudgetBytes : (long)budgetMiB * 1024 * 1024;
+        TextureTwoChannelNormals = twoChannelNormals;
+    }
     public bool TextureCompressionEnabled { get; set; } = true;
+    public bool InPlaceTextureStreaming { get; set; } = true;
     public int TextureUploadBudgetBytes { get; set; } = 8 * 1024 * 1024;
+    public long TextureMemoryBudgetBytes
+    {
+        get => TextureMemoryBudget.For(_device).Limit;
+        set
+        {
+            if (value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+            TextureMemoryBudget.For(_device).Limit = value;
+        }
+    }
+    public long TextureMemoryBytes => Interlocked.Read(ref _textureMemoryBytes);
     public double TextureUploadBudgetMilliseconds { get; set; } = 2;
     public int PendingTextureRequests => _textureRequests.Count;
     public int TextureCacheHits => _textureCacheHitCount;
@@ -33,7 +69,29 @@ public sealed partial class AssetDatabase
     private readonly Dictionary<(string Path, TextureSemantic Semantic), int> _textureMipLimits = [];
     private readonly Dictionary<(string Path, TextureSemantic Semantic), int> _textureDemands = [];
     private readonly Dictionary<(string Path, TextureSemantic Semantic), (int Mip, int Frames)> _textureDemandHistory = [];
+    private sealed class TextureBudgetExceededException() : InvalidOperationException("The texture memory budget cannot accommodate this allocation.");
+
+    private readonly Dictionary<ITexture, int> _inPlaceTextures = [];
+    private long _textureMemoryBytes;
+    private readonly Dictionary<ITexture, long> _textureAllocations = [];
     public Action<ITexture>? TextureRetirement { get; set; }
+    public Action<ITexture, Action>? TextureRetirementWithCompletion { get; set; }
+
+    private void ReleaseTextureAllocation(ITexture texture)
+    {
+        TextureSampling.Release(texture);
+        _inPlaceTextures.Remove(texture);
+        if (_textureAllocations.Remove(texture, out long bytes))
+            Interlocked.Add(ref _textureMemoryBytes, -bytes);
+    }
+
+    private void DisposeTextureAllocation(ITexture texture)
+    {
+        texture.Dispose();
+        ReleaseTextureAllocation(texture);
+    }
+
+    private bool CanAllocateTexture(long bytes) => bytes <= Math.Max(0, TextureMemoryBudgetBytes) - SharedTextureMemoryBytes;
     public void RequestTextureResidency(ITexture texture, float pixels)
     {
         if (!_streamedTextures.TryGetValue(texture, out var source))
@@ -68,7 +126,9 @@ public sealed partial class AssetDatabase
     private void RetireTexture(ITexture texture)
     {
         _streamedTextures.Remove(texture);
-        if (TextureRetirement is { } retire)
+        if (TextureRetirementWithCompletion is { } retireWithCompletion)
+            retireWithCompletion(texture, () => ReleaseTextureAllocation(texture));
+        else if (TextureRetirement is { } retire)
             retire(texture);
         else
             _retiredTextures.Add(texture);
@@ -176,10 +236,33 @@ public sealed partial class AssetDatabase
                     _textureRequests.Remove(key);
                 continue;
             }
+            if (resident is not null && resident.Format == prepared.Format && _inPlaceTextures.TryGetValue(resident, out int loaded))
+            {
+                long updateBytes = prepared.Mips.Skip(first).Take(Math.Max(0, loaded - first)).Sum(mip => (long)mip.Length);
+                if (uploaded > 0 && uploaded + updateBytes > Math.Max(1, TextureUploadBudgetBytes))
+                    break;
+                if (first < loaded)
+                {
+                    TextureSubresourceData[] updates = Enumerable.Range(first, loaded - first).Select(mip =>
+                        new TextureSubresourceData { MipLevel = (uint)mip, ArrayLayer = 0, Data = prepared.Mips[mip] }).ToArray();
+                    _device.UploadTextureSubresources(resident, updates);
+                    _inPlaceTextures[resident] = first;
+                }
+                TextureSampling.SetFirstMip(_device, resident, (uint)first);
+                _textureFirstMip[key] = request.FirstMip;
+                _textureRevisions[key.Path] = ++_textureRevision;
+                if (complete) _textureRequests.Remove(key);
+                uploaded += updateBytes;
+                continue;
+            }
             long bytes = prepared.Mips.Skip(first).Sum(mip => (long)mip.Length);
+            bool inPlace = InPlaceTextureStreaming && _device.ShaderTarget.BytecodeKind != ShaderBytecodeKind.Dxbc;
+            long allocationBytes = inPlace ? prepared.Mips.Sum(mip => (long)mip.Length) : bytes;
+            if (!CanAllocateTexture(allocationBytes))
+                continue;
             if (uploaded > 0 && uploaded + bytes > Math.Max(1, TextureUploadBudgetBytes))
                 break;
-            ITexture texture = UploadPreparedTexture(prepared, first);
+            ITexture texture = UploadPreparedTexture(prepared, first, inPlace);
             if (_textures.TryGetValue(key, out ITexture? previous))
                 RetireTexture(previous);
             _textures[key] = texture;
@@ -199,24 +282,36 @@ public sealed partial class AssetDatabase
         }
     }
 
-    private ITexture UploadPreparedTexture(PreparedTexture prepared, int firstMip)
+    private ITexture UploadPreparedTexture(PreparedTexture prepared, int firstMip, bool inPlace = false)
     {
-        int width = Math.Max(1, prepared.Width >> firstMip), height = Math.Max(1, prepared.Height >> firstMip);
+        int allocationMip = inPlace ? 0 : firstMip;
+        long bytes = prepared.Mips.Skip(allocationMip).Sum(mip => (long)mip.Length);
+        if (!CanAllocateTexture(bytes))
+            throw new TextureBudgetExceededException();
+        int width = Math.Max(1, prepared.Width >> allocationMip), height = Math.Max(1, prepared.Height >> allocationMip);
         ITexture texture = _device.CreateTexture(new TextureDescription
         {
             Extent = new Size2D(width, height), Format = prepared.Format,
-            MipLevels = (uint)(prepared.Mips.Length - firstMip),
+            MipLevels = (uint)(prepared.Mips.Length - allocationMip),
             Usage = TextureUsage.Sampled | TextureUsage.TransferSource | TextureUsage.TransferDestination,
         });
         try
         {
             TextureSubresourceData[] subresources = prepared.Mips.Skip(firstMip).Select((mip, index) =>
-                new TextureSubresourceData { MipLevel = (uint)index, ArrayLayer = 0, Data = mip }).ToArray();
+                new TextureSubresourceData { MipLevel = (uint)(index + firstMip - allocationMip), ArrayLayer = 0, Data = mip }).ToArray();
             _device.UploadTextureSubresources(texture, subresources);
+            if (inPlace)
+            {
+                TextureSampling.SetFirstMip(_device, texture, (uint)firstMip);
+                _inPlaceTextures.Add(texture, firstMip);
+            }
+            _textureAllocations.Add(texture, bytes);
+            Interlocked.Add(ref _textureMemoryBytes, bytes);
             return texture;
         }
         catch
         {
+            TextureSampling.Release(texture);
             texture.Dispose();
             throw;
         }
@@ -228,8 +323,11 @@ public sealed partial class AssetDatabase
         string hash = HashTextureFile(path);
         if (source is not null && source.SourceHash != hash)
             throw new IOException("Texture changed during preparation.");
+        CompressionFormat profile = semantic == TextureSemantic.Height ? CompressionFormat.Bc4
+            : semantic == TextureSemantic.Normal && TextureTwoChannelNormals ? CompressionFormat.Bc5 : CompressionFormat.Bc7;
         string directory = Path.Combine(_rootDirectory, "Cache", "Textures");
-        string target = Path.Combine(directory, $"{hash}-{(int)semantic}-{(compression ? 1 : 0)}-v1.texture");
+        string suffix = compression && profile != CompressionFormat.Bc7 ? $"{profile}-v1" : "v1";
+        string target = Path.Combine(directory, $"{hash}-{(int)semantic}-{(compression ? 1 : 0)}-{suffix}.texture");
         if (File.Exists(target))
         {
             try
@@ -254,7 +352,10 @@ public sealed partial class AssetDatabase
         TextureFormat format = source.Format;
         if (compression && width >= 4 && height >= 4 && width % 4 == 0 && height % 4 == 0)
         {
-            BcEncoder encoder = new(CompressionFormat.Bc7);
+            BcEncoder encoder = new(profile);
+            encoder.InputOptions.Bc4Component = ColorComponent.R;
+            encoder.InputOptions.Bc5Component1 = ColorComponent.R;
+            encoder.InputOptions.Bc5Component2 = ColorComponent.G;
             encoder.OutputOptions.GenerateMipMaps = false;
             encoder.OutputOptions.Quality = CompressionQuality.Balanced;
             encoder.Options.TaskCount = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
@@ -265,7 +366,12 @@ public sealed partial class AssetDatabase
                     Math.Max(1, height >> mip), BCnEncoder.Encoder.PixelFormat.Rgba32, _importCancellation.Token)
                     .GetAwaiter().GetResult()[0];
             }
-            format = srgb ? TextureFormat.BC7Srgb : TextureFormat.BC7Unorm;
+            format = profile switch
+            {
+                CompressionFormat.Bc4 => TextureFormat.BC4Unorm,
+                CompressionFormat.Bc5 => TextureFormat.BC5Unorm,
+                _ => srgb ? TextureFormat.BC7Srgb : TextureFormat.BC7Unorm,
+            };
         }
         PreparedTexture prepared = new(width, height, format, mipmaps) { SourceHash = hash, SourceStamp = stamp };
         if (HashTextureFile(path) != hash || GetFileStamp(path) != stamp)

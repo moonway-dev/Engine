@@ -9,7 +9,8 @@ struct CloudsPushConstants
     float coverage;
     float density;
     float2 windOffset;
-    float2 padding;
+    float environmentIntensity;
+    float padding;
 };
 [[vk::push_constant]] CloudsPushConstants clouds;
 
@@ -300,7 +301,7 @@ float4 marchClouds(int2 pixel, float depth)
         radiance += illumination * (transmittance * (1.0 - stepT));
         transmittance *= stepT;
     }
-    return float4(radiance, 1.0 - transmittance);
+    return float4(radiance * clouds.environmentIntensity, 1.0 - transmittance);
 }
 
 [shader("fragment")]

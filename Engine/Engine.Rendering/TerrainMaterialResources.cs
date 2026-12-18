@@ -22,7 +22,7 @@ internal struct TerrainLayerData
     public uint AmbientOcclusion;
     public uint Emission;
     public uint Padding0;
-    public uint Padding1;
+    public uint Height;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -32,6 +32,8 @@ internal struct TerrainLayerConstants
     public uint LayerCount;
     public uint WeightResolution;
     public Vector4 AutoTexture;
+    public Vector4 Surface;
+    public Vector4 Slope;
 }
 
 internal sealed class TerrainMaterialResources : IDisposable
@@ -76,7 +78,8 @@ internal sealed class TerrainMaterialResources : IDisposable
             if (texture.Dimension != TextureDimension.Texture2D)
                 throw new NotSupportedException("Terrain materials require two-dimensional source textures.");
             int bank = groups.FindIndex(group => group.Count < 2048 && group[0].Width == texture.Width
-                && group[0].Height == texture.Height && group[0].Format == texture.Format && group[0].MipLevels == texture.MipLevels);
+                && group[0].Height == texture.Height && group[0].Format == texture.Format && group[0].MipLevels == texture.MipLevels
+                && (TextureSampling.View(group[0])?.BaseMipLevel ?? 0) == (TextureSampling.View(texture)?.BaseMipLevel ?? 0));
             if (bank < 0)
             {
                 bank = groups.Count;
@@ -97,13 +100,14 @@ internal sealed class TerrainMaterialResources : IDisposable
             foreach (List<ITexture> group in groups)
             {
                 ITexture first = group[0];
+                uint firstMip = TextureSampling.View(first)?.BaseMipLevel ?? 0;
                 ITexture bank = device.CreateTexture(new TextureDescription
                 {
-                    Extent = new Size2D((int)first.Width, (int)first.Height),
+                    Extent = new Size2D((int)Math.Max(1u, first.Width >> (int)firstMip), (int)Math.Max(1u, first.Height >> (int)firstMip)),
                     Format = first.Format,
                     Dimension = TextureDimension.Texture2DArray,
                     ArrayLayers = (uint)group.Count,
-                    MipLevels = first.MipLevels,
+                    MipLevels = first.MipLevels - firstMip,
                     Usage = TextureUsage.Sampled | TextureUsage.TransferSource | TextureUsage.TransferDestination,
                 });
                 banks.Add(bank);
@@ -112,8 +116,8 @@ internal sealed class TerrainMaterialResources : IDisposable
                 {
                     ITexture source = group[layer];
                     commands.ImageBarrier(source, ImageLayout.ShaderReadOnlyOptimal, ImageLayout.TransferSrcOptimal);
-                    for (uint mip = 0; mip < source.MipLevels; mip++)
-                        commands.CopyImageSubresource(source, mip, 0, bank, mip, (uint)layer);
+                    for (uint mip = firstMip; mip < source.MipLevels; mip++)
+                        commands.CopyImageSubresource(source, mip, 0, bank, mip - firstMip, (uint)layer);
                     commands.ImageBarrier(source, ImageLayout.TransferSrcOptimal, ImageLayout.ShaderReadOnlyOptimal);
                 }
                 commands.ImageBarrier(bank, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal);

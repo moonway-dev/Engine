@@ -9,6 +9,7 @@ internal sealed class TerrainTextureBankPool(IDevice device)
         public readonly ITexture[] Sources = sources;
         public readonly ITexture[] Banks = banks;
         public readonly uint[] References = references;
+        public readonly ITextureView?[] Views = sources.Select(TextureSampling.View).ToArray();
         public int Users;
     }
 
@@ -25,7 +26,7 @@ internal sealed class TerrainTextureBankPool(IDevice device)
     public Lease Acquire(IReadOnlyList<ITexture> sources)
     {
         Entry? entry = _entries.FirstOrDefault(entry => entry.Sources.Length == sources.Count
-            && entry.Sources.Select((source, index) => ReferenceEquals(source, sources[index])).All(match => match));
+            && entry.Sources.Select((source, index) => ReferenceEquals(source, sources[index]) && ReferenceEquals(entry.Views[index], TextureSampling.View(sources[index]))).All(match => match));
         if (entry is null)
         {
             var (banks, references) = TerrainMaterialResources.CreateTextureBanks(device, sources);

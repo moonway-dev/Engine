@@ -567,7 +567,7 @@ internal sealed class EditorAppModule(
         editorSettings.ApplyTo(renderer, _assets);
         Animation.Bridge = new AnimationScriptBridge();
         _assets.Diagnostic += message => _log!.Warning(message);
-        _assets.TextureRetirement = renderer.RetireTexture;
+        _assets.TextureRetirementWithCompletion = renderer.RetireTexture;
         renderer.TextureResidencyRequested = _assets.RequestTextureResidency;
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);

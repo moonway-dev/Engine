@@ -40,6 +40,8 @@ float4 psMain(Output input) : SV_Target
     float2 materialUv = float2(uv.x, 0.5);
     float4 albedo = albedoTexture.Sample(materialSampler, materialUv);
     float3 mapped = normalTexture.Sample(materialSampler, materialUv).xyz * 2.0 - 1.0;
+    if (material.sun.w > 0.5)
+        mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
     mapped.xy *= material.surface.x;
     float3 tangent = dx * dyUv.y - dy * dxUv.y;
     if (dxUv.x * dyUv.y - dxUv.y * dyUv.x < 0.0) tangent = -tangent;

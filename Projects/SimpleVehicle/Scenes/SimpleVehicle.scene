@@ -51,11 +51,16 @@
             "AdditionalMaterials": [],
             "AutoTextureBlendDistance": 2,
             "AutoTextureByHeight": false,
+            "AutoTextureBySlope": false,
             "AutoTextureHeightInterval": 10,
+            "AutoTextureSlopeEnd": 60,
+            "AutoTextureSlopeLayer": 1,
+            "AutoTextureSlopeStart": 30,
             "AutoTextureStartHeight": 0,
             "BaseMaterial": "Materials/Terrain/Grass/Grass.mat",
             "ChunkResolution": 64,
             "Depth": 513,
+            "DisplacementScale": 1,
             "HeightDataAsset": "Terrain/SimpleVehicle.terrain",
             "HeightScale": 1,
             "Layer1Material": "Materials/Terrain/Dirt/Dirt.mat",
@@ -63,12 +68,15 @@
             "Layer3Material": null,
             "LodCount": 6,
             "MaximumPixelError": 1,
+            "MicroHeightBlend": 0,
             "ResidentWeightBlockLimit": 128,
             "SizeX": 512,
             "SizeZ": 512,
             "StreamingDistance": 0,
             "TextureResolution": 2048,
             "TileGroup": "",
+            "TilingVariation": 0,
+            "TriplanarBlend": 0,
             "Width": 513
           }
         },
@@ -249,7 +257,7 @@
             "AzimuthDegrees": 25,
             "DayIntensity": 2.5,
             "DayLengthSeconds": 600,
-            "NightIntensity": 0.004,
+            "NightIntensity": 0.07,
             "Paused": false,
             "StartTimeOfDay": 0.1
           }
@@ -4212,6 +4220,497 @@
           "enabled": true,
           "properties": {
             "Order": 8
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "bc879927-82aa-4076-a8a9-4737fe9bf916",
+      "name": "Block",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [],
+      "unknownComponents": []
+    },
+    {
+      "id": "f761d609-fdad-42a4-be93-9d3709660be1",
+      "name": "Block",
+      "tag": "Untagged",
+      "active": true,
+      "parentId": "bc879927-82aa-4076-a8a9-4737fe9bf916",
+      "transform": {
+        "position": [
+          0,
+          300,
+          -128
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          512,
+          1,
+          512
+        ]
+      },
+      "components": [
+        {
+          "id": "f284dea0-1615-45ef-be06-3ac24b42f996",
+          "type": "MeshRenderer",
+          "enabled": false,
+          "properties": {
+            "AlbedoColor": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "AlbedoTexture": null,
+            "AmbientOcclusionTexture": null,
+            "AoStrength": 1,
+            "EmissiveIntensity": 0,
+            "HeightTexture": null,
+            "MaterialAsset": null,
+            "MeshTransform": "00000000-0000-0000-0000-000000000000",
+            "Metallic": 0,
+            "MetallicTexture": null,
+            "NormalScale": 1,
+            "NormalTexture": null,
+            "PartId": "",
+            "Parts": [],
+            "RenderingMode": "Full",
+            "ResourceKey": "engine:primitives/unit_box.obj",
+            "Roughness": 0.5,
+            "RoughnessTexture": null,
+            "UvScale": [
+              1,
+              1
+            ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
+          }
+        },
+        {
+          "id": "be0b50dc-ef74-4c9d-9ba7-54172631f6e8",
+          "type": "BoxCollider",
+          "enabled": true,
+          "properties": {
+            "Center": [
+              0,
+              0,
+              0
+            ],
+            "ColliderScale": [
+              1,
+              1,
+              1
+            ],
+            "PhysicsLayer": 0,
+            "Rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "Size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "cf44ac80-f573-493e-a46f-d00948f88389",
+      "name": "Block",
+      "tag": "Untagged",
+      "active": true,
+      "parentId": "bc879927-82aa-4076-a8a9-4737fe9bf916",
+      "transform": {
+        "position": [
+          -256,
+          300,
+          -128.00009
+        ],
+        "rotation": [
+          0,
+          0.70710677,
+          0,
+          0.70710677
+        ],
+        "scale": [
+          512,
+          600,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "b0d3c309-923d-4019-939c-bbf24b296cf3",
+          "type": "MeshRenderer",
+          "enabled": false,
+          "properties": {
+            "AlbedoColor": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "AlbedoTexture": null,
+            "AmbientOcclusionTexture": null,
+            "AoStrength": 1,
+            "EmissiveIntensity": 0,
+            "HeightTexture": null,
+            "MaterialAsset": null,
+            "MeshTransform": "00000000-0000-0000-0000-000000000000",
+            "Metallic": 0,
+            "MetallicTexture": null,
+            "NormalScale": 1,
+            "NormalTexture": null,
+            "PartId": "",
+            "Parts": [],
+            "RenderingMode": "Full",
+            "ResourceKey": "engine:primitives/unit_box.obj",
+            "Roughness": 0.5,
+            "RoughnessTexture": null,
+            "UvScale": [
+              1,
+              1
+            ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
+          }
+        },
+        {
+          "id": "f1eac609-1a09-4e9e-9516-0fc4728e283d",
+          "type": "BoxCollider",
+          "enabled": true,
+          "properties": {
+            "Center": [
+              0,
+              0,
+              0
+            ],
+            "ColliderScale": [
+              1,
+              1,
+              1
+            ],
+            "PhysicsLayer": 0,
+            "Rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "Size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "1117622f-9564-45b3-b08b-9685be900768",
+      "name": "Block",
+      "tag": "Untagged",
+      "active": true,
+      "parentId": "bc879927-82aa-4076-a8a9-4737fe9bf916",
+      "transform": {
+        "position": [
+          256,
+          300,
+          -128
+        ],
+        "rotation": [
+          0,
+          0.70710677,
+          0,
+          0.70710677
+        ],
+        "scale": [
+          512,
+          600,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "350c3e4a-a499-4a42-bb0c-26b32bb640fc",
+          "type": "MeshRenderer",
+          "enabled": false,
+          "properties": {
+            "AlbedoColor": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "AlbedoTexture": null,
+            "AmbientOcclusionTexture": null,
+            "AoStrength": 1,
+            "EmissiveIntensity": 0,
+            "HeightTexture": null,
+            "MaterialAsset": null,
+            "MeshTransform": "00000000-0000-0000-0000-000000000000",
+            "Metallic": 0,
+            "MetallicTexture": null,
+            "NormalScale": 1,
+            "NormalTexture": null,
+            "PartId": "",
+            "Parts": [],
+            "RenderingMode": "Full",
+            "ResourceKey": "engine:primitives/unit_box.obj",
+            "Roughness": 0.5,
+            "RoughnessTexture": null,
+            "UvScale": [
+              1,
+              1
+            ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
+          }
+        },
+        {
+          "id": "212deea5-a133-4c15-b05f-3c182d1c70b6",
+          "type": "BoxCollider",
+          "enabled": true,
+          "properties": {
+            "Center": [
+              0,
+              0,
+              0
+            ],
+            "ColliderScale": [
+              1,
+              1,
+              1
+            ],
+            "PhysicsLayer": 0,
+            "Rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "Size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "714be71b-35b1-4801-b388-232bdaf0c151",
+      "name": "Block",
+      "tag": "Untagged",
+      "active": true,
+      "parentId": "bc879927-82aa-4076-a8a9-4737fe9bf916",
+      "transform": {
+        "position": [
+          0,
+          300,
+          -384
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          512,
+          600,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "ade50512-7a7b-470a-b8bb-46944d2cb735",
+          "type": "MeshRenderer",
+          "enabled": false,
+          "properties": {
+            "AlbedoColor": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "AlbedoTexture": null,
+            "AmbientOcclusionTexture": null,
+            "AoStrength": 1,
+            "EmissiveIntensity": 0,
+            "HeightTexture": null,
+            "MaterialAsset": null,
+            "MeshTransform": "00000000-0000-0000-0000-000000000000",
+            "Metallic": 0,
+            "MetallicTexture": null,
+            "NormalScale": 1,
+            "NormalTexture": null,
+            "PartId": "",
+            "Parts": [],
+            "RenderingMode": "Full",
+            "ResourceKey": "engine:primitives/unit_box.obj",
+            "Roughness": 0.5,
+            "RoughnessTexture": null,
+            "UvScale": [
+              1,
+              1
+            ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
+          }
+        },
+        {
+          "id": "0e6fda15-0ef1-4373-afad-507b2339acf2",
+          "type": "BoxCollider",
+          "enabled": true,
+          "properties": {
+            "Center": [
+              0,
+              0,
+              0
+            ],
+            "ColliderScale": [
+              1,
+              1,
+              1
+            ],
+            "PhysicsLayer": 0,
+            "Rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "Size": [
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "unknownComponents": []
+    },
+    {
+      "id": "40e75955-0925-44fb-93c2-789b080caef8",
+      "name": "Block",
+      "tag": "Untagged",
+      "active": true,
+      "parentId": "bc879927-82aa-4076-a8a9-4737fe9bf916",
+      "transform": {
+        "position": [
+          0,
+          300,
+          128
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          512,
+          600,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "8ca2f8cc-2284-4e83-a13b-a16c0c4daabf",
+          "type": "MeshRenderer",
+          "enabled": false,
+          "properties": {
+            "AlbedoColor": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "AlbedoTexture": null,
+            "AmbientOcclusionTexture": null,
+            "AoStrength": 1,
+            "EmissiveIntensity": 0,
+            "HeightTexture": null,
+            "MaterialAsset": null,
+            "MeshTransform": "00000000-0000-0000-0000-000000000000",
+            "Metallic": 0,
+            "MetallicTexture": null,
+            "NormalScale": 1,
+            "NormalTexture": null,
+            "PartId": "",
+            "Parts": [],
+            "RenderingMode": "Full",
+            "ResourceKey": "engine:primitives/unit_box.obj",
+            "Roughness": 0.5,
+            "RoughnessTexture": null,
+            "UvScale": [
+              1,
+              1
+            ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
+          }
+        },
+        {
+          "id": "023d7df1-e254-4167-9ff1-2fdfb6ba55dd",
+          "type": "BoxCollider",
+          "enabled": true,
+          "properties": {
+            "Center": [
+              0,
+              0,
+              0
+            ],
+            "ColliderScale": [
+              1,
+              1,
+              1
+            ],
+            "PhysicsLayer": 0,
+            "Rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "Size": [
+              1,
+              1,
+              1
+            ]
           }
         }
       ],

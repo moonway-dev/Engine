@@ -23,6 +23,13 @@ internal static class PlayerSettingsApplier
             GetBool(temporal, "RayReconstruction", false)).Normalized();
     }
 
+    public static void ApplyTextures(Engine.Assets.AssetDatabase assets, JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return;
+        assets.ApplyTextureSettings(Math.Clamp(GetInt(root, "TextureMemoryBudgetMiB", 0), 0, 1048576),
+            GetBool(root, "TextureTwoChannelNormals", false));
+    }
+
     public static void Apply(RendererModule renderer, JsonElement root)
     {
         renderer.TemporalSettings = ReadTemporal(root);

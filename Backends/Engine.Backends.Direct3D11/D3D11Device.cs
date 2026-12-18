@@ -99,7 +99,10 @@ internal sealed unsafe class D3D11Device : IDevice
         return new D3D11Buffer(this, buffer, description with { Memory = memory }, size);
     }
 
-    public ITexture CreateTexture(in TextureDescription description)
+    public ITexture CreateTexture(in TextureDescription description) =>
+        TextureMemoryBudget.Create(this, description, CreateTextureCore);
+
+    private ITexture CreateTextureCore(TextureDescription description)
     {
         TextureUsage usage = description.Usage == TextureUsage.None ? TextureUsage.Sampled | TextureUsage.TransferDestination : description.Usage;
         if (description.Extent.Width <= 0 || description.Extent.Height <= 0)

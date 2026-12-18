@@ -42,7 +42,7 @@ public sealed partial class RendererModule
         uint InstanceCount,
         uint SelectedTriangles,
         IDescriptorSet Set,
-        IDescriptorSet? RtPrepassSet);
+        IDescriptorSet? RtPrepassSet, int Indirect = -1);
 
     private IShaderProgram? _clusterSkinningProgram;
     private IComputePipeline? _clusterSkinningPipeline;
@@ -226,6 +226,10 @@ public sealed partial class RendererModule
         VirtualGeometryVisibleClusters = 0;
         VirtualGeometryDrawnTriangles = 0;
         _clusterSkinDispatches.Clear();
+        _clusterSelections.Clear();
+        ResetHiZFrame();
+        Array.Clear(_clusterVisibleUsed);
+        Array.Clear(_clusterDrawsUsed);
         _clusterSkinSeen.Clear();
         _sceneVgDraws.Clear();
         _gameVgDraws.Clear();
@@ -272,6 +276,8 @@ public sealed partial class RendererModule
             MeshClusterData clusterData = clusters.Data;
             if (CanUseBaseMeshForRootCluster(clusterData, mesh.IndexCount, settings.ForcedClusterLevel, boundsExpansion))
                 continue;
+            if (TryQueueClusterSelection(gameView, view, item, clusters, boundsExpansion, program, prepassProgram, draws, lookup))
+                continue;
             ClusterSelection.Result selection = ClusterSelection.Select(
                 clusters.Data, view, item.ModelMatrix, settings.MaxPixelsPerEdge, _vgSelectedScratch,
                 settings.ForcedClusterLevel, settings.FullDetailDistance, boundsExpansion);
@@ -308,10 +314,10 @@ public sealed partial class RendererModule
             return;
         Span<uint> visible = CollectionsMarshal.AsSpan(_vgVisibleScratch);
         IBuffer visibleBuffer = _vgVisibleBuffer!;
-        IntPtr mapped = _rhi!.Backend == GraphicsBackend.Vulkan ? visibleBuffer.Map() : IntPtr.Zero;
+        IntPtr mapped = visible.Length > 0 && _rhi!.Backend == GraphicsBackend.Vulkan ? visibleBuffer.Map() : IntPtr.Zero;
         if (mapped != IntPtr.Zero)
             visible.CopyTo(new Span<uint>((uint*)mapped + (nint)viewBase, visible.Length));
-        else
+        else if (visible.Length > 0)
             _device.UploadBufferData(visibleBuffer, MemoryMarshal.AsBytes(visible), viewBase * sizeof(uint));
         CollectClusterSkinningDispatches(draws);
         VirtualGeometryActive = true;
@@ -323,7 +329,7 @@ public sealed partial class RendererModule
             ? MathF.Min(settings.MaxDisplacement, settings.DisplacementScale)
             : 0f;
 
-    private IDescriptorSet? CreateVirtualGeometrySet(IShaderProgram? program, MeshClusters clusters, FrameAllocation allocation)
+    private IDescriptorSet? CreateVirtualGeometrySet(IShaderProgram? program, MeshClusters clusters, FrameAllocation allocation, IBuffer? visibility = null)
     {
         if (program is null)
             return null;
@@ -332,7 +338,7 @@ public sealed partial class RendererModule
         set.WriteStorageBuffer(1, clusters.ClusterBuffer);
         set.WriteStorageBuffer(2, clusters.DeformedVertexBuffer);
         set.WriteStorageBuffer(3, clusters.IndexBuffer);
-        set.WriteStorageBuffer(4, _vgVisibleBuffer!);
+        set.WriteStorageBuffer(4, visibility ?? _vgVisibleBuffer!);
         _frameSets[_activeFrameSlot].Add(set);
         return set;
     }
@@ -410,7 +416,7 @@ public sealed partial class RendererModule
         Material material = draw.Item.Material;
         commandBuffer.BindDescriptorSet(GetMaterialSet(material, program, virtualGeometry: true), 1);
         commandBuffer.BindDescriptorSet(draw.Set, 2);
-        commandBuffer.Draw(draw.VertexCount, draw.InstanceCount);
+        IssueClusterDraw(commandBuffer, draw);
     }
 
     private IDescriptorSet CreateVirtualGeometryMaterialSet(IShaderProgram program, Material material)
@@ -424,6 +430,7 @@ public sealed partial class RendererModule
 
     private void DisposeVirtualizedGeometry()
     {
+        DisposeClusterSelection();
         _clusterSkinningPipeline?.Dispose();
         _clusterSkinningProgram?.Dispose();
         _clusterSkinningPipeline = null;

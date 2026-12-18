@@ -15,6 +15,12 @@
     "D",
     "Right"
   ],
+  "Vehicle.Headlights": [
+    "H"
+  ],
+  "Vehicle.Respawn": [
+    "P"
+  ],
   "Drive.Handbrake": [
     "Space"
   ],

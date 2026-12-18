@@ -151,7 +151,8 @@ public sealed partial class RendererModule
             state.MaterialSignature = materialSignature;
             state.Layers = layers;
             bool useGpu = CanUseTerrainMaterials(terrain, data);
-            if (state.Gpu is not null && (!useGpu || state.Gpu.Weights.LayerCount != data.WeightLayerCount))
+            if (state.Gpu is not null && (!useGpu || state.Gpu.Weights.LayerCount != data.WeightLayerCount
+                || state.Gpu.Weights.RequiresReplacement))
             {
                 RetireTerrainResource(state.Gpu);
                 state.Gpu = null;
@@ -509,7 +510,10 @@ public sealed partial class RendererModule
         TerrainLayerSource[] layers = new TerrainLayerSource[references.Length];
         StringBuilder builder = new();
         builder.Append(terrain.AutoTextureByHeight).Append('|').Append(terrain.AutoTextureStartHeight).Append('|')
-            .Append(terrain.AutoTextureHeightInterval).Append('|').Append(terrain.AutoTextureBlendDistance).Append('|');
+            .Append(terrain.AutoTextureHeightInterval).Append('|').Append(terrain.AutoTextureBlendDistance).Append('|')
+            .Append(terrain.MicroHeightBlend).Append('|').Append(terrain.TriplanarBlend).Append('|').Append(terrain.TilingVariation).Append('|')
+            .Append(terrain.AutoTextureBySlope).Append('|').Append(terrain.AutoTextureSlopeStart).Append('|')
+            .Append(terrain.AutoTextureSlopeEnd).Append('|').Append(terrain.AutoTextureSlopeLayer).Append('|');
         for (int i = 0; i < references.Length; i++)
         {
             AssetReference reference = references[i];
@@ -525,7 +529,7 @@ public sealed partial class RendererModule
             if (terrain.Data is { } terrainData && CanUseTerrainMaterials(terrain, terrainData))
             {
                 foreach (AssetReference texture in new[] { properties.AlbedoTexture, properties.MetallicTexture,
-                    properties.RoughnessTexture, properties.NormalTexture, properties.AmbientOcclusionTexture, properties.EmissionTexture })
+                    properties.RoughnessTexture, properties.NormalTexture, properties.AmbientOcclusionTexture, properties.EmissionTexture, properties.HeightTexture })
                 {
                     if (texture.IsEmpty)
                         continue;

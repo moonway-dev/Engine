@@ -505,7 +505,8 @@ public class ShaderUniformLayoutTests
     [Fact]
     public void GiCompositeConstants_MatchesSlangPushConstantSize()
     {
-        Assert.Equal(16, Marshal.SizeOf<GiCompositeConstants>());
+        Assert.Equal(32, Marshal.SizeOf<GiCompositeConstants>());
+        Assert.Equal(16, Marshal.OffsetOf<GiCompositeConstants>(nameof(GiCompositeConstants.Environment)).ToInt32());
         Assert.Equal(0, Marshal.OffsetOf<GiCompositeConstants>(nameof(GiCompositeConstants.Width)).ToInt32());
         Assert.Equal(4, Marshal.OffsetOf<GiCompositeConstants>(nameof(GiCompositeConstants.Height)).ToInt32());
         Assert.Equal(8, Marshal.OffsetOf<GiCompositeConstants>(nameof(GiCompositeConstants.Intensity)).ToInt32());

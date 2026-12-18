@@ -26,6 +26,7 @@ public sealed class EditorContext : IDisposable
     public AnimationClipAssetStore Clips { get; }
     public AnimationLibraryAssetStore Libraries { get; }
     public AssetDatabase? ModelAssets { get; set; }
+    internal RendererModule? TerrainRenderer { get; set; }
     public IEditorObject? SelectedEditorObject { get; private set; }
     public MaterialDocument? SelectedMaterial => SelectedEditorObject as MaterialDocument;
     public AnimationClipDocument? SelectedClip => SelectedEditorObject as AnimationClipDocument;

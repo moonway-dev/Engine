@@ -381,6 +381,7 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
         if (_disposed)
             return;
         _disposed = true;
+        TextureMemoryBudget.Release(this);
         _vk.DestroyImageView(_device.Handle, View, null);
         _vk.DestroyImage(_device.Handle, Handle, null);
         _memory.Free(_allocation);

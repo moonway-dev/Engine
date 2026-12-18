@@ -300,6 +300,7 @@ public sealed class Material : IDisposable
             RoughnessChannel = (uint)RoughnessChannel,
             AmbientOcclusionChannel = (uint)AmbientOcclusionChannel,
             LegacyEmission = LegacyEmission ? 1u : 0u,
+            Padding0 = NormalTexture?.Format == TextureFormat.BC5Unorm ? 1f : 0f,
         };
     }
 

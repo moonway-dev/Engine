@@ -5,7 +5,7 @@ public readonly record struct TerrainDirtyRegion(int MinX, int MinZ, int MaxX, i
 public sealed partial class TerrainData
 {
     private const uint Magic = 0x4E525254;
-    private const int Version = 6;
+    private const int Version = 7;
     public const int LayerCount = 4;
     private const int MaximumSamples = 268_435_456;
     private readonly Dictionary<int, long[,]> _chunkRevisions = [];
@@ -21,7 +21,11 @@ public sealed partial class TerrainData
     private long _paintRevision;
     private long _savedRevision;
     public bool IsModified => _revision != _savedRevision;
-    public void MarkModified() => _savedRevision = -1;
+    public void MarkModified()
+    {
+        _savedRevision = -1;
+        _filePath = null;
+    }
 
     public TerrainData(int width, int depth)
     {
@@ -49,6 +53,7 @@ public sealed partial class TerrainData
             throw new ArgumentOutOfRangeException(nameof(count));
         if (count == WeightLayerCount)
             return;
+        _filePath = null;
         _layerWeights.ResizeLayers(count);
         WeightLayerCount = count;
         MarkRegionDirty(0, 0, AlphamapWidth - 1, AlphamapDepth - 1);
@@ -269,6 +274,8 @@ public sealed partial class TerrainData
         }
         long revision = ++_revision;
         long heightRevision = heightChanged ? ++_heightRevision : _heightRevision;
+        if (heightChanged)
+            TrackHeightPatch(minX, minZ, maxX, maxZ);
         if (_dirtyRegions.Count == 0)
             _dirtyRegions.Add(new TerrainDirtyRegion(minX, minZ, maxX, maxZ, revision));
         else
@@ -412,6 +419,7 @@ public sealed partial class TerrainData
         _layerWeights.Save(writer);
         writer.Flush();
         _savedRevision = _revision;
+        _filePath = null;
     }
 
     public void Load(Stream stream)
@@ -424,6 +432,10 @@ public sealed partial class TerrainData
         AlphamapDepth = loaded.AlphamapDepth;
         _heights = loaded._heights;
         _layerWeights = loaded._layerWeights;
+        _filePath = loaded._filePath;
+        _fileLength = loaded._fileLength;
+        _fileWriteTime = loaded._fileWriteTime;
+        _heightPatches.Clear();
         _revision++;
         _heightRevision++;
         _paintRevision++;
@@ -503,6 +515,13 @@ public sealed partial class TerrainData
                     throw new InvalidDataException("Terrain data contains non-normalized layer weights.");
             }
         }
+        if (version >= 7)
+        {
+            data.ReadPatches(reader);
+            if (stream is FileStream file && file.Position == file.Length)
+                data.RememberFile(file.Name);
+        }
+        data._layerWeights.ClearChanges();
         data._savedRevision = data._revision;
         return data;
     }

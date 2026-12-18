@@ -77,6 +77,7 @@ public sealed class MeshRenderingRulesTests
         typeof(RendererModule).GetField("_lastRtMasterEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(renderer, true);
         List<RayTracingDrawItem> visible = [];
         List<RayTracingDrawItem> traced = [];
+        typeof(RendererModule).GetMethod("PrepareSpatialItems", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(renderer, null);
         typeof(RendererModule).GetMethod("PrepareViewDrawItems", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(renderer, [visible, traced, new Camera(), new Size2D(640, 480)]);
         Assert.Equal(visibleCount, visible.Count);

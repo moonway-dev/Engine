@@ -24,7 +24,7 @@ internal sealed unsafe class D3D12Device : IDevice
     private readonly AutoResetEvent _fenceEvent = new(false);
     private ulong _submitFenceValue;
     private readonly List<(ComPtr<ID3D12GraphicsCommandList> List, ComPtr<ID3D12CommandAllocator> Allocator, ulong Fence)> _pendingCommandBuffers = [];
-    private readonly List<(ComPtr<ID3D12Resource> Resource, ulong Fence, int RenderTarget, int DepthStencil)> _pendingReleases = [];
+    private readonly List<(ComPtr<ID3D12Resource> Resource, ulong Fence, int RenderTarget, int DepthStencil, Action? Completion)> _pendingReleases = [];
     private bool _disposed;
 
     public D3D12Device(ILogger? log, ComPtr<ID3D12Device> device, ComPtr<ID3D12CommandQueue> queue, FeatureInfo features)
@@ -101,8 +101,8 @@ internal sealed unsafe class D3D12Device : IDevice
 
     internal ulong CompletedSubmissions => _submitFence.GetCompletedValue();
 
-    internal void DeferRelease(ComPtr<ID3D12Resource> resource, int renderTargetIndex = -1, int depthStencilIndex = -1) =>
-        _pendingReleases.Add((resource, _submitFenceValue + 1, renderTargetIndex, depthStencilIndex));
+    internal void DeferRelease(ComPtr<ID3D12Resource> resource, int renderTargetIndex = -1, int depthStencilIndex = -1, Action? completion = null) =>
+        _pendingReleases.Add((resource, _submitFenceValue + 1, renderTargetIndex, depthStencilIndex, completion));
 
     internal void CollectReleases(ulong completed)
     {
@@ -126,6 +126,7 @@ internal sealed unsafe class D3D12Device : IDevice
     private void ReleasePending(int index)
     {
         _pendingReleases[index].Resource.Dispose();
+        _pendingReleases[index].Completion?.Invoke();
         if (_pendingReleases[index].RenderTarget >= 0)
             Descriptors.FreeRenderTarget(_pendingReleases[index].RenderTarget);
         if (_pendingReleases[index].DepthStencil >= 0)
@@ -158,7 +159,10 @@ internal sealed unsafe class D3D12Device : IDevice
         };
     }
 
-    public ITexture CreateTexture(in TextureDescription description)
+    public ITexture CreateTexture(in TextureDescription description) =>
+        TextureMemoryBudget.Create(this, description, CreateTextureCore);
+
+    private ITexture CreateTextureCore(TextureDescription description)
     {
         ResourceDesc resourceDescription = D3D12Map.TextureDesc(description);
         bool depth = D3D12Map.IsDepthFormat(description.Format);
@@ -844,9 +848,10 @@ internal sealed unsafe class D3D12Device : IDevice
             allocator.Dispose();
         }
         _pendingCommandBuffers.Clear();
-        foreach ((ComPtr<ID3D12Resource> resource, ulong _, int renderTarget, int depthStencil) in _pendingReleases)
+        foreach ((ComPtr<ID3D12Resource> resource, ulong _, int renderTarget, int depthStencil, Action? completion) in _pendingReleases)
         {
             resource.Dispose();
+            completion?.Invoke();
             if (renderTarget >= 0)
                 Descriptors.FreeRenderTarget(renderTarget);
             if (depthStencil >= 0)

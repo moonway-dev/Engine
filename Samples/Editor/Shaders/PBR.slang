@@ -36,6 +36,9 @@ import Common;
 #endif
 
 [[vk::push_constant]] ModelConstants pushConstants;
+#if defined(MESH_INSTANCING) && MESH_INSTANCING
+[[vk::binding(0, 3)]] StructuredBuffer<ModelConstants> instanceModels;
+#endif
 
 struct FragmentInput
 {
@@ -47,44 +50,49 @@ struct FragmentInput
     float2 uv : TEXCOORD;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     float3 terrainPosition : TERRAIN_POSITION;
+    float3 terrainNormal : TERRAIN_NORMAL;
 #endif
     float4 currentClipPosition : CURRENT_CLIP_POSITION;
     float4 previousClipPosition : PREVIOUS_CLIP_POSITION;
 };
 
 [shader("vertex")]
-FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID)
+FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     morphTerrainVertex(input, vertexId);
 #endif
-    return shadeVertex(input);
+#if defined(MESH_INSTANCING) && MESH_INSTANCING
+    return shadeVertex(input, instanceModels[instanceId]);
+#else
+    return shadeVertex(input, pushConstants);
+#endif
 }
 
 #if defined(VIRTUALIZED_GEOMETRY) && VIRTUALIZED_GEOMETRY
 [shader("vertex")]
 FragmentInput vsVg(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
-    return shadeVertex(loadClusterVertex(vertexId, instanceId));
+    return shadeVertex(loadClusterVertex(vertexId, instanceId), pushConstants);
 }
 #endif
 
-static FragmentInput shadeVertex(VertexInput input)
+static FragmentInput shadeVertex(VertexInput input, ModelConstants transforms)
 {
     FragmentInput output;
-    float4 worldPosition = mul(pushConstants.model, float4(input.position, 1.0));
+    float4 worldPosition = mul(transforms.model, float4(input.position, 1.0));
     output.worldPosition = worldPosition.xyz;
     output.position = mul(camera.viewProjection, worldPosition);
     output.currentClipPosition = output.position;
-    output.previousClipPosition = mul(camera.previousViewProjection, mul(pushConstants.previousModel, float4(input.position, 1.0)));
-    float3x3 modelBasis = (float3x3)pushConstants.model;
+    output.previousClipPosition = mul(camera.previousViewProjection, mul(transforms.previousModel, float4(input.position, 1.0)));
+    float3x3 modelBasis = (float3x3)transforms.model;
     float3 basisX = float3(modelBasis[0][0], modelBasis[1][0], modelBasis[2][0]);
     float3 basisY = float3(modelBasis[0][1], modelBasis[1][1], modelBasis[2][1]);
     float3 basisZ = float3(modelBasis[0][2], modelBasis[1][2], modelBasis[2][2]);
     float3 transformedNormal = cross(basisY, basisZ) * input.normal.x + cross(basisZ, basisX) * input.normal.y + cross(basisX, basisY) * input.normal.z;
     transformedNormal *= determinant(modelBasis) < 0.0 ? -1.0 : 1.0;
     output.normal = dot(transformedNormal, transformedNormal) > 1e-12 ? normalize(transformedNormal) : input.normal;
-    float3 worldTangent = mul((float3x3)pushConstants.model, input.tangent.xyz);
+    float3 worldTangent = mul((float3x3)transforms.model, input.tangent.xyz);
     float3 orthogonalTangent = worldTangent - output.normal * dot(output.normal, worldTangent);
     if (dot(orthogonalTangent, orthogonalTangent) < 1e-8)
     {
@@ -96,6 +104,7 @@ static FragmentInput shadeVertex(VertexInput input)
     output.uv = input.uv * material.uvScale + material.uvOffset;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     output.terrainPosition = input.position;
+    output.terrainNormal = input.normal;
 #endif
     return output;
 }
@@ -144,19 +153,17 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     float3 tangent = normalize(input.tangent - geometryNormal * dot(geometryNormal, input.tangent));
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * input.handedness;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
-    TerrainSurface terrain = sampleTerrain(input.terrainPosition);
+    TerrainSurface terrain = sampleTerrain(input.terrainPosition, normalize(input.terrainNormal));
     float3 tangentNormal = terrain.normal;
 #else
-    float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale);
+    float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale, material.padding0 > 0.5);
 #endif
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
-#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS
-    if (!isFrontFace)
+    if (!isFrontFace && (material.transparent != 0u || material.opacity < 0.999))
     {
         geometryNormal = -geometryNormal;
         normal = -normal;
     }
-#endif
     float3 viewDirection = normalize(camera.cameraPosition - input.worldPosition);
 
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
@@ -166,6 +173,13 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 #endif
     float baseAlpha = material.transparent != 0u || material.opacity < 0.999
         ? saturate(material.opacity * albedoSample.a) : 1.0;
+#if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS
+    if (baseAlpha <= 0.0 || baseAlpha >= 0.999)
+        discard;
+#else
+    if (baseAlpha < 0.999)
+        discard;
+#endif
     float alpha = baseAlpha;
     float3 albedo = material.albedoColor * albedoSample.rgb;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
@@ -208,10 +222,11 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 #endif
 
     float nDotV = saturate(dot(normal, viewDirection));
-    float3 irradiance = irradianceMap.SampleLevel(iblSampler, normal, 0).rgb;
+    float3 environment = environmentLighting(lights, lightGrid);
+    float3 irradiance = irradianceMap.SampleLevel(iblSampler, normal, 0).rgb * environment;
     float3 diffuseIndirect = irradiance * albedo * (1.0 - metallic) / 3.14159265;
     float3 reflectionDirection = reflect(-viewDirection, normal);
-    float3 prefiltered = prefilteredEnvironment.SampleLevel(iblSampler, reflectionDirection, roughness * 6.0).rgb;
+    float3 prefiltered = prefilteredEnvironment.SampleLevel(iblSampler, reflectionDirection, roughness * 6.0).rgb * environment;
     float2 brdf = brdfLut.SampleLevel(iblSampler, float2(nDotV, roughness), 0).rg;
     float3 specularIndirect = prefiltered * (fresnelBase * brdf.x + brdf.y);
     float3 indirect = diffuseIndirect * ambientOcclusion + specularIndirect;

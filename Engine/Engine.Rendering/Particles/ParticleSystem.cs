@@ -105,7 +105,7 @@ public sealed class ParticleSystem : Component
     public bool IsPaused => Runtime.Paused;
     public bool IsStopped => !Runtime.Playing;
     public bool IsEmitting => Runtime.Playing && !Runtime.Paused && Runtime.Emitting;
-    public int ParticleCount => Runtime.Count;
+    public int ParticleCount => Runtime.Count + Runtime.GpuCount;
     public float Time => Runtime.Age;
     public float SimulationTime => Runtime.Age;
 

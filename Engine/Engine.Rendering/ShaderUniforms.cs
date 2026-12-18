@@ -131,7 +131,7 @@ public struct SkyConstants
     private float Padding1;
     public Vector2 Extent;
     public float SunDiscIntensity;
-    private float Padding2;
+    public float EnvironmentIntensity;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -146,7 +146,8 @@ public struct CloudsConstants
     public float Coverage;
     public float Density;
     public Vector2 WindOffset;
-    private Vector2 Padding;
+    public float EnvironmentIntensity;
+    private float Padding;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -247,4 +248,5 @@ public struct GiCompositeConstants
     public uint Height;
     public float Intensity;
     public uint Mode;
+    public Vector4 Environment;
 }

@@ -587,7 +587,7 @@ public class ShaderCompilerTests : IDisposable
             Assert.Equal(DescriptorType.SampledImage, Assert.Single(set.Bindings, item => item.Binding == binding).Type);
         Assert.Equal(DescriptorType.StorageImage, Assert.Single(set.Bindings, binding => binding.Binding == 2).Type);
         Assert.Equal(DescriptorType.Sampler, Assert.Single(set.Bindings, binding => binding.Binding == 6).Type);
-        Assert.Equal(16u, Assert.Single(program.Reflection.PushConstants).Size);
+        Assert.Equal((uint)System.Runtime.InteropServices.Marshal.SizeOf<Engine.Rendering.GiCompositeConstants>(), Assert.Single(program.Reflection.PushConstants).Size);
     }
 
     public static TheoryData<ShaderStage, ShaderStages, uint> RayStages => new()

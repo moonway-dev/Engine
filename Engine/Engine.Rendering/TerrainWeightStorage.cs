@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 
 namespace Engine.Rendering;
@@ -11,10 +12,14 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
         public Dictionary<int, float[]>? Channels;
         public byte[]? Packed;
         public long Access;
+        public long Offset;
+        public int Length;
     }
 
     private readonly Dictionary<int, Block> _blocks = [];
+    private readonly HashSet<int> _changed = [];
     private long _clock;
+    private SafeFileHandle? _source;
     private int Columns => (width + BlockSize - 1) / BlockSize;
     private int Rows => (depth + BlockSize - 1) / BlockSize;
     public int ResidentBlockLimit { get; set; } = 128;
@@ -55,8 +60,13 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
                     return;
                 channels.Add(layer, values = new float[BlockSize * BlockSize]);
             }
-            values[(z % BlockSize) * BlockSize + x % BlockSize] = value;
+            int sampleIndex = z % BlockSize * BlockSize + x % BlockSize;
+            if (values[sampleIndex] == value)
+                return;
+            values[sampleIndex] = value;
+            _changed.Add(key);
             block.Packed = null;
+            block.Length = 0;
         }
     }
 
@@ -64,7 +74,7 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
     {
         block.Access = ++_clock;
         if (block.Channels is null)
-            block.Channels = Unpack(block.Packed!, layers);
+            block.Channels = Unpack(block.Packed ?? ReadBlock(block), layers);
         if ((_clock & 4095) == 0)
             Trim(block);
         return block.Channels;
@@ -99,7 +109,8 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
         foreach (Block block in _blocks.Values.Where(block => block != keep && block.Channels is not null)
                      .OrderBy(block => block.Access).Take(remove))
         {
-            block.Packed ??= Pack(block.Channels!);
+            if (block.Length == 0)
+                block.Packed ??= Pack(block.Channels!);
             block.Channels = null;
         }
     }
@@ -130,6 +141,19 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
         }
     }
 
+    internal Dictionary<int, int[]> GetBlockGroups()
+    {
+        Dictionary<int, int[]> result = new(_blocks.Count);
+        foreach ((int key, Block block) in _blocks)
+        {
+            Dictionary<int, float[]> channels = Acquire(block);
+            result.Add(key, channels.Where(channel => channel.Value.Any(value => value >= 0.5f / 255f))
+                .Select(channel => channel.Key / 4).Distinct().Order().ToArray());
+        }
+        Trim();
+        return result;
+    }
+
     public int[] ActiveLayers()
     {
         HashSet<int> active = [0];
@@ -145,10 +169,10 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
         writer.Write(_blocks.Count);
         foreach ((int key, Block block) in _blocks.OrderBy(pair => pair.Key))
         {
-            block.Packed ??= Pack(block.Channels!);
+            byte[] bytes = block.Packed ?? (block.Length > 0 ? ReadBlock(block) : (block.Packed = Pack(block.Channels!)));
             writer.Write(key);
-            writer.Write(block.Packed.Length);
-            writer.Write(block.Packed);
+            writer.Write(bytes.Length);
+            writer.Write(bytes);
         }
         Trim();
     }
@@ -158,6 +182,11 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
         if (reader.ReadInt32() != BlockSize)
             throw new InvalidDataException("Unsupported terrain weight block size.");
         TerrainWeightStorage storage = new(width, depth, layers);
+        if (reader.BaseStream is FileStream { CanSeek: true } source && File.Exists(source.Name))
+        {
+            storage._source = File.OpenHandle(source.Name, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, FileOptions.RandomAccess);
+        }
         int count = reader.ReadInt32();
         int maximum = checked(storage.Columns * storage.Rows);
         if (count < 0 || count > maximum)
@@ -167,13 +196,74 @@ internal sealed class TerrainWeightStorage(int width, int depth, int layers)
             int key = reader.ReadInt32(), length = reader.ReadInt32();
             if ((uint)key >= (uint)maximum || length < 1 || (long)length > (long)layers * (BlockSize * BlockSize * 4 + 8) + 1024)
                 throw new InvalidDataException("Invalid terrain weight block.");
-            byte[] bytes = reader.ReadBytes(length);
-            if (bytes.Length != length)
-                throw new EndOfStreamException();
-            if (!storage._blocks.TryAdd(key, new Block { Packed = bytes }))
+            Block block = new();
+            if (storage._source is not null)
+            {
+                long offset = reader.BaseStream.Position;
+                if (length > reader.BaseStream.Length - offset)
+                    throw new EndOfStreamException();
+                block.Offset = offset;
+                block.Length = length;
+                reader.BaseStream.Position = offset + length;
+            }
+            else
+            {
+                block.Packed = reader.ReadBytes(length);
+                if (block.Packed.Length != length)
+                    throw new EndOfStreamException();
+            }
+            if (!storage._blocks.TryAdd(key, block))
                 throw new InvalidDataException("Duplicate terrain weight block.");
         }
         return storage;
+    }
+
+    internal bool HasChanges => _changed.Count != 0;
+    internal void ClearChanges() => _changed.Clear();
+
+    internal void WriteChanges(BinaryWriter writer)
+    {
+        writer.Write(_changed.Count);
+        foreach (int key in _changed.Order())
+        {
+            Block block = _blocks[key];
+            block.Packed ??= Pack(block.Channels!);
+            writer.Write(key);
+            writer.Write(block.Packed.Length);
+            writer.Write(block.Packed);
+        }
+    }
+
+    internal void ReadChanges(BinaryReader reader)
+    {
+        int count = reader.ReadInt32();
+        int maximum = checked(Columns * Rows);
+        if (count < 0 || count > maximum)
+            throw new InvalidDataException("Invalid terrain patch block count.");
+        HashSet<int> keys = [];
+        for (int i = 0; i < count; i++)
+        {
+            int key = reader.ReadInt32(), length = reader.ReadInt32();
+            if ((uint)key >= (uint)maximum || !keys.Add(key) || length < 1
+                || length > reader.BaseStream.Length - reader.BaseStream.Position
+                || length > (long)layers * (BlockSize * BlockSize * 4 + 8) + 1024)
+                throw new InvalidDataException("Invalid terrain patch block.");
+            _blocks[key] = new Block { Packed = reader.ReadBytes(length) };
+        }
+    }
+
+    private byte[] ReadBlock(Block block)
+    {
+        byte[] bytes = new byte[block.Length];
+        int read = 0;
+        while (read < bytes.Length)
+        {
+            int count = RandomAccess.Read(_source!, bytes.AsSpan(read), block.Offset + read);
+            if (count == 0)
+                throw new EndOfStreamException();
+            read += count;
+        }
+        return bytes;
     }
 
     private static byte[] Pack(Dictionary<int, float[]> channels)

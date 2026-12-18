@@ -11,6 +11,7 @@ struct GiCompositeConstants
     uint2 extent;
     float intensity;
     uint mode;
+    float4 environment;
 };
 [[vk::push_constant]] GiCompositeConstants constants;
 
@@ -41,7 +42,7 @@ void csMain(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     float intensity = max(constants.intensity, 0.0);
-    float3 sky = irradianceMap.SampleLevel(iblSampler, normalize(normal), 0).rgb * (1.0 / 3.14159265);
+    float3 sky = irradianceMap.SampleLevel(iblSampler, normalize(normal), 0).rgb * constants.environment.rgb * (1.0 / 3.14159265);
     float3 skyContribution = min(max(color.rgb, 0.0), sky * material.rgb * material.a);
     float3 bounce = max(gi.rgb, 0.0) * material.rgb * intensity;
     compositeOutput[pixel] = float4(max(color.rgb - skyContribution * saturate(gi.a * intensity), 0.0) + bounce, color.a);

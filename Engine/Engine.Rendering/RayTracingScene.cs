@@ -97,6 +97,10 @@ public sealed class RayTracingScene : IDisposable
         internal IBuffer? Terrains;
         internal byte[] TerrainLayerBytes = [];
         internal byte[] TerrainBytes = [];
+        internal ShadingInput[] ShadingInputs = [];
+        internal ShadingInput[] ShadingScratch = [];
+        internal int ShadingInputCount = -1;
+        internal long SamplingRevision = -1;
         internal void ClearShadingSets()
         {
             foreach (ShadingSet set in _shadingSets.Values)
@@ -635,10 +639,50 @@ public sealed class RayTracingScene : IDisposable
         }
     }
 
+    internal readonly record struct ShadingInput(Mesh Mesh, Matrix4x4 Model, Material Source, MaterialData Material,
+        MaterialTextureSet Textures, TerrainMaterialResources? Terrain);
+
+    private static bool ShadingInputsEqual(FrameResources frame, int count)
+    {
+        if (frame.ShadingInputCount != count)
+            return false;
+        for (int i = 0; i < count; i++)
+        {
+            ref ShadingInput current = ref frame.ShadingScratch[i];
+            ref ShadingInput previous = ref frame.ShadingInputs[i];
+            if (current.Mesh != previous.Mesh || current.Source != previous.Source || !current.Model.Equals(previous.Model)
+                || current.Textures != previous.Textures || current.Terrain != previous.Terrain
+                || !StructuredMaterialEquals(in current, in previous))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool StructuredMaterialEquals(in ShadingInput current, in ShadingInput previous)
+    {
+        MaterialData left = current.Material, right = previous.Material;
+        return MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref left, 1))
+            .SequenceEqual(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref right, 1)));
+    }
+
     private void PrepareShading(FrameResources frame, RayTracingDrawItem[] items, Mesh[] meshes, ReadOnlySpan<Matrix4x4> models)
     {
-        if (frame.Vertices is null || frame.Indices is null || !frame.ShadingMeshOrder.SequenceEqual(meshes))
+        bool geometryChanged = frame.Vertices is null || frame.Indices is null || !frame.ShadingMeshOrder.SequenceEqual(meshes);
+        if (geometryChanged)
             PrepareShadingGeometry(frame, meshes);
+        if (frame.ShadingScratch.Length < items.Length)
+            Array.Resize(ref frame.ShadingScratch, Math.Max(items.Length, frame.ShadingScratch.Length * 2));
+        for (int i = 0; i < items.Length; i++)
+        {
+            RenderItem item = items[i].Item;
+            frame.ShadingScratch[i] = new ShadingInput(items[i].Mesh, models[i], item.Material, item.Material.ToData(),
+                item.TerrainMaterials is null ? item.Material.ResolveTextures(_defaults) : default, item.TerrainMaterials);
+        }
+        frame.TerrainHostWritten = false;
+        if (!geometryChanged && frame.SamplingRevision == TextureSampling.Revision && ShadingInputsEqual(frame, items.Length))
+            return;
+        if (frame.SamplingRevision != TextureSampling.Revision) frame.ClearShadingSets();
+        frame.SamplingRevision = TextureSampling.Revision;
         Dictionary<TerrainMaterialResources, uint> terrainIndices = PrepareTerrainShading(frame, items);
         List<ITexture> textures = [];
         RayTracingMaterialTexturePool texturePool = new(_materialTextureCapacity);
@@ -651,7 +695,7 @@ public sealed class RayTracingScene : IDisposable
                 ? texturePool.Assign(item.Material) : ((uint)texturePool.DefaultTextureOffset, false);
             if (allocateTextures)
             {
-                MaterialTextureSet materialTextures = item.Material.ResolveTextures(_defaults);
+                MaterialTextureSet materialTextures = frame.ShadingScratch[index].Textures;
                 textures.Add(materialTextures.Albedo);
                 textures.Add(materialTextures.Metallic);
                 textures.Add(materialTextures.Roughness);
@@ -661,10 +705,13 @@ public sealed class RayTracingScene : IDisposable
             }
             (uint vertexOffset, uint indexOffset) = frame.ShadingOffsets[draw.Mesh];
             Matrix4x4 model = models[index];
+            MaterialData material = frame.ShadingScratch[index].Material;
+            if (textureOffset == texturePool.DefaultTextureOffset)
+                material.Padding0 = 0f;
             surfaces[index] = new RayTracingSurfaceData
             {
                 Model = model, InverseModel = model.Invert(), VertexOffset = vertexOffset,
-                IndexOffset = indexOffset, TextureOffset = textureOffset, Material = item.Material.ToData(),
+                IndexOffset = indexOffset, TextureOffset = textureOffset, Material = material,
                 Padding = item.TerrainMaterials is { } terrain ? terrainIndices[terrain] + 1u : 0u,
             };
         }
@@ -688,6 +735,8 @@ public sealed class RayTracingScene : IDisposable
             frame.SurfacesHostWritten = WriteDynamic(surfaceBuffer, surfaceBytes);
             frame.SurfaceData = surfaces;
         }
+        (frame.ShadingInputs, frame.ShadingScratch) = (frame.ShadingScratch, frame.ShadingInputs);
+        frame.ShadingInputCount = items.Length;
     }
 
     private Dictionary<TerrainMaterialResources, uint> PrepareTerrainShading(FrameResources frame, RayTracingDrawItem[] items)
@@ -730,6 +779,7 @@ public sealed class RayTracingScene : IDisposable
                 layer.Normal = Remap(layer.Normal);
                 layer.AmbientOcclusion = Remap(layer.AmbientOcclusion);
                 layer.Emission = Remap(layer.Emission);
+                layer.Height = Remap(layer.Height);
                 layers.Add(layer);
             }
         }

@@ -25,37 +25,57 @@ float4 sampleRayTerrainTexture(uint reference, float2 uv, float footprint)
     return terrainTextures[bank].SampleLevel(materialSampler, float3(uv, float(reference & 65535u)), mip);
 }
 
-TerrainSurface sampleRayTerrain(uint index, float3 position, float footprint)
+float4 sampleRayTerrainProjected(uint reference, float3 position, float3 axes, float4 mapping, float variation, float footprint)
+{
+    float4 result = float4(0.0);
+    for (uint axis = 0u; axis < 3u; axis++)
+    {
+        if (axes[axis] <= 0.0)
+            continue;
+        float2 uv = terrainProjectionUv(position, axis) * mapping.xy + mapping.zw;
+        float4 value = sampleRayTerrainTexture(reference, uv, footprint);
+        if (variation > 0.0)
+            value = lerp(value, sampleRayTerrainTexture(reference, terrainRotateUv(uv) + float2(0.314, 0.617), footprint * 0.73), terrainVariation(uv, variation));
+        result += value * axes[axis];
+    }
+    return result;
+}
+
+TerrainSurface sampleRayTerrain(uint index, float3 position, float3 normal, float footprint)
 {
     RayTracingTerrainData terrain = terrains[index];
     TerrainLayerConstants parameters = terrain.parameters;
     TerrainSurface result = (TerrainSurface)0;
     float2 weightUv = terrainWeightUv(position.xz, parameters);
+    float3 axes = terrainProjection(normal, parameters.surface.y);
+    float slope = terrainSlopeBlend(normal, parameters);
     float total = 0.0;
     [loop]
     for (uint groupIndex = 0u; groupIndex < (parameters.layerCount + 3u) / 4u; groupIndex++)
     {
         float4 group = float4(0.0);
         if (parameters.autoTexture.w < 0.5)
-            group = terrainTextures[NonUniformResourceIndex(terrain.weightTexture)].SampleLevel(materialSampler, float3(weightUv, float(groupIndex)), 0.0);
+            group = terrainSampleWeightGroup(terrainTextures[NonUniformResourceIndex(terrain.weightTexture)], materialSampler, weightUv, groupIndex, parameters);
         [unroll]
         for (uint channel = 0u; channel < 4u; channel++)
         {
             uint layer = groupIndex * 4u + channel;
             float weight = parameters.autoTexture.w > 0.5 ? terrainHeightWeight(position.y, layer, parameters) : group[channel];
+            weight = lerp(weight, layer == uint(parameters.slope.z) ? 1.0 : 0.0, slope);
             [branch]
             if (layer >= parameters.layerCount || weight <= 0.0)
                 continue;
             TerrainLayerData properties = terrainLayers[terrain.layerOffset + layer];
-            float2 uv = position.xz * properties.uvScaleOffset.xy + properties.uvScaleOffset.zw;
             float uvFootprint = footprint * max(abs(properties.uvScaleOffset.x), abs(properties.uvScaleOffset.y));
+            if (parameters.surface.x > 0.0)
+                weight = terrainMicroWeight(weight, sampleRayTerrainProjected(properties.textures1.w, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint).r, parameters.surface.x);
             accumulateTerrain(result, properties, position, weight,
-                sampleRayTerrainTexture(properties.textures0.x, uv, uvFootprint),
-                sampleRayTerrainTexture(properties.textures0.y, uv, uvFootprint),
-                sampleRayTerrainTexture(properties.textures0.z, uv, uvFootprint),
-                sampleRayTerrainTexture(properties.textures0.w, uv, uvFootprint),
-                sampleRayTerrainTexture(properties.textures1.x, uv, uvFootprint),
-                sampleRayTerrainTexture(properties.textures1.y, uv, uvFootprint));
+                sampleRayTerrainProjected(properties.textures0.x, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint),
+                sampleRayTerrainProjected(properties.textures0.y, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint),
+                sampleRayTerrainProjected(properties.textures0.z, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint),
+                sampleRayTerrainProjected(properties.textures0.w, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint),
+                sampleRayTerrainProjected(properties.textures1.x, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint),
+                sampleRayTerrainProjected(properties.textures1.y, position, axes, properties.uvScaleOffset, parameters.surface.z, uvFootprint));
             total += weight;
         }
     }

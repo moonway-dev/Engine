@@ -16,6 +16,10 @@ public sealed partial class RendererModule : IUpdatableModule
     private readonly string _shaderDirectory;
     private readonly List<RenderItem> _items = [];
     private readonly List<Light> _lights = [];
+    private readonly Light[] _prefabPreviewLights =
+    [
+        Light.Directional(new Vector3(-0.45f, -0.8f, 0.55f), new Vector3(1f, 0.98f, 0.94f), 1.25f),
+    ];
     private readonly List<ShadowCasterBounds> _shadowCasterBounds = [];
     private readonly List<Light> _sceneLightBuffer = [];
     private readonly List<MeshRenderer> _activeComponentKeys = [];
@@ -610,6 +614,8 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public IReadOnlyList<Light> Lights => _lights;
 
+    public bool PrefabPreviewLightingEnabled { get; set; }
+
     public IReadOnlyList<Light> ActiveLights => _activeLights;
 
     public TextureFormat OverlayFormat => TextureFormat.B8G8R8A8Srgb;
@@ -1027,6 +1033,7 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderInterpolationAlpha = interpolationAlpha;
         _skipOverlayThisFrame = false;
         DrawnObjects = 0;
+        InstancedDrawCalls = 0;
         CulledObjects = 0;
         SceneDrawnTriangleCount = 0;
         GameDrawnTriangleCount = 0;
@@ -1093,6 +1100,7 @@ public sealed partial class RendererModule : IUpdatableModule
             frameSet.Dispose();
         _frameSets[_activeFrameSlot].Clear();
         _uniformRing!.BeginFrame(_activeFrameSlot);
+        PrepareGpuParticles();
         BeginVirtualizedGeometryFrame(_activeFrameSlot, _frameSets.Length);
         if (_editorMode && !SceneViewVisible)
         {
@@ -1138,17 +1146,20 @@ public sealed partial class RendererModule : IUpdatableModule
         _sceneRtDrawItems.Clear();
         _gameRtDrawItems.Clear();
         _texturePixelDemands.Clear();
+        PrepareSpatialItems();
         if (!_editorMode || SceneViewVisible)
         {
             Camera sceneCamera = _editorMode ? EditorCamera : Camera;
             PrepareViewDrawItems(_scenePreparedDrawItems, _sceneRtDrawItems, sceneCamera, _lastTargetExtent);
             PrepareVirtualizedGeometry(_scenePreparedDrawItems, gameView: false, sceneCamera, _lastTargetExtent);
+            PrepareHiZ(sceneCamera, _lastTargetExtent, _scenePreparedDrawItems, false);
         }
         if (_editorMode && GameViewVisible && _gameCameraPresent)
         {
             Size2D gameExtent = _gameRenderExtent;
             PrepareViewDrawItems(_gamePreparedDrawItems, _gameRtDrawItems, Camera, gameExtent);
             PrepareVirtualizedGeometry(_gamePreparedDrawItems, gameView: true, Camera, gameExtent);
+            PrepareHiZ(Camera, gameExtent, _gamePreparedDrawItems, true);
         }
         if (TextureResidencyRequested is { } textureDemand)
             foreach ((ITexture texture, float pixels) in _texturePixelDemands)
@@ -1458,7 +1469,10 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderGraphPass shadowPass = _graph!.AddGraphicsPass("SceneShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentShadowData, gameView: false));
         _graph.WritesDepth(shadowPass, _shadowDepth!, clear: true, 1f);
 
+        _graph.AddComputePass("ParticleSimulation", (commands, _) => ExecuteGpuParticles(commands));
+        _graph.AddComputePass("ClusterSelection", (commands, _) => ExecuteClusterSelection(commands));
         _graph.AddComputePass("ClusterSkinning", (commandBuffer, _) => ExecuteClusterSkinningPass(commandBuffer));
+        _graph.AddComputePass("SceneHiZ", (commands, _) => ExecuteHiZ(commands, false));
         _forwardPass = _graph.AddGraphicsPass("ForwardPass", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, sceneExtent));
         _sceneClusterLists = AddClusterLightCullPass(_forwardPass, sceneExtent, gameView: false);
         AddForwardHdr(_forwardPass, _hdrTarget!, _mainDepth!, gameView: false);
@@ -1642,6 +1656,7 @@ public sealed partial class RendererModule : IUpdatableModule
             RenderGraphPass gameShadowPass = _graph.AddGraphicsPass("GameShadows", (commandBuffer, _) => ExecuteShadowPass(commandBuffer, _currentGameShadowData, gameView: true));
             _graph.WritesDepth(gameShadowPass, _gameShadowDepth!, clear: true, 1f);
             gameShadowPass.ShouldExecute = () => GameViewVisible && _gameCameraPresent && ShouldRenderShadowAtlas(_currentGameShadowData, gameView: true);
+            _graph.AddComputePass("GameHiZ", (commands, _) => ExecuteHiZ(commands, true));
             _gameForwardPass = _graph.AddGraphicsPass("GameForward", (commandBuffer, _) => ExecuteForwardPass(commandBuffer, _gameRenderExtent, _gameCameraAllocation));
             _gameClusterLists = AddClusterLightCullPass(_gameForwardPass, _gameDepth!.Description.Extent, gameView: true);
             AddForwardHdr(_gameForwardPass, _gameHdrTarget!, _gameDepth!, gameView: true);
@@ -1993,15 +2008,17 @@ public sealed partial class RendererModule : IUpdatableModule
 
         Dictionary<RenderItem, Matrix4x4> previousModels = gameView ? _gamePreviousModels : _scenePreviousModels;
         IReadOnlyList<RayTracingDrawItem> preparedDrawItems = gameView ? _gamePreparedDrawItems : _scenePreparedDrawItems;
+        if (!transparent) PrepareMeshBatches(gameView, preparedDrawItems);
         List<(RayTracingDrawItem Draw, float Depth)> transparentItems = _transparentItems;
         transparentItems.Clear();
         bool geometryPipelineBound = false;
         Vector3 sortOrigin = gameView ? _gameSkyCameraPosition : _sceneSkyCameraPosition;
+        Vector3 sortForward = (gameView || !_editorMode ? Camera : EditorCamera).Forward;
         foreach (RayTracingDrawItem preparedDraw in preparedDrawItems)
         {
             RenderItem renderItem = preparedDraw.Item;
             Mesh drawMesh = preparedDraw.Mesh;
-            if (IsTransparentMaterial(renderItem.Material) != transparent)
+            if (transparent ? !IsTransparentMaterial(renderItem.Material) : !RendersOpaqueCoverage(renderItem.Material))
                 continue;
             DrawnObjects++;
             bool hasVirtualGeometryDraw = VirtualGeometryDrawsFor(gameView, renderItem, out VirtualGeometryDraw virtualGeometry);
@@ -2017,10 +2034,10 @@ public sealed partial class RendererModule : IUpdatableModule
                 GameDrawnObjects++;
                 GameDrawnTriangleCount += drawnTriangles;
             }
-            if (IsTransparentMaterial(renderItem.Material))
+            if (transparent)
             {
                 Vector3 center = Vector3.TransformPoint((drawMesh.BoundsMin + drawMesh.BoundsMax) * 0.5f, renderItem.ModelMatrix);
-                transparentItems.Add((preparedDraw, Vector3.DistanceSquared(sortOrigin, center)));
+                transparentItems.Add((preparedDraw, Vector3.Dot(center - sortOrigin, sortForward)));
                 continue;
             }
             if (renderItem.Material.ParamsDirty)
@@ -2028,6 +2045,15 @@ public sealed partial class RendererModule : IUpdatableModule
                 MaterialData materialData = renderItem.Material.ToData();
                 _device!.UploadBufferData(renderItem.Material.ParamsBuffer, StructuredSpan(in materialData));
                 renderItem.Material.ParamsDirty = false;
+            }
+            if (!transparent && TryDrawMeshBatch(commandBuffer, renderItem, drawMesh, gameView, rtActive, ssgiActive,
+                cameraAllocation, shadowAllocation, shadowDepth, previousModels))
+            {
+                commandBuffer.BindGraphicsPipeline(pipeline);
+                commandBuffer.BindDescriptorSet(frameSet, 0);
+                boundTerrainProgram = null;
+                geometryPipelineBound = false;
+                continue;
             }
             if (!transparent && _terrainMaterialItems.TryGetValue(renderItem, out TerrainMaterialResources? terrainResources))
             {
@@ -2102,7 +2128,8 @@ public sealed partial class RendererModule : IUpdatableModule
             }
             commandBuffer.BindDescriptorSet(GetMaterialSet(renderItem.Material, program, virtualGeometry: false), 1);
             commandBuffer.PushConstants(StructuredSpan(in constants), _pbrPushStages);
-            drawMesh.Draw(commandBuffer);
+            if (!DrawWithOcclusion(commandBuffer, renderItem, drawMesh, gameView))
+                drawMesh.Draw(commandBuffer);
             (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
         }
         if (transparentItems.Count > 0)
@@ -2222,6 +2249,9 @@ public sealed partial class RendererModule : IUpdatableModule
         item.Mesh.HasVirtualizedGeometry && ClusterProxyResolver?.Invoke(item.Mesh) is { } proxy
             ? proxy
             : item.Mesh;
+
+    private static bool RendersOpaqueCoverage(Material material) =>
+        !IsTransparentMaterial(material) || material.Opacity >= 0.999f;
 
     private static bool IsTransparentMaterial(Material material) =>
         material is not null && (material.Transparent || material.Opacity < 0.999f);
@@ -2555,7 +2585,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 commandBuffer.BindDescriptorSet(vgMaterial, 1);
                 commandBuffer.BindDescriptorSet(draw.RtPrepassSet!, 2);
                 commandBuffer.PushConstants(StructuredSpan(in modelConstants), vgProgram.Reflection.PushConstants[0].Stages);
-                commandBuffer.Draw(draw.VertexCount, draw.InstanceCount);
+                IssueClusterDraw(commandBuffer, draw);
                 continue;
             }
             IDescriptorSet? materialSet = giSurface ? renderItem.Material.RtGiPrepassSet : renderItem.Material.RtPrepassSet;
@@ -2852,10 +2882,22 @@ public sealed partial class RendererModule : IUpdatableModule
     private void PrepareViewDrawItems(List<RayTracingDrawItem> drawItems, List<RayTracingDrawItem> rtItems, Camera camera, Size2D extent)
     {
         Matrix4x4 viewProjection = camera.ViewProjection;
-        foreach (RenderItem renderItem in AllSceneItems())
+        rtItems.AddRange(_spatialRtItems);
+        _spatialVisible.Clear();
+        if (_spatialNodes.Count != 0)
+            CollectSpatialItems(0, viewProjection);
+        _spatialVisible.Sort(static (left, right) => left.Order.CompareTo(right.Order));
+        foreach (SpatialItem candidate in _spatialVisible)
         {
-            if (renderItem.RenderingMode == MeshRenderingMode.Off)
+            RenderItem renderItem = candidate.Item;
+            float expansion = VirtualGeometryBoundsExpansion(VirtualizedGeometry, renderItem.Material);
+            Vector3 boundsPadding = new(expansion, expansion, expansion);
+            if (!FrustumCulling.IsVisible(renderItem.Mesh.BoundsMin - boundsPadding,
+                    renderItem.Mesh.BoundsMax + boundsPadding, viewProjection * renderItem.ModelMatrix))
+            {
+                CulledObjects++;
                 continue;
+            }
             RayTracingDrawItem draw = new(renderItem, renderItem.Mesh);
             if (renderItem.TerrainDetail is { } detail)
             {
@@ -2865,21 +2907,6 @@ public sealed partial class RendererModule : IUpdatableModule
                     TerrainMorphOffsets = selection.Offsets,
                     TerrainMorph = selection.Morph,
                 };
-            }
-            if (_lastRtMasterEnabled && !IsTransparentMaterial(renderItem.Material))
-            {
-                rtItems.Add(new RayTracingDrawItem(renderItem, ProxyMeshOf(renderItem)));
-                RequestRayTextureResidency(renderItem);
-            }
-            if (!renderItem.RenderingMode.RendersCamera())
-                continue;
-            float expansion = VirtualGeometryBoundsExpansion(VirtualizedGeometry, renderItem.Material);
-            Vector3 boundsPadding = new(expansion, expansion, expansion);
-            if (!FrustumCulling.IsVisible(renderItem.Mesh.BoundsMin - boundsPadding,
-                    renderItem.Mesh.BoundsMax + boundsPadding, viewProjection * renderItem.ModelMatrix))
-            {
-                CulledObjects++;
-                continue;
             }
             RequestVisibleTextureResidency(renderItem, camera, extent);
             drawItems.Add(draw);
@@ -2994,6 +3021,7 @@ public sealed partial class RendererModule : IUpdatableModule
             Height = (uint)extent.Height,
             Intensity = ScreenSpaceGIIntensity,
             Mode = rtTrace is null ? 0u : rtActive ? 1u : 2u,
+            Environment = new Vector4(EnvironmentLightRadiance(), 0),
         };
         commandBuffer.PushConstants(StructuredSpan(in constants), ShaderStages.Compute);
         commandBuffer.Dispatch((uint)(extent.Width + 7) / 8, (uint)(extent.Height + 7) / 8);
@@ -3079,6 +3107,7 @@ public sealed partial class RendererModule : IUpdatableModule
             SunDirection = _sunDirection,
             Extent = new Vector2(extent.Width, extent.Height),
             SunDiscIntensity = 1f,
+            EnvironmentIntensity = EnvironmentLightIntensity(),
         };
         commandBuffer.BindGraphicsPipeline(pipeline ?? _skyPipeline);
         commandBuffer.SetViewport(new Viewport(0f, 0f, extent.Width, extent.Height, 0f, 1f));
@@ -4080,6 +4109,8 @@ public sealed partial class RendererModule : IUpdatableModule
         }
         _lights.Clear();
         _lights.AddRange(sceneLights);
+        if (PrefabPreviewLightingEnabled)
+            _lights.AddRange(_prefabPreviewLights);
         List<MeshRenderer> componentKeys = _activeComponentKeys;
         componentKeys.Clear();
         foreach (MeshRenderer component in _sceneItems.Keys)
@@ -4355,9 +4386,9 @@ public sealed partial class RendererModule : IUpdatableModule
         material.MetallicChannel = properties.MetallicChannel;
         material.RoughnessChannel = properties.RoughnessChannel;
         material.AmbientOcclusionChannel = properties.AmbientOcclusionChannel;
-        material.ParamsDirty |= !oldData.Equals(material.ToData());
         if (texturesChanged)
             ApplyMaterialTextures(references, material);
+        material.ParamsDirty |= !oldData.Equals(material.ToData());
         _sceneMaterialStates[stateKey] = state;
     }
 
@@ -4452,6 +4483,22 @@ public sealed partial class RendererModule : IUpdatableModule
         Mesh mesh = MeshResolver(component.ResourceKey) ?? throw new InvalidOperationException($"Mesh '{component.ResourceKey}' could not be resolved.");
         component.Mesh = mesh;
         return mesh;
+    }
+
+    private float EnvironmentLightIntensity() =>
+        Vector3.Dot(EnvironmentLightRadiance(), new Vector3(0.2126f, 0.7152f, 0.0722f));
+
+    private Vector3 EnvironmentLightRadiance()
+    {
+        Vector3 radiance = Vector3.Zero;
+        for (int index = 0; index < _directionalLightCount; index++)
+        {
+            Light light = _activeLights[index];
+            radiance += light.Color * light.Intensity;
+        }
+        if (_directionalLightCount > 0)
+            radiance /= _directionalLightCount;
+        return Vector3.Min(radiance, Vector3.One);
     }
 
     private void UpdateLights()
@@ -4988,6 +5035,10 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtFilterPipeline = null;
         _rtCompositePipeline?.Dispose();
         _rtCompositePipeline = null;
+        _terrainSmoothPipeline?.Dispose();
+        _terrainSmoothProgram?.Dispose();
+        DisposeHiZ();
+        DisposeMeshBatches();
         DisposeVirtualizedGeometry();
         _pbrRtPipeline?.Dispose();
         _pbrRtTransparentPipeline?.Dispose();

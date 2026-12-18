@@ -132,7 +132,7 @@ public sealed partial class RendererModule
                 {
                     Color = new Vector4(properties.AlbedoColor * draw.Tint.ToVector3(), properties.Opacity * draw.Tint.A),
                     Surface = new Vector4(properties.NormalScale, properties.Roughness, properties.Metallic, 0f),
-                    Sun = new Vector4(_sunDirection, 0f),
+                    Sun = new Vector4(_sunDirection, material.Normal?.Format == TextureFormat.BC5Unorm ? 1f : 0f),
                 };
                 commands.PushConstants(StructuredSpan(in push), ShaderStages.Fragment);
                 boundSet = set;

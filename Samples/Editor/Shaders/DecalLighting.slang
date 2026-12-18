@@ -44,7 +44,7 @@ float3 shadeDecal(float3 worldPosition, float3 geometryNormal, float3 normal, fl
     float3 diffuse = irradianceMap.SampleLevel(iblSampler, normal, 0).rgb * albedo * (1.0 - metallic) / 3.14159265;
     float3 reflected = prefilteredEnvironment.SampleLevel(iblSampler, reflect(-viewDirection, normal), roughness * 6.0).rgb;
     float2 brdf = brdfLut.SampleLevel(iblSampler, float2(ndv, roughness), 0).rg;
-    return direct + diffuse + reflected * (f0 * brdf.x + brdf.y);
+    return direct + (diffuse + reflected * (f0 * brdf.x + brdf.y)) * environmentLighting(lights, lightGrid);
 }
 
 float3 shadeSurfaceDecal(float3 worldPosition, float3 geometryNormal, float3 decalNormal, float3 viewDirection, float3 decalAlbedo, float decalMetallic, float decalRoughness, float alpha, float2 pixel)

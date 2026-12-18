@@ -325,6 +325,8 @@ internal sealed unsafe class D3D11Texture : ITexture
         if (_disposed)
             return;
         _disposed = true;
+        TextureSampling.Release(this);
+        TextureMemoryBudget.Release(this);
         _depthStencil.Dispose();
         _readOnlyDepthStencil.Dispose();
         _renderTarget.Dispose();

@@ -45,6 +45,7 @@ void rayGen()
     uint sampleCount = rtSampleCount(view, 1u);
     uint maximumBounces = view.reflectionQuality.w >= 0.75 ? 2u : 1u;
     float3 radiance = float3(0.0);
+    float3 environment = environmentLighting(lights, grid);
     float hitDistance = 0.0;
     for (uint sample = 0; sample < sampleCount; sample++)
     {
@@ -54,15 +55,17 @@ void rayGen()
         ray.TMin = normalOffset;
         ray.TMax = max(view.cameraPositionAndMaxDistance.w, ray.TMin * 2.0);
         float3 throughput = float3(1.0);
+        float footprint = 0.0;
         for (uint bounce = 0; bounce < maximumBounces; bounce++)
         {
             RtHitPayload hit = (RtHitPayload)0;
+            hit.footprint = footprint;
             TraceRay(scene, RAY_FLAG_FORCE_OPAQUE, RtSurfaceRayMask, 0, 0, 0, ray, hit);
             if (bounce == 0u)
                 hitDistance += hit.distance >= 0.0 ? hit.distance : ray.TMax;
             if (hit.distance < 0.0)
             {
-                radiance += throughput * prefilteredEnvironment.SampleLevel(iblSampler, ray.Direction, 0).rgb;
+                radiance += throughput * prefilteredEnvironment.SampleLevel(iblSampler, ray.Direction, 0).rgb * environment;
                 break;
             }
             float3 hitView = -ray.Direction;
@@ -70,12 +73,12 @@ void rayGen()
             float2 brdf = brdfLut.SampleLevel(iblSampler, float2(saturate(dot(hit.normal, hitView)), hit.roughness), 0).rg;
             float3 specularResponse = fresnelBase * brdf.x + brdf.y;
             float3 diffuse = irradianceMap.SampleLevel(iblSampler, hit.normal, 0).rgb
-                * hit.albedo * (1.0 - hit.metallic) * hit.ambientOcclusion / 3.14159265;
+                * hit.albedo * (1.0 - hit.metallic) * hit.ambientOcclusion * environment / 3.14159265;
             radiance += throughput * (rtDirectLighting(hit, hitView, state, false) + diffuse + hit.emission);
             if (bounce + 1u >= maximumBounces || hit.roughness > 0.2)
             {
                 radiance += throughput * specularResponse * prefilteredEnvironment.SampleLevel(iblSampler,
-                    reflect(-hitView, hit.normal), hit.roughness * 6.0).rgb;
+                    reflect(-hitView, hit.normal), hit.roughness * 6.0).rgb * environment;
                 break;
             }
             throughput *= specularResponse;
@@ -85,6 +88,7 @@ void rayGen()
             ray.Direction = rtReflectionDirection(hit.normal, hitView, hit.roughness, float2(rtRandom(state), rtRandom(state)));
             ray.Origin = hit.position + hit.geometryNormal * offset;
             ray.TMin = offset;
+            footprint = hit.footprint;
         }
     }
     reflectionOutput[pixel] = float4(max(radiance / float(sampleCount), float3(0.0)) * response.rgb, replacement);

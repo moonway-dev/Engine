@@ -7,7 +7,7 @@ struct SkyPushConstants
     float padding1;
     float2 extent;
     float sunDiscIntensity;
-    float padding2;
+    float environmentIntensity;
 };
 [[vk::push_constant]] SkyPushConstants pushConstants;
 
@@ -266,5 +266,5 @@ float4 psMain(SkyVertexOutput input) : SV_Target
         color = lerp(groundTerm, hazeTerm, horizonBlend);
     }
 
-    return float4(color, 1.0);
+    return float4(color * pushConstants.environmentIntensity, 1.0);
 }

@@ -81,6 +81,28 @@ public sealed partial class Terrain : Component
     [InspectorHidden]
     public float AutoTextureBlendDistance { get; set; } = 2f;
 
+    [InspectorRange(0f, 1f)]
+    public float MicroHeightBlend { get; set; }
+
+    [InspectorRange(0f, 1f)]
+    public float TriplanarBlend { get; set; }
+
+    [InspectorRange(0f, 1f)]
+    public float TilingVariation { get; set; }
+
+    [InspectorRange(-100f, 100f)]
+    public float DisplacementScale { get; set; } = 1f;
+
+    public bool AutoTextureBySlope { get; set; }
+
+    [InspectorRange(0f, 90f)]
+    public float AutoTextureSlopeStart { get; set; } = 30f;
+
+    [InspectorRange(0f, 90f)]
+    public float AutoTextureSlopeEnd { get; set; } = 60f;
+
+    public int AutoTextureSlopeLayer { get; set; } = 1;
+
     [SceneIgnore]
     [InspectorHidden]
     public TerrainData? Data { get; set; }

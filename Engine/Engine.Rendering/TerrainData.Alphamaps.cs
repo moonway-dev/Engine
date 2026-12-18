@@ -45,12 +45,15 @@ public sealed partial class TerrainData
                     }
                 }
             }
+        _filePath = null;
         _layerWeights = weights;
         AlphamapWidth = width;
         AlphamapDepth = depth;
         _layerWeights.Trim();
         MarkRegionDirty(0, 0, width - 1, depth - 1);
     }
+
+    internal Dictionary<int, int[]> GetWeightBlockGroups() => _layerWeights.GetBlockGroups();
 
     internal void CopyQuantizedAlphamaps(int x, int z, int width, int depth, int firstLayer, byte[] pixels) =>
         _layerWeights.CopyQuantized(x, z, width, depth, firstLayer, pixels);

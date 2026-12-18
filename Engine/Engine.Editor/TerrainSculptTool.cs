@@ -34,6 +34,17 @@ internal sealed class TerrainSculptTool(EditorContext context)
         public bool Resized;
     }
     private readonly Dictionary<Terrain, TileStroke> _tileStrokes = [];
+    private readonly List<(int X, int Z, float Height, float Paint)> _stampChanges = [];
+    private readonly List<StampUpdate> _stampUpdates = [];
+
+    private readonly record struct StampUpdate(TerrainData Data, int X, int Z, float[,]? Heights, float[,,]? Weights)
+    {
+        public void Apply()
+        {
+            if (Heights is not null) Data.SetHeights(X, Z, Heights);
+            if (Weights is not null) Data.SetAlphamaps(X, Z, Weights);
+        }
+    }
     private Vector3 _last;
     private float _flatten;
     private bool _dragging;
@@ -172,7 +183,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
     private void Stamp(Vector3 world)
     {
         Terrain selected = _terrain!;
-        List<Action> updates = [];
+        _stampUpdates.Clear();
         Terrain[] targets = selected.ConnectedTiles().Where(terrain => terrain.DistanceTo(world) <= MathF.Max(Radius, 0.01f) * 1.414214f).ToArray();
         foreach (Terrain terrain in targets)
         {
@@ -196,20 +207,21 @@ internal sealed class TerrainSculptTool(EditorContext context)
             if (terrain.Data is null || terrain.HeightDataAsset.IsEmpty)
                 continue;
             if (terrain == selected)
-                StampTile(terrain, _before, ref _paintStrokeResized, world, updates);
+                StampTile(terrain, _before, ref _paintStrokeResized, world, _stampUpdates);
             else
             {
                 if (!_tileStrokes.TryGetValue(terrain, out TileStroke? stroke))
                     _tileStrokes.Add(terrain, stroke = new TileStroke(terrain));
                 terrain.IsEditing = true;
-                StampTile(terrain, stroke.Before, ref stroke.Resized, world, updates);
+                StampTile(terrain, stroke.Before, ref stroke.Resized, world, _stampUpdates);
             }
         }
-        foreach (Action update in updates)
-            update();
+        foreach (StampUpdate update in _stampUpdates)
+            update.Apply();
+        _stampUpdates.Clear();
     }
 
-    private void StampTile(Terrain terrain, Dictionary<(int X, int Z), (float Height, float[] Weights)> before, ref bool resized, Vector3 world, List<Action> updates)
+    private void StampTile(Terrain terrain, Dictionary<(int X, int Z), (float Height, float[] Weights)> before, ref bool resized, Vector3 world, List<StampUpdate> updates)
     {
         TerrainData data = terrain.Data!;
         if (_painting && !resized)
@@ -243,7 +255,14 @@ internal sealed class TerrainSculptTool(EditorContext context)
             Vector3 planePoint = Vector3.TransformPoint(new Vector3(0, _flatten * _terrain!.HeightScale, 0), _terrain.Transform.WorldMatrix);
             flatten = Vector3.TransformPoint(planePoint, terrain.Transform.WorldMatrix.Invert()).Y * heightStep;
         }
-        List<(int X, int Z, float Height, float Paint)> changes = [];
+        _stampChanges.Clear();
+        var changes = _stampChanges;
+        int layer = Math.Clamp(PaintLayer, 0, data.WeightLayerCount - 1);
+        float direction = _reverse ? -1f : 1f;
+        float strength = Math.Clamp(Strength, 0f, 1f);
+        int stampWidth = maxX - minX + 1;
+        float[]? averages = _strokeBrush == TerrainBrush.Smooth && strength > 0f
+            ? context.TerrainRenderer?.AverageTerrainBrush(terrain, minX, minZ, stampWidth, maxZ - minZ + 1) : null;
         for (int z = minZ; z <= maxZ; z++)
         for (int x = minX; x <= maxX; x++)
         {
@@ -251,18 +270,16 @@ internal sealed class TerrainSculptTool(EditorContext context)
             float dz = (z * sz - local.Z) * scaleZ / radius;
             float u = (dx * cosine + dz * sine) * 0.5f + 0.5f;
             float v = (-dx * sine + dz * cosine) * 0.5f + 0.5f;
-            float weight = Math.Clamp(Strength, 0f, 1f) * mask.Sample(u, v);
+            float weight = strength * mask.Sample(u, v);
             if (weight <= 0f)
                 continue;
             float height = _painting ? 0f : data.GetHeight(x, z);
-            int layer = Math.Clamp(PaintLayer, 0, data.WeightLayerCount - 1);
             float paint = _painting ? data.GetLayerWeight(x, z, layer) : 0f;
-            float direction = _reverse ? -1f : 1f;
             float target = _strokeBrush switch
             {
                 TerrainBrush.Raise => height + weight * heightStep * direction,
                 TerrainBrush.Flatten => float.Lerp(height, flatten, weight),
-                TerrainBrush.Smooth => float.Lerp(height, Average(terrain, x, z), weight),
+                TerrainBrush.Smooth => float.Lerp(height, averages?[(z - minZ) * stampWidth + x - minX] ?? Average(terrain, x, z), weight),
                 _ => height,
             };
             float nextPaint = _strokeBrush == TerrainBrush.Paint ? Math.Clamp(paint + weight * direction, 0f, 1f) : paint;
@@ -283,7 +300,6 @@ internal sealed class TerrainSculptTool(EditorContext context)
                 heights[change.Z - minZ, change.X - minX] = change.Height;
             if (weights is null)
                 continue;
-            int layer = Math.Clamp(PaintLayer, 0, data.WeightLayerCount - 1);
             int x = change.X - minX;
             int z = change.Z - minZ;
             double otherTotal = 0;
@@ -297,10 +313,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
                         : i == (layer == 0 ? 1 : 0) ? remainder : 0f;
             weights[z, x, layer] = change.Paint;
         }
-        if (heights is not null)
-            updates.Add(() => data.SetHeights(minX, minZ, heights));
-        if (weights is not null)
-            updates.Add(() => data.SetAlphamaps(minX, minZ, weights));
+        updates.Add(new StampUpdate(data, minX, minZ, heights, weights));
     }
 
     private static float[] GetWeights(TerrainData data, int x, int z)
@@ -533,23 +546,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
             if (painting)
                 data.ResizeAlphamaps(_alphamapWidth, _alphamapDepth);
             ApplyValues(data, values, painting);
-            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                using (FileStream stream = File.Create(temporary))
-                    data.Save(stream);
-                File.Move(temporary, path, true);
-            }
-            catch
-            {
-                data.MarkModified();
-                throw;
-            }
-            finally
-            {
-                if (File.Exists(temporary))
-                    File.Delete(temporary);
-            }
+            data.SaveFile(path);
         }
     }
 }

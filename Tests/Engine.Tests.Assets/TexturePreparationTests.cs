@@ -10,6 +10,64 @@ namespace Engine.Tests.Assets;
 public sealed class TexturePreparationTests
 {
     [Fact]
+    public void HeightAndTwoChannelNormalUseDistinctCompressionProfiles()
+    {
+        WithImage((root, path) =>
+        {
+            using NullDevice device = new();
+            using AssetDatabase assets = new(device, root) { TextureTwoChannelNormals = true };
+            Assert.Equal(TextureFormat.BC4Unorm, assets.LoadTexture(path, TextureSemantic.Height).Format);
+            Assert.Equal(TextureFormat.BC5Unorm, assets.LoadTexture(path, TextureSemantic.Normal).Format);
+            Assert.Equal(TextureFormat.BC7Unorm, assets.LoadTexture(path, TextureSemantic.Roughness).Format);
+        });
+    }
+
+    [Fact]
+    public async Task ChangingNormalProfileReplacesLoadedTextureAndUpdatesRevision()
+    {
+        string root = Directory.CreateTempSubdirectory("texture-profile-").FullName;
+        try
+        {
+            string path = Path.Combine(root, "normal.bmp");
+            WriteImage(path, 8);
+            using NullDevice device = new();
+            using AssetDatabase assets = new(device, root);
+            ITexture original = assets.LoadTexture(path, TextureSemantic.Normal);
+            Assert.Equal(TextureFormat.BC7Unorm, original.Format);
+            long revision = assets.GetTextureRevision(new Engine.Scene.AssetReference(path));
+            assets.TextureTwoChannelNormals = true;
+            for (int i = 0; i < 1000 && assets.PendingTextureRequests > 0; i++)
+            {
+                await Task.Delay(2);
+                assets.PumpTextureStreaming();
+            }
+            Assert.Equal(0, assets.PendingTextureRequests);
+            ITexture replacement = assets.GetStreamedTexture(new Engine.Scene.AssetReference(path), TextureSemantic.Normal)!;
+            Assert.Equal(TextureFormat.BC5Unorm, replacement.Format);
+            Assert.NotSame(original, replacement);
+            Assert.True(assets.GetTextureRevision(new Engine.Scene.AssetReference(path)) > revision);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void ResidencyBudgetPreventsAllocationsUntilCapacityIsAvailable()
+    {
+        WithImage((root, path) =>
+        {
+            using NullDevice device = new();
+            using AssetDatabase assets = new(device, root) { TextureMemoryBudgetBytes = 111 };
+            Assert.ThrowsAny<InvalidOperationException>(() => assets.LoadTexture(path));
+            Assert.Equal(0, assets.TextureMemoryBytes);
+            assets.TextureMemoryBudgetBytes = 112;
+            Assert.NotNull(assets.LoadTexture(path));
+            Assert.Equal(112, assets.TextureMemoryBytes);
+            Assert.ThrowsAny<InvalidOperationException>(() => assets.LoadTexture(path, TextureSemantic.Normal));
+            Assert.Equal(112, assets.TextureMemoryBytes);
+        });
+    }
+
+    [Fact]
     public void PreparedCachePreservesSourcesAndSeparatesColorAndData()
     {
         WithImage((root, path) =>
@@ -99,7 +157,8 @@ public sealed class TexturePreparationTests
                 if (assets.PendingTextureRequests == 0) break;
                 await Task.Delay(2);
             }
-            Assert.Equal(32u, texture!.Width);
+            Assert.Equal(64u, texture!.Width);
+            Assert.Equal(1u, TextureSampling.View(texture)!.BaseMipLevel);
             Assert.Same(texture, assets.GetStreamedTexture(reference, TextureSemantic.Albedo));
             Assert.Equal(0, assets.PendingTextureRequests);
         }
@@ -132,7 +191,7 @@ public sealed class TexturePreparationTests
     }
 
     [Fact]
-    public async Task RequestsPrepareInBackgroundAndReplaceWithCompleteMipChains()
+    public async Task RequestsPrepareInBackgroundAndExtendInitializedMipViews()
     {
         string root = Directory.CreateTempSubdirectory("texture-streaming-").FullName;
         try
@@ -150,8 +209,10 @@ public sealed class TexturePreparationTests
                 await Task.Delay(2);
             }
             Assert.NotNull(texture);
-            Assert.Equal(16u, texture.Width);
-            Assert.Equal(5u, texture.MipLevels);
+            Assert.Equal(64u, texture.Width);
+            Assert.Equal(7u, texture.MipLevels);
+            Assert.Equal(2u, TextureSampling.View(texture)!.BaseMipLevel);
+            ITexture original = texture;
             long revision = assets.GetTextureRevision(path);
             for (int i = 0; i < 1000; i++)
             {
@@ -161,6 +222,8 @@ public sealed class TexturePreparationTests
             }
             Assert.Equal(64u, texture!.Width);
             Assert.Equal(7u, texture.MipLevels);
+            Assert.Same(original, texture);
+            Assert.Equal(0u, TextureSampling.View(texture)!.BaseMipLevel);
             Assert.True(assets.GetTextureRevision(path) > revision);
             Assert.True(assets.TextureCacheHits > 0);
         }

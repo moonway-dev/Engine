@@ -467,6 +467,7 @@ public sealed class ProjectSettingsPanel : EditorPanel
         {
             ImGui.TextDisabled("Rendering and post-processing quality.");
             ImGui.Separator();
+            DrawTextureSettings();
             DrawAntialiasingSettings();
             if (ImGui.SliderFloat("Exposure", ref _active.Exposure, 0.1f, 4f))
             {
@@ -510,6 +511,34 @@ public sealed class ProjectSettingsPanel : EditorPanel
         ImGui.PopStyleColor();
         Save();
         ImGui.End();
+    }
+
+    private void DrawTextureSettings()
+    {
+        ImGui.TextUnformatted("Texture memory");
+        if (Assets is { } assets)
+        {
+            ImGui.TextUnformatted($"Allocated: {assets.SharedTextureMemoryBytes / (1024 * 1024)} MiB / {assets.TextureMemoryBudgetBytes / (1024 * 1024)} MiB");
+            int budget = _active.TextureMemoryBudgetMiB;
+            if (ImGui.InputInt("Texture budget (MiB, 0 = automatic)", ref budget))
+            {
+                budget = Math.Clamp(budget, 0, 1048576);
+                long bytes = budget == 0 ? assets.RecommendedTextureMemoryBudgetBytes : (long)budget * 1024 * 1024;
+                if (bytes >= assets.SharedTextureMemoryBytes)
+                {
+                    assets.ApplyTextureSettings(budget, _active.TextureTwoChannelNormals);
+                    _active.TextureMemoryBudgetMiB = budget;
+                    _dirty = true;
+                }
+            }
+            if (ImGui.Checkbox("BC5 two-channel normal maps", ref _active.TextureTwoChannelNormals))
+            {
+                assets.TextureTwoChannelNormals = _active.TextureTwoChannelNormals;
+                _dirty = true;
+            }
+            ImGui.TextDisabled("Automatic budget reserves half of dedicated video memory for textures.");
+        }
+        ImGui.Separator();
     }
 
     private void DrawTemporalSettings()

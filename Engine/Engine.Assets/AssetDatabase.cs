@@ -874,7 +874,7 @@ public sealed partial class AssetDatabase : IDisposable
                 catch
                 {
                     foreach (var replacement in replacements)
-                        replacement.Texture.Dispose();
+                        DisposeTextureAllocation(replacement.Texture);
                     throw;
                 }
                 foreach (var replacement in replacements)
@@ -891,6 +891,8 @@ public sealed partial class AssetDatabase : IDisposable
             }
             catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
             {
+                if (exception is TextureBudgetExceededException)
+                    state.Stamp = default;
                 Diagnostic?.Invoke($"Texture '{path}': {exception.Message}");
             }
         }
@@ -986,9 +988,9 @@ public sealed partial class AssetDatabase : IDisposable
         _collisionMeshes.Clear();
         _objectCollisionMeshes.Clear();
         foreach (ITexture texture in _textures.Values)
-            texture.Dispose();
+            DisposeTextureAllocation(texture);
         foreach (ITexture texture in _retiredTextures)
-            texture.Dispose();
+            DisposeTextureAllocation(texture);
         _retiredTextures.Clear();
         _meshes.Clear();
         _textures.Clear();

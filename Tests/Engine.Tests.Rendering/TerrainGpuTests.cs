@@ -27,8 +27,40 @@ public sealed class TerrainGpuTheoryAttribute : TheoryAttribute
 public sealed class TerrainGpuCollection;
 
 [Collection("Terrain GPU")]
-public sealed class TerrainGpuTests(ITestOutputHelper output)
+public sealed partial class TerrainGpuTests(ITestOutputHelper output)
 {
+    [TerrainGpuTheory]
+    [InlineData(GraphicsBackend.DirectX12)]
+    [InlineData(GraphicsBackend.Vulkan)]
+    public void GpuSmoothMatchesCpuAtTerrainEdges(GraphicsBackend backend)
+    {
+        using GpuFixture gpu = new(backend);
+        IRhiFactory factory = backend == GraphicsBackend.DirectX12 ? new D3D12RHIFactory() : new VulkanRHIFactory();
+        RendererModule renderer = new(new RhiModule(factory), gpu.ShaderDirectory);
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(RendererModule).GetField("_rhi", fields)!.SetValue(renderer, gpu.Rhi);
+        typeof(RendererModule).GetField("_device", fields)!.SetValue(renderer, gpu.Rhi.Device);
+        typeof(RendererModule).GetField("_compiler", fields)!.SetValue(renderer, gpu.Compiler);
+        Scene.Scene scene = new("GPU smoothing");
+        Terrain terrain = scene.CreateObject("Terrain").AddComponent<Terrain>();
+        terrain.Data = new TerrainData(128, 128);
+        terrain.Data.SetHeight(0, 0, 9f);
+        terrain.Data.SetHeight(64, 64, 18f);
+        try
+        {
+            float[] result = Assert.IsType<float[]>(renderer.AverageTerrainBrush(terrain, 0, 0, 128, 128));
+            Assert.Equal(4f, result[0]);
+            Assert.Equal(2f, result[64 + 64 * 128]);
+            Assert.Equal(2f, result[65 + 65 * 128]);
+            Assert.Equal(0f, result[^1]);
+        }
+        finally
+        {
+            (typeof(RendererModule).GetField("_terrainSmoothPipeline", fields)!.GetValue(renderer) as IDisposable)?.Dispose();
+            (typeof(RendererModule).GetField("_terrainSmoothProgram", fields)!.GetValue(renderer) as IDisposable)?.Dispose();
+        }
+    }
+
     [TerrainGpuTheory]
     [InlineData(GraphicsBackend.DirectX11)]
     [InlineData(GraphicsBackend.DirectX12)]
@@ -93,24 +125,29 @@ public sealed class TerrainGpuTests(ITestOutputHelper output)
     [InlineData(GraphicsBackend.DirectX11, true)]
     [InlineData(GraphicsBackend.DirectX12, true)]
     [InlineData(GraphicsBackend.Vulkan, true)]
-    public void FortyEightLayersBlendOnGpuAndPaintingUpdatesLocalWeights(GraphicsBackend backend, bool compressed)
+    [InlineData(GraphicsBackend.DirectX11, false, true)]
+    [InlineData(GraphicsBackend.DirectX12, false, true)]
+    [InlineData(GraphicsBackend.Vulkan, false, true)]
+    public void FortyEightLayersBlendOnGpuAndPaintingUpdatesLocalWeights(GraphicsBackend backend, bool compressed, bool compact = false)
     {
         using GpuFixture gpu = new(backend);
         IDevice device = gpu.Rhi.Device;
         using ITexture red = Source(device, 255, 0, 0);
         using ITexture blue = Source(device, 0, 0, 255, compressed);
         var (banks, references) = TerrainMaterialResources.CreateTextureBanks(device, [red, blue]);
-        TerrainData data = new(33, 33);
+        int resolution = compact ? 129 : 33;
+        TerrainData data = new(resolution, resolution);
         data.ResizeLayers(48);
-        float[,,] weights = new float[33, 33, 48];
-        for (int z = 0; z < 33; z++)
-        for (int x = 0; x < 33; x++)
+        float[,,] weights = new float[resolution, resolution, 48];
+        for (int z = 0; z < resolution; z++)
+        for (int x = 0; x < resolution; x++)
         {
             weights[z, x, 0] = 0.25f;
             weights[z, x, 47] = 0.75f;
         }
         data.SetAlphamaps(0, 0, weights);
-        using TerrainWeightMap map = new(device, data, 33);
+        using TerrainWeightMap map = new(device, data, resolution, compact);
+        Assert.Equal(compact, map.IsCompact);
         map.Update();
         TerrainLayerData[] layers = Enumerable.Range(0, 48).Select(index => new TerrainLayerData
         {
@@ -126,7 +163,8 @@ public sealed class TerrainGpuTests(ITestOutputHelper output)
             Usage = BufferUsage.Storage | BufferUsage.TransferDestination, ElementStride = (uint)Marshal.SizeOf<TerrainLayerData>(),
         });
         device.UploadBufferData(layerBuffer, MemoryMarshal.AsBytes(layers.AsSpan()));
-        TerrainLayerConstants parameters = new() { Size = new Vector2(32, 32), LayerCount = 48, WeightResolution = 33 };
+        TerrainLayerConstants parameters = new() { Size = new Vector2(32, 32), LayerCount = 48, WeightResolution = (uint)resolution,
+            Surface = new Vector4(0, 0, 0, compact ? 1 : 0) };
         using IBuffer constants = device.CreateBuffer(new BufferDescription
         {
             Size = (ulong)Marshal.SizeOf<TerrainLayerConstants>(), Usage = BufferUsage.Uniform | BufferUsage.TransferDestination,
@@ -185,12 +223,22 @@ public sealed class TerrainGpuTests(ITestOutputHelper output)
             int center = (16 * 33 + 16) * 4;
             Assert.InRange(initial[center], (byte)62, (byte)66);
             Assert.InRange(initial[center + 2], (byte)189, (byte)193);
-            data.SetLayerWeight(16, 16, 47, 1f);
-            map.Update();
+            int sample = resolution / 2;
+            data.SetLayerWeight(sample, sample, 47, 1f);
+            using TerrainWeightMap? replacement = compact ? new TerrainWeightMap(device, data, resolution, compact: true) : null;
+            if (replacement is not null)
+            {
+                Assert.True(map.RequiresReplacement);
+                Assert.True(replacement.IsCompact);
+                set.WriteTexture(0, replacement.Texture);
+            }
+            else
+                map.Update();
             byte[] painted = Draw();
             Assert.InRange(painted[center], (byte)0, (byte)2);
             Assert.InRange(painted[center + 2], (byte)253, (byte)255);
             Assert.Equal(initial[..4], painted[..4]);
+            device.WaitIdle();
             output.WriteLine($"{backend}: 48 layers, weighted blend, layer 47 and local painting verified by GPU readback");
         }
         finally
@@ -338,7 +386,7 @@ public sealed class TerrainGpuTests(ITestOutputHelper output)
                 [shader("fragment")]
                 float4 psMain(Input input) : SV_Target
                 {
-                    return float4(sampleTerrain(float3(input.uv.x * 32.0, 0.0, input.uv.y * 32.0)).albedo, 1.0);
+                    return float4(sampleTerrain(float3(input.uv.x * 32.0, 0.0, input.uv.y * 32.0), float3(0.0, 1.0, 0.0)).albedo, 1.0);
                 }
                 """);
             Compiler = new SlangShaderCompiler(cacheDirectory: Path.Combine(_temporary, "Cache"), target: Rhi.Device.ShaderTarget);

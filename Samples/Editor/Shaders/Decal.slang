@@ -55,6 +55,8 @@ float4 psMain(float4 position : SV_Position) : SV_Target
         discard;
     float2 materialUv = local.xz + 0.5;
     float3 mapped = normalTexture.Sample(decalSampler, materialUv).xyz * 2.0 - 1.0;
+    if (decal.sun.w > 0.5)
+        mapped.z = sqrt(saturate(1.0 - dot(mapped.xy, mapped.xy)));
     mapped.xy *= decal.surface.x;
     float3 tangent = cross(decal.projection.xyz, float3(0.0, 0.0, 1.0));
     if (dot(tangent, tangent) < 0.01) tangent = cross(decal.projection.xyz, float3(1.0, 0.0, 0.0));

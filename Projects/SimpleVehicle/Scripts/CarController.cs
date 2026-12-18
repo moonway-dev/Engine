@@ -39,6 +39,8 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     public float SteeringRate = 16f;
     [InspectorTooltip("Steering wheel node that turns together with the front wheels.")]
     public Transform? SteeringWheel;
+    public GameObject? LeftHeadlight;
+    public GameObject? RightHeadlight;
     [InspectorTooltip("Local Euler axis the steering wheel spins around.")]
     public Vector3 SteeringWheelAxis = new(0f, 1f, 0f);
     [InspectorRange(1f, 12f)]
@@ -116,6 +118,10 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     private IDisposable? _inputSubscription;
     private byte _driveFlags;
     private WheelCollider[] _wheels = [];
+    private bool _headlightsOn;
+    private bool _headlightKeyDown;
+    private bool _respawnKeyDown;
+    private bool _respawnRequested;
     private Quaternion _steeringWheelRestRotation = Quaternion.Identity;
     private readonly record struct EngineAudioLayer(AudioSource Source, float Rpm);
     private EngineAudioLayer[] _engineLayers = [];
@@ -222,6 +228,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _identity = Owner.GetComponent<NetworkIdentity>();
         SubscribeInput();
         _wheels = [.. Owner.GetComponentsInChildren<WheelCollider>()];
+        SetHeadlights(false);
         _lastTireMarkPositions = new Vector3[_wheels.Length];
         _hasLastTireMarkPosition = new bool[_wheels.Length];
         if (_wheels.Length > 0)
@@ -278,6 +285,10 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         if (username.Length > 32) username = username[..32];
         if (username.Length > 0) _username = username;
         ApplyDriveFlags(input.Flags);
+        if (_identity?.IsLocalPlayer != true)
+            SetHeadlights(input.HeadlightsOn);
+        if (input.RespawnRequested && _network.IsServer)
+            RespawnAtRandomSpawn();
         _remoteAge = 0f;
     }
 
@@ -288,6 +299,35 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _throttle = _burnoutInput ? 1f : (forward ? 1f : 0f) - (reverse ? 1f : 0f);
         _steeringInput = ((flags & 8) != 0 ? 1f : 0f) - ((flags & 4) != 0 ? 1f : 0f);
         _handbrake = (flags & 16) != 0;
+    }
+
+    private void SetHeadlights(bool enabled)
+    {
+        _headlightsOn = enabled;
+        if (LeftHeadlight is not null)
+            LeftHeadlight.Active = enabled;
+        if (RightHeadlight is not null)
+            RightHeadlight.Active = enabled;
+    }
+
+    private void RespawnAtRandomSpawn()
+    {
+        NetworkPlayerStart[] starts = [.. Scene.EnumerateHierarchy()
+            .Select(gameObject => gameObject.GetComponent<NetworkPlayerStart>())
+            .OfType<NetworkPlayerStart>()
+            .Where(start => start.IsActiveInHierarchy)];
+        if (starts.Length == 0)
+            return;
+
+        Transform spawn = starts[Random.Shared.Next(starts.Length)].Transform;
+        Owner.Transform.Position = spawn.Position;
+        Owner.Transform.Rotation = spawn.Rotation;
+        if (Owner.GetComponent<Rigidbody>() is { } rigidbody)
+        {
+            rigidbody.LinearVelocity = Vector3.Zero;
+            rigidbody.AngularVelocity = Vector3.Zero;
+            rigidbody.WakeUp();
+        }
     }
 
     private void PublishPresentation()
@@ -301,7 +341,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             wheels[i] = new(state.Travel, state.Roll, state.SteeringDegrees);
         }
         if (float.IsFinite(_smokeIntensity))
-            _identity.SetState(new VehicleState(_username, _smokeIntensity, wheels, _engineRpm, _throttle, _frontSmokeIntensity));
+            _identity.SetState(new VehicleState(_username, _smokeIntensity, wheels, _engineRpm, _throttle, _frontSmokeIntensity, _headlightsOn));
     }
 
     private void ApplyPresentation()
@@ -319,6 +359,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         }
         _smokeIntensity = state.Smoke;
         _frontSmokeIntensity = state.FrontSmoke;
+        if (_identity?.IsLocalPlayer != true)
+            SetHeadlights(state.Headlights);
         if (float.IsFinite(state.EngineRpm) && state.EngineRpm > 0f)
             _engineRpm = Math.Clamp(state.EngineRpm, IdleRpm, MaxRpm);
         if (float.IsFinite(state.Throttle))
@@ -348,6 +390,24 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         else if (_network?.IsServer == true) PublishPresentation();
         else if (_network?.IsClientOnly == true && !(localOwner && _network.ClientPrediction)) ApplyPresentation();
         UpdateEngineLayers();
+        if (_network?.IsNetworked != true || localOwner)
+        {
+            InputActionAsset headlightActions = Actions;
+            bool headlightsDown = !Input.CursorCaptureSuppressed && headlightActions.IsDown("Vehicle.Headlights");
+            if (headlightsDown && !_headlightKeyDown)
+                SetHeadlights(!_headlightsOn);
+            _headlightKeyDown = headlightsDown;
+
+            bool respawnDown = !Input.CursorCaptureSuppressed && headlightActions.IsDown("Vehicle.Respawn");
+            if (respawnDown && !_respawnKeyDown)
+            {
+                if (_network?.IsNetworked == true)
+                    _respawnRequested = true;
+                else
+                    RespawnAtRandomSpawn();
+            }
+            _respawnKeyDown = respawnDown;
+        }
         if (_network is not null && _network.IsNetworked && _identity is not null)
         {
             if (!localOwner) return;
@@ -523,22 +583,30 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         _hasLastTireMarkPosition = [];
     }
 
+    private void SendDriveInput()
+    {
+        if (_network is null || _identity is null)
+            return;
+        if (_network.SendCommand(_identity, new VehicleCommand(_driveFlags, _inputUsername, _headlightsOn, _respawnRequested))
+            && _respawnRequested)
+            _respawnRequested = false;
+    }
+
     public override void OnFixedUpdate()
     {
         if (Time.IsReplaying)
             BreakTireMarks();
-        var driveInput = new VehicleCommand(_driveFlags, _inputUsername);
         if (_network is not null && _network.IsNetworked && _identity is not null)
         {
             if (!Time.IsReplaying && _network.IsHost && _identity.IsLocalPlayer)
-                _network.SendCommand(_identity, driveInput);
+                SendDriveInput();
             if (Owner.GetComponent<NetworkTransform>()?.OwnerSimulatesPhysics == true)
             {
                 if (!_identity.IsLocalPlayer) return;
                 if (!Time.IsReplaying && _network.IsClientOnly)
                 {
                     ApplyDriveFlags(_driveFlags);
-                    _network.SendCommand(_identity, driveInput);
+                    SendDriveInput();
                 }
             }
             else if (_network.IsClientOnly)
@@ -546,7 +614,7 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
                 if (!Time.IsReplaying)
                 {
                     if (_identity.IsLocalPlayer)
-                        _network.SendCommand(_identity, driveInput);
+                        SendDriveInput();
                 }
                 if (!_network.ClientPrediction && !Time.IsReplaying)
                     return;

@@ -12,7 +12,7 @@ internal sealed class TerrainWeightMap : IDisposable
     private int _depth;
     private long _revision = -1;
 
-    public TerrainWeightMap(IDevice device, TerrainData data, int resolution)
+    public TerrainWeightMap(IDevice device, TerrainData data, int resolution, bool compact = false)
     {
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(data);
@@ -24,6 +24,13 @@ internal sealed class TerrainWeightMap : IDisposable
         _depth = data.AlphamapDepth;
         Resolution = resolution;
         LayerCount = data.WeightLayerCount;
+        if (compact && TerrainWeightAtlas.TryCreate(device, data, resolution) is { } atlas)
+        {
+            _texture = atlas.Texture;
+            IsCompact = true;
+            _revision = data.PaintRevision;
+            return;
+        }
         _texture = device.CreateTexture(new TextureDescription
         {
             Extent = new Size2D(resolution, resolution),
@@ -37,9 +44,13 @@ internal sealed class TerrainWeightMap : IDisposable
     public int Resolution { get; }
     public int LayerCount { get; }
     public ITexture Texture => _texture;
+    public bool IsCompact { get; }
+    public bool RequiresReplacement => IsCompact && _revision != _data.PaintRevision;
 
     public void Update()
     {
+        if (IsCompact)
+            return;
         if (_data.WeightLayerCount != LayerCount)
             throw new InvalidOperationException("The terrain layout changed; recreate the weight map.");
         if (_data.AlphamapWidth != _width || _data.AlphamapDepth != _depth)

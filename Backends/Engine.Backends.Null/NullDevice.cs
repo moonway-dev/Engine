@@ -32,7 +32,7 @@ public sealed class NullDevice : IDevice
 
     public IBuffer CreateBuffer(in BufferDescription description) => new NullBuffer(description);
 
-    public ITexture CreateTexture(in TextureDescription description) => new NullTexture(description);
+    public ITexture CreateTexture(in TextureDescription description) => TextureMemoryBudget.Create(this, description, static value => new NullTexture(value));
 
     public ITextureView CreateTextureView(ITexture texture, TextureViewType type) => CreateTextureView(texture, new TextureViewDescription { Type = type });
 
@@ -164,6 +164,8 @@ public sealed class NullTexture : ITexture
 
     public void Dispose()
     {
+        TextureSampling.Release(this);
+        TextureMemoryBudget.Release(this);
     }
 }
 

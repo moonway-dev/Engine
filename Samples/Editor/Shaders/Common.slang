@@ -88,9 +88,11 @@ struct SurfaceVertexOutput
     float2 uv : TEXCOORD;
 };
 
-float3 decodeNormalMap(float3 encodedNormal, float normalScale)
+float3 decodeNormalMap(float3 encodedNormal, float normalScale, bool twoChannel = false)
 {
     float3 normal = encodedNormal * 2.0 - 1.0;
+    if (twoChannel)
+        normal.z = sqrt(saturate(1.0 - dot(normal.xy, normal.xy)));
     normal.xy *= normalScale;
     return normalize(normal);
 }

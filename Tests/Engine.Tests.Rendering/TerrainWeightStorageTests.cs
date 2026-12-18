@@ -7,6 +7,46 @@ namespace Engine.Tests.Rendering;
 public sealed class TerrainWeightStorageTests(ITestOutputHelper output)
 {
     [Fact]
+    public void FileSaveAppendsChangedBlocksAndIgnoresIncompleteFinalPatch()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            TerrainData data = new(257, 257);
+            data.ResizeLayers(8);
+            data.SetLayerWeight(160, 160, 7, 0.75f);
+            data.SaveFile(path);
+            byte[] snapshot = File.ReadAllBytes(path);
+            using (FileStream source = File.OpenRead(path))
+                data = TerrainData.FromStream(source);
+            Assert.Equal(0, data.ResidentWeightBlocks);
+            Assert.Equal(0, data.CompressedWeightBytes);
+            data.SetHeight(8, 9, 2.5f);
+            data.SetLayerWeight(10, 11, 5, 0.5f);
+            data.SaveFile(path);
+            byte[] recorded = File.ReadAllBytes(path);
+            Assert.True(recorded.AsSpan(0, snapshot.Length).SequenceEqual(snapshot));
+            Assert.InRange(recorded.Length - snapshot.Length, 1, 20_000);
+            Assert.Equal(0.75f, data.GetLayerWeight(160, 160, 7));
+            using (FileStream append = File.Open(path, FileMode.Append, FileAccess.Write, FileShare.Read))
+                append.Write(recorded.AsSpan(snapshot.Length, 41));
+            using (FileStream source = File.OpenRead(path))
+                data = TerrainData.FromStream(source);
+            Assert.Equal(2.5f, data.GetHeight(8, 9));
+            Assert.Equal(0.5f, data.GetLayerWeight(10, 11, 5));
+            Assert.Equal(0.75f, data.GetLayerWeight(160, 160, 7));
+            data.SetHeight(8, 9, 4f);
+            data.SaveFile(path);
+            using FileStream repaired = File.OpenRead(path);
+            Assert.Equal(4f, TerrainData.FromStream(repaired).GetHeight(8, 9));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void LargeMostlyEmptyAlphamapDoesNotAllocateAllLayers()
     {
         TerrainData data = new(17, 17);

@@ -12,6 +12,7 @@ public sealed partial class RendererModule
         public ParticleSystem System;
         public int InstanceOffset;
         public int InstanceCount;
+        public bool Gpu;
         public int TrailOffset;
         public int TrailCount;
         public Mesh? Mesh;
@@ -190,6 +191,10 @@ public sealed partial class RendererModule
         _gameParticleDraws.Clear();
         _particleLights.Clear();
         _particleInstanceTotal = 0;
+        _gpuParticleJobs.Clear();
+        _gpuParticleCurves.Clear();
+        _gpuParticleSystems.Clear();
+        _gpuParticleCount = 0;
         _particleTrailVertexTotal = 0;
         ParticleCount = 0;
         if (_particleSystems.Count == 0 || _particleBuffers is null)
@@ -211,6 +216,9 @@ public sealed partial class RendererModule
             ParticleTriggerResolver,
             MeshResolver);
 
+        _particleFrameTextures.Clear();
+        _particleFrameMeshes.Clear();
+        _particleSystems.Sort(static (left, right) => left.Renderer.SortingOrder.CompareTo(right.Renderer.SortingOrder));
         foreach (ParticleSystem system in _particleSystems)
         {
             bool visible = false;
@@ -219,6 +227,13 @@ public sealed partial class RendererModule
             else if (gameVisible && _editorMode && IsSystemVisible(system, gameViewProjection))
                 visible = true;
             ParticleUpdateContext systemContext = context with { Visible = visible };
+            if (SupportsGpuParticles(system))
+            {
+                _gpuParticleSystems.Add(system);
+                QueueGpuParticles(system, systemContext);
+                continue;
+            }
+            system.Runtime.GpuCount = 0;
             ParticleSimulation.Update(system, systemContext);
             ParticleCount += system.Runtime.Count;
         }
@@ -227,7 +242,7 @@ public sealed partial class RendererModule
         int trailBytes = 0;
         foreach (ParticleSystem system in _particleSystems)
         {
-            if (system.Runtime.DestroyRequested)
+            if (system.Runtime.DestroyRequested || _gpuParticleSystems.Contains(system))
                 continue;
             if (system.Renderer.RenderMode == ParticleRenderMode.None)
                 continue;
@@ -236,19 +251,14 @@ public sealed partial class RendererModule
             if (system.Trails.Enabled && count > 0)
                 trailBytes += count * Math.Clamp(system.Trails.MaxVertices, 2, 64) * 6 * ParticleTrailVertex.SizeInBytes;
         }
-        if (instanceBytes == 0)
-            return;
         if (_particleInstances.Length < instanceBytes / ParticleInstance.SizeInBytes)
             _particleInstances = new ParticleInstance[instanceBytes / ParticleInstance.SizeInBytes];
         if (_particleTrailVertices.Length < trailBytes / ParticleTrailVertex.SizeInBytes)
             _particleTrailVertices = new ParticleTrailVertex[Math.Max(trailBytes / ParticleTrailVertex.SizeInBytes, 64)];
 
-        _particleFrameTextures.Clear();
-        _particleFrameMeshes.Clear();
-        _particleSystems.Sort(static (left, right) => left.Renderer.SortingOrder.CompareTo(right.Renderer.SortingOrder));
         foreach (ParticleSystem system in _particleSystems)
         {
-            if (system.Runtime.DestroyRequested)
+            if (system.Runtime.DestroyRequested || _gpuParticleSystems.Contains(system))
                 continue;
             if (system.Renderer.RenderMode == ParticleRenderMode.None)
                 continue;
@@ -301,6 +311,11 @@ public sealed partial class RendererModule
                 if (_editorMode)
                     _gameParticleDraws.Add(trailDraw);
             }
+        }
+        if (_gpuParticleJobs.Count != 0)
+        {
+            _sceneParticleDraws.Sort(static (a, b) => a.System.Renderer.SortingOrder.CompareTo(b.System.Renderer.SortingOrder));
+            _gameParticleDraws.Sort(static (a, b) => a.System.Renderer.SortingOrder.CompareTo(b.System.Renderer.SortingOrder));
         }
         CollectParticleLights();
         for (int index = _particleSystems.Count - 1; index >= 0; index--)
@@ -624,7 +639,7 @@ public sealed partial class RendererModule
         {
             bool meshRequested = draw.System.Renderer.RenderMode == ParticleRenderMode.Mesh;
             bool meshDraw = meshRequested && draw.Mesh is not null;
-            if ((!meshRequested || meshDraw) && draw.InstanceCount > 0 && _particleInstanceBuffer is not null)
+            if ((!meshRequested || meshDraw) && draw.InstanceCount > 0 && ParticleInstancesFor(draw) is { } instanceBuffer)
             {
                 IGraphicsPipeline pipeline = meshDraw
                     ? _particleMeshPipelines[draw.System.Renderer.BlendMode]
@@ -637,7 +652,7 @@ public sealed partial class RendererModule
                 set.WriteTexture(1, draw.Albedo);
                 set.WriteSampler(2, _linearSampler!);
                 set.WriteTexture(3, depthTexture);
-                set.WriteStorageBuffer(4, _particleInstanceBuffer);
+                set.WriteStorageBuffer(4, instanceBuffer);
                 BindClusteredLighting(set, gameView, 5, 6, 7);
                 _frameSets[_activeFrameSlot].Add(set);
                 commandBuffer.BindGraphicsPipeline(pipeline);
@@ -794,7 +809,7 @@ public sealed partial class RendererModule
     private void ExecuteParticleMotionPass(ICommandBuffer commandBuffer, RenderGraph graph, bool gameView)
     {
         IReadOnlyList<ParticleDraw> draws = gameView ? _gameParticleDraws : _sceneParticleDraws;
-        if (draws.Count == 0 || _particleInstanceBuffer is null || _particleMotionPipeline is null)
+        if (draws.Count == 0 || _particleMotionPipeline is null)
             return;
         FrameAllocation frameAllocation = gameView ? _particleGameAllocation : _particleSceneAllocation;
         RenderGraphResource depth = gameView ? _gameDepth! : _mainDepth!;
@@ -804,14 +819,15 @@ public sealed partial class RendererModule
         commandBuffer.SetScissor(new Rect(0, 0, extent.Width, extent.Height));
         foreach (ParticleDraw draw in draws)
         {
-            if (draw.InstanceCount == 0 || draw.System.Renderer.RenderMode == ParticleRenderMode.Mesh)
+            if (draw.InstanceCount == 0 || draw.System.Renderer.RenderMode == ParticleRenderMode.Mesh
+                || ParticleInstancesFor(draw) is not { } instanceBuffer)
                 continue;
             IDescriptorSet set = _particleMotionProgram!.CreateDescriptorSet(0);
             set.WriteUniformBuffer(0, _uniformRing!.Buffer, frameAllocation.Offset, (ulong)ParticleFrameData.SizeInBytes);
             set.WriteTexture(1, draw.Albedo);
             set.WriteSampler(2, _linearSampler!);
             set.WriteTexture(3, depthTexture);
-            set.WriteStorageBuffer(4, _particleInstanceBuffer);
+            set.WriteStorageBuffer(4, instanceBuffer);
             _frameSets[_activeFrameSlot].Add(set);
             commandBuffer.BindGraphicsPipeline(_particleMotionPipeline);
             commandBuffer.BindDescriptorSet(set, 0);
@@ -822,6 +838,7 @@ public sealed partial class RendererModule
 
     private void DisposeParticleResources()
     {
+        DisposeGpuParticles();
         _particleBuffers?.Dispose();
         _particleBuffers = null;
         foreach (IGraphicsPipeline pipeline in _particleBillboardPipelines.Values)

@@ -14,6 +14,8 @@ public sealed class ProjectSettings
     public const int CurrentVersion = 3;
 
     public int SettingsVersion = CurrentVersion;
+    public int TextureMemoryBudgetMiB;
+    public bool TextureTwoChannelNormals;
     public float Exposure = 1f;
     public AntialiasingMode Antialiasing = AntialiasingMode.Taa;
     public SmaaQuality SmaaQuality = SmaaQuality.High;
@@ -84,6 +86,7 @@ public sealed class ProjectSettings
         ProjectSettings settings = JsonSerializer.Deserialize<ProjectSettings>(json, SerializerOptions)
             ?? throw new InvalidOperationException($"Project settings file '{path}' is empty or invalid.");
         settings.ApplyLegacyFields(json);
+        settings.TextureMemoryBudgetMiB = Math.Clamp(settings.TextureMemoryBudgetMiB, 0, 1048576);
         settings.Temporal = settings.Temporal.Normalized();
         settings.VirtualizedGeometry = settings.VirtualizedGeometry.Normalized();
         settings.Shadows.Validate();
@@ -199,6 +202,8 @@ public sealed class ProjectSettings
 
     public void CopyFrom(ProjectSettings source)
     {
+        TextureMemoryBudgetMiB = source.TextureMemoryBudgetMiB;
+        TextureTwoChannelNormals = source.TextureTwoChannelNormals;
         Exposure = source.Exposure;
         Antialiasing = source.Antialiasing;
         SmaaQuality = source.SmaaQuality;
@@ -246,6 +251,7 @@ public sealed class ProjectSettings
         renderer.VirtualizedGeometry = VirtualizedGeometry;
         if (assets is not null)
         {
+            assets.ApplyTextureSettings(TextureMemoryBudgetMiB, TextureTwoChannelNormals);
             assets.ApplyVirtualizedGeometrySettings(VirtualizedGeometry);
         }
         renderer.ShadowSettings = Shadows;
@@ -276,6 +282,8 @@ public sealed class ProjectSettings
         ArgumentNullException.ThrowIfNull(renderer);
         return new ProjectSettings
         {
+            TextureMemoryBudgetMiB = assets is null || assets.TextureMemoryBudgetBytes == assets.RecommendedTextureMemoryBudgetBytes ? 0 : (int)(assets.TextureMemoryBudgetBytes / (1024 * 1024)),
+            TextureTwoChannelNormals = assets?.TextureTwoChannelNormals ?? false,
             Exposure = renderer.Exposure,
             Antialiasing = renderer.Antialiasing,
             SmaaQuality = renderer.SmaaQuality,

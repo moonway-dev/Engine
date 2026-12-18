@@ -30,6 +30,7 @@ struct FragmentInput
     float2 uv : TEXCOORD;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     float3 terrainPosition : TERRAIN_POSITION;
+    float3 terrainNormal : TERRAIN_NORMAL;
 #endif
     float3 worldPosition : WORLD_POSITION;
     float4 currentClipPosition : CURRENT_CLIP_POSITION;
@@ -72,6 +73,7 @@ static FragmentInput shadeVertex(VertexInput input)
     output.uv = input.uv * material.uvScale + material.uvOffset;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     output.terrainPosition = input.position;
+    output.terrainNormal = input.normal;
 #endif
     return output;
 }
@@ -100,10 +102,10 @@ FragmentOutput psMain(FragmentInput input)
     float3 tangent = normalize(input.tangent - geometryNormal * dot(geometryNormal, input.tangent));
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * input.handedness;
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
-    TerrainSurface terrain = sampleTerrain(input.terrainPosition);
+    TerrainSurface terrain = sampleTerrain(input.terrainPosition, normalize(input.terrainNormal));
     float3 tangentNormal = terrain.normal;
 #else
-    float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale);
+    float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale, material.padding0 > 0.5);
 #endif
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED

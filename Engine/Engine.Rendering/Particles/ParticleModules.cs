@@ -250,6 +250,7 @@ public sealed record ParticleMainModule
     public bool AutoRandomSeed { get; set; } = true;
     public uint RandomSeed { get; set; } = 1u;
     public bool PlayOnAwake { get; set; } = true;
+    public bool GpuSimulation { get; set; }
     public ParticleStopAction StopAction { get; set; } = ParticleStopAction.None;
     public ParticleCullingMode CullingMode { get; set; } = ParticleCullingMode.Automatic;
     public ParticleRingBufferMode RingBufferMode { get; set; } = ParticleRingBufferMode.Disabled;

@@ -1,5 +1,7 @@
 {
   "SettingsVersion": 3,
+  "TextureMemoryBudgetMiB": 0,
+  "TextureTwoChannelNormals": false,
   "Exposure": 1,
   "Antialiasing": 8,
   "SmaaQuality": 3,

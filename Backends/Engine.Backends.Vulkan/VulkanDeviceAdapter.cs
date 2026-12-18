@@ -51,7 +51,7 @@ internal unsafe sealed class VulkanDeviceAdapter : IDevice
         new VulkanBuffer(_vk, _device, _memory, description, $"Buffer {description.Size}B");
 
     public ITexture CreateTexture(in TextureDescription description) =>
-        new VulkanTexture(_vk, _device, _memory, description, $"Texture {description.Extent.Width}x{description.Extent.Height}");
+        TextureMemoryBudget.Create(this, description, value => new VulkanTexture(_vk, _device, _memory, value, $"Texture {value.Extent.Width}x{value.Extent.Height}"));
 
     public bool SupportsMultisampling(TextureFormat format, uint sampleCount)
     {

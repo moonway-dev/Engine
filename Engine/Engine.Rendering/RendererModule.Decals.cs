@@ -61,6 +61,7 @@ public sealed partial class RendererModule
             MaterialProperties? material = decal.MaterialAsset.IsEmpty ? null : MaterialResolver?.Invoke(decal.MaterialAsset)?.Properties;
             AssetReference textureRef = material?.AlbedoTexture ?? decal.Texture;
             var key = (textureRef, material?.NormalTexture ?? default, material?.RoughnessTexture ?? default, material?.MetallicTexture ?? default);
+            ITexture normal = ResolveTexture(key.Item2, MaterialTextureSlot.Normal) ?? _defaultMaterialTextures.FlatNormal;
             if (!_decalSets.TryGetValue(key, out IDescriptorSet? set))
             {
                 ITexture texture = textureRef.IsEmpty ? _defaultMaterialTextures.WhiteSrgb
@@ -70,7 +71,7 @@ public sealed partial class RendererModule
                 set.WriteTexture(1, texture);
                 set.WriteSampler(2, _linearSampler);
                 set.WriteTexture(3, depthTexture);
-                set.WriteTexture(4, key.Item2.IsEmpty ? _defaultMaterialTextures.FlatNormal : TextureResolver?.Invoke(key.Item2, MaterialTextureSlot.Normal) ?? _defaultMaterialTextures.FlatNormal);
+                set.WriteTexture(4, normal);
                 set.WriteTexture(5, key.Item3.IsEmpty ? _defaultMaterialTextures.WhiteLinear : TextureResolver?.Invoke(key.Item3, MaterialTextureSlot.Roughness) ?? _defaultMaterialTextures.WhiteLinear);
                 set.WriteTexture(6, key.Item4.IsEmpty ? _defaultMaterialTextures.WhiteLinear : TextureResolver?.Invoke(key.Item4, MaterialTextureSlot.Metallic) ?? _defaultMaterialTextures.WhiteLinear);
                 _frameSets[_activeFrameSlot].Add(set);
@@ -84,7 +85,7 @@ public sealed partial class RendererModule
                 Color = new Vector4(colorValue.R * (material?.AlbedoColor.X ?? 1f), colorValue.G * (material?.AlbedoColor.Y ?? 1f), colorValue.B * (material?.AlbedoColor.Z ?? 1f), Math.Clamp(colorValue.A * decal.Opacity * (material?.Opacity ?? 1f), 0f, 1f)),
                 Projection = new Vector4(axis, MathF.Cos(Math.Clamp(decal.AngleFade, 0f, 180f) * MathUtil.DegToRad)),
                 Surface = new Vector4(material?.NormalScale ?? 0f, material?.Roughness ?? 1f, material?.Metallic ?? 0f, material is null ? 0f : 1f),
-                Sun = new Vector4(_sunDirection, 0f),
+                Sun = new Vector4(_sunDirection, normal.Format == TextureFormat.BC5Unorm ? 1f : 0f),
             };
             commands.SetScissor(scissor);
             commands.BindDescriptorSet(set, 0);

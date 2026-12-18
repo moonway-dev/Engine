@@ -173,6 +173,9 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _wired = true;
         VirtualizedGeometrySettings geometry = _renderer.VirtualizedGeometry;
         _assets = new AssetDatabase(rhi.Device, _projectRoot) { HotReloadEnabled = false };
+        using (var textureSettings = PlayerSettingsApplier.Load(_projectRoot))
+            if (textureSettings is not null)
+                PlayerSettingsApplier.ApplyTextures(_assets, textureSettings.RootElement);
         _assets.ApplyVirtualizedGeometrySettings(geometry);
         _scripting.GeometrySettingsChanged = settings => _assets?.ApplyVirtualizedGeometrySettings(settings);
         _renderer.MeshResolver = _assets.LoadMesh;
@@ -185,7 +188,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _physics.MeshDataResolver = _assets.RequestPhysicsMesh;
         _physics.MeshLoadPending = _assets.IsPhysicsMeshPending;
         _physics.PlayerPrefabResolver = reference => PrefabAsset.Load(_assets.Catalog.ResolvePath(reference), reference.Key);
-        _assets.TextureRetirement = _renderer.RetireTexture;
+        _assets.TextureRetirementWithCompletion = _renderer.RetireTexture;
         _renderer.TextureResidencyRequested = _assets.RequestTextureResidency;
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
