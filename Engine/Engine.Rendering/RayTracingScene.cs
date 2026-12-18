@@ -37,7 +37,11 @@ internal struct RayTracingTerrainData
     public uint Padding1;
 }
 
-public readonly record struct RayTracingDrawItem(RenderItem Item, Mesh Mesh);
+public readonly record struct RayTracingDrawItem(RenderItem Item, Mesh Mesh)
+{
+    internal IBuffer? TerrainMorphOffsets { get; init; }
+    internal float TerrainMorph { get; init; }
+}
 
 public sealed class RayTracingScene : IDisposable
 {

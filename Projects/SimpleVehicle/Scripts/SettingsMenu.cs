@@ -37,7 +37,7 @@ public sealed class SettingsMenu : ScriptBehaviour
     private const float TrackLeft = 407f;
     private const float TrackWidth = 130f;
 
-    private static readonly string[] VehicleNames = ["Mercedes", "Audi RS6", "Chevrolet Camaro", "Lamborghini Urus"];
+    private readonly VehicleSelection _vehicleSelection = new();
     private static readonly string[] PresetNames = ["Low", "Medium", "High", "Ultra"];
     private static readonly string[] ShadowModes = ["Off", "Cascaded", "Ray traced"];
     private static readonly string[] GiModes = ["Off", "SSGI", "Ray traced"];
@@ -181,6 +181,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             Input.CursorMode = _previousCursorMode;
             Input.CursorCaptureSuppressed = _previousCursorCaptureSuppressed;
         }
+        _vehicleSelection.Reset();
         _open = _shown = _pointerDown = false;
         _progress = 0f;
         _dragSlot = -1;
@@ -196,6 +197,8 @@ public sealed class SettingsMenu : ScriptBehaviour
     {
         UIDocument document = _document!;
         _open = open;
+        if (!open)
+            _vehicleSelection.Reset();
         _dragSlot = -1;
         _pointerDown = Actions.IsDown("Menu.Pointer");
         if (open && !_shown)
@@ -398,6 +401,12 @@ public sealed class SettingsMenu : ScriptBehaviour
     private void StepChoice(int slot, int direction)
     {
         Setting row = _rows[slot];
+        if (row.Label == "Vehicle")
+        {
+            _vehicleSelection.Step(direction);
+            PopulateCategory(_document!, row);
+            return;
+        }
         float current = row.Read();
         float maximum = !RayTracingActive && row.Label is ("Shadow mode" or "Global illumination") ? row.Maximum - 1 : row.Maximum;
         float next = current < row.Minimum ? (direction > 0 ? row.Minimum : maximum) : current + direction;
@@ -462,8 +471,7 @@ public sealed class SettingsMenu : ScriptBehaviour
             1 => _audio.SelectMany(rows => rows).ToArray(),
             3 => _temporal,
             4 => [new Setting("Username", ControlKind.Text, () => 0f, _ => { }, _ => _username, 0f, 0f),
-                Choice("Vehicle", VehicleNames, () => Math.Max(0, Array.IndexOf(VehicleNames, Preferences.GetString("Vehicle", "Mercedes"))),
-                    value => Preferences.SetString("Vehicle", VehicleNames[value]))],
+                Choice("Vehicle", VehicleCatalog.AvailableNames, () => VehicleCatalog.SelectedIndex, VehicleCatalog.Select)],
             _ => _input.SelectMany(page => page.Rows).ToArray(),
         };
         int index = selected is null ? _selectedRow : Array.IndexOf(_rows, selected);

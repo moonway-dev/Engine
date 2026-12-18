@@ -109,6 +109,12 @@ public sealed partial class RendererModule
             RenderItem item = new() { Mesh = mesh, Material = material, BoundTransform = _terrain.Transform };
             TerrainChunk chunk = new(material, item, Math.Max(_renderer._frameSets.Length, 1));
             chunk.Meshes[0] = new(mesh, data.GetHeightChunkRevision(x, z, _state.Resolution), 0);
+            if (_state.Gpu is not null)
+            {
+                chunk.Meshes[0]!.Detail = TerrainGeometry.BuildDetail(_renderer._device!, _terrain, x, z, mesh, vertices);
+                item.TerrainDetail = chunk.Meshes[0]!.Detail;
+                item.TerrainMaximumPixelError = _terrain.MaximumPixelError;
+            }
             _state.Chunks.Add((x, z), chunk);
             _next++;
             if (_state.Gpu is not null)
@@ -160,7 +166,11 @@ public sealed partial class RendererModule
                 _renderer._materials.Remove(chunk.Material);
                 chunk.Material.Dispose();
                 foreach (var texture in chunk.Textures) texture.Dispose();
-                foreach (TerrainMesh? mesh in chunk.Meshes) mesh?.Mesh.Dispose();
+                foreach (TerrainMesh? mesh in chunk.Meshes)
+                {
+                    mesh?.Detail?.Dispose();
+                    mesh?.Mesh.Dispose();
+                }
             }
             _state.Gpu?.Dispose();
             _state.Gpu = null;

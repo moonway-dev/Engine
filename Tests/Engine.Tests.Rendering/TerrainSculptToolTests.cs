@@ -41,6 +41,61 @@ public sealed class TerrainSculptToolTests
     }
 
     [Fact]
+    public void SmoothingAcrossTileBoundaryUsesSameSourceForBothTiles()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            terrain.TileGroup = "ground";
+            Terrain neighbor = terrain.Scene.CreateObject("Neighbor").AddComponent<Terrain>();
+            neighbor.Data = new TerrainData(9, 9);
+            neighbor.SizeX = neighbor.SizeZ = 8;
+            neighbor.Transform.Position = new Vector3(8, 0, 0);
+            neighbor.TileGroup = "ground";
+            neighbor.HeightDataAsset = new AssetReference(Path.Combine(Path.GetDirectoryName(path)!, "neighbor.terrain"));
+            terrain.Data!.SetHeight(7, 4, 9);
+            TerrainSculptTool.Brush = TerrainBrush.Smooth;
+            handles.Origin = new Vector3(8, 20, 4);
+            tool.Update(terrain, handles, true, true, true, false);
+            Assert.Equal(1f, terrain.Data.GetHeight(8, 4), 5);
+            Assert.Equal(terrain.Data.GetHeight(8, 4), neighbor.Data.GetHeight(0, 4), 5);
+            tool.Cancel();
+            Assert.Equal(0f, terrain.Data.GetHeight(8, 4));
+            Assert.Equal(0f, neighbor.Data.GetHeight(0, 4));
+        });
+    }
+
+    [Fact]
+    public void StrokeAcrossTileBoundarySavesAndUndoesBothTiles()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            terrain.TileGroup = "ground";
+            Terrain neighbor = terrain.Scene.CreateObject("Neighbor").AddComponent<Terrain>();
+            neighbor.Data = new TerrainData(9, 9);
+            neighbor.SizeX = neighbor.SizeZ = 8;
+            neighbor.Transform.Position = new Vector3(8, 0, 0);
+            neighbor.TileGroup = "ground";
+            string neighborPath = Path.Combine(Path.GetDirectoryName(path)!, "neighbor.terrain");
+            neighbor.HeightDataAsset = new AssetReference(neighborPath);
+            using (FileStream stream = File.Create(neighborPath)) neighbor.Data.Save(stream);
+            handles.Origin = new Vector3(8, 20, 4);
+            tool.Update(terrain, handles, true, true, true, false);
+            tool.Update(terrain, handles, true, false, false, false);
+            Assert.Equal(1f, terrain.Data!.GetHeight(8, 4));
+            Assert.Equal(1f, neighbor.Data.GetHeight(0, 4));
+            Assert.Equal(1, context.History.UndoCount);
+            using (FileStream stream = File.OpenRead(neighborPath))
+                Assert.Equal(1f, TerrainData.FromStream(stream).GetHeight(0, 4));
+            Assert.True(context.Undo());
+            Assert.Equal(0f, terrain.Data.GetHeight(8, 4));
+            Assert.Equal(0f, neighbor.Data.GetHeight(0, 4));
+            Assert.True(context.Redo());
+            Assert.Equal(1f, terrain.Data.GetHeight(8, 4));
+            Assert.Equal(1f, neighbor.Data.GetHeight(0, 4));
+        });
+    }
+
+    [Fact]
     public void TextureResolutionAllowsPaintingBetweenHeightVerticesAndUndoRedo()
     {
         WithTerrain((context, terrain, tool, handles, path) =>

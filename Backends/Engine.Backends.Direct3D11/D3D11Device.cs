@@ -347,7 +347,7 @@ internal sealed unsafe class D3D11Device : IDevice
             uint width = Math.Max(1u, destination.Width >> (int)subresource.MipLevel);
             uint height = Math.Max(1u, destination.Height >> (int)subresource.MipLevel);
             ReadOnlySpan<byte> source = subresource.Data.Span;
-            uint rowPitch = width * D3D11Map.BytesPerPixel(destination.Format);
+            uint rowPitch = destination.Format.RowBytes(width);
             uint subresourceIndex = destination.SubresourceIndex(subresource.MipLevel, subresource.ArrayLayer);
             fixed (byte* pointer = source)
             {
@@ -362,7 +362,7 @@ internal sealed unsafe class D3D11Device : IDevice
         if (destination.IsMultisampled)
             throw new NotSupportedException("Direct3D 11 cannot upload pixel data to a multisampled texture.");
         TextureUploadValidation.ValidateRegion(destination, mipLevel, arrayLayer, x, y, width, height, data);
-        uint rowPitch = checked(width * D3D11Map.BytesPerPixel(destination.Format));
+        uint rowPitch = destination.Format.RowBytes(width);
         Box box = new() { Left = x, Top = y, Front = 0, Right = checked(x + width), Bottom = checked(y + height), Back = 1 };
         uint subresourceIndex = destination.SubresourceIndex(mipLevel, arrayLayer);
         fixed (byte* pointer = data)

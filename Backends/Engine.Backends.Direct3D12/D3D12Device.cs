@@ -486,6 +486,7 @@ internal sealed unsafe class D3D12Device : IDevice
         D3D12Texture destination = (D3D12Texture)texture;
         if (subresources.Length == 0)
             return;
+        TextureUploadValidation.ValidateSubresources(destination, subresources);
         BeginUploadList();
         Transition(destination, ResourceStates.CopyDest);
         foreach (TextureSubresourceData subresource in subresources)
@@ -494,21 +495,20 @@ internal sealed unsafe class D3D12Device : IDevice
             uint height = Math.Max(1u, destination.Height >> (int)subresource.MipLevel);
             bool volume = destination.Dimension == TextureDimension.Texture3D;
             uint depth = volume ? Math.Max(1u, destination.Depth >> (int)subresource.MipLevel) : 1u;
-            uint rowPitch = D3D12Map.AlignRow(width, D3D12Map.BytesPerPixel(destination.Format));
-            ulong size = (ulong)rowPitch * height * depth;
+            uint rows = destination.Format.Rows(height);
+            uint rowPitch = TextureUploadValidation.AlignRowPitch(destination.Format.RowBytes(width), 1);
+            ulong size = (ulong)rowPitch * rows * depth;
             ComPtr<ID3D12Resource> staging = CreateStaging(size);
             void* pointer = null;
             D3D12Map.Throw(D3D12ResourceNative.Map(staging, 0, &pointer), "Map staging texture");
             ReadOnlySpan<byte> source = subresource.Data.Span;
-            int sourceRow = (int)(width * D3D12Map.BytesPerPixel(destination.Format));
+            int sourceRow = checked((int)destination.Format.RowBytes(width));
             for (uint slice = 0; slice < depth; slice++)
             {
-                for (uint row = 0; row < height; row++)
+                for (uint row = 0; row < rows; row++)
                 {
-                    int offset = (int)(((ulong)slice * height + row) * (uint)sourceRow);
-                    if (offset + sourceRow > source.Length)
-                        break;
-                    source.Slice(offset, sourceRow).CopyTo(new Span<byte>((byte*)pointer + ((ulong)slice * height + row) * rowPitch, sourceRow));
+                    int offset = (int)(((ulong)slice * rows + row) * (uint)sourceRow);
+                    source.Slice(offset, sourceRow).CopyTo(new Span<byte>((byte*)pointer + ((ulong)slice * rows + row) * rowPitch, sourceRow));
                 }
             }
             D3D12ResourceNative.Unmap(staging, 0);
@@ -554,13 +554,14 @@ internal sealed unsafe class D3D12Device : IDevice
             throw new ArgumentException("A two-dimensional Direct3D 12 texture is required.", nameof(texture));
         if (destination.Description.SampleCount > 1)
             throw new NotSupportedException("Texture region uploads require a single-sample texture.");
-        uint bytesPerPixel = D3D12Map.BytesPerPixel(destination.Format);
-        uint rowPitch = D3D12Map.AlignRow(width, bytesPerPixel);
-        ComPtr<ID3D12Resource> staging = CreateStaging((ulong)rowPitch * height);
+        uint rows = destination.Format.Rows(height);
+        uint sourceRowBytes = destination.Format.RowBytes(width);
+        uint rowPitch = TextureUploadValidation.AlignRowPitch(sourceRowBytes, 1);
+        ComPtr<ID3D12Resource> staging = CreateStaging((ulong)rowPitch * rows);
         void* pointer = null;
         D3D12Map.Throw(D3D12ResourceNative.Map(staging, 0, &pointer), "Map staging texture");
-        int sourceRow = checked((int)(width * bytesPerPixel));
-        for (uint row = 0; row < height; row++)
+        int sourceRow = checked((int)sourceRowBytes);
+        for (uint row = 0; row < rows; row++)
             data.Slice(checked((int)row * sourceRow), sourceRow).CopyTo(new Span<byte>((byte*)pointer + (ulong)row * rowPitch, sourceRow));
         D3D12ResourceNative.Unmap(staging, 0);
         BeginUploadList();

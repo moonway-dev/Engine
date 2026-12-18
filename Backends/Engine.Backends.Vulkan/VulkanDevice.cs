@@ -36,6 +36,7 @@ internal unsafe sealed class VulkanDevice : IDisposable
 
     public bool SupportsCompute { get; }
 
+    public bool SupportsBcCompression { get; }
     public bool SupportsSamplerAnisotropy { get; }
 
     public bool SupportsRayTracing { get; }
@@ -97,12 +98,14 @@ internal unsafe sealed class VulkanDevice : IDisposable
 
         PhysicalDeviceFeatures supportedCoreFeatures;
         vk.GetPhysicalDeviceFeatures(physical.Handle, &supportedCoreFeatures);
+        SupportsBcCompression = supportedCoreFeatures.TextureCompressionBC;
         SupportsSamplerAnisotropy = supportedCoreFeatures.SamplerAnisotropy;
         PhysicalDeviceFeatures enabledCoreFeatures = new()
         {
             ShaderStorageImageReadWithoutFormat = SupportsCompute,
             ShaderStorageImageWriteWithoutFormat = SupportsCompute,
             SamplerAnisotropy = SupportsSamplerAnisotropy,
+            TextureCompressionBC = supportedCoreFeatures.TextureCompressionBC,
         };
         PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = new()
         {

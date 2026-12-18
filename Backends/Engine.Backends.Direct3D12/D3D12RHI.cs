@@ -162,6 +162,7 @@ internal sealed unsafe class D3D12RHI : IRHI
             SupportsMeshShaders = false,
             SupportsIndirectDraw = indirectDevice.Handle is not null,
             SupportsIndirectDrawCount = true,
+            SupportsBcCompression = true,
             SupportsVolumeTextures = supportsVolumeTextures,
             SupportsFloatBlending = supportsFloatBlending,
             SupportsPresentation = true,
@@ -430,8 +431,9 @@ internal sealed unsafe class D3D12RHI : IRHI
     private byte[] ReadBack(D3D12Texture texture, Size2D extent, TextureFormat format)
     {
         _device!.WaitIdle();
-        uint rowPitch = D3D12Map.AlignRow((uint)extent.Width, D3D12Map.BytesPerPixel(format));
-        ulong size = (ulong)rowPitch * (ulong)extent.Height;
+        uint rowPitch = TextureUploadValidation.AlignRowPitch(format.RowBytes((uint)extent.Width), 1);
+        uint rows = format.Rows((uint)extent.Height);
+        ulong size = (ulong)rowPitch * rows;
         ResourceDesc description = D3D12Map.BufferDesc(size);
         HeapProperties readbackProperties = new() { Type = HeapType.Readback };
         D3D12Map.Throw(_nativeDevice.CreateCommittedResource(ref readbackProperties, HeapFlags.None, ref description,
@@ -443,9 +445,9 @@ internal sealed unsafe class D3D12RHI : IRHI
         _device.WaitIdle();
         void* pointer = null;
         D3D12Map.Throw(D3D12ResourceNative.Map(readback, 0, &pointer), "Map readback buffer");
-        byte[] result = new byte[(int)((ulong)extent.Width * D3D12Map.BytesPerPixel(format) * (ulong)extent.Height)];
-        int rowBytes = (int)((uint)extent.Width * D3D12Map.BytesPerPixel(format));
-        for (int row = 0; row < extent.Height; row++)
+        byte[] result = new byte[checked((int)format.SizeBytes((uint)extent.Width, (uint)extent.Height))];
+        int rowBytes = checked((int)format.RowBytes((uint)extent.Width));
+        for (int row = 0; row < rows; row++)
             Marshal.Copy((IntPtr)((byte*)pointer + row * rowPitch), result, row * rowBytes, rowBytes);
         D3D12ResourceNative.Unmap(readback, 0);
         readback.Dispose();

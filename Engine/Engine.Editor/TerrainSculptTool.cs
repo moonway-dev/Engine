@@ -26,6 +26,14 @@ internal sealed class TerrainSculptTool(EditorContext context)
     private Terrain? _terrain;
     private TerrainData? _data;
     private readonly Dictionary<(int X, int Z), (float Height, float[] Weights)> _before = [];
+    private sealed class TileStroke(Terrain terrain)
+    {
+        public Terrain Terrain = terrain;
+        public TerrainData Data = terrain.Data!;
+        public readonly Dictionary<(int X, int Z), (float Height, float[] Weights)> Before = [];
+        public bool Resized;
+    }
+    private readonly Dictionary<Terrain, TileStroke> _tileStrokes = [];
     private Vector3 _last;
     private float _flatten;
     private bool _dragging;
@@ -109,6 +117,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
             _painting = _strokeBrush == TerrainBrush.Paint;
             _paintStrokeResized = false;
             _before.Clear();
+            _tileStrokes.Clear();
             _dragging = true;
             _last = point;
             Vector3 local = Vector3.TransformPoint(point, terrain.Transform.WorldMatrix.Invert());
@@ -148,6 +157,12 @@ internal sealed class TerrainSculptTool(EditorContext context)
         }
         if (_data is not null)
             ApplyValues(_data, _before, _painting);
+        foreach (TileStroke stroke in _tileStrokes.Values)
+        {
+            ApplyValues(stroke.Data, stroke.Before, _painting);
+            stroke.Terrain.IsEditing = false;
+        }
+        _tileStrokes.Clear();
         _before.Clear();
         _dragging = false;
         _terrain = null;
@@ -156,13 +171,52 @@ internal sealed class TerrainSculptTool(EditorContext context)
 
     private void Stamp(Vector3 world)
     {
-        Terrain terrain = _terrain!;
-        TerrainData data = _data!;
-        if (_painting && !_paintStrokeResized)
+        Terrain selected = _terrain!;
+        List<Action> updates = [];
+        Terrain[] targets = selected.ConnectedTiles().Where(terrain => terrain.DistanceTo(world) <= MathF.Max(Radius, 0.01f) * 1.414214f).ToArray();
+        foreach (Terrain terrain in targets)
+        {
+            if (terrain.Data is null && !terrain.HeightDataAsset.IsEmpty)
+            {
+                try
+                {
+                    using Stream stream = VirtualFileSystem.OpenRead(context.Materials.ResolvePath(terrain.HeightDataAsset));
+                    terrain.LoadData(stream);
+                }
+                catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException)
+                {
+                    context.Error = exception.Message;
+                    Cancel();
+                    return;
+                }
+            }
+        }
+        foreach (Terrain terrain in targets)
+        {
+            if (terrain.Data is null || terrain.HeightDataAsset.IsEmpty)
+                continue;
+            if (terrain == selected)
+                StampTile(terrain, _before, ref _paintStrokeResized, world, updates);
+            else
+            {
+                if (!_tileStrokes.TryGetValue(terrain, out TileStroke? stroke))
+                    _tileStrokes.Add(terrain, stroke = new TileStroke(terrain));
+                terrain.IsEditing = true;
+                StampTile(terrain, stroke.Before, ref stroke.Resized, world, updates);
+            }
+        }
+        foreach (Action update in updates)
+            update();
+    }
+
+    private void StampTile(Terrain terrain, Dictionary<(int X, int Z), (float Height, float[] Weights)> before, ref bool resized, Vector3 world, List<Action> updates)
+    {
+        TerrainData data = terrain.Data!;
+        if (_painting && !resized)
         {
             int resolution = terrain.WeightMapResolution;
             data.ResizeAlphamaps(resolution, resolution);
-            _paintStrokeResized = true;
+            resized = true;
         }
         Vector3 local = Vector3.TransformPoint(world, terrain.Transform.WorldMatrix.Invert());
         int sampleWidth = _painting ? data.AlphamapWidth : data.Width;
@@ -183,6 +237,12 @@ internal sealed class TerrainSculptTool(EditorContext context)
         float cosine = MathF.Cos(radians);
         float sine = MathF.Sin(radians);
         float heightStep = 1f / MathF.Max(MathF.Abs(terrain.HeightScale), 1e-6f);
+        float flatten = _flatten;
+        if (terrain != _terrain)
+        {
+            Vector3 planePoint = Vector3.TransformPoint(new Vector3(0, _flatten * _terrain!.HeightScale, 0), _terrain.Transform.WorldMatrix);
+            flatten = Vector3.TransformPoint(planePoint, terrain.Transform.WorldMatrix.Invert()).Y * heightStep;
+        }
         List<(int X, int Z, float Height, float Paint)> changes = [];
         for (int z = minZ; z <= maxZ; z++)
         for (int x = minX; x <= maxX; x++)
@@ -201,8 +261,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
             float target = _strokeBrush switch
             {
                 TerrainBrush.Raise => height + weight * heightStep * direction,
-                TerrainBrush.Flatten => float.Lerp(height, _flatten, weight),
-                TerrainBrush.Smooth => float.Lerp(height, Average(data, x, z), weight),
+                TerrainBrush.Flatten => float.Lerp(height, flatten, weight),
+                TerrainBrush.Smooth => float.Lerp(height, Average(terrain, x, z), weight),
                 _ => height,
             };
             float nextPaint = _strokeBrush == TerrainBrush.Paint ? Math.Clamp(paint + weight * direction, 0f, 1f) : paint;
@@ -217,8 +277,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
             ? data.GetAlphamaps(minX, minZ, maxX - minX + 1, maxZ - minZ + 1) : null;
         foreach (var change in changes)
         {
-            if (!_before.ContainsKey((change.X, change.Z)))
-                _before.Add((change.X, change.Z), CaptureValue(data, change.X, change.Z, _painting));
+            if (!before.ContainsKey((change.X, change.Z)))
+                before.Add((change.X, change.Z), CaptureValue(data, change.X, change.Z, _painting));
             if (heights is not null)
                 heights[change.Z - minZ, change.X - minX] = change.Height;
             if (weights is null)
@@ -238,9 +298,9 @@ internal sealed class TerrainSculptTool(EditorContext context)
             weights[z, x, layer] = change.Paint;
         }
         if (heights is not null)
-            data.SetHeights(minX, minZ, heights);
+            updates.Add(() => data.SetHeights(minX, minZ, heights));
         if (weights is not null)
-            data.SetAlphamaps(minX, minZ, weights);
+            updates.Add(() => data.SetAlphamaps(minX, minZ, weights));
     }
 
     private static float[] GetWeights(TerrainData data, int x, int z)
@@ -378,16 +438,14 @@ internal sealed class TerrainSculptTool(EditorContext context)
             : d + (c - d) * (1f - tx) + (b - d) * (1f - tz);
     }
 
-    private static float Average(TerrainData data, int x, int z)
+    private static float Average(Terrain terrain, int x, int z)
     {
         float sum = 0f;
         int count = 0;
         for (int dz = -1; dz <= 1; dz++)
         for (int dx = -1; dx <= 1; dx++)
         {
-            int sx = Math.Clamp(x + dx, 0, data.Width - 1);
-            int sz = Math.Clamp(z + dz, 0, data.Depth - 1);
-            sum += data.GetHeight(sx, sz);
+            sum += terrain.SampleHeightWithNeighbors(x + dx, z + dz);
             count++;
         }
         return sum / count;
@@ -395,13 +453,23 @@ internal sealed class TerrainSculptTool(EditorContext context)
 
     private void Commit()
     {
-        if (_terrain is not null && _data is not null && _before.Count != 0)
+        if (_terrain is not null && _data is not null && (_before.Count != 0 || _tileStrokes.Values.Any(stroke => stroke.Before.Count != 0)))
         {
             var after = _before.Keys.ToDictionary(key => key, key => CaptureValue(_data, key.X, key.Z, _painting));
             try
             {
-                string path = context.Materials.ResolvePath(_terrain.HeightDataAsset);
-                context.Document.Execute(new Stroke(_data, path, new(_before), after, _painting), false);
+                List<IEditorCommand> strokes = [];
+                if (_before.Count != 0)
+                {
+                    string path = context.Materials.ResolvePath(_terrain.HeightDataAsset);
+                    strokes.Add(new Stroke(_data, path, new(_before), after, _painting, _terrain));
+                }
+                foreach (TileStroke tile in _tileStrokes.Values.Where(tile => tile.Before.Count != 0))
+                {
+                    var tileAfter = tile.Before.Keys.ToDictionary(key => key, key => CaptureValue(tile.Data, key.X, key.Z, _painting));
+                    strokes.Add(new Stroke(tile.Data, context.Materials.ResolvePath(tile.Terrain.HeightDataAsset), new(tile.Before), tileAfter, _painting, tile.Terrain));
+                }
+                context.Document.Execute(new TileCommand(strokes), false);
             }
             catch (Exception exception) when (exception is IOException or ArgumentException or InvalidOperationException)
             {
@@ -410,6 +478,9 @@ internal sealed class TerrainSculptTool(EditorContext context)
                 return;
             }
         }
+        foreach (TileStroke tile in _tileStrokes.Values)
+            tile.Terrain.IsEditing = false;
+        _tileStrokes.Clear();
         _before.Clear();
         _dragging = false;
         if (_terrain is not null)
@@ -418,9 +489,35 @@ internal sealed class TerrainSculptTool(EditorContext context)
         _data = null;
     }
 
+    private sealed class TileCommand(List<IEditorCommand> strokes) : IEditorCommand
+    {
+        public string Name => "Terrain stroke";
+        public void Execute()
+        {
+            int applied = 0;
+            try
+            {
+                foreach (IEditorCommand stroke in strokes)
+                {
+                    stroke.Execute();
+                    applied++;
+                }
+            }
+            catch
+            {
+                for (int i = applied - 1; i >= 0; i--) strokes[i].Undo();
+                throw;
+            }
+        }
+        public void Undo()
+        {
+            for (int i = strokes.Count - 1; i >= 0; i--) strokes[i].Undo();
+        }
+    }
+
     private sealed class Stroke(TerrainData data, string path,
         Dictionary<(int X, int Z), (float Height, float[] Weights)> before,
-        Dictionary<(int X, int Z), (float Height, float[] Weights)> after, bool painting) : IEditorCommand
+        Dictionary<(int X, int Z), (float Height, float[] Weights)> after, bool painting, Terrain? terrain = null) : IEditorCommand
     {
         private readonly int _alphamapWidth = data.AlphamapWidth;
         private readonly int _alphamapDepth = data.AlphamapDepth;
@@ -431,6 +528,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
 
         private void Apply(Dictionary<(int X, int Z), (float Height, float[] Weights)> values)
         {
+            if (terrain is not null)
+                terrain.Data = data;
             if (painting)
                 data.ResizeAlphamaps(_alphamapWidth, _alphamapDepth);
             ApplyValues(data, values, painting);
@@ -440,6 +539,11 @@ internal sealed class TerrainSculptTool(EditorContext context)
                 using (FileStream stream = File.Create(temporary))
                     data.Save(stream);
                 File.Move(temporary, path, true);
+            }
+            catch
+            {
+                data.MarkModified();
+                throw;
             }
             finally
             {

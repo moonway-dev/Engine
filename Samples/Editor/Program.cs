@@ -567,6 +567,8 @@ internal sealed class EditorAppModule(
         editorSettings.ApplyTo(renderer, _assets);
         Animation.Bridge = new AnimationScriptBridge();
         _assets.Diagnostic += message => _log!.Warning(message);
+        _assets.TextureRetirement = renderer.RetireTexture;
+        renderer.TextureResidencyRequested = _assets.RequestTextureResidency;
         renderer.TextureResolver = ResolveTexture;
         renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         renderer.TerrainPathResolver = reference => _assets.Catalog.ResolvePath(reference);
@@ -649,7 +651,7 @@ internal sealed class EditorAppModule(
         };
         try
         {
-            return _assets.LoadTexture(reference.Key, semantic);
+            return _assets.GetStreamedTexture(reference, semantic);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
         {
@@ -662,6 +664,7 @@ internal sealed class EditorAppModule(
     {
         EnsureScene();
         _editor?.ProcessProjectOpenRequest();
+        _assets?.AdvanceTextureStreaming();
         _assets?.PumpClusterUploads();
         if (_scene is null)
             return;

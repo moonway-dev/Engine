@@ -12,6 +12,7 @@
     <EmbeddedResource Include="Models\Primitives\*.obj" />
     <PackageReference Include="AssimpNet" />
     <PackageReference Include="Ultz.Native.Assimp" />
+    <PackageReference Include="BCnEncoder.Net" />
     <PackageReference Include="StbImageSharp" />
   </ItemGroup>
 </Project>

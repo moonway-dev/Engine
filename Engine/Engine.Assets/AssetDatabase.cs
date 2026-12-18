@@ -20,7 +20,7 @@ public enum TextureSemantic
     Height,
 }
 
-public sealed class AssetDatabase : IDisposable
+public sealed partial class AssetDatabase : IDisposable
 {
     private readonly IDevice _device;
     private readonly string _rootDirectory;
@@ -376,7 +376,7 @@ public sealed class AssetDatabase : IDisposable
     private readonly Queue<string> _textureRefreshQueue = [];
     private int _textureRefreshBudget = 16;
 
-    private readonly record struct FileStamp(bool Exists, long Length, DateTime LastWriteTimeUtc);
+    internal readonly record struct FileStamp(bool Exists, long Length, DateTime LastWriteTimeUtc);
 
     private sealed class TextureFileState(FileStamp stamp, string hash)
     {
@@ -820,6 +820,7 @@ public sealed class AssetDatabase : IDisposable
 
     public long GetTextureRevision(AssetReference reference)
     {
+        PumpTextureStreaming();
         Refresh();
         string path = Catalog.ResolvePathForLookup(reference);
         return _textureRevisions.GetValueOrDefault(path);
@@ -878,7 +879,11 @@ public sealed class AssetDatabase : IDisposable
                 }
                 foreach (var replacement in replacements)
                 {
-                    _retiredTextures.Add(_textures[replacement.Key]);
+                    ITexture previous = _textures[replacement.Key];
+                    if (_streamedTextures.TryGetValue(previous, out var source))
+                        _streamedTextures[replacement.Texture] = source;
+                    _textureFirstMip[replacement.Key] = 0;
+                    RetireTexture(previous);
                     _textures[replacement.Key] = replacement.Texture;
                 }
                 state.Hash = hash;
@@ -915,37 +920,8 @@ public sealed class AssetDatabase : IDisposable
 
     private ITexture CreateTexture(string path, TextureSemantic semantic)
     {
-        ImageData image;
-        try
-        {
-            image = ImageLoader.Load(path);
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            throw new InvalidDataException($"Cannot decode texture '{path}'.", exception);
-        }
-        byte[][] mipmaps = TextureMipmaps.Create(image.Pixels, image.Width, image.Height,
-            semantic is TextureSemantic.Albedo or TextureSemantic.Emission);
-        ITexture texture = _device.CreateTexture(new TextureDescription
-        {
-            Extent = new Size2D(image.Width, image.Height),
-            Format = GetTextureFormat(semantic),
-            MipLevels = (uint)mipmaps.Length,
-            Usage = TextureUsage.Sampled | TextureUsage.TransferSource | TextureUsage.TransferDestination,
-        });
-        try
-        {
-            TextureSubresourceData[] subresources = new TextureSubresourceData[mipmaps.Length];
-            for (int mip = 0; mip < mipmaps.Length; mip++)
-                subresources[mip] = new TextureSubresourceData { MipLevel = (uint)mip, ArrayLayer = 0, Data = mipmaps[mip] };
-            _device.UploadTextureSubresources(texture, subresources);
-            return texture;
-        }
-        catch
-        {
-            texture.Dispose();
-            throw;
-        }
+        PreparedTexture prepared = PrepareTexture(path, semantic, TextureCompressionEnabled && _device.Features.SupportsBcCompression);
+        return UploadPreparedTexture(prepared, 0);
     }
 
     public static TextureFormat GetTextureFormat(TextureSemantic semantic) => semantic switch
@@ -962,6 +938,7 @@ public sealed class AssetDatabase : IDisposable
             return;
         _disposed = true;
         _importCancellation.Cancel();
+        DisposeTextureStreaming();
         try
         {
             Task.WhenAll(_meshImports.Values).GetAwaiter().GetResult();

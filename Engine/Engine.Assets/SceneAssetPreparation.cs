@@ -83,6 +83,8 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
         {
             if (!loaded)
             {
+                if (terrain.StreamingDistance > 0)
+                    return true;
                 if (terrain.HeightDataAsset.IsEmpty || assets is null)
                     return true;
                 using Stream stream = VirtualFileSystem.OpenRead(assets.Catalog.ResolvePath(terrain.HeightDataAsset));
@@ -94,6 +96,8 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
                 return true;
             if (preparation is null)
             {
+                if (assets is not null && !TerrainTexturesReady(terrain))
+                    return false;
                 preparation = renderer.PrepareTerrain(terrain);
                 _resources.Add(preparation);
             }
@@ -101,8 +105,32 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
             Stage = $"preparing terrain ({preparation.Resolved}/{preparation.Total} chunks)";
             return preparation.IsComplete;
         }, () => preparation is null || preparation.Total == 0 ? 0f : (float)preparation.Resolved / preparation.Total);
-        foreach (AssetReference reference in new[] { terrain.BaseMaterial, terrain.Layer1Material, terrain.Layer2Material, terrain.Layer3Material })
+        foreach (AssetReference reference in new[] { terrain.BaseMaterial, terrain.Layer1Material, terrain.Layer2Material, terrain.Layer3Material }.Concat(terrain.AdditionalMaterials))
             AddMaterial(reference, new());
+    }
+
+    private bool TerrainTexturesReady(Terrain terrain)
+    {
+        bool ready = true;
+        foreach (AssetReference reference in new[] { terrain.BaseMaterial, terrain.Layer1Material, terrain.Layer2Material, terrain.Layer3Material }.Concat(terrain.AdditionalMaterials))
+        {
+            if (reference.IsEmpty)
+                continue;
+            MaterialProperties material = assets!.Materials.Resolve(reference).Properties;
+            foreach (var (texture, semantic) in new[]
+            {
+                (material.AlbedoTexture, TextureSemantic.Albedo), (material.NormalTexture, TextureSemantic.Normal),
+                (material.MetallicTexture, TextureSemantic.Metallic), (material.RoughnessTexture, TextureSemantic.Roughness),
+                (material.AmbientOcclusionTexture, TextureSemantic.AmbientOcclusion), (material.EmissionTexture, TextureSemantic.Emission),
+            })
+            {
+                if (texture.IsEmpty)
+                    continue;
+                assets.RequestTexture(texture, semantic);
+                ready &= assets.IsTextureReady(texture, semantic);
+            }
+        }
+        return ready;
     }
 
     private void AddMesh(MeshRenderer mesh)
@@ -169,9 +197,10 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
                     TextureSemantic.Emission => material.EmissionTexture,
                     _ => material.HeightTexture,
                 };
-                if (!texture.IsEmpty && _keys.Add(("loaded texture", texture, semantic)))
-                    assets.LoadTexture(texture, semantic);
-                return true;
+                if (texture.IsEmpty)
+                    return true;
+                assets.RequestTexture(texture, semantic);
+                return assets.IsTextureReady(texture, semantic);
             });
     }
 
@@ -181,8 +210,8 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
             return;
         Add("preparing textures", ("texture", reference, semantic), () =>
         {
-            assets.LoadTexture(reference, semantic);
-            return true;
+            assets.RequestTexture(reference, semantic);
+            return assets.IsTextureReady(reference, semantic);
         });
     }
 
@@ -216,6 +245,7 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
             if (Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 4)
                 break;
         }
+        assets?.PumpTextureStreaming();
         assets?.PumpClusterUploads();
     }
 

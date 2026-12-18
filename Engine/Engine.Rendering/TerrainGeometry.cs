@@ -2,7 +2,7 @@ using Engine.Mathematics;
 
 namespace Engine.Rendering;
 
-public static class TerrainGeometry
+public static partial class TerrainGeometry
 {
     public static void BuildChunk(Terrain terrain, int chunkX, int chunkZ, int lod, out Vertex[] vertices, out uint[] indices)
     {
@@ -27,12 +27,12 @@ public static class TerrainGeometry
             for (int x = 0; x < columns; x++)
             {
                 int sampleX = Math.Min(startX + x * step, endX);
-                int left = Math.Max(sampleX - 1, 0);
-                int right = Math.Min(sampleX + 1, data.Width - 1);
-                int back = Math.Max(sampleZ - 1, 0);
-                int front = Math.Min(sampleZ + 1, data.Depth - 1);
-                float dx = (data.GetHeight(right, sampleZ) - data.GetHeight(left, sampleZ)) * terrain.HeightScale / MathF.Max((right - left) * sx, 1e-6f);
-                float dz = (data.GetHeight(sampleX, front) - data.GetHeight(sampleX, back)) * terrain.HeightScale / MathF.Max((front - back) * sz, 1e-6f);
+                int left = sampleX - 1;
+                int right = sampleX + 1;
+                int back = sampleZ - 1;
+                int front = sampleZ + 1;
+                float dx = (terrain.SampleHeightWithNeighbors(right, sampleZ, true) - terrain.SampleHeightWithNeighbors(left, sampleZ, true)) * terrain.HeightScale / MathF.Max((right - left) * sx, 1e-6f);
+                float dz = (terrain.SampleHeightWithNeighbors(sampleX, front, true) - terrain.SampleHeightWithNeighbors(sampleX, back, true)) * terrain.HeightScale / MathF.Max((front - back) * sz, 1e-6f);
                 vertices[z * columns + x] = new Vertex
                 {
                     Position = new Vector3(sampleX * sx, data.GetHeight(sampleX, sampleZ) * terrain.HeightScale, sampleZ * sz),

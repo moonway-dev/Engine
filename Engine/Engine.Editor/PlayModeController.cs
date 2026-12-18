@@ -125,7 +125,7 @@ public sealed class PlayModeController : IDisposable
         _playScene = playScene;
         foreach (Engine.Rendering.Terrain terrain in playScene.AllComponents.OfType<Engine.Rendering.Terrain>())
         {
-            if (terrain.HeightDataAsset.IsEmpty)
+            if (terrain.HeightDataAsset.IsEmpty || terrain.StreamingDistance > 0)
                 continue;
             using Stream stream = VirtualFileSystem.OpenRead(_context.Materials.ResolvePath(terrain.HeightDataAsset));
             terrain.LoadData(stream);

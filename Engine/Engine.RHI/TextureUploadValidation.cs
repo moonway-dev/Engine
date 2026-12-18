@@ -16,14 +16,14 @@ public static class TextureUploadValidation
     {
         ArgumentNullException.ThrowIfNull(texture);
         uint width = Math.Max(1u, texture.Width >> checked((int)mipLevel));
-        return AlignRowPitch(width, (uint)BytesPerPixel(texture.Format));
+        return AlignRowPitch(texture.Format.RowBytes(width), 1);
     }
 
     public static ulong PaddedBufferSize(ITexture texture, uint mipLevel = 0)
     {
         ArgumentNullException.ThrowIfNull(texture);
         uint height = Math.Max(1u, texture.Height >> checked((int)mipLevel));
-        return (ulong)AlignRowPitch(texture, mipLevel) * height;
+        return (ulong)AlignRowPitch(texture, mipLevel) * texture.Format.Rows(height);
     }
 
     public static void ValidateSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources)
@@ -42,7 +42,7 @@ public static class TextureUploadValidation
             uint width = Math.Max(1u, texture.Width >> checked((int)subresource.MipLevel));
             uint height = Math.Max(1u, texture.Height >> checked((int)subresource.MipLevel));
             uint depth = Math.Max(1u, texture.Depth >> checked((int)subresource.MipLevel));
-            ulong expectedSize = checked((ulong)width * height * depth * (uint)BytesPerPixel(texture.Format));
+            ulong expectedSize = texture.Format.SizeBytes(width, height, depth);
             if ((ulong)subresource.Data.Length != expectedSize)
                 throw new ArgumentException(
                     $"Mip {subresource.MipLevel}, layer {subresource.ArrayLayer} requires {expectedSize} bytes, got {subresource.Data.Length}.",
@@ -65,21 +65,11 @@ public static class TextureUploadValidation
         uint mipHeight = Math.Max(1u, texture.Height >> checked((int)mipLevel));
         if (width == 0 || height == 0 || x > mipWidth || y > mipHeight || width > mipWidth - x || height > mipHeight - y)
             throw new ArgumentOutOfRangeException(nameof(width), "Texture region is empty or outside the mip extent.");
-        ulong expectedSize = checked((ulong)width * height * (uint)BytesPerPixel(texture.Format));
+        uint block = texture.Format.BlockWidth();
+        if (x % block != 0 || y % block != 0 || width % block != 0 && x + width != mipWidth || height % block != 0 && y + height != mipHeight)
+            throw new ArgumentException("Compressed texture regions must align to blocks or reach the mip boundary.");
+        ulong expectedSize = texture.Format.SizeBytes(width, height);
         if ((ulong)data.Length != expectedSize)
             throw new ArgumentException($"Texture region requires {expectedSize} bytes, got {data.Length}.", nameof(data));
     }
-
-    private static int BytesPerPixel(TextureFormat format) => format switch
-    {
-        TextureFormat.R8Unorm => 1,
-        TextureFormat.R8G8B8A8UNorm or TextureFormat.R8G8B8A8Srgb or TextureFormat.B8G8R8A8UNorm or TextureFormat.B8G8R8A8Srgb => 4,
-        TextureFormat.R16G16B16A16Float => 8,
-        TextureFormat.R32G32B32A32Float => 16,
-        TextureFormat.R11G11B10Float or TextureFormat.R16G16Float or TextureFormat.R32Float => 4,
-        TextureFormat.D16Unorm => 2,
-        TextureFormat.D32Float or TextureFormat.D24UnormS8Uint => 4,
-        TextureFormat.D32FloatS8Uint => 8,
-        _ => throw new NotSupportedException($"Texture format '{format}' does not support data uploads."),
-    };
 }

@@ -13,6 +13,91 @@ namespace Engine.Tests.Rendering;
 public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
 {
     [Fact]
+    public async Task StreamedMaterialReplacesTerrainFallbackWithoutRebuildingGeometry()
+    {
+        using Fixture fixture = new(gpuMaterials: true);
+        fixture.Terrain.TextureResolution = 64;
+        fixture.Terrain.BaseMaterial = new AssetReference("ground.mat");
+        fixture.Renderer.MaterialResolver = _ => new(new MaterialProperties { AlbedoTexture = new AssetReference("ground.png") }, 1);
+        ITexture? resident = null;
+        long revision = 0;
+        fixture.Renderer.TextureResolver = (_, slot) => slot == MaterialTextureSlot.Albedo ? resident : null;
+        fixture.Renderer.TextureRevisionResolver = (_, _) => revision;
+        await fixture.Settle();
+        TerrainMaterialResources fallback = Assert.IsType<TerrainMaterialResources>(fixture.Items[0].TerrainMaterials);
+        int geometry = fixture.Renderer.TerrainGeometryUpdateCount;
+        using ITexture source = fixture.Gpu.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(64, 64), Format = TextureFormat.R8G8B8A8Srgb,
+            Usage = TextureUsage.Sampled | TextureUsage.TransferSource,
+        });
+        resident = source;
+        revision++;
+        fixture.Sync();
+        TerrainMaterialResources loaded = Assert.IsType<TerrainMaterialResources>(fixture.Items[0].TerrainMaterials);
+        Assert.NotSame(fallback, loaded);
+        Assert.Contains(source, loaded.SourceTextures);
+        Assert.Contains(loaded.Textures, texture => texture.Width == 64 && texture.Format == source.Format);
+        Assert.All(fixture.Items, item => Assert.Same(loaded, item.TerrainMaterials));
+        Assert.Equal(geometry, fixture.Renderer.TerrainGeometryUpdateCount);
+    }
+
+    [Fact]
+    public async Task StreamedTileLoadsNearbyAndRetainsUnsavedChanges()
+    {
+        string root = Directory.CreateTempSubdirectory("terrain-residency-").FullName;
+        try
+        {
+            using Fixture fixture = new(gpuMaterials: true, resolution: 8);
+            fixture.Terrain.TextureResolution = 64;
+            string path = Path.Combine(root, "tile.terrain");
+            using (FileStream stream = File.Create(path)) fixture.Terrain.Data!.Save(stream);
+            fixture.Terrain.HeightDataAsset = new AssetReference(path);
+            fixture.Renderer.TerrainPathResolver = _ => path;
+            fixture.Terrain.StreamingDistance = 50;
+            fixture.Terrain.Transform.Position = new Vector3(10000, 0, 0);
+            fixture.Sync();
+            Assert.Null(fixture.Terrain.Data);
+            Assert.Empty(fixture.Items);
+            fixture.Renderer.Camera.Position = new Vector3(10000, 10, 0);
+            for (int i = 0; i < 1000 && fixture.Items.Count == 0; i++)
+            {
+                fixture.Sync();
+                await Task.Delay(2);
+            }
+            Assert.NotNull(fixture.Terrain.Data);
+            Assert.NotEmpty(fixture.Items);
+            fixture.Terrain.Data.SetHeight(2, 2, 7);
+            fixture.Renderer.Camera.Position = Vector3.Zero;
+            fixture.Sync();
+            Assert.NotNull(fixture.Terrain.Data);
+            Assert.Equal(7f, fixture.Terrain.Data.GetHeight(2, 2));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task CameraMovementDoesNotRebuildTerrainOrItsDetailLevels()
+    {
+        using Fixture fixture = new(gpuMaterials: true, resolution: 16);
+        fixture.Terrain.TextureResolution = 64;
+        await fixture.Settle();
+        Mesh[] meshes = fixture.Items.Select(item => item.Mesh).ToArray();
+        TerrainDetailGeometry?[] details = fixture.Items.Select(item => item.TerrainDetail).ToArray();
+        Assert.All(details, detail => Assert.NotNull(detail));
+        int geometry = fixture.Renderer.TerrainGeometryUpdateCount;
+        for (int i = 0; i < 50; i++)
+        {
+            fixture.Renderer.Camera.Position = new Vector3(0, 10, i * 1000);
+            fixture.Renderer.EditorCamera.Position = new Vector3(i * 1000, 10, 0);
+            fixture.Sync();
+        }
+        Assert.Equal(geometry, fixture.Renderer.TerrainGeometryUpdateCount);
+        Assert.Equal(meshes, fixture.Items.Select(item => item.Mesh));
+        Assert.Equal(details, fixture.Items.Select(item => item.TerrainDetail));
+    }
+
+    [Fact]
     public async Task HeightStrokesReuseGeometryAndMaterialsWithoutBakingTextures()
     {
         using Fixture fixture = new(resolution: 64);

@@ -114,7 +114,9 @@ internal sealed unsafe class D3D12Texture : ITexture
         DepthStencilView = depthStencil;
         State = initialState;
         _allocator = allocator;
-        _allocation = (ulong)Width * Height * Depth * ArrayLayers * D3D12Map.BytesPerPixel(Format) * MipLevels;
+        for (uint mip = 0; mip < MipLevels; mip++)
+            _allocation += Format.SizeBytes(Math.Max(1u, Width >> (int)mip), Math.Max(1u, Height >> (int)mip),
+                Math.Max(1u, Depth >> (int)mip)) * ArrayLayers;
         allocator.Track(_allocation);
     }
 

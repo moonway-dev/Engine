@@ -19,6 +19,7 @@ public sealed record FeatureInfo
     public required bool SupportsMeshShaders { get; init; }
     public bool SupportsIndirectDraw { get; init; } = true;
     public bool SupportsIndirectDrawCount { get; init; }
+    public bool SupportsBcCompression { get; init; }
     public bool SupportsVolumeTextures { get; init; }
     public bool SupportsFloatBlending { get; init; }
     public bool SupportsPresentation { get; init; }

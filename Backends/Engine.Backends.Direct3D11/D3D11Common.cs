@@ -26,6 +26,10 @@ internal static class D3D11Map
 
     public static Format Format(TextureFormat format) => format switch
     {
+        TextureFormat.BC4Unorm => Silk.NET.DXGI.Format.FormatBC4Unorm,
+        TextureFormat.BC5Unorm => Silk.NET.DXGI.Format.FormatBC5Unorm,
+        TextureFormat.BC7Unorm => Silk.NET.DXGI.Format.FormatBC7Unorm,
+        TextureFormat.BC7Srgb => Silk.NET.DXGI.Format.FormatBC7UnormSrgb,
         TextureFormat.R8Unorm => Silk.NET.DXGI.Format.FormatR8Unorm,
         TextureFormat.R8G8B8A8UNorm => Silk.NET.DXGI.Format.FormatR8G8B8A8Unorm,
         TextureFormat.R8G8B8A8Srgb => Silk.NET.DXGI.Format.FormatR8G8B8A8UnormSrgb,

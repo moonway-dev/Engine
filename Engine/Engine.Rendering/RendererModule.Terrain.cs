@@ -16,6 +16,7 @@ public sealed partial class RendererModule
         public Mesh Mesh = mesh;
         public long Revision = revision;
         public int Lod = lod;
+        public TerrainDetailGeometry? Detail;
     }
 
     private sealed class TerrainChunk(Material material, RenderItem item, int frameCount)
@@ -46,6 +47,8 @@ public sealed partial class RendererModule
         public TerrainMaterialResources? Gpu;
         public bool LoadAttempted;
         public bool WasEditing;
+        public Task<TerrainData>? Loading;
+        public AssetReference LoadingAsset;
         public readonly Dictionary<(int X, int Z), TerrainChunk> Chunks = [];
     }
 
@@ -91,6 +94,8 @@ public sealed partial class RendererModule
                 state.Asset = terrain.HeightDataAsset;
                 state.LoadAttempted = false;
             }
+            if (!UpdateTerrainResidency(terrain, state))
+                continue;
             if (terrain.Data is null && !terrain.HeightDataAsset.IsEmpty && !state.LoadAttempted)
             {
                 state.LoadAttempted = true;
@@ -171,11 +176,7 @@ public sealed partial class RendererModule
             }
             int countX = (data.Width - 2) / resolution + 1;
             int countZ = (data.Depth - 2) / resolution + 1;
-            Vector3 viewPosition = _editorMode ? EditorCamera.Position : Camera.Position;
-            float distance = (viewPosition - terrain.Transform.Position).Length;
-            float lodDistance = MathF.Max(terrain.SizeX, terrain.SizeZ) * 2f;
-            int lod = distance > lodDistance && lodDistance > 0f
-                ? Math.Clamp((int)MathF.Log2(distance / lodDistance) + 1, 0, Math.Clamp(terrain.LodCount - 1, 0, 10)) : 0;
+            int lod = 0;
             for (int z = 0; z < countZ; z++)
             for (int x = 0; x < countX; x++)
             {
@@ -184,8 +185,13 @@ public sealed partial class RendererModule
                 int meshSlot = _device.Features.SupportsAccelerationStructures ? 0 : _activeFrameSlot;
                 TerrainMesh? current = chunk?.Meshes[meshSlot];
                 if (current is not null)
+                {
                     chunk!.Item.Mesh = current.Mesh;
-                if (current is not null && current.Revision == revision && current.Lod == lod)
+                    chunk.Item.TerrainDetail = current.Detail;
+                    chunk.Item.TerrainMaximumPixelError = terrain.MaximumPixelError;
+                }
+                if (current is not null && current.Revision == revision && current.Lod == lod
+                    && (!useGpu || current.Detail is not null && current.Detail.Levels.Length == TerrainDetailLevelCount(terrain, x, z)))
                 {
                     chunk!.Item.Mesh = current.Mesh;
                     continue;
@@ -219,11 +225,22 @@ public sealed partial class RendererModule
                         state.Chunks.Add((x, z), chunk);
                     }
                     if (current is not null)
+                    {
+                        if (current.Detail is not null) RetireTerrainResource(current.Detail);
                         RetireTerrainResource(current.Mesh);
+                    }
                     current = new TerrainMesh(mesh, revision, lod);
                     chunk.Meshes[meshSlot] = current;
                 }
+                if (useGpu)
+                {
+                    if (current.Detail is not null)
+                        RetireTerrainResource(current.Detail);
+                    current.Detail = TerrainGeometry.BuildDetail(_device, terrain, x, z, current.Mesh, vertices);
+                }
                 chunk!.Item.Mesh = current.Mesh;
+                chunk.Item.TerrainDetail = current.Detail;
+                chunk.Item.TerrainMaximumPixelError = terrain.MaximumPixelError;
                 TerrainGeometryUpdateCount++;
             }
             if (state.Gpu is not null)
@@ -240,6 +257,13 @@ public sealed partial class RendererModule
         }
         CompleteTerrainBake();
         StartTerrainBake();
+    }
+
+    private static int TerrainDetailLevelCount(Terrain terrain, int x, int z)
+    {
+        int span = Math.Clamp(terrain.ChunkResolution, 2, 1024);
+        int size = Math.Max(Math.Min(span, terrain.Data!.Width - 1 - x * span), Math.Min(span, terrain.Data.Depth - 1 - z * span));
+        return Math.Min(Math.Clamp(terrain.LodCount, 1, 11), 1 + (int)MathF.Ceiling(MathF.Log2(size)));
     }
 
     private static long GetTerrainSurfaceRevision(Terrain terrain, TerrainData data, int x, int z, int resolution) =>
@@ -588,7 +612,11 @@ public sealed partial class RendererModule
             RetireTerrainResource(chunk.Material);
             foreach (ITexture texture in chunk.Textures) RetireTerrainResource(texture);
             foreach (TerrainMesh? mesh in chunk.Meshes)
-                if (mesh is not null) RetireTerrainResource(mesh.Mesh);
+                if (mesh is not null)
+                {
+                    if (mesh.Detail is not null) RetireTerrainResource(mesh.Detail);
+                    RetireTerrainResource(mesh.Mesh);
+                }
         }
         state.Chunks.Clear();
     }

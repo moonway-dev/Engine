@@ -16,6 +16,7 @@ import Common;
 
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
 #include "TerrainLayers.slang"
+#include "TerrainDetail.slang"
 #endif
 
 [[vk::push_constant]] ModelConstants pushConstants;
@@ -76,8 +77,11 @@ static FragmentInput shadeVertex(VertexInput input)
 }
 
 [shader("vertex")]
-FragmentInput vsMain(VertexInput input)
+FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID)
 {
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    morphTerrainVertex(input, vertexId);
+#endif
     return shadeVertex(input);
 }
 

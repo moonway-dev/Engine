@@ -43,6 +43,9 @@ internal sealed class TerrainMaterialResources : IDisposable
     public required TerrainLayerData[] LayerData;
     public required TerrainLayerConstants Parameters;
     public required ITexture[] Textures;
+    public ITexture[] SourceTextures = [];
+    public float MaximumTextureSpan = 1;
+    public IDisposable? BankLease;
     public readonly Dictionary<IShaderProgram, IDescriptorSet> Sets = [];
     public readonly Dictionary<(IShaderProgram Program, IBuffer Parameters), IDescriptorSet> MaterialSets = [];
 
@@ -55,8 +58,11 @@ internal sealed class TerrainMaterialResources : IDisposable
         Weights.Dispose();
         Layers.Dispose();
         Constants.Dispose();
-        foreach (ITexture texture in Textures)
-            texture.Dispose();
+        if (BankLease is not null)
+            BankLease.Dispose();
+        else
+            foreach (ITexture texture in Textures)
+                texture.Dispose();
     }
 
     internal static (ITexture[] Banks, uint[] References) CreateTextureBanks(IDevice device, IReadOnlyList<ITexture> textures)

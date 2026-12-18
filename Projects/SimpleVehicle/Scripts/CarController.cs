@@ -58,6 +58,10 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     public float FrontLateralGrip = 1.05f;
     [InspectorRange(0.1f, 2f)]
     public float RearLateralGrip = 1f;
+    [InspectorRange(0f, 0.9f)]
+    public float SteeringTractionReserve;
+    [InspectorRange(0f, 60f)]
+    public float SteeringLateralAcceleration;
 
     [InspectorRange(500f, 3000f)]
     public float IdleRpm = 650f;
@@ -626,6 +630,13 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
 
         float steerFade = MathUtil.Clamp(speedKmh / MathF.Max(SteerFadeSpeedKmh, 1f), 0f, 1f);
         float steerLock = MathUtil.Lerp(MaxSteerDegrees, HighSpeedSteerDegrees, steerFade);
+        if (SteeringLateralAcceleration > 0f && speedKmh > 5f && !burnout)
+        {
+            float wheelbase = GetFrontAxleDistance() + GetRearAxleDistance();
+            float speedSquared = MathF.Max(forwardSpeed * forwardSpeed, 1f);
+            float gripSteer = MathF.Atan(SteeringLateralAcceleration * wheelbase / speedSquared) * MathUtil.RadToDeg;
+            steerLock = MathF.Min(steerLock, gripSteer);
+        }
         float targetSteer = burnout ? steerInput * MaxSteerDegrees : steerInput * steerLock;
         _steer = MathUtil.MoveTowards(_steer, targetSteer, SteeringRate * MaxSteerDegrees * deltaTime);
 
@@ -703,6 +714,15 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
             if (driven && MathF.Abs(throttle) > 0.02f)
             {
                 wheel.MotorTorque = driveTorque;
+                if (SteeringTractionReserve > 0f && wheel.IsGrounded)
+                {
+                    float lateralSpeed = MathF.Abs(Vector3.Dot(velocity, Transform.Right));
+                    float turning = MathF.Max(MathF.Abs(steerInput), MathUtil.Clamp(lateralSpeed / 4f, 0f, 1f));
+                    float reserve = MathUtil.Clamp(SteeringTractionReserve * turning, 0f, 0.95f);
+                    float traction = wheel.FrictionCoefficient * wheel.Load * MathF.Sqrt(1f - reserve * reserve);
+                    float torqueLimit = traction * wheel.Radius / MathF.Max(wheel.ForwardGrip, 0.1f);
+                    wheel.MotorTorque = MathUtil.Clamp(wheel.MotorTorque, -torqueLimit, torqueLimit);
+                }
                 wheel.SpinInPlace = !wheel.IsGrounded;
                 if (!front && launchFactor > 0f)
                     wheel.LateralGrip = MathUtil.Lerp(RearLateralGrip, RearLateralGrip * 1.35f, launchFactor);

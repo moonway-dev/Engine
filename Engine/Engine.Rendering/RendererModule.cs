@@ -724,6 +724,8 @@ public sealed partial class RendererModule : IUpdatableModule
 
     public Func<Mesh, bool>? ClusterResidencyResolver { get; set; }
 
+    public Action<ITexture, float>? TextureResidencyRequested { get; set; }
+
     public Func<AssetReference, MaterialTextureSlot, ITexture?>? TextureResolver { get; set; }
 
     public Func<AssetReference, ResolvedMaterial?>? MaterialResolver { get; set; }
@@ -1135,6 +1137,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _gamePreparedDrawItems.Clear();
         _sceneRtDrawItems.Clear();
         _gameRtDrawItems.Clear();
+        _texturePixelDemands.Clear();
         if (!_editorMode || SceneViewVisible)
         {
             Camera sceneCamera = _editorMode ? EditorCamera : Camera;
@@ -1147,6 +1150,10 @@ public sealed partial class RendererModule : IUpdatableModule
             PrepareViewDrawItems(_gamePreparedDrawItems, _gameRtDrawItems, Camera, gameExtent);
             PrepareVirtualizedGeometry(_gamePreparedDrawItems, gameView: true, Camera, gameExtent);
         }
+        if (TextureResidencyRequested is { } textureDemand)
+            foreach ((ITexture texture, float pixels) in _texturePixelDemands)
+                textureDemand(texture, pixels);
+        _texturePixelDemands.Clear();
         foreach (RayTracingBuildGraphSlot buildSlot in _rtBuildGraphSlots)
         {
             buildSlot.Enabled = false;
@@ -2060,6 +2067,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 Matrix4x4 terrainPrevious = previousModels.TryGetValue(renderItem, out Matrix4x4 previousTerrainModel) ? previousTerrainModel : terrainModel;
                 ModelConstants terrainModelConstants = ModelConstants.FromModel(terrainModel, terrainPrevious);
                 commandBuffer.PushConstants(StructuredSpan(in terrainModelConstants), _pbrPushStages);
+                BindTerrainDetail(commandBuffer, terrainPipeline.Program, preparedDraw);
                 drawMesh.Draw(commandBuffer);
                 (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
                 continue;
@@ -2514,6 +2522,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 commandBuffer.BindDescriptorSet(GetTerrainParameterSet(terrainResources, terrainPipeline.Program, renderItem.Material.ParamsBuffer), 1);
                 commandBuffer.BindDescriptorSet(GetTerrainMaterialSet(terrainResources, terrainPipeline.Program), 2);
                 commandBuffer.PushConstants(StructuredSpan(in modelConstants), _rtPrepassPushStages);
+                BindTerrainDetail(commandBuffer, terrainPipeline.Program, preparedDraw);
                 preparedDraw.Mesh.Draw(commandBuffer);
                 continue;
             }
@@ -2848,8 +2857,20 @@ public sealed partial class RendererModule : IUpdatableModule
             if (renderItem.RenderingMode == MeshRenderingMode.Off)
                 continue;
             RayTracingDrawItem draw = new(renderItem, renderItem.Mesh);
+            if (renderItem.TerrainDetail is { } detail)
+            {
+                TerrainDetailGeometry.Selection selection = detail.Select(camera, extent, renderItem.ModelMatrix, renderItem.TerrainMaximumPixelError);
+                draw = new RayTracingDrawItem(renderItem, selection.Mesh)
+                {
+                    TerrainMorphOffsets = selection.Offsets,
+                    TerrainMorph = selection.Morph,
+                };
+            }
             if (_lastRtMasterEnabled && !IsTransparentMaterial(renderItem.Material))
+            {
                 rtItems.Add(new RayTracingDrawItem(renderItem, ProxyMeshOf(renderItem)));
+                RequestRayTextureResidency(renderItem);
+            }
             if (!renderItem.RenderingMode.RendersCamera())
                 continue;
             float expansion = VirtualGeometryBoundsExpansion(VirtualizedGeometry, renderItem.Material);
@@ -2860,6 +2881,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 CulledObjects++;
                 continue;
             }
+            RequestVisibleTextureResidency(renderItem, camera, extent);
             drawItems.Add(draw);
         }
     }

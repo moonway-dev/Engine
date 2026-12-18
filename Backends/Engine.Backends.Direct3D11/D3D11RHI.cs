@@ -97,6 +97,7 @@ internal sealed unsafe class D3D11RHI : IRHI
             SupportsMeshShaders = false,
             SupportsIndirectDraw = true,
             SupportsIndirectDrawCount = false,
+            SupportsBcCompression = true,
             SupportsVolumeTextures = true,
             SupportsFloatBlending = true,
             SupportsPresentation = true,

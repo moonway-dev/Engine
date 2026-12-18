@@ -28,6 +28,7 @@ import Common;
 
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
 #include "TerrainLayers.slang"
+#include "TerrainDetail.slang"
 #endif
 
 #if defined(VIRTUALIZED_GEOMETRY) && VIRTUALIZED_GEOMETRY
@@ -52,8 +53,11 @@ struct FragmentInput
 };
 
 [shader("vertex")]
-FragmentInput vsMain(VertexInput input)
+FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID)
 {
+#if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
+    morphTerrainVertex(input, vertexId);
+#endif
     return shadeVertex(input);
 }
 

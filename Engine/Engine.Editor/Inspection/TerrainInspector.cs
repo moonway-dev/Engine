@@ -52,7 +52,8 @@ internal static class TerrainInspector
             if (ImGui.BeginTabItem("Settings"))
             {
                 DrawProperties(context, terrain, "Size", nameof(Terrain.SizeX), nameof(Terrain.SizeZ), nameof(Terrain.HeightScale));
-                DrawProperties(context, terrain, "Rendering", nameof(Terrain.ChunkResolution), nameof(Terrain.LodCount), nameof(Terrain.TextureResolution));
+                DrawProperties(context, terrain, "Rendering", nameof(Terrain.ChunkResolution), nameof(Terrain.LodCount), nameof(Terrain.MaximumPixelError), nameof(Terrain.TextureResolution));
+                DrawProperties(context, terrain, "Tiles", nameof(Terrain.TileGroup), nameof(Terrain.StreamingDistance), nameof(Terrain.ResidentWeightBlockLimit));
                 ImGui.SeparatorText("Automatic texture by height");
                 ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(nameof(Terrain.AutoTextureByHeight))!);
                 if (terrain.AutoTextureByHeight)
@@ -73,6 +74,8 @@ internal static class TerrainInspector
         ComponentPropertyInspector.DrawProperty(context, terrain, typeof(Terrain).GetProperty(nameof(Terrain.HeightDataAsset))!);
         if (terrain.Data is { } data)
             ImGui.TextDisabled($"Heightmap: {data.Width} x {data.Depth} | Weights: {data.AlphamapWidth} x {data.AlphamapDepth} | Layers: {data.WeightLayerCount}");
+        if (terrain.Data is { } resident)
+            ImGui.TextDisabled($"Weight blocks: {resident.ResidentWeightBlocks} | Resident: {resident.ResidentWeightBytes / 1048576f:F2} MiB | Compressed: {resident.CompressedWeightBytes / 1048576f:F2} MiB");
         if (!terrain.HeightDataAsset.IsEmpty)
             return;
         DrawProperties(context, terrain, "New heightmap", nameof(Terrain.Width), nameof(Terrain.Depth));

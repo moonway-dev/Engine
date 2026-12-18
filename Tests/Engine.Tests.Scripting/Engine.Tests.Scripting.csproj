@@ -24,6 +24,7 @@
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\PauseMenu.cs" Link="Vehicle\PauseMenu.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\HudController.cs" Link="Vehicle\HudController.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\MenuController.cs" Link="Vehicle\MenuController.cs" />
+    <Compile Include="..\..\Projects\SimpleVehicle\Scripts\VehicleCatalog.cs" Link="Vehicle\VehicleCatalog.cs" />
     <Compile Include="..\..\Projects\SimpleVehicle\Scripts\VehicleInput.cs" Link="Vehicle\VehicleInput.cs" />
     <None Include="..\..\Projects\SimpleVehicle\Vehicle.actions" Link="Vehicle.actions" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

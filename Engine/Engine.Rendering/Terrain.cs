@@ -5,7 +5,7 @@ namespace Engine.Rendering;
 
 [InspectorTooltip("Renders a height field terrain using a separate height data asset.")]
 [InspectorCategory("Rendering", Order = 30)]
-public sealed class Terrain : Component
+public sealed partial class Terrain : Component
 {
     [InspectorGroup("Terrain")]
     [InspectorAssetDrop("TerrainData")]
@@ -41,6 +41,10 @@ public sealed class Terrain : Component
     [InspectorGroup("Terrain")]
     [InspectorRange(1f, 16f)]
     public int LodCount { get; set; } = 6;
+
+    [InspectorGroup("Rendering")]
+    [InspectorRange(0.1f, 16f)]
+    public float MaximumPixelError { get; set; } = 1f;
 
     [InspectorGroup("Terrain")]
     [InspectorRange(0.001f, 100000f)]

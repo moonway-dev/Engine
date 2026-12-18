@@ -62,9 +62,13 @@
             "Layer2Material": null,
             "Layer3Material": null,
             "LodCount": 6,
+            "MaximumPixelError": 1,
+            "ResidentWeightBlockLimit": 128,
             "SizeX": 512,
             "SizeZ": 512,
+            "StreamingDistance": 0,
             "TextureResolution": 2048,
+            "TileGroup": "",
             "Width": 513
           }
         },
@@ -245,7 +249,7 @@
             "AzimuthDegrees": 25,
             "DayIntensity": 2.5,
             "DayLengthSeconds": 600,
-            "NightIntensity": 0.08,
+            "NightIntensity": 0.004,
             "Paused": false,
             "StartTimeOfDay": 0.1
           }

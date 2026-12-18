@@ -75,7 +75,7 @@ internal unsafe sealed class VulkanStagingUploader : IDisposable
 
     private ulong ReserveSpace(ulong size)
     {
-        ulong offset = (_stagingOffset + 3UL) & ~3UL;
+        ulong offset = (_stagingOffset + 15UL) & ~15UL;
         if (_staging is null || offset + size > _staging.Value.Size)
         {
             Execute();

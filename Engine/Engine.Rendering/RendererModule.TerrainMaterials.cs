@@ -17,6 +17,9 @@ public sealed partial class RendererModule
     }
 
     private readonly Dictionary<(int Banks, bool Rt, bool Ssgi, uint Samples, bool Prepass, bool Gi), TerrainMaterialPipeline> _terrainMaterialPipelines = [];
+    public void RetireTexture(ITexture texture) => RetireTerrainResource(texture);
+
+    private TerrainTextureBankPool? _terrainTextureBanks;
     private readonly Dictionary<RenderItem, TerrainMaterialResources> _terrainMaterialItems = [];
 
     private bool CanUseTerrainMaterials(Terrain terrain, TerrainData data) =>
@@ -113,10 +116,13 @@ public sealed partial class RendererModule
         IBuffer? layerBuffer = null;
         IBuffer? constantsBuffer = null;
         ITexture[] banks = [];
+        TerrainTextureBankPool.Lease? bankLease = null;
         try
         {
-            uint[] references;
-            (banks, references) = TerrainMaterialResources.CreateTextureBanks(_device!, sources);
+            _terrainTextureBanks ??= new TerrainTextureBankPool(_device!);
+            bankLease = _terrainTextureBanks.Acquire(sources);
+            banks = bankLease.Banks;
+            uint[] references = bankLease.References;
             for (int i = 0; i < count; i++)
             {
                 layers[i].Albedo = references[i * 6];
@@ -154,7 +160,8 @@ public sealed partial class RendererModule
             return new TerrainMaterialResources
             {
                 Weights = weights, Layers = layerBuffer, Constants = constantsBuffer, Textures = banks,
-                LayerData = layers, Parameters = constants,
+                LayerData = layers, Parameters = constants, BankLease = bankLease, SourceTextures = sources.Distinct().ToArray(),
+                MaximumTextureSpan = layers.Max(layer => 1f / MathF.Max(MathF.Max(MathF.Abs(layer.UvScaleOffset.X), MathF.Abs(layer.UvScaleOffset.Y)), 0.0001f)),
             };
         }
         catch
@@ -162,10 +169,23 @@ public sealed partial class RendererModule
             weights?.Dispose();
             layerBuffer?.Dispose();
             constantsBuffer?.Dispose();
-            foreach (ITexture bank in banks)
-                bank.Dispose();
+            bankLease?.Dispose();
             throw;
         }
+    }
+
+    private void BindTerrainDetail(ICommandBuffer commands, IShaderProgram program, in RayTracingDrawItem draw)
+    {
+        if (draw.TerrainMorphOffsets is null)
+            return;
+        FrameAllocation allocation = _uniformRing!.Allocate(16);
+        Vector4 morph = new(draw.TerrainMorph, 0, 0, 0);
+        _uniformRing.Write(allocation, StructuredSpan(in morph));
+        IDescriptorSet set = program.CreateDescriptorSet(3);
+        set.WriteUniformBuffer(0, _uniformRing.Buffer, allocation.Offset, 16);
+        set.WriteStorageBuffer(1, draw.TerrainMorphOffsets);
+        _frameSets[_activeFrameSlot].Add(set);
+        commands.BindDescriptorSet(set, 3);
     }
 
     private static IDescriptorSet GetTerrainParameterSet(TerrainMaterialResources resources, IShaderProgram program, IBuffer parameters)

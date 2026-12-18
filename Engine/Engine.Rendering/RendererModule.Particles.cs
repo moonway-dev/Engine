@@ -45,7 +45,7 @@ public sealed partial class RendererModule
     private readonly Dictionary<ParticleBlendMode, IGraphicsPipeline> _particleBillboardPipelines = [];
     private readonly Dictionary<ParticleBlendMode, IGraphicsPipeline> _particleTrailPipelines = [];
     private readonly Dictionary<ParticleBlendMode, IGraphicsPipeline> _particleMeshPipelines = [];
-    private readonly Dictionary<AssetReference, ITexture> _particleFrameTextures = [];
+    private readonly Dictionary<AssetReference, ITexture?> _particleFrameTextures = [];
     private readonly Dictionary<AssetReference, Mesh?> _particleFrameMeshes = [];
     private IShaderProgram? _particleBillboardProgram;
     private IShaderProgram? _particleTrailProgram;
@@ -266,10 +266,12 @@ public sealed partial class RendererModule
                 continue;
             ResolvedMaterial? material = renderer.Material.IsEmpty ? null : MaterialResolver?.Invoke(renderer.Material);
             ResolvedMaterial? trailMaterial = renderer.TrailMaterial.IsEmpty ? null : MaterialResolver?.Invoke(renderer.TrailMaterial);
-            ITexture albedo = ResolveAlbedo(material);
-            ITexture trailAlbedo = ResolveAlbedo(trailMaterial ?? material);
+            ITexture? albedo = ResolveAlbedo(material);
+            ITexture? trailAlbedo = ResolveAlbedo(trailMaterial ?? material);
             foreach (ParticleMeshGroup group in _particleGroups)
             {
+                if (albedo is null)
+                    continue;
                 ParticleDraw draw = new()
                 {
                     System = system,
@@ -277,21 +279,21 @@ public sealed partial class RendererModule
                     InstanceCount = group.Count,
                     Mesh = group.Mesh,
                     Albedo = albedo,
-                    TrailAlbedo = trailAlbedo,
+                    TrailAlbedo = trailAlbedo ?? albedo,
                     Push = BuildPush(system, (uint)(instanceOffset + group.Offset)),
                 };
                 _sceneParticleDraws.Add(draw);
                 if (_editorMode)
                     _gameParticleDraws.Add(draw);
             }
-            if (trailCount > 0)
+            if (trailCount > 0 && trailAlbedo is not null)
             {
                 ParticleDraw trailDraw = new()
                 {
                     System = system,
                     TrailOffset = trailOffset,
                     TrailCount = trailCount,
-                    Albedo = albedo,
+                    Albedo = albedo ?? trailAlbedo,
                     TrailAlbedo = trailAlbedo,
                     Push = BuildPush(system, 0),
                 };
@@ -570,7 +572,7 @@ public sealed partial class RendererModule
         return mesh;
     }
 
-    private ITexture ResolveAlbedo(ResolvedMaterial? material)
+    private ITexture? ResolveAlbedo(ResolvedMaterial? material)
     {
         AssetReference reference = material?.Properties.AlbedoTexture ?? default;
         if (reference.IsEmpty)
@@ -578,9 +580,10 @@ public sealed partial class RendererModule
         if (_particleFrameTextures.TryGetValue(reference, out ITexture? cached))
             return cached;
         ITexture? texture = TextureResolver?.Invoke(reference, MaterialTextureSlot.Albedo);
-        ITexture result = texture ?? _defaultMaterialTextures!.WhiteSrgb;
-        _particleFrameTextures[reference] = result;
-        return result;
+        if (texture is not null)
+            TextureResidencyRequested?.Invoke(texture, float.MaxValue);
+        _particleFrameTextures[reference] = texture;
+        return texture;
     }
 
     private void AppendParticleLights()

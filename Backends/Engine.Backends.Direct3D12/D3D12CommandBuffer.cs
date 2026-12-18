@@ -591,8 +591,8 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
     {
         D3D12Buffer sourceBuffer = (D3D12Buffer)source;
         D3D12Texture texture = (D3D12Texture)destination;
-        uint rowPitch = D3D12Map.AlignRow(texture.Width, D3D12Map.BytesPerPixel(texture.Format));
-        ulong required = (ulong)rowPitch * texture.Height;
+        uint rowPitch = TextureUploadValidation.AlignRowPitch(texture);
+        ulong required = (ulong)rowPitch * texture.Format.Rows(texture.Height);
         if (sourceBuffer.Size < sourceOffset + required)
         {
             throw new D3D12Exception(

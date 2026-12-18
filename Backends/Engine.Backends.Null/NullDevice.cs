@@ -22,6 +22,7 @@ public sealed class NullDevice : IDevice
         SupportsMeshShaders = false,
         SupportsIndirectDraw = true,
         SupportsIndirectDrawCount = true,
+        SupportsBcCompression = true,
         SupportsVolumeTextures = false,
         SupportsFloatBlending = false,
         SupportsPresentation = false,

@@ -12,7 +12,7 @@ internal static unsafe class D3D11Readback
     {
         if (extent.Width <= 0 || extent.Height <= 0)
             return null;
-        uint bytesPerPixel = D3D11Map.BytesPerPixel(texture.Format);
+        uint rows = texture.Format.Rows((uint)extent.Height);
         Texture2DDesc stagingDescription = new()
         {
             Width = (uint)extent.Width,
@@ -39,9 +39,9 @@ internal static unsafe class D3D11Readback
             D3D11Map.Throw(context->Map((ID3D11Resource*)staging.Handle, 0, Silk.NET.Direct3D11.Map.Read, 0, &mapped), "Map readback");
             try
             {
-                byte[] pixels = new byte[extent.Width * extent.Height * bytesPerPixel];
-                int rowBytes = extent.Width * (int)bytesPerPixel;
-                for (int row = 0; row < extent.Height; row++)
+                byte[] pixels = new byte[checked((int)texture.Format.SizeBytes((uint)extent.Width, (uint)extent.Height))];
+                int rowBytes = checked((int)texture.Format.RowBytes((uint)extent.Width));
+                for (int row = 0; row < rows; row++)
                 {
                     Span<byte> source = new Span<byte>((byte*)mapped.PData + (nint)row * mapped.RowPitch, rowBytes);
                     source.CopyTo(pixels.AsSpan(row * rowBytes, rowBytes));

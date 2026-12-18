@@ -87,15 +87,18 @@ public sealed class TerrainGpuTests(ITestOutputHelper output)
     }
 
     [TerrainGpuTheory]
-    [InlineData(GraphicsBackend.DirectX11)]
-    [InlineData(GraphicsBackend.DirectX12)]
-    [InlineData(GraphicsBackend.Vulkan)]
-    public void FortyEightLayersBlendOnGpuAndPaintingUpdatesLocalWeights(GraphicsBackend backend)
+    [InlineData(GraphicsBackend.DirectX11, false)]
+    [InlineData(GraphicsBackend.DirectX12, false)]
+    [InlineData(GraphicsBackend.Vulkan, false)]
+    [InlineData(GraphicsBackend.DirectX11, true)]
+    [InlineData(GraphicsBackend.DirectX12, true)]
+    [InlineData(GraphicsBackend.Vulkan, true)]
+    public void FortyEightLayersBlendOnGpuAndPaintingUpdatesLocalWeights(GraphicsBackend backend, bool compressed)
     {
         using GpuFixture gpu = new(backend);
         IDevice device = gpu.Rhi.Device;
         using ITexture red = Source(device, 255, 0, 0);
-        using ITexture blue = Source(device, 0, 0, 255);
+        using ITexture blue = Source(device, 0, 0, 255, compressed);
         var (banks, references) = TerrainMaterialResources.CreateTextureBanks(device, [red, blue]);
         TerrainData data = new(33, 33);
         data.ResizeLayers(48);
@@ -255,14 +258,34 @@ public sealed class TerrainGpuTests(ITestOutputHelper output)
         return pixels;
     }
 
-    private static ITexture Source(IDevice device, byte red, byte green, byte blue)
+    private static ITexture Source(IDevice device, byte red, byte green, byte blue, bool compressed = false)
     {
         ITexture texture = device.CreateTexture(new TextureDescription
         {
-            Extent = new Size2D(8, 8), Format = TextureFormat.R8G8B8A8UNorm,
+            Extent = new Size2D(8, 8), Format = compressed ? TextureFormat.BC7Unorm : TextureFormat.R8G8B8A8UNorm,
+            MipLevels = compressed ? 4u : 1u,
             Usage = TextureUsage.Sampled | TextureUsage.TransferSource | TextureUsage.TransferDestination,
         });
-        device.UploadTextureData(texture, Solid(8, red, green, blue));
+        byte[] pixels = Solid(8, red, green, blue);
+        if (compressed)
+        {
+            BCnEncoder.Encoder.BcEncoder encoder = new(BCnEncoder.Shared.CompressionFormat.Bc7);
+            encoder.OutputOptions.GenerateMipMaps = false;
+            TextureSubresourceData[] mipmaps = Enumerable.Range(0, 4).Select(mip =>
+            {
+                int size = Math.Max(1, 8 >> mip);
+                return new TextureSubresourceData
+                {
+                    MipLevel = (uint)mip,
+                    ArrayLayer = 0,
+                    Data = encoder.EncodeToRawBytes(Solid(size, red, green, blue), size, size,
+                        BCnEncoder.Encoder.PixelFormat.Rgba32)[0],
+                };
+            }).ToArray();
+            device.UploadTextureSubresources(texture, mipmaps);
+        }
+        else
+            device.UploadTextureData(texture, pixels);
         return texture;
     }
 

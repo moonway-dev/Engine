@@ -79,6 +79,10 @@ internal static unsafe class VulkanHelpers
 
     public static Format ToVulkanFormat(TextureFormat format) => format switch
     {
+        TextureFormat.BC4Unorm => Format.BC4UnormBlock,
+        TextureFormat.BC5Unorm => Format.BC5UnormBlock,
+        TextureFormat.BC7Unorm => Format.BC7UnormBlock,
+        TextureFormat.BC7Srgb => Format.BC7SrgbBlock,
         TextureFormat.R8Unorm => Format.R8Unorm,
         TextureFormat.R8G8B8A8UNorm => Format.R8G8B8A8Unorm,
         TextureFormat.R8G8B8A8Srgb => Format.R8G8B8A8Srgb,
@@ -98,6 +102,10 @@ internal static unsafe class VulkanHelpers
 
     public static TextureFormat FromVulkanFormat(Format format) => format switch
     {
+        Format.BC4UnormBlock => TextureFormat.BC4Unorm,
+        Format.BC5UnormBlock => TextureFormat.BC5Unorm,
+        Format.BC7UnormBlock => TextureFormat.BC7Unorm,
+        Format.BC7SrgbBlock => TextureFormat.BC7Srgb,
         Format.R8Unorm => TextureFormat.R8Unorm,
         Format.R8G8B8A8Unorm => TextureFormat.R8G8B8A8UNorm,
         Format.R8G8B8A8Srgb => TextureFormat.R8G8B8A8Srgb,
@@ -176,7 +184,7 @@ internal static unsafe class VulkanHelpers
             flags |= ImageUsageFlags.TransferDstBit;
         if (format.IsDepth())
             flags |= ImageUsageFlags.DepthStencilAttachmentBit;
-        else if ((flags & (ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.StorageBit)) == 0)
+        else if (!format.IsCompressed() && (flags & (ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.StorageBit)) == 0)
             flags |= ImageUsageFlags.ColorAttachmentBit;
         return flags;
     }

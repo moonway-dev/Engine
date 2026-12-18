@@ -185,6 +185,8 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _physics.MeshDataResolver = _assets.RequestPhysicsMesh;
         _physics.MeshLoadPending = _assets.IsPhysicsMeshPending;
         _physics.PlayerPrefabResolver = reference => PrefabAsset.Load(_assets.Catalog.ResolvePath(reference), reference.Key);
+        _assets.TextureRetirement = _renderer.RetireTexture;
+        _renderer.TextureResidencyRequested = _assets.RequestTextureResidency;
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
         _renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
@@ -431,6 +433,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
     {
         if (BenchmarkApplication is { } app && _scene is not null)
             (_benchmark ??= new()).Update(_scene, _renderer, _rhiModule.Instance!, app, _log!, false, _window!.IsFocused);
+        _assets?.AdvanceTextureStreaming();
         _assets?.PumpClusterUploads();
         if (!_wired)
             StartSceneLoad();
@@ -555,12 +558,13 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
             MaterialTextureSlot.Roughness => TextureSemantic.Roughness,
             MaterialTextureSlot.Normal => TextureSemantic.Normal,
             MaterialTextureSlot.AmbientOcclusion => TextureSemantic.AmbientOcclusion,
+            MaterialTextureSlot.Height => TextureSemantic.Height,
             MaterialTextureSlot.Emission => TextureSemantic.Emission,
             _ => throw new ArgumentOutOfRangeException(nameof(slot), slot, null),
         };
         try
         {
-            return _assets.LoadTexture(reference.Key, semantic);
+            return _assets.GetStreamedTexture(reference, semantic);
         }
         catch (Exception exception) when (exception is IOException or InvalidOperationException or ArgumentException)
         {

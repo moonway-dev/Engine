@@ -1355,8 +1355,8 @@ internal unsafe sealed class VulkanCommandBuffer : ICommandBuffer
     public unsafe void CopyBufferToImage(IBuffer source, ITexture destination, ulong sourceOffset, int x, int y, uint width, uint height)
     {
         IVulkanTexture texture = ResolveTexture(destination);
-        uint rowTexels = TextureUploadValidation.AlignRowPitch(width, (uint)VulkanHelpers.FormatBytesPerPixel(texture.Format))
-            / (uint)VulkanHelpers.FormatBytesPerPixel(texture.Format);
+        uint rowTexels = TextureUploadValidation.AlignRowPitch(texture.Format.RowBytes(width), 1)
+            / texture.Format.BlockBytes() * texture.Format.BlockWidth();
         BufferImageCopy copy = new()
         {
             BufferOffset = sourceOffset,

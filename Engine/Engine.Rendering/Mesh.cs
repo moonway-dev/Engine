@@ -338,20 +338,20 @@ public sealed class Mesh : IDisposable
         MarkVertexBufferWritten();
     }
 
-    public Mesh(IDevice device, Vertex[] vertices, uint[] indices, string debugName)
-        : this(device, vertices, indices, null, debugName)
+    public Mesh(IDevice device, Vertex[] vertices, uint[] indices, string debugName, bool rayTracing = true)
+        : this(device, vertices, indices, null, debugName, rayTracing)
     {
     }
 
     public string DebugName { get; }
 
-    public Mesh(IDevice device, Vertex[] vertices, uint[] indices, SkinnedVertexSource[]? skinningSource, string debugName)
+    public Mesh(IDevice device, Vertex[] vertices, uint[] indices, SkinnedVertexSource[]? skinningSource, string debugName, bool rayTracing = true)
     {
         _device = device;
         DebugName = debugName;
         if (skinningSource is not null && skinningSource.Length != vertices.Length)
             throw new ArgumentException("Skinning source count must match the vertex count.", nameof(skinningSource));
-        if (device.Features.SupportsAccelerationStructures)
+        if (device.Features.SupportsAccelerationStructures && rayTracing)
         {
             RayTracingVertices = (Vertex[])vertices.Clone();
             RayTracingIndices = (uint[])indices.Clone();
@@ -376,7 +376,7 @@ public sealed class Mesh : IDisposable
             Size = checked((ulong)vertices.Length * (ulong)Marshal.SizeOf<Vertex>()),
             Usage = BufferUsage.Vertex | BufferUsage.TransferDestination
                 | (skinningSource is not null ? BufferUsage.Storage : BufferUsage.None)
-                | (device.Features.SupportsAccelerationStructures ? BufferUsage.DeviceAddress | BufferUsage.AccelerationStructureBuildInput | BufferUsage.Storage : BufferUsage.None),
+                | (device.Features.SupportsAccelerationStructures && rayTracing ? BufferUsage.DeviceAddress | BufferUsage.AccelerationStructureBuildInput | BufferUsage.Storage : BufferUsage.None),
             ElementStride = skinningSource is not null ? DeformedVertexStride : 0u,
             Memory = MemoryUsage.GpuOnly,
         });
@@ -386,7 +386,7 @@ public sealed class Mesh : IDisposable
             {
                 Size = checked((ulong)indices.Length * sizeof(uint)),
                 Usage = BufferUsage.Index | BufferUsage.TransferDestination
-                    | (device.Features.SupportsAccelerationStructures ? BufferUsage.DeviceAddress | BufferUsage.AccelerationStructureBuildInput | BufferUsage.Storage : BufferUsage.None),
+                    | (device.Features.SupportsAccelerationStructures && rayTracing ? BufferUsage.DeviceAddress | BufferUsage.AccelerationStructureBuildInput | BufferUsage.Storage : BufferUsage.None),
                 Memory = MemoryUsage.GpuOnly,
             });
             try

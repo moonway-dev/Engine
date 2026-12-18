@@ -250,6 +250,7 @@ internal unsafe sealed class VulkanRHI : IRHI
             SupportsMeshShaders = physical.GetDeviceExtensions().Contains(VulkanHelpers.ExtensionMeshShader),
             SupportsIndirectDraw = true,
             SupportsIndirectDrawCount = true,
+            SupportsBcCompression = device.SupportsBcCompression,
             SupportsVolumeTextures = SupportsVolumeTextures(physical, VulkanHelpers.ToVulkanFormat(TextureFormat.R8Unorm), 128),
             SupportsFloatBlending = SupportsFloatBlending(physical, VulkanHelpers.ToVulkanFormat(TextureFormat.R16G16B16A16Float)),
             SupportsPresentation = true,
@@ -591,7 +592,7 @@ internal unsafe sealed class VulkanRHI : IRHI
             ? _readback.ReadTexturePixels(
                 vulkanTexture,
                 VulkanHelpers.ToVulkanLayout(currentLayout),
-                texture.Width * texture.Height * (ulong)VulkanHelpers.FormatBytesPerPixel(texture.Format))
+                texture.Format.SizeBytes(texture.Width, texture.Height))
             : null;
 
     public void WaitIdle()

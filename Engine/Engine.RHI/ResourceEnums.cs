@@ -123,6 +123,10 @@ public enum TextureFormat
     D32FloatS8Uint,
     R16G16Float,
     R32Float,
+    BC4Unorm,
+    BC5Unorm,
+    BC7Unorm,
+    BC7Srgb,
 }
 
 public static class TextureFormatExtensions

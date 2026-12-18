@@ -59,7 +59,7 @@ public static class ClusterSelection
             : float.MaxValue;
         if (forcedLevel < 0 && data.Groups.Length > 1)
         {
-            modelScale = MaxAxisScale(modelMatrix);
+            modelScale = AdaptiveDetail.MaximumScale(modelMatrix);
             projectionScale = modelScale * view.PixelsPerUnit;
             if (fullDetailDistance > 0f)
             {
@@ -97,10 +97,9 @@ public static class ClusterSelection
                     if (forcedLevel < 0 && !descend && cluster.Error > 0f)
                     {
                         ClusterGroup child = data.Groups[cluster.ChildGroup];
-                        Vector3 offset = Vector3.TransformPoint(child.BoundsCenter, model) - cameraPosition;
                         float radius = (child.BoundsRadius + boundsExpansion) * modelScale;
-                        float depth = MathF.Max(Vector3.Dot(offset, cameraForward) - radius, nearPlane);
-                        descend = cluster.Error * projectionScale > budget * depth;
+                        descend = AdaptiveDetail.ProjectedError(cluster.Error, projectionScale,
+                            Vector3.TransformPoint(child.BoundsCenter, model), radius, cameraPosition, cameraForward, nearPlane) > budget;
                     }
                     if (descend)
                     {
@@ -130,23 +129,5 @@ public static class ClusterSelection
         }
     }
 
-    private static float MaxAxisScale(in Matrix4x4 modelMatrix)
-    {
-        Vector3 x = Vector3.TransformDirection(Vector3.UnitX, modelMatrix);
-        Vector3 y = Vector3.TransformDirection(Vector3.UnitY, modelMatrix);
-        Vector3 z = Vector3.TransformDirection(Vector3.UnitZ, modelMatrix);
-        float xy = MathF.Abs(Vector3.Dot(x, y));
-        float xz = MathF.Abs(Vector3.Dot(x, z));
-        float yz = MathF.Abs(Vector3.Dot(y, z));
-        return MathF.Sqrt(MathF.Max(x.LengthSquared + xy + xz,
-            MathF.Max(y.LengthSquared + xy + yz, z.LengthSquared + xz + yz)));
-    }
-
-    public static float PixelsPerUnit(Camera camera, Size2D extent)
-    {
-        if (extent.Height <= 0 || !float.IsFinite(camera.FieldOfViewY) || camera.FieldOfViewY <= 0f)
-            return 0f;
-        float worldHeight = 2f * MathF.Tan(camera.FieldOfViewY * 0.5f);
-        return worldHeight <= MathUtil.Epsilon ? 0f : extent.Height / worldHeight;
-    }
+    public static float PixelsPerUnit(Camera camera, Size2D extent) => AdaptiveDetail.PixelsPerUnit(camera, extent);
 }

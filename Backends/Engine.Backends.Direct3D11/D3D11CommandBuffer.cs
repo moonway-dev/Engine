@@ -408,13 +408,12 @@ internal sealed unsafe class D3D11CommandBuffer : ICommandBuffer, ID3D11BindingS
     {
         D3D11Buffer sourceBuffer = (D3D11Buffer)source;
         D3D11Texture destinationTexture = (D3D11Texture)destination;
-        uint bytesPerPixel = D3D11Map.BytesPerPixel(destinationTexture.Format);
-        uint pitch = TextureUploadValidation.AlignRowPitch(destinationTexture.Width, bytesPerPixel);
+        uint pitch = TextureUploadValidation.AlignRowPitch(destinationTexture);
         _commands.Add(() =>
         {
             UnbindResources();
             ReadOnlySpan<byte> sourceData = sourceBuffer.UploadData;
-            int size = checked((int)(pitch * destinationTexture.Height));
+            int size = checked((int)(pitch * destinationTexture.Format.Rows(destinationTexture.Height)));
             fixed (byte* data = sourceData.Slice(checked((int)sourceOffset), size))
                 Context->UpdateSubresource(destinationTexture.Resource, 0, (Box*)null, data, pitch, (uint)size);
         });

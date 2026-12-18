@@ -343,6 +343,8 @@ public sealed class RenderItem
     public MeshRenderingMode RenderingMode { get; set; } = MeshRenderingMode.Full;
 
     internal TerrainMaterialResources? TerrainMaterials { get; set; }
+    internal TerrainDetailGeometry? TerrainDetail { get; set; }
+    internal float TerrainMaximumPixelError { get; set; } = 1f;
     internal Transform? BoundTransform { get; set; }
     internal Transform? MeshTransform { get; set; }
     internal MeshRenderer? SourceRenderer { get; set; }
