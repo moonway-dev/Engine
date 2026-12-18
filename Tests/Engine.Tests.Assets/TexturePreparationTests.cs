@@ -304,6 +304,154 @@ public sealed class TexturePreparationTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task AdaptiveBudgetReducesColdAllocationsAndRecoversWithoutLosingTheOldTextureOnFailure()
+    {
+        const ulong MiB = 1024 * 1024;
+        string root = Directory.CreateTempSubdirectory("texture-adaptive-").FullName;
+        try
+        {
+            string path = Path.Combine(root, "color.bmp");
+            WriteImage(path, 64);
+            using BudgetTestDevice device = new();
+            device.Budgets = [new(1, GpuMemoryHeapKind.Local, 8192 * MiB, 4200 * MiB)];
+            Queue<(ITexture Texture, Action Complete)> retired = new();
+            using AssetDatabase assets = new(device, root) { TextureCompressionEnabled = false };
+            assets.TextureRetirementWithCompletion = (texture, complete) => retired.Enqueue((texture, complete));
+            long tick = Environment.TickCount64 + 30_000;
+            assets.UpdateTextureMemoryBudget(tick);
+            Assert.Equal(long.MaxValue, assets.TextureMemoryBudgetBytes);
+            using ITexture otherTexture = device.CreateTexture(new TextureDescription
+            {
+                Extent = new Engine.Mathematics.Size2D(32768, 32768),
+                Format = TextureFormat.R8G8B8A8UNorm,
+                Usage = TextureUsage.Sampled,
+            });
+            var reference = new Engine.Scene.AssetReference(path);
+            assets.RequestTexture(reference, TextureSemantic.Albedo);
+            await PumpUntil(assets, () => assets.PendingTextureRequests == 0);
+            ITexture original = Assert.IsAssignableFrom<ITexture>(assets.GetStreamedTexture(reference, TextureSemantic.Albedo));
+            Assert.Equal(64u, original.Width);
+            Assert.True(assets.SharedTextureMemoryBytes > 4096L * 1024 * 1024);
+            long originalBytes = assets.TextureMemoryBytes;
+
+            device.Budgets = [new(1, GpuMemoryHeapKind.Local, 8192 * MiB, 8064 * MiB)];
+            assets.UpdateTextureMemoryBudget(tick += 250);
+            Assert.Equal(1, device.TrimmedHeap);
+            device.FailUploads = true;
+            for (int frame = 0; frame < 30; frame++)
+                assets.AdvanceTextureStreaming();
+            await PumpUntil(assets, () => device.FailedUploads > 0);
+            Assert.Empty(retired);
+            Assert.Same(original, assets.GetStreamedTexture(reference, TextureSemantic.Albedo));
+            Assert.Equal(originalBytes, assets.TextureMemoryBytes);
+
+            device.FailUploads = false;
+            await PumpUntil(assets, () => retired.Count == 1);
+            ITexture compact = Assert.IsAssignableFrom<ITexture>(assets.GetStreamedTexture(reference, TextureSemantic.Albedo));
+            Assert.Equal(16u, compact.Width);
+            Assert.True(assets.TextureMemoryBytes > originalBytes);
+            FinishRetirement(retired);
+            Assert.True(assets.TextureMemoryBytes < originalBytes);
+
+            assets.RequestTextureResidency(compact, 64);
+            assets.RequestTexture(reference, TextureSemantic.Albedo);
+            assets.PumpTextureStreaming();
+            Assert.Equal(1, assets.PendingTextureRequests);
+            device.Budgets = [new(1, GpuMemoryHeapKind.Local, 8192 * MiB, 4200 * MiB)];
+            assets.UpdateTextureMemoryBudget(tick += 250);
+            assets.PumpTextureStreaming();
+            Assert.Equal(1, assets.PendingTextureRequests);
+            assets.UpdateTextureMemoryBudget(tick += 250);
+            await PumpUntil(assets, () => assets.PendingTextureRequests == 0);
+            Assert.Equal(64u, assets.GetStreamedTexture(reference, TextureSemantic.Albedo)!.Width);
+            FinishRetirement(retired);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void BudgetQueryUsesPreferredLocalHeapAndFallsBackAfterMissingSamples()
+    {
+        WithImage((root, _) =>
+        {
+            using BudgetTestDevice device = new();
+            using AssetDatabase assets = new(device, root);
+            device.Budgets = [new(2, GpuMemoryHeapKind.NonLocal, 200_000, 0), new(1, GpuMemoryHeapKind.Local, 100_000, 0)];
+            assets.UpdateTextureMemoryBudget(0);
+            Assert.Equal(long.MaxValue, assets.TextureMemoryBudgetBytes);
+            assets.ApplyTextureSettings(4096, false);
+            Assert.Equal(4096, assets.ConfiguredTextureMemoryBudgetMiB);
+            Assert.Equal(assets.RecommendedTextureMemoryBudgetBytes, assets.TextureMemoryBudgetBytes);
+            assets.ApplyTextureSettings(0, false);
+            Assert.Equal(0, assets.ConfiguredTextureMemoryBudgetMiB);
+            Assert.Equal(long.MaxValue, assets.TextureMemoryBudgetBytes);
+            device.Budgets = [];
+            long tick = Environment.TickCount64 + 30_000;
+            assets.UpdateTextureMemoryBudget(tick);
+            assets.UpdateTextureMemoryBudget(tick + 250);
+            Assert.Equal(long.MaxValue, assets.TextureMemoryBudgetBytes);
+            assets.UpdateTextureMemoryBudget(tick + 500);
+            Assert.Equal(assets.RecommendedTextureMemoryBudgetBytes, assets.TextureMemoryBudgetBytes);
+        });
+    }
+
+    private static async Task PumpUntil(AssetDatabase assets, Func<bool> condition)
+    {
+        for (int i = 0; i < 2000 && !condition(); i++)
+        {
+            assets.PumpTextureStreaming();
+            await Task.Delay(2);
+        }
+        Assert.True(condition());
+    }
+
+    private static void FinishRetirement(Queue<(ITexture Texture, Action Complete)> retired)
+    {
+        var (texture, complete) = retired.Dequeue();
+        texture.Dispose();
+        complete();
+    }
+
+    private sealed class BudgetTestDevice : IDevice
+    {
+        private readonly NullDevice _device = new();
+        public IReadOnlyList<GpuMemoryHeapBudget> Budgets { get; set; } = [];
+        public bool FailUploads { get; set; }
+        public int FailedUploads { get; private set; }
+        public int TrimmedHeap { get; private set; } = -1;
+        public string Name => _device.Name;
+        public FeatureInfo Features => _device.Features with { DedicatedVideoMemory = 8192UL * 1024 * 1024 };
+        public IMemoryAllocator MemoryAllocator => _device.MemoryAllocator;
+        public IReadOnlyList<GpuMemoryHeapBudget> QueryGpuMemoryBudget() => Budgets;
+        public int? GetTextureMemoryHeapIndex() => 1;
+        public void TrimGpuMemory(int heapIndex) => TrimmedHeap = heapIndex;
+        public ITexture CreateTexture(in TextureDescription description) => TextureMemoryBudget.Create(this, description, static value => new NullTexture(value));
+        public void UploadTextureSubresources(ITexture texture, ReadOnlySpan<TextureSubresourceData> subresources)
+        {
+            if (FailUploads)
+            {
+                FailedUploads++;
+                throw new OutOfMemoryException();
+            }
+            _device.UploadTextureSubresources(texture, subresources);
+        }
+        public IBuffer CreateBuffer(in BufferDescription description) => _device.CreateBuffer(description);
+        public ITextureView CreateTextureView(ITexture texture, TextureViewType type) => _device.CreateTextureView(texture, type);
+        public ITextureView CreateTextureView(ITexture texture, in TextureViewDescription description) => _device.CreateTextureView(texture, description);
+        public ISampler CreateSampler(in SamplerDescription description) => _device.CreateSampler(description);
+        public IShaderProgram CreateShaderProgram(in ShaderProgramDescription description) => _device.CreateShaderProgram(description);
+        public IGraphicsPipeline CreateGraphicsPipeline(in GraphicsPipelineDescription description) => _device.CreateGraphicsPipeline(description);
+        public IComputePipeline CreateComputePipeline(in ComputePipelineDescription description) => _device.CreateComputePipeline(description);
+        public ICommandBuffer CreateCommandBuffer() => _device.CreateCommandBuffer();
+        public void UploadBufferData(IBuffer buffer, ReadOnlySpan<byte> data, ulong bufferOffset = 0) => _device.UploadBufferData(buffer, data, bufferOffset);
+        public void UploadTextureData(ITexture texture, ReadOnlySpan<byte> data) => _device.UploadTextureData(texture, data);
+        public void FlushUploads() => _device.FlushUploads();
+        public void Submit(ICommandBuffer commandBuffer) => _device.Submit(commandBuffer);
+        public void WaitIdle() => _device.WaitIdle();
+        public void Dispose() => _device.Dispose();
+    }
+
     private static void WithImage(Action<string, string> action)
     {
         string root = Directory.CreateTempSubdirectory("prepared-texture-").FullName;

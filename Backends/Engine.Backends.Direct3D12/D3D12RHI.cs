@@ -129,6 +129,7 @@ internal sealed unsafe class D3D12RHI : IRHI
         if (configuration.EnableValidation)
             D3D12Debug.Attach((IntPtr)_nativeDevice.Handle);
         Luid luid = _nativeDevice.GetAdapterLuid();
+        using ComPtr<IDXGIAdapter1> actualAdapter = FindAdapter(factory, luid);
         ulong adapterLuid = *(ulong*)&luid;
         if (_temporal?.GetDxDeviceInterface((nuint)_nativeDevice.Handle) is { } deviceProxy && deviceProxy != 0)
             _nativeDevice.Handle = (ID3D12Device*)deviceProxy;
@@ -170,7 +171,7 @@ internal sealed unsafe class D3D12RHI : IRHI
             RayTracingUnavailableReason = supportsRayTracing ? null
                 : "The Direct3D 12 device does not support the DXR ray tracing tier.",
         };
-        _device = new D3D12Device(_log, _nativeDevice, _queue, features);
+        _device = new D3D12Device(_log, _nativeDevice, _queue, actualAdapter, features);
 
         bool allowTearing = SupportsTearing(factory);
         SwapChainDesc1 swapchainDescription = new()
@@ -250,6 +251,23 @@ internal sealed unsafe class D3D12RHI : IRHI
         int supported = 0;
         return factory5.Handle is not null && factory5.CheckFeatureSupport(Silk.NET.DXGI.Feature.PresentAllowTearing,
             &supported, sizeof(int)) >= 0 && supported != 0;
+    }
+
+    private static ComPtr<IDXGIAdapter1> FindAdapter(ComPtr<IDXGIFactory2> factory, Luid luid)
+    {
+        ulong target = *(ulong*)&luid;
+        for (uint index = 0; ; index++)
+        {
+            IDXGIAdapter1* candidatePointer = null;
+            if (factory.EnumAdapters1(index, &candidatePointer) < 0 || candidatePointer is null)
+                return default;
+            ComPtr<IDXGIAdapter1> candidate = default;
+            candidate.Handle = candidatePointer;
+            AdapterDesc1 description = default;
+            if (candidate.GetDesc1(&description) >= 0 && *(ulong*)&description.AdapterLuid == target)
+                return candidate;
+            candidate.Dispose();
+        }
     }
 
     private static ComPtr<IDXGIAdapter1> SelectAdapter(ComPtr<IDXGIFactory2> factory)

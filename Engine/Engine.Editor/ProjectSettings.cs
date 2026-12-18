@@ -282,7 +282,7 @@ public sealed class ProjectSettings
         ArgumentNullException.ThrowIfNull(renderer);
         return new ProjectSettings
         {
-            TextureMemoryBudgetMiB = assets is null || assets.TextureMemoryBudgetBytes == assets.RecommendedTextureMemoryBudgetBytes ? 0 : (int)(assets.TextureMemoryBudgetBytes / (1024 * 1024)),
+            TextureMemoryBudgetMiB = assets?.ConfiguredTextureMemoryBudgetMiB ?? 0,
             TextureTwoChannelNormals = assets?.TextureTwoChannelNormals ?? false,
             Exposure = renderer.Exposure,
             Antialiasing = renderer.Antialiasing,

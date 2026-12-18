@@ -30,6 +30,43 @@ public sealed class TerrainGpuCollection;
 public sealed partial class TerrainGpuTests(ITestOutputHelper output)
 {
     [TerrainGpuTheory]
+    [InlineData(GraphicsBackend.DirectX11)]
+    [InlineData(GraphicsBackend.DirectX12)]
+    [InlineData(GraphicsBackend.Vulkan)]
+    public void GpuMemoryBudgetReportsLocalUsageAndVulkanTrimsEmptyBlocks(GraphicsBackend backend)
+    {
+        using GpuFixture gpu = new(backend);
+        IDevice device = gpu.Rhi.Device;
+        IReadOnlyList<GpuMemoryHeapBudget> budgets = device.QueryGpuMemoryBudget();
+        if (budgets.Count != 0)
+        {
+            Assert.Contains(budgets, heap => heap.Kind == GpuMemoryHeapKind.Local && heap.BudgetBytes > 0);
+            foreach (GpuMemoryHeapBudget heap in budgets)
+                output.WriteLine($"{backend} heap {heap.HeapIndex} {heap.Kind}: {heap.UsedBytes} / {heap.BudgetBytes} bytes");
+        }
+        else
+            output.WriteLine($"{backend} did not expose GPU memory budget telemetry");
+        if (backend != GraphicsBackend.Vulkan)
+            return;
+
+        int heapIndex = Assert.IsType<int>(device.GetTextureMemoryHeapIndex());
+        device.TrimGpuMemory(heapIndex);
+        ulong initial = device.MemoryAllocator.AllocatedMemory;
+        using (ITexture texture = device.CreateTexture(new TextureDescription
+        {
+            Extent = new Size2D(32, 32), Format = TextureFormat.R8G8B8A8UNorm, Usage = TextureUsage.Sampled,
+        }))
+        {
+            ulong allocated = device.MemoryAllocator.AllocatedMemory;
+            Assert.True(allocated > initial);
+            device.TrimGpuMemory(heapIndex);
+            Assert.Equal(allocated, device.MemoryAllocator.AllocatedMemory);
+        }
+        device.TrimGpuMemory(heapIndex);
+        Assert.Equal(initial, device.MemoryAllocator.AllocatedMemory);
+    }
+
+    [TerrainGpuTheory]
     [InlineData(GraphicsBackend.DirectX12)]
     [InlineData(GraphicsBackend.Vulkan)]
     public void GpuSmoothMatchesCpuAtTerrainEdges(GraphicsBackend backend)

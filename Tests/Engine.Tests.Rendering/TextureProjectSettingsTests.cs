@@ -29,6 +29,7 @@ public sealed class TextureProjectSettingsTests
             RendererModule renderer = new(new RhiModule(new NullRHIFactory()), root);
             copy.ApplyTo(renderer, assets);
             Assert.Equal(768L * 1024 * 1024, assets.TextureMemoryBudgetBytes);
+            Assert.Equal(768, assets.ConfiguredTextureMemoryBudgetMiB);
             Assert.True(assets.TextureTwoChannelNormals);
             ProjectSettings snapshot = ProjectSettings.FromRenderer(renderer, true, assets);
             Assert.Equal(768, snapshot.TextureMemoryBudgetMiB);
@@ -38,7 +39,27 @@ public sealed class TextureProjectSettingsTests
             using AssetDatabase playerAssets = new(playerDevice, root);
             PlayerSettingsApplier.ApplyTextures(playerAssets, document.RootElement);
             Assert.Equal(assets.TextureMemoryBudgetBytes, playerAssets.TextureMemoryBudgetBytes);
+            Assert.Equal(768, playerAssets.ConfiguredTextureMemoryBudgetMiB);
             Assert.Equal(assets.TextureTwoChannelNormals, playerAssets.TextureTwoChannelNormals);
+
+            assets.ApplyTextureSettings(0, false);
+            ProjectSettings automaticSnapshot = ProjectSettings.FromRenderer(renderer, true, assets);
+            Assert.Equal(0, automaticSnapshot.TextureMemoryBudgetMiB);
+            string automaticPath = Path.Combine(root, "automatic.project");
+            automaticSnapshot.Save(automaticPath);
+            using JsonDocument automaticDocument = JsonDocument.Parse(File.ReadAllText(automaticPath));
+            PlayerSettingsApplier.ApplyTextures(playerAssets, automaticDocument.RootElement);
+            Assert.Equal(0, playerAssets.ConfiguredTextureMemoryBudgetMiB);
+
+            int fallbackBudgetMiB = checked((int)(assets.RecommendedTextureMemoryBudgetBytes / (1024 * 1024)));
+            assets.ApplyTextureSettings(fallbackBudgetMiB, false);
+            ProjectSettings manualFallbackSnapshot = ProjectSettings.FromRenderer(renderer, true, assets);
+            Assert.Equal(fallbackBudgetMiB, manualFallbackSnapshot.TextureMemoryBudgetMiB);
+            string manualFallbackPath = Path.Combine(root, "manual-fallback.project");
+            manualFallbackSnapshot.Save(manualFallbackPath);
+            using JsonDocument manualFallbackDocument = JsonDocument.Parse(File.ReadAllText(manualFallbackPath));
+            PlayerSettingsApplier.ApplyTextures(playerAssets, manualFallbackDocument.RootElement);
+            Assert.Equal(fallbackBudgetMiB, playerAssets.ConfiguredTextureMemoryBudgetMiB);
         }
         finally { Directory.Delete(root, true); }
     }

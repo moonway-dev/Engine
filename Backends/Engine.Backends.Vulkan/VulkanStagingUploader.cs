@@ -402,13 +402,27 @@ internal unsafe readonly struct StagingBuffer : IDisposable
         VulkanHelpers.Throw(vk.CreateBuffer(device.Handle, &createInfo, null, out VkBuffer buffer), "vkCreateBuffer (staging)");
         Buffer = buffer;
 
-        MemoryRequirements requirements = default;
-        vk.GetBufferMemoryRequirements(device.Handle, buffer, &requirements);
-        _allocation = memory.Allocate(requirements, MemoryUsage.CpuOnly, "Staging");
-        VulkanHelpers.Throw(
-            vk.BindBufferMemory(device.Handle, buffer, _allocation.Memory, _allocation.Offset),
-            "vkBindBufferMemory (staging)");
-        Mapped = _allocation.MappedBase;
+        MemoryAllocation allocation = default;
+        bool allocationSucceeded = false;
+        try
+        {
+            MemoryRequirements requirements = default;
+            vk.GetBufferMemoryRequirements(device.Handle, buffer, &requirements);
+            allocation = memory.Allocate(requirements, MemoryUsage.CpuOnly, "Staging");
+            allocationSucceeded = true;
+            VulkanHelpers.Throw(
+                vk.BindBufferMemory(device.Handle, buffer, allocation.Memory, allocation.Offset),
+                "vkBindBufferMemory (staging)");
+            _allocation = allocation;
+            Mapped = allocation.MappedBase;
+        }
+        catch
+        {
+            vk.DestroyBuffer(device.Handle, buffer, null);
+            if (allocationSucceeded)
+                memory.Free(allocation);
+            throw;
+        }
     }
 
     public void Dispose()

@@ -361,6 +361,18 @@ internal unsafe sealed class VulkanPhysicalDevice
         return names;
     }
 
+    public int? GetDeviceLocalMemoryHeapIndex()
+    {
+        for (uint i = 0; i < MemoryProperties.MemoryTypeCount; i++)
+        {
+            MemoryType type = MemoryProperties.MemoryTypes[(int)i];
+            if (!type.PropertyFlags.HasFlag(MemoryPropertyFlags.DeviceLocalBit))
+                continue;
+            return (int)type.HeapIndex;
+        }
+        return null;
+    }
+
     public bool FindMemoryType(uint typeBits, MemoryPropertyFlags requiredFlags, out uint memoryTypeIndex)
     {
         memoryTypeIndex = 0;

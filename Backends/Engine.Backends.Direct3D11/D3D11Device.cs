@@ -5,6 +5,7 @@ using Engine.Mathematics;
 using Engine.RHI;
 using Silk.NET.Core.Native;
 using Silk.NET.Direct3D11;
+using Silk.NET.DXGI;
 
 namespace Engine.Backends.Direct3D11;
 
@@ -15,6 +16,7 @@ internal sealed unsafe class D3D11Device : IDevice
     internal ILogger? Logger => _log;
     private readonly ComPtr<ID3D11Device1> _device;
     private readonly ComPtr<ID3D11DeviceContext1> _context;
+    private readonly ComPtr<IDXGIAdapter3> _adapter;
     private readonly ID3D11Device1 _api;
     private readonly ID3D11DeviceContext1* _contextPointer;
     private ComPtr<ID3D11Query> _idleQuery;
@@ -26,6 +28,7 @@ internal sealed unsafe class D3D11Device : IDevice
         _log = log;
         _device = device;
         _context = context;
+        _adapter = QueryAdapter(device);
         _api = *device.Handle;
         _contextPointer = context.Handle;
         Features = features;
@@ -46,6 +49,63 @@ internal sealed unsafe class D3D11Device : IDevice
     internal ID3D11DeviceContext1* ContextPointer => _contextPointer;
 
     internal D3D11DepthResolve DepthResolve => _depthResolve ??= new D3D11DepthResolve(this);
+
+    public IReadOnlyList<GpuMemoryHeapBudget> QueryGpuMemoryBudget()
+    {
+        if (_adapter.Handle is null)
+            return [];
+        List<GpuMemoryHeapBudget> budgets = [];
+        AddMemoryBudget(budgets, MemorySegmentGroup.Local, GpuMemoryHeapKind.Local, 0, requireUsage: false);
+        AddMemoryBudget(budgets, MemorySegmentGroup.NonLocal, GpuMemoryHeapKind.NonLocal, 1, requireUsage: true);
+        return budgets;
+    }
+
+    private void AddMemoryBudget(List<GpuMemoryHeapBudget> budgets, MemorySegmentGroup group, GpuMemoryHeapKind kind,
+        int heapIndex, bool requireUsage)
+    {
+        Silk.NET.DXGI.QueryVideoMemoryInfo info = default;
+        if (_adapter.Handle->QueryVideoMemoryInfo(0, group, &info) >= 0 && (!requireUsage || info.Budget != 0 || info.CurrentUsage != 0))
+            budgets.Add(new GpuMemoryHeapBudget(heapIndex, kind, info.Budget, info.CurrentUsage));
+    }
+
+    public bool IsGpuMemoryAllocationFailure(Exception exception) =>
+        exception is OutOfMemoryException || exception is D3D11Exception && exception.HResult == unchecked((int)0x8007000E);
+
+    private static ComPtr<IDXGIAdapter3> QueryAdapter(ComPtr<ID3D11Device1> device)
+    {
+        Guid deviceIdentifier = typeof(IDXGIDevice).GUID;
+        void* deviceResult = null;
+        void** deviceTable = *(void***)device.Handle;
+        delegate* unmanaged[Stdcall]<void*, Guid*, void**, int> queryDevice =
+            (delegate* unmanaged[Stdcall]<void*, Guid*, void**, int>)deviceTable[0];
+        if (queryDevice(device.Handle, &deviceIdentifier, &deviceResult) < 0 || deviceResult is null)
+            return default;
+        ComPtr<IDXGIDevice> dxgiDevice = default;
+        dxgiDevice.Handle = (IDXGIDevice*)deviceResult;
+        ComPtr<IDXGIAdapter> actualAdapter = default;
+        IDXGIAdapter* adapterPointer = null;
+        try
+        {
+            if (dxgiDevice.GetAdapter(&adapterPointer) < 0 || adapterPointer is null)
+                return default;
+            actualAdapter.Handle = adapterPointer;
+            Guid adapterIdentifier = typeof(IDXGIAdapter3).GUID;
+            void* adapterResult = null;
+            void** adapterTable = *(void***)adapterPointer;
+            delegate* unmanaged[Stdcall]<void*, Guid*, void**, int> queryAdapter =
+                (delegate* unmanaged[Stdcall]<void*, Guid*, void**, int>)adapterTable[0];
+            if (queryAdapter(adapterPointer, &adapterIdentifier, &adapterResult) < 0 || adapterResult is null)
+                return default;
+            ComPtr<IDXGIAdapter3> queried = default;
+            queried.Handle = (IDXGIAdapter3*)adapterResult;
+            return queried;
+        }
+        finally
+        {
+            actualAdapter.Dispose();
+            dxgiDevice.Dispose();
+        }
+    }
 
     internal D3D11Texture WrapSwapchainTexture(ID3D11Texture2D* buffer, Size2D extent)
     {
@@ -133,7 +193,7 @@ internal sealed unsafe class D3D11Device : IDevice
         if (result < 0)
             throw new D3D11Exception($"CreateTexture2D failed with HRESULT 0x{result:X8}: {description.Format} " +
                 $"{description.Extent.Width}x{description.Extent.Height} layers={arrayLayers} mips={textureDescription.MipLevels} " +
-                $"samples={sampleCount} usage={description.Usage}");
+                $"samples={sampleCount} usage={description.Usage}", result);
         ComPtr<ID3D11Resource> texture = default;
         texture.Handle = (ID3D11Resource*)pointer;
         return new D3D11Texture(this, texture, description with { Usage = usage }, arrayLayers);
@@ -406,7 +466,7 @@ internal sealed unsafe class D3D11Device : IDevice
         }
         catch (Exception exception)
         {
-            throw new D3D11Exception($"{operation} failed: {exception.Message}");
+            throw new D3D11Exception($"{operation} failed: {exception.Message}", exception.HResult);
         }
     }
 
@@ -490,6 +550,7 @@ internal sealed unsafe class D3D11Device : IDevice
         _disposed = true;
         _depthResolve?.Dispose();
         _idleQuery.Dispose();
+        _adapter.Dispose();
         _context.Dispose();
         _device.Dispose();
     }

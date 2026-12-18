@@ -146,6 +146,22 @@ internal unsafe sealed class VulkanMemoryManager : IMemoryAllocator
         return new VulkanMemoryHeap(_vk, _device, memory, capacity, hostVisible, deviceAddress, mappedBase, memoryTypeIndex);
     }
 
+    public void TrimEmptyHeaps(int heapIndex)
+    {
+        lock (_lock)
+        {
+            for (int i = _heaps.Count - 1; i >= 0; i--)
+            {
+                VulkanMemoryHeap heap = _heaps[i];
+                int allocationHeapIndex = (int)_physical.MemoryProperties.MemoryTypes[(int)heap.MemoryTypeIndex].HeapIndex;
+                if (allocationHeapIndex != heapIndex || heap.Allocator.Used != 0)
+                    continue;
+                heap.Dispose();
+                _heaps.RemoveAt(i);
+            }
+        }
+    }
+
     public void Free(MemoryAllocation allocation)
     {
         lock (_lock)

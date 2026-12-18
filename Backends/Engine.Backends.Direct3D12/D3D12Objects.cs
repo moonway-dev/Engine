@@ -711,9 +711,12 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
 
     public int SamplerRootIndex => _layout.SamplerRootIndex;
 
-    public List<D3D12Texture> StorageImages { get; } = [];
+    private readonly Dictionary<uint, D3D12Texture> _storageImages = [];
+    private readonly Dictionary<(uint Binding, int Index), D3D12Texture> _sampledImages = [];
 
-    public List<D3D12Texture> SampledImages { get; } = [];
+    public IEnumerable<D3D12Texture> StorageImages => _storageImages.Values;
+
+    public IEnumerable<D3D12Texture> SampledImages => _sampledImages.Values;
 
     private DescriptorBinding Binding(uint binding)
     {
@@ -845,7 +848,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
     {
         D3D12Texture d3d = (D3D12Texture)texture;
         CreateSampledView(d3d, ResourceHandle(binding));
-        SampledImages.Add(d3d);
+        _sampledImages[(binding, 0)] = d3d;
         if (sampler is D3D12Sampler d3dSampler && Binding(binding).SamplerRegister is not null)
             WriteSamplerDescription(binding, d3dSampler);
     }
@@ -882,7 +885,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                 },
         };
         _device.Device.CreateShaderResourceView(d3d.Resource, in srvDescription, ResourceHandle(binding));
-        SampledImages.Add(d3d);
+        _sampledImages[(binding, 0)] = d3d;
         if (sampler is D3D12Sampler d3dSampler && Binding(binding).SamplerRegister is not null)
             WriteSamplerDescription(binding, d3dSampler);
     }
@@ -907,7 +910,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                 },
         };
         _device.Device.CreateUnorderedAccessView(d3d.Resource, default, in uavDescription, ResourceHandle(binding));
-        StorageImages.Add(d3d);
+        _storageImages[binding] = d3d;
     }
 
     public void WriteStorageImage(uint binding, ITextureView view)
@@ -937,7 +940,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
                 },
         };
         _device.Device.CreateUnorderedAccessView(d3d.Resource, default, in uavDescription, ResourceHandle(binding));
-        StorageImages.Add(d3d);
+        _storageImages[binding] = d3d;
     }
 
     public void WriteSampler(uint binding, ISampler sampler)
@@ -975,7 +978,7 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
         {
             D3D12Texture d3d = (D3D12Texture)textures[index];
             CreateSampledView(d3d, _device.Descriptors.ResourceCpu(start + index));
-            SampledImages.Add(d3d);
+            _sampledImages[(binding, index)] = d3d;
         }
     }
 

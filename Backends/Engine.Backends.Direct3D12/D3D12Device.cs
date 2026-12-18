@@ -14,6 +14,7 @@ internal sealed unsafe class D3D12Device : IDevice
     private readonly ComPtr<ID3D12Device> _device;
     private readonly ComPtr<ID3D12Device5> _device5;
     private readonly ComPtr<ID3D12CommandQueue> _queue;
+    private readonly ComPtr<Silk.NET.DXGI.IDXGIAdapter3> _adapter;
     private ComPtr<ID3D12CommandAllocator> _uploadAllocator;
     private ComPtr<ID3D12GraphicsCommandList> _uploadList;
     private bool _uploadListCreated;
@@ -27,12 +28,15 @@ internal sealed unsafe class D3D12Device : IDevice
     private readonly List<(ComPtr<ID3D12Resource> Resource, ulong Fence, int RenderTarget, int DepthStencil, Action? Completion)> _pendingReleases = [];
     private bool _disposed;
 
-    public D3D12Device(ILogger? log, ComPtr<ID3D12Device> device, ComPtr<ID3D12CommandQueue> queue, FeatureInfo features)
+    public D3D12Device(ILogger? log, ComPtr<ID3D12Device> device, ComPtr<ID3D12CommandQueue> queue,
+        ComPtr<Silk.NET.DXGI.IDXGIAdapter1> adapter, FeatureInfo features)
     {
         _log = log;
         _device = device;
         _device5 = D3D12RayTracingOperations.QueryDevice5(device);
         _queue = queue;
+        _adapter = adapter.Handle is null ? default : D3D12RayTracingOperations.QueryInterface<Silk.NET.DXGI.IDXGIAdapter3>(
+            adapter.Handle, typeof(Silk.NET.DXGI.IDXGIAdapter3).GUID);
         Features = features;
         Descriptors = new D3D12DescriptorAllocator(device);
         D3D12Map.Throw(device.CreateFence(0, FenceFlags.None, out _uploadFence), "CreateFence (upload)");
@@ -137,6 +141,27 @@ internal sealed unsafe class D3D12Device : IDevice
 
     internal ComPtr<ID3D12CommandQueue> Queue => _queue;
 
+    public IReadOnlyList<GpuMemoryHeapBudget> QueryGpuMemoryBudget()
+    {
+        if (_adapter.Handle is null)
+            return [];
+        List<GpuMemoryHeapBudget> budgets = [];
+        AddMemoryBudget(budgets, Silk.NET.DXGI.MemorySegmentGroup.Local, GpuMemoryHeapKind.Local, 0, requireUsage: false);
+        AddMemoryBudget(budgets, Silk.NET.DXGI.MemorySegmentGroup.NonLocal, GpuMemoryHeapKind.NonLocal, 1, requireUsage: true);
+        return budgets;
+    }
+
+    private void AddMemoryBudget(List<GpuMemoryHeapBudget> budgets, Silk.NET.DXGI.MemorySegmentGroup group,
+        GpuMemoryHeapKind kind, int heapIndex, bool requireUsage)
+    {
+        Silk.NET.DXGI.QueryVideoMemoryInfo info = default;
+        if (_adapter.Handle->QueryVideoMemoryInfo(0, group, &info) >= 0 && (!requireUsage || info.Budget != 0 || info.CurrentUsage != 0))
+            budgets.Add(new GpuMemoryHeapBudget(heapIndex, kind, info.Budget, info.CurrentUsage));
+    }
+
+    public bool IsGpuMemoryAllocationFailure(Exception exception) =>
+        exception is OutOfMemoryException || exception is D3D12Exception && exception.HResult == unchecked((int)0x8007000E);
+
     public IBuffer CreateBuffer(in BufferDescription description)
     {
         (HeapType heapType, ResourceStates initialState) = description.Memory switch
@@ -179,7 +204,7 @@ internal sealed unsafe class D3D12Device : IDevice
                 $"{description.Dimension} {description.Extent.Width}x{description.Extent.Height}x{description.Depth} " +
                 $"layers={description.ArrayLayers} mips={description.MipLevels} samples={description.SampleCount} " +
                 $"format={description.Format} usage={description.Usage} " +
-                $"d3d=[{resourceDescription.Dimension} {resourceDescription.Width}x{resourceDescription.Height} depth={resourceDescription.DepthOrArraySize} mips={resourceDescription.MipLevels} fmt={resourceDescription.Format} flags={resourceDescription.Flags} state={initialState}]");
+                $"d3d=[{resourceDescription.Dimension} {resourceDescription.Width}x{resourceDescription.Height} depth={resourceDescription.DepthOrArraySize} mips={resourceDescription.MipLevels} fmt={resourceDescription.Format} flags={resourceDescription.Flags} state={initialState}]", textureResult);
         CpuDescriptorHandle? renderTarget = null;
         CpuDescriptorHandle? depthStencil = null;
         int renderTargetIndex = -1;
@@ -404,7 +429,7 @@ internal sealed unsafe class D3D12Device : IDevice
                     throw new D3D12Exception($"CreateGraphicsPipelineState failed with HRESULT 0x{graphicsResult:X8} for '{program.Name}' " +
                         $"stages={string.Join(",", program.Stages.Select(stage => stage.Stage + ":" + stage.Kind + ":" + stage.Bytecode.Length + ":" + stage.EntryPoint))} " +
                         $"rt={description.ColorAttachmentFormats.Count} depth={description.DepthAttachmentFormat} " +
-                        $"inputs={program.Reflection.Inputs.Count} layouts={description.VertexLayouts.Count}");
+                        $"inputs={program.Reflection.Inputs.Count} layouts={description.VertexLayouts.Count}", graphicsResult);
                 return new D3D12GraphicsPipeline(program, state, description.VertexLayouts.Count > 0 ? description.VertexLayouts[0].Stride : 0, D3D12Map.Topology(description.Topology));
             }
         }
@@ -438,7 +463,7 @@ internal sealed unsafe class D3D12Device : IDevice
                     string.Join("|", program.Sets.Values.Select(set => $"set{set.SetIndex} res={set.ResourceCount} smp={set.SamplerCount} " +
                         string.Join(",", set.Ranges.Select(pair => $"{pair.Key}:{pair.Value.Base}+{pair.Value.Count}@{pair.Value.Offset}")))) +
                     " pushReg=" + (program.Reflection.PushConstants.Count > 0 ? program.Reflection.PushConstants[0].Register?.ToString() ?? "null" : "none") +
-                    " bindings=" + string.Join(",", program.Reflection.DescriptorSets.SelectMany(set => set.Bindings.Select(binding => $"{set.SetIndex}/{binding.Binding}:{binding.Name}:{binding.Register?.Class}{(binding.Register is null ? "" : "+" + binding.Register.Value.Index)}"))));
+                    " bindings=" + string.Join(",", program.Reflection.DescriptorSets.SelectMany(set => set.Bindings.Select(binding => $"{set.SetIndex}/{binding.Binding}:{binding.Name}:{binding.Register?.Class}{(binding.Register is null ? "" : "+" + binding.Register.Value.Index)}"))), computeResult);
             return new D3D12ComputePipeline(program, state);
         }
     }
@@ -863,6 +888,7 @@ internal sealed unsafe class D3D12Device : IDevice
         _dispatchSignature.Dispose();
         Descriptors.Dispose();
         _device5.Dispose();
+        _adapter.Dispose();
         _fenceEvent.Dispose();
         _uploadFence.Dispose();
         _submitFence.Dispose();

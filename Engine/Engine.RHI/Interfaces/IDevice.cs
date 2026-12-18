@@ -10,6 +10,14 @@ public interface IDevice : IDisposable
 
     IMemoryAllocator MemoryAllocator { get; }
 
+    IReadOnlyList<GpuMemoryHeapBudget> QueryGpuMemoryBudget() => [];
+
+    int? GetTextureMemoryHeapIndex() => null;
+
+    void TrimGpuMemory(int heapIndex) { }
+
+    bool IsGpuMemoryAllocationFailure(Exception exception) => exception is OutOfMemoryException;
+
     IBuffer CreateBuffer(in BufferDescription description);
 
     ITexture CreateTexture(in TextureDescription description);

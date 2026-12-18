@@ -313,6 +313,7 @@ public sealed class StatsPanel : EditorPanel
             else
                 ImGui.TextUnformatted("Graphics device information unavailable");
             ImGui.TextUnformatted($"Views: Scene {(_renderer.SceneViewVisible ? "on" : "off")}, Game {(_renderer.GameViewVisible ? "on" : "off")}");
+            DrawGpuMemoryHeaps();
         }
         if (ImGui.CollapsingHeader("Geometry", ImGuiTreeNodeFlags.DefaultOpen))
         {
@@ -341,6 +342,8 @@ public sealed class StatsPanel : EditorPanel
             ImGui.TextUnformatted($"Pending / failed meshes: {_renderer.LoadingMeshCount} / {_renderer.FailedMeshCount}");
             if (_context.ModelAssets is { } assets)
             {
+                ImGui.TextUnformatted($"Estimated texture memory: {EditorMemoryFormat.MiB(assets.SharedTextureMemoryBytes)}");
+                DrawTextureBudgetMode(assets);
                 ImGui.TextUnformatted($"Import/cache: {assets.LastMeshImportMilliseconds:F1} ms ({(assets.LastMeshCacheHit ? "cache hit" : "source")})");
                 ImGui.TextUnformatted($"Mesh GPU upload: {assets.LastMeshUploadMilliseconds:F1} ms");
                 ImGui.TextUnformatted($"Cluster sets: {assets.ClusterSetCount} uploaded {assets.UploadedClusterSets}, building {assets.GeneratingClusterBuilds}, pending upload {assets.PendingClusterUploads}");
@@ -375,7 +378,56 @@ public sealed class StatsPanel : EditorPanel
         }
     }
 
+    private void DrawGpuMemoryHeaps()
+    {
+        ImGui.SeparatorText("GPU memory heaps");
+        IReadOnlyList<GpuMemoryHeapBudget>? heaps = _context.ModelAssets?.GpuMemoryBudgets;
+        if (heaps is null || heaps.Count == 0)
+        {
+            ImGui.TextDisabled("GPU memory heap budgets are unavailable.");
+            return;
+        }
+        if (!ImGui.BeginTable("gpu_memory_heaps", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp))
+            return;
+        ImGui.TableSetupColumn("Heap");
+        ImGui.TableSetupColumn("Driver budget");
+        ImGui.TableSetupColumn("Total process usage");
+        ImGui.TableHeadersRow();
+        foreach (GpuMemoryHeapBudget heap in heaps)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted($"{heap.HeapIndex} ({heap.Kind})");
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(EditorMemoryFormat.MiB(heap.BudgetBytes));
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(EditorMemoryFormat.MiB(heap.UsedBytes));
+        }
+        ImGui.EndTable();
+    }
+
+    private static void DrawTextureBudgetMode(Engine.Assets.AssetDatabase assets) =>
+        ImGui.TextUnformatted($"Texture budget: {EditorMemoryFormat.BudgetMode(assets)}");
+
     private static string YesNo(bool value) => value ? "yes" : "no";
+}
+
+internal static class EditorMemoryFormat
+{
+    public static string MiB(long bytes) => $"{bytes / (1024.0 * 1024.0):N1} MiB";
+
+    public static string MiB(ulong bytes) => $"{bytes / (1024.0 * 1024.0):N1} MiB";
+
+    public static string BudgetMode(Engine.Assets.AssetDatabase assets)
+    {
+        if (assets.ConfiguredTextureMemoryBudgetMiB != 0)
+            return $"Manual ({assets.ConfiguredTextureMemoryBudgetMiB:N0} MiB hard cap)";
+
+        string effectiveLimit = assets.TextureMemoryBudgetBytes == long.MaxValue
+            ? "no fixed engine cap"
+            : $"{MiB(assets.TextureMemoryBudgetBytes)} fallback hard cap";
+        return $"Auto ({effectiveLimit}; recommended fallback {MiB(assets.RecommendedTextureMemoryBudgetBytes)})";
+    }
 }
 
 public sealed class ProjectSettingsPanel : EditorPanel
@@ -518,25 +570,31 @@ public sealed class ProjectSettingsPanel : EditorPanel
         ImGui.TextUnformatted("Texture memory");
         if (Assets is { } assets)
         {
-            ImGui.TextUnformatted($"Allocated: {assets.SharedTextureMemoryBytes / (1024 * 1024)} MiB / {assets.TextureMemoryBudgetBytes / (1024 * 1024)} MiB");
+            ImGui.TextUnformatted($"Estimated GPU memory used by textures: {EditorMemoryFormat.MiB(assets.SharedTextureMemoryBytes)}");
             int budget = _active.TextureMemoryBudgetMiB;
-            if (ImGui.InputInt("Texture budget (MiB, 0 = automatic)", ref budget))
+            string budgetMode = budget > 0 ? "Manual limit"
+                : assets.TextureMemoryBudgetBytes == long.MaxValue ? "Automatic (adjusts to available GPU memory)"
+                : $"Automatic (estimated limit: {EditorMemoryFormat.MiB(assets.TextureMemoryBudgetBytes)})";
+            ImGui.TextUnformatted($"Texture memory limit: {budgetMode}");
+            if (ImGui.InputInt("Manual limit (MiB; 0 for automatic)", ref budget))
             {
                 budget = Math.Clamp(budget, 0, 1048576);
-                long bytes = budget == 0 ? assets.RecommendedTextureMemoryBudgetBytes : (long)budget * 1024 * 1024;
-                if (bytes >= assets.SharedTextureMemoryBytes)
+                if (budget == 0 || (long)budget * 1024 * 1024 >= assets.SharedTextureMemoryBytes)
                 {
                     assets.ApplyTextureSettings(budget, _active.TextureTwoChannelNormals);
                     _active.TextureMemoryBudgetMiB = budget;
                     _dirty = true;
                 }
             }
-            if (ImGui.Checkbox("BC5 two-channel normal maps", ref _active.TextureTwoChannelNormals))
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Leave at 0 to adjust texture detail as available GPU memory changes. A manual limit cannot be lower than current texture use.");
+            if (ImGui.Checkbox("Optimize compression for normal maps", ref _active.TextureTwoChannelNormals))
             {
                 assets.TextureTwoChannelNormals = _active.TextureTwoChannelNormals;
                 _dirty = true;
             }
-            ImGui.TextDisabled("Automatic budget reserves half of dedicated video memory for textures.");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Normal maps add detail to how surfaces are lit. This option stores two channels (BC5) instead of all channels (BC7). Leave it off if your materials use extra data packed into those maps.");
         }
         ImGui.Separator();
     }

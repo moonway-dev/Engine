@@ -259,41 +259,60 @@ internal unsafe sealed class VulkanTexture : ITexture, IVulkanTexture
             "vkCreateImage");
         Handle = image;
 
-        MemoryRequirements requirements = default;
-        vk.GetImageMemoryRequirements(device.Handle, image, &requirements);
-        _allocation = memory.Allocate(requirements, MemoryUsage.GpuOnly, debugName);
-        VulkanHelpers.Throw(
-            vk.BindImageMemory(device.Handle, image, _allocation.Memory, _allocation.Offset),
-            "vkBindImageMemory");
-
-        ImageViewCreateInfo viewInfo = new()
+        MemoryAllocation allocation = default;
+        bool allocationSucceeded = false;
+        ImageView view = default;
+        bool viewCreated = false;
+        try
         {
-            SType = StructureType.ImageViewCreateInfo,
-            Image = image,
-            ViewType = Dimension switch
+            MemoryRequirements requirements = default;
+            vk.GetImageMemoryRequirements(device.Handle, image, &requirements);
+            allocation = memory.Allocate(requirements, MemoryUsage.GpuOnly, debugName);
+            allocationSucceeded = true;
+            VulkanHelpers.Throw(
+                vk.BindImageMemory(device.Handle, image, allocation.Memory, allocation.Offset),
+                "vkBindImageMemory");
+
+            ImageViewCreateInfo viewInfo = new()
             {
-                TextureDimension.Texture2D => ImageViewType.Type2D,
-                TextureDimension.Texture2DArray => ImageViewType.Type2DArray,
-                TextureDimension.Cube => ImageViewType.TypeCube,
-                TextureDimension.Texture3D => ImageViewType.Type3D,
-                _ => throw new ArgumentOutOfRangeException(nameof(description)),
-            },
-            Format = VulkanHelpers.ToVulkanFormat(description.Format),
-            SubresourceRange = new ImageSubresourceRange
-            {
-                AspectMask = AspectMaskFor(description.Format),
-                BaseMipLevel = 0,
-                LevelCount = MipLevels,
-                BaseArrayLayer = 0,
-                LayerCount = ArrayLayers,
-            },
-        };
-        VulkanHelpers.Throw(
-            vk.CreateImageView(device.Handle, &viewInfo, null, out ImageView view),
-            "vkCreateImageView");
-        View = view;
-        if (Dimension == TextureDimension.Cube)
-            CubeView = view;
+                SType = StructureType.ImageViewCreateInfo,
+                Image = image,
+                ViewType = Dimension switch
+                {
+                    TextureDimension.Texture2D => ImageViewType.Type2D,
+                    TextureDimension.Texture2DArray => ImageViewType.Type2DArray,
+                    TextureDimension.Cube => ImageViewType.TypeCube,
+                    TextureDimension.Texture3D => ImageViewType.Type3D,
+                    _ => throw new ArgumentOutOfRangeException(nameof(description)),
+                },
+                Format = VulkanHelpers.ToVulkanFormat(description.Format),
+                SubresourceRange = new ImageSubresourceRange
+                {
+                    AspectMask = AspectMaskFor(description.Format),
+                    BaseMipLevel = 0,
+                    LevelCount = MipLevels,
+                    BaseArrayLayer = 0,
+                    LayerCount = ArrayLayers,
+                },
+            };
+            VulkanHelpers.Throw(
+                vk.CreateImageView(device.Handle, &viewInfo, null, out view),
+                "vkCreateImageView");
+            viewCreated = true;
+            _allocation = allocation;
+            View = view;
+            if (Dimension == TextureDimension.Cube)
+                CubeView = view;
+        }
+        catch
+        {
+            if (viewCreated)
+                vk.DestroyImageView(device.Handle, view, null);
+            vk.DestroyImage(device.Handle, image, null);
+            if (allocationSucceeded)
+                memory.Free(allocation);
+            throw;
+        }
     }
 
     public ImageView GetView(TextureViewType type) => type switch

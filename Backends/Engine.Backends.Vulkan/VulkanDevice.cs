@@ -47,6 +47,8 @@ internal unsafe sealed class VulkanDevice : IDisposable
 
     public bool SupportsBufferDeviceAddress { get; }
 
+    public bool SupportsMemoryBudget { get; }
+
     public IReadOnlyList<string> EnabledExtensions { get; }
 
     public string? RayTracingUnavailableReason { get; }
@@ -95,6 +97,7 @@ internal unsafe sealed class VulkanDevice : IDisposable
             if (!availableExtensions.Contains(extension))
                 throw new VulkanException(Result.ErrorExtensionNotPresent, $"Device extension '{extension}'");
         }
+        SupportsMemoryBudget = availableExtensions.Contains("VK_EXT_memory_budget");
 
         PhysicalDeviceFeatures supportedCoreFeatures;
         vk.GetPhysicalDeviceFeatures(physical.Handle, &supportedCoreFeatures);
@@ -171,6 +174,8 @@ internal unsafe sealed class VulkanDevice : IDisposable
             PresentId = true,
         };
         List<string> extensions = [.. requiredExtensions];
+        if (SupportsMemoryBudget)
+            extensions.Add("VK_EXT_memory_budget");
         if (plan is not null)
         {
             extensions.AddRange(plan.Extensions);
@@ -213,7 +218,9 @@ internal unsafe sealed class VulkanDevice : IDisposable
             foreach (TemporalFeature feature in plan.EnabledFeatures)
                 temporal!.DisableFeature(feature, "Vulkan device creation with the required temporal features failed.");
             plan = null;
-            extensions = requiredExtensions;
+            extensions = [.. requiredExtensions];
+            if (SupportsMemoryBudget)
+                extensions.Add("VK_EXT_memory_budget");
             enabledCoreFeatures = baseCoreFeatures;
             features12 = baseFeatures12;
             features13 = baseFeatures13;

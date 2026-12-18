@@ -8,6 +8,11 @@ internal sealed class D3D12Exception : Exception
     public D3D12Exception(string message) : base(message)
     {
     }
+
+    public D3D12Exception(string message, int hresult) : base(message)
+    {
+        HResult = hresult;
+    }
 }
 
 internal static unsafe class D3D12Map
@@ -17,7 +22,7 @@ internal static unsafe class D3D12Map
         if (result < 0)
         {
             D3D12Debug.Dump();
-            throw new D3D12Exception($"{operation} failed with HRESULT 0x{result:X8}.");
+            throw new D3D12Exception($"{operation} failed with HRESULT 0x{result:X8}.", result);
         }
     }
 

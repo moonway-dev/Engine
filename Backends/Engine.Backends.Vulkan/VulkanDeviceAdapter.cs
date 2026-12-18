@@ -47,6 +47,47 @@ internal unsafe sealed class VulkanDeviceAdapter : IDevice
 
     public IMemoryAllocator MemoryAllocator => _memory;
 
+    public IReadOnlyList<GpuMemoryHeapBudget> QueryGpuMemoryBudget()
+    {
+        if (!_device.SupportsMemoryBudget)
+            return [];
+
+        PhysicalDeviceMemoryBudgetPropertiesEXT budgetProperties = new()
+        {
+            SType = StructureType.PhysicalDeviceMemoryBudgetPropertiesExt,
+        };
+        PhysicalDeviceMemoryProperties2 properties = new()
+        {
+            SType = StructureType.PhysicalDeviceMemoryProperties2,
+            PNext = &budgetProperties,
+        };
+        _vk.GetPhysicalDeviceMemoryProperties2(_physical.Handle, &properties);
+
+        List<GpuMemoryHeapBudget> budgets = new((int)properties.MemoryProperties.MemoryHeapCount);
+        for (uint i = 0; i < properties.MemoryProperties.MemoryHeapCount; i++)
+        {
+            MemoryHeap heap = properties.MemoryProperties.MemoryHeaps[(int)i];
+            budgets.Add(new GpuMemoryHeapBudget(
+                (int)i,
+                heap.Flags.HasFlag(MemoryHeapFlags.DeviceLocalBit) ? GpuMemoryHeapKind.Local : GpuMemoryHeapKind.NonLocal,
+                budgetProperties.HeapBudget[(int)i],
+                budgetProperties.HeapUsage[(int)i]));
+        }
+        return budgets;
+    }
+
+    public int? GetTextureMemoryHeapIndex() => _physical.GetDeviceLocalMemoryHeapIndex();
+
+    public bool IsGpuMemoryAllocationFailure(Exception exception) => exception is OutOfMemoryException
+        || exception is VulkanException { Result: Result.ErrorOutOfDeviceMemory };
+
+    public void TrimGpuMemory(int heapIndex)
+    {
+        if (heapIndex < 0 || heapIndex >= _physical.MemoryProperties.MemoryHeapCount)
+            return;
+        _memory.TrimEmptyHeaps(heapIndex);
+    }
+
     public IBuffer CreateBuffer(in BufferDescription description) =>
         new VulkanBuffer(_vk, _device, _memory, description, $"Buffer {description.Size}B");
 

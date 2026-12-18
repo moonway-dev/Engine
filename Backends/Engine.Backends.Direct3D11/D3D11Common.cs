@@ -12,6 +12,12 @@ internal sealed class D3D11Exception : Exception
         : base(message)
     {
     }
+
+    public D3D11Exception(string message, int hresult)
+        : base(message)
+    {
+        HResult = hresult;
+    }
 }
 
 internal static class D3D11Map
@@ -19,7 +25,7 @@ internal static class D3D11Map
     public static void Throw(int result, string operation)
     {
         if (result < 0)
-            throw new D3D11Exception($"{operation} failed with HRESULT 0x{result:X8}.");
+            throw new D3D11Exception($"{operation} failed with HRESULT 0x{result:X8}.", result);
     }
 
     public static bool IsDepth(TextureFormat format) => format.IsDepth();
