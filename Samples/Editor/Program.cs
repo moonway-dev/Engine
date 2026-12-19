@@ -549,8 +549,6 @@ internal sealed class EditorAppModule(
             renderer.ShadowMode = ShadowMode.Off;
         if (Environment.GetEnvironmentVariable("ENGINE_RTSHADOWS") == "1")
             renderer.ShadowMode = ShadowMode.RayTraced;
-        if (Environment.GetEnvironmentVariable("ENGINE_NORT") == "1")
-            renderer.RayTracingEnabled = false;
         if (Enum.TryParse(Environment.GetEnvironmentVariable("ENGINE_RTQUALITY"), true, out RayTracingQualityPreset rtQuality))
         {
             renderer.RayTracingShadowQuality = rtQuality;
@@ -565,6 +563,14 @@ internal sealed class EditorAppModule(
             renderer.Antialiasing = antialiasingMode;
         ProjectSettings editorSettings = ProjectSettings.Load(ProjectFilePath.Resolve(projectRoot));
         editorSettings.ApplyTo(renderer, _assets);
+        if (Environment.GetEnvironmentVariable("ENGINE_NORT") == "1")
+        {
+            renderer.RayTracingEnabled = false;
+            if (renderer.GiMode == GlobalIlluminationMode.RayTraced)
+                renderer.GiMode = GlobalIlluminationMode.ScreenSpace;
+            if (renderer.ShadowMode == ShadowMode.RayTraced)
+                renderer.ShadowMode = ShadowMode.Cascaded;
+        }
         Animation.Bridge = new AnimationScriptBridge();
         _assets.Diagnostic += message => _log!.Warning(message);
         _assets.TextureRetirementWithCompletion = renderer.RetireTexture;
@@ -666,6 +672,8 @@ internal sealed class EditorAppModule(
         _editor?.ProcessProjectOpenRequest();
         _assets?.AdvanceTextureStreaming();
         _assets?.PumpClusterUploads();
+        if (_assets is not null)
+            renderer.ExternalResourceRevision = _assets.TextureRevision;
         if (_scene is null)
             return;
 

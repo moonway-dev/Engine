@@ -818,6 +818,8 @@ public sealed partial class AssetDatabase : IDisposable
     public ITexture LoadTexture(AssetReference reference, TextureSemantic semantic) => LoadTexture(reference.Key, semantic);
     public ITexture LoadTexture(string relativePath) => LoadTexture(relativePath, TextureSemantic.Albedo);
 
+    public long TextureRevision => Interlocked.Read(ref _textureRevision);
+
     public long GetTextureRevision(AssetReference reference)
     {
         PumpTextureStreaming();

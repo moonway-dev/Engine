@@ -173,10 +173,20 @@ internal sealed unsafe class D3D12Device : IDevice
         HeapProperties properties = new() { Type = heapType };
         ulong bufferSize = (description.Usage & BufferUsage.Uniform) != 0 ? (description.Size + 255) & ~255ul : description.Size;
         ResourceDesc resourceDescription = D3D12Map.BufferDesc(bufferSize);
+        ResourceFlags flags = ResourceFlags.None;
         if (heapType == HeapType.Default && (description.Usage & (BufferUsage.Storage | BufferUsage.AccelerationStructureStorage | BufferUsage.AccelerationStructureBuildInput | BufferUsage.ShaderBindingTable)) != 0)
-            resourceDescription.Flags = ResourceFlags.AllowUnorderedAccess;
-        D3D12Map.Throw(_device.CreateCommittedResource(ref properties, HeapFlags.None, ref resourceDescription,
-            initialState, (ClearValue*)null, out ComPtr<ID3D12Resource> resource), "CreateCommittedResource (buffer)");
+            flags = ResourceFlags.AllowUnorderedAccess;
+        resourceDescription.Flags = flags;
+        int result = _device.CreateCommittedResource(ref properties, HeapFlags.None, ref resourceDescription,
+            initialState, (ClearValue*)null, out ComPtr<ID3D12Resource> resource);
+        if (result < 0)
+        {
+            D3D12Debug.Dump();
+            int removedReason = _device.GetDeviceRemovedReason();
+            string reason = removedReason < 0 ? $" Device removed reason: 0x{removedReason:X8}." : string.Empty;
+            throw new D3D12Exception($"CreateCommittedResource (buffer) failed with HRESULT 0x{result:X8}.{reason} " +
+                $"size={bufferSize} usage={description.Usage} memory={description.Memory} state={initialState} flags={resourceDescription.Flags}.", result);
+        }
         return new D3D12Buffer(resource, description.Usage, description.Memory, bufferSize, (D3D12MemoryAllocator)MemoryAllocator, this)
         {
             State = initialState,
@@ -200,11 +210,16 @@ internal sealed unsafe class D3D12Device : IDevice
         int textureResult = _device.CreateCommittedResource(ref properties, HeapFlags.None, ref resourceDescription,
             initialState, (ClearValue*)null, out ComPtr<ID3D12Resource> resource);
         if (textureResult < 0)
-            throw new D3D12Exception($"CreateCommittedResource (texture) failed with HRESULT 0x{textureResult:X8}: " +
+        {
+            D3D12Debug.Dump();
+            int removedReason = _device.GetDeviceRemovedReason();
+            string reason = removedReason < 0 ? $" Device removed reason: 0x{removedReason:X8}." : string.Empty;
+            throw new D3D12Exception($"CreateCommittedResource (texture) failed with HRESULT 0x{textureResult:X8}.{reason} " +
                 $"{description.Dimension} {description.Extent.Width}x{description.Extent.Height}x{description.Depth} " +
                 $"layers={description.ArrayLayers} mips={description.MipLevels} samples={description.SampleCount} " +
                 $"format={description.Format} usage={description.Usage} " +
                 $"d3d=[{resourceDescription.Dimension} {resourceDescription.Width}x{resourceDescription.Height} depth={resourceDescription.DepthOrArraySize} mips={resourceDescription.MipLevels} fmt={resourceDescription.Format} flags={resourceDescription.Flags} state={initialState}]", textureResult);
+        }
         CpuDescriptorHandle? renderTarget = null;
         CpuDescriptorHandle? depthStencil = null;
         int renderTargetIndex = -1;
@@ -660,13 +675,39 @@ internal sealed unsafe class D3D12Device : IDevice
 
     public void WaitIdle()
     {
-        FlushUploads();
-        D3D12Map.Throw(_device.CreateFence(0, FenceFlags.None, out ComPtr<ID3D12Fence> fence), "CreateFence (idle)");
+        if (IsDeviceLost(_device.GetDeviceRemovedReason()))
+        {
+            ReleaseCompletedCommandBuffers();
+            return;
+        }
+        try
+        {
+            FlushUploads();
+        }
+        catch (D3D12Exception exception) when (IsDeviceLost(exception.HResult))
+        {
+            ReleaseCompletedCommandBuffers();
+            return;
+        }
+        int fenceResult = _device.CreateFence(0, FenceFlags.None, out ComPtr<ID3D12Fence> fence);
+        if (fenceResult < 0)
+        {
+            if (IsDeviceLost(fenceResult))
+            {
+                ReleaseCompletedCommandBuffers();
+                return;
+            }
+            D3D12Map.Throw(fenceResult, "CreateFence (idle)");
+        }
         D3D12Map.Throw(_queue.Signal(fence, 1), "Signal idle fence");
         WaitForFence(fence, 1);
         fence.Dispose();
         ReleaseCompletedCommandBuffers();
     }
+
+    private static bool IsDeviceLost(int result) => result is unchecked((int)0x887A0005)
+        or unchecked((int)0x887A0006)
+        or unchecked((int)0x887A0007);
 
     internal void DeferCommandBuffer(ComPtr<ID3D12GraphicsCommandList> list, ComPtr<ID3D12CommandAllocator> allocator, ulong fence)
     {

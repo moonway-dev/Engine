@@ -141,6 +141,9 @@ internal sealed unsafe class D3D12RHI : IRHI
         (uint perStageSampledImages, uint descriptorSetSampledImages) = QuerySampledImageLimits(_nativeDevice);
         bool supportsVolumeTextures = QueryFormatSupport(_nativeDevice, Format.FormatR8Unorm, FormatSupport1.Texture3D);
         bool supportsFloatBlending = QueryFormatSupport(_nativeDevice, Format.FormatR16G16B16A16Float, FormatSupport1.Blendable);
+        bool supportsBcCompression = QueryFormatSupport(_nativeDevice, Format.FormatBC4Unorm, FormatSupport1.Texture2D)
+            && QueryFormatSupport(_nativeDevice, Format.FormatBC5Unorm, FormatSupport1.Texture2D)
+            && QueryFormatSupport(_nativeDevice, Format.FormatBC7Unorm, FormatSupport1.Texture2D);
         using ComPtr<ID3D12Device10> indirectDevice = D3D12RayTracingOperations.QueryInterface<ID3D12Device10>(_nativeDevice.Handle,
             typeof(ID3D12Device10).GUID);
         ulong frequency = 0;
@@ -163,7 +166,7 @@ internal sealed unsafe class D3D12RHI : IRHI
             SupportsMeshShaders = false,
             SupportsIndirectDraw = indirectDevice.Handle is not null,
             SupportsIndirectDrawCount = true,
-            SupportsBcCompression = true,
+            SupportsBcCompression = supportsBcCompression,
             SupportsVolumeTextures = supportsVolumeTextures,
             SupportsFloatBlending = supportsFloatBlending,
             SupportsPresentation = true,
@@ -495,6 +498,7 @@ internal sealed unsafe class D3D12RHI : IRHI
         D3D12Debug.Dump();
         _temporal?.PausePresentation();
         _device?.WaitIdle();
+        GpuResourceRetirementScheduler.DrainAll(this);
         foreach (Frame frame in _frames)
         {
             frame.CommandBuffer.Dispose();

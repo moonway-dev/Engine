@@ -14,6 +14,8 @@ public static class TextureSampling
     private static long _revision;
     public static long Revision => Interlocked.Read(ref _revision);
 
+    public static void Invalidate() => Interlocked.Increment(ref _revision);
+
     public static ITextureView? View(ITexture texture) => States.TryGetValue(texture, out State? state) ? state.Current : null;
 
     public static void SetFirstMip(IDevice device, ITexture texture, uint firstMip)
@@ -40,6 +42,7 @@ public static class TextureSampling
     {
         if (!States.TryGetValue(texture, out State? state)) return;
         States.Remove(texture);
+        Interlocked.Increment(ref _revision);
         foreach (ITextureView view in state.Views.Values) view.Dispose();
     }
 }

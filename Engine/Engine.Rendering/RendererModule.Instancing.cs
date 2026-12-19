@@ -6,6 +6,24 @@ namespace Engine.Rendering;
 
 public sealed partial class RendererModule
 {
+    private readonly record struct MaterialBatchKey(
+        MaterialData Data,
+        ITexture Albedo,
+        ITexture Metallic,
+        ITexture Roughness,
+        ITexture Normal,
+        ITexture AmbientOcclusion,
+        ITexture? Emission,
+        ITexture? Height)
+    {
+        public static MaterialBatchKey From(Material material, MaterialDefaultTextures defaults)
+        {
+            MaterialTextureSet textures = material.ResolveTextures(defaults);
+            return new(material.ToData(), textures.Albedo, textures.Metallic, textures.Roughness,
+                textures.Normal, textures.AmbientOcclusion, textures.Emission, textures.Height);
+        }
+    }
+
     private sealed class MeshBatch
     {
         public readonly List<RayTracingDrawItem> Draws = [];
@@ -13,7 +31,7 @@ public sealed partial class RendererModule
         public ModelConstants[] Models = [];
     }
 
-    private readonly Dictionary<(bool Game, Mesh Mesh, Material Material), MeshBatch> _meshBatches = [];
+    private readonly Dictionary<(bool Game, Mesh Mesh, MaterialBatchKey Material), MeshBatch> _meshBatches = [];
     private readonly Dictionary<(bool Rt, bool Ssgi, uint Samples), (IShaderProgram Program, IGraphicsPipeline Pipeline)> _instancePipelines = [];
     private readonly HashSet<MeshBatch> _drawnMeshBatches = [];
     public bool MeshInstancingEnabled { get; set; } = true;
@@ -33,7 +51,7 @@ public sealed partial class RendererModule
             if (draw.Mesh.IsSkinned || IsTransparentMaterial(item.Material) || _terrainMaterialItems.ContainsKey(item)
                 || VirtualGeometryDrawsFor(gameView, item, out _))
                 continue;
-            var key = (gameView, draw.Mesh, item.Material);
+            var key = (gameView, draw.Mesh, MaterialBatchKey.From(item.Material, _defaultMaterialTextures!));
             if (!_meshBatches.TryGetValue(key, out MeshBatch? batch))
                 _meshBatches.Add(key, batch = new MeshBatch { Buffers = new IBuffer?[_frameSets.Length] });
             batch.Draws.Add(draw);
@@ -51,7 +69,7 @@ public sealed partial class RendererModule
         bool rtActive, bool ssgiActive, FrameAllocation cameraAllocation, FrameAllocation shadowAllocation,
         RenderGraphResource shadowDepth, Dictionary<RenderItem, Matrix4x4> previousModels)
     {
-        if (!MeshInstancingEnabled || !_meshBatches.TryGetValue((gameView, mesh, item.Material), out MeshBatch? batch)
+        if (!MeshInstancingEnabled || !_meshBatches.TryGetValue((gameView, mesh, MaterialBatchKey.From(item.Material, _defaultMaterialTextures!)), out MeshBatch? batch)
             || batch.Draws.Count < 2)
             return false;
         if (!_drawnMeshBatches.Add(batch))
@@ -96,7 +114,8 @@ public sealed partial class RendererModule
                 Size = (ulong)batch.Models.Length * (uint)Marshal.SizeOf<ModelConstants>(), Usage = BufferUsage.Storage,
                 ElementStride = (uint)Marshal.SizeOf<ModelConstants>(), Memory = MemoryUsage.CpuToGpu,
             });
-            buffer?.Dispose();
+            if (buffer is not null)
+                _rhi!.Retire(buffer);
             batch.Buffers[_activeFrameSlot] = buffer = replacement;
         }
         IntPtr mapped = buffer.Map();

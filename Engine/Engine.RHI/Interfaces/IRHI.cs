@@ -56,4 +56,10 @@ public interface IRHI : IDisposable
     byte[]? ReadTexturePixels(ITexture texture, ImageLayout currentLayout);
 
     void WaitIdle();
+
+    void Retire(IDisposable resource) => GpuResourceRetirementScheduler.Retire(this, resource);
+
+    int DrainRetired() => GpuResourceRetirementScheduler.Drain(this);
+
+    int DrainAllRetired() => GpuResourceRetirementScheduler.DrainAll(this);
 }

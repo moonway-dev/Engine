@@ -685,6 +685,7 @@ internal unsafe sealed class VulkanRHI : IRHI
         {
             _temporal?.PausePresentation();
             VulkanHelpers.Throw(device.WaitIdle(), "vkDeviceWaitIdle (RHI shutdown)");
+            GpuResourceRetirementScheduler.DrainAll(this);
             RetireAfterConfirmedDeviceIdle("readback retirement after RHI shutdown idle");
             _deviceAdapter?.RetireAfterDeviceIdle();
             foreach (Frame frame in _frames)

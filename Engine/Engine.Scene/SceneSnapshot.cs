@@ -172,6 +172,9 @@ public sealed class SceneSnapshot
         List<GameObject> createdObjects = [];
         List<GameObject> roots = [];
         List<SceneDiagnostic> diagnostics = [];
+        Dictionary<Guid, SceneComponentSnapshot> componentSnapshots = _document.Objects
+            .SelectMany(gameObject => gameObject.Components.Concat(gameObject.UnknownComponents))
+            .ToDictionary(component => component.Id);
 
         try
         {
@@ -253,7 +256,8 @@ public sealed class SceneSnapshot
             {
                 if (component is Script)
                     continue;
-                SceneComponentSnapshot source = FindComponent(sourceId);
+                if (!componentSnapshots.TryGetValue(sourceId, out SceneComponentSnapshot? source))
+                    continue;
                 if (source.ReferenceKinds is not null)
                 {
                     foreach ((string propertyName, SceneReferenceKind kind) in source.ReferenceKinds)
@@ -343,6 +347,7 @@ public sealed class SceneSnapshot
         ComponentRegistry registry)
     {
         List<GameObject> objects = source.ToList();
+        HashSet<Guid> objectIds = objects.Select(gameObject => gameObject.Id).ToHashSet();
         Dictionary<Guid, List<UnknownComponentPayload>> unknownByOwner = unknownComponents
             .GroupBy(component => component.OwnerId)
             .ToDictionary(group => group.Key, group => group.ToList());
@@ -381,9 +386,9 @@ public sealed class SceneSnapshot
                 Name = gameObject.Name,
                 Tag = gameObject.Tag,
                 Active = gameObject.Active,
-                ParentId = gameObject.Parent is not null && objects.Contains(gameObject.Parent)
-                    ? gameObject.Parent.Id
-                    : null,
+                    ParentId = gameObject.Parent is not null && objectIds.Contains(gameObject.Parent.Id)
+                        ? gameObject.Parent.Id
+                        : null,
                 Transform = new TransformSnapshot
                 {
                     Position = ToArray(gameObject.Transform.LocalPosition),
@@ -408,86 +413,58 @@ public sealed class SceneSnapshot
     private Dictionary<Guid, Guid> BuildEntityIdMap(Scene scene, CloneIdPolicy idPolicy)
     {
         Dictionary<Guid, Guid> result = [];
+        HashSet<Guid> used = scene.AllObjects.Select(gameObject => gameObject.Id).ToHashSet();
         foreach (SceneObjectSnapshot objectData in _document.Objects)
         {
-            if (!result.TryAdd(objectData.Id, SelectId(
-                    objectData.Id,
-                    idPolicy,
-                    scene.FindById,
-                    result.Values)))
+            if (!result.TryAdd(objectData.Id, SelectId(objectData.Id, idPolicy, scene.FindById, used)))
                 throw new InvalidOperationException($"Duplicate GameObject ID '{objectData.Id}' in snapshot.");
+            used.Add(result[objectData.Id]);
         }
         return result;
     }
 
     private Dictionary<Guid, Guid> BuildComponentIdMap(Scene scene, CloneIdPolicy idPolicy)
     {
-        HashSet<Guid> unknownIds = scene.UnknownComponents
-            .Select(payload => payload.ComponentId)
-            .ToHashSet();
+        HashSet<Guid> used = scene.AllComponents.Select(component => component.Id)
+            .Concat(scene.UnknownComponents.Select(payload => payload.ComponentId)).ToHashSet();
         Dictionary<Guid, Guid> result = [];
         foreach (SceneComponentSnapshot componentData in _document.Objects
                      .SelectMany(gameObject => gameObject.Components.Concat(gameObject.UnknownComponents)))
         {
-            if (!result.TryAdd(componentData.Id, SelectComponentId(
-                    componentData.Id,
-                    idPolicy,
-                    scene,
-                    unknownIds,
-                    result.Values)))
+            if (!result.TryAdd(componentData.Id, SelectComponentId(componentData.Id, idPolicy, scene, used)))
                 throw new InvalidOperationException($"Duplicate component ID '{componentData.Id}' in snapshot.");
+            used.Add(result[componentData.Id]);
         }
         return result;
     }
 
-    private static Guid SelectComponentId(
-        Guid sourceId,
-        CloneIdPolicy idPolicy,
-        Scene scene,
-        ISet<Guid> unknownIds,
-        IEnumerable<Guid> selectedIds)
+    private static Guid SelectComponentId(Guid sourceId, CloneIdPolicy idPolicy, Scene scene, ISet<Guid> used)
     {
         if (sourceId == Guid.Empty)
             throw new InvalidOperationException("Snapshot IDs cannot be empty.");
         if (idPolicy == CloneIdPolicy.PreserveIds)
         {
-            if (scene.FindComponentById(sourceId) is not null || unknownIds.Contains(sourceId))
+            if (used.Contains(sourceId))
                 throw new InvalidOperationException($"ID '{sourceId}' already exists in the target scene.");
             return sourceId;
         }
-        HashSet<Guid> used = selectedIds.ToHashSet();
         Guid generated;
-        do
-        {
-            generated = Guid.NewGuid();
-        }
-        while (scene.FindComponentById(generated) is not null
-               || unknownIds.Contains(generated)
-               || used.Contains(generated));
+        do generated = Guid.NewGuid(); while (used.Contains(generated));
         return generated;
     }
 
-    private static Guid SelectId<T>(
-        Guid sourceId,
-        CloneIdPolicy idPolicy,
-        Func<Guid, T?> findExisting,
-        IEnumerable<Guid> selectedIds) where T : class
+    private static Guid SelectId<T>(Guid sourceId, CloneIdPolicy idPolicy, Func<Guid, T?> findExisting, ISet<Guid> used) where T : class
     {
         if (sourceId == Guid.Empty)
             throw new InvalidOperationException("Snapshot IDs cannot be empty.");
         if (idPolicy == CloneIdPolicy.PreserveIds)
         {
-            if (findExisting(sourceId) is not null)
+            if (used.Contains(sourceId) || findExisting(sourceId) is not null)
                 throw new InvalidOperationException($"ID '{sourceId}' already exists in the target scene.");
             return sourceId;
         }
-        HashSet<Guid> used = selectedIds.ToHashSet();
         Guid generated;
-        do
-        {
-            generated = Guid.NewGuid();
-        }
-        while (findExisting(generated) is not null || used.Contains(generated));
+        do generated = Guid.NewGuid(); while (used.Contains(generated) || findExisting(generated) is not null);
         return generated;
     }
 

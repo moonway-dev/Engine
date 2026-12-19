@@ -156,6 +156,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private FrameAllocation _ssgiGameAllocation;
     private RayTracingScene? _sceneRayTracingScene;
     private RayTracingScene? _gameRayTracingScene;
+    private PersistentGpuScene? _persistentGpuScene;
     private RayTracingFrameSlotReadiness? _sceneRtReadiness;
     private RayTracingFrameSlotReadiness? _gameRtReadiness;
     private readonly List<RayTracingBuildGraphSlot> _rtBuildGraphSlots = [];
@@ -312,10 +313,19 @@ public sealed partial class RendererModule : IUpdatableModule
     private bool _lastRtGiActive;
     private float _lastRtResolutionScale;
     private bool _initialized;
+    private long _sceneSyncVersion = -1;
+    private long _externalResourceRevision;
+    private long _lastExternalResourceRevision = -1;
     private long _lastReportedTimingFrame = -1;
     private Scene.Scene? _attachedScene;
 
     public float RenderInterpolationAlpha { get; set; } = 1f;
+
+    public long ExternalResourceRevision
+    {
+        get => _externalResourceRevision;
+        set => _externalResourceRevision = value;
+    }
 
     public string? ShaderCacheDirectory { get; set; }
 
@@ -812,6 +822,8 @@ public sealed partial class RendererModule : IUpdatableModule
         if (_attachedScene is not null)
         {
             _rhi?.WaitIdle();
+            _sceneRayTracingScene?.ResetSceneResources();
+            _gameRayTracingScene?.ResetSceneResources();
             ReleaseSkinPalettes(_attachedScene);
         }
         _attachedScene = null;
@@ -835,6 +847,14 @@ public sealed partial class RendererModule : IUpdatableModule
         ResetTemporalHistory();
         _scenePreviousModels.Clear();
         _gamePreviousModels.Clear();
+        _sceneSyncVersion = -1;
+        _spatialSceneVersion = -1;
+        _spatialTerrainRevision = -1;
+        _spatialItems.Clear();
+        _spatialNodes.Clear();
+        _spatialVisible.Clear();
+        _spatialRtItems.Clear();
+        _persistentGpuScene?.Clear();
     }
 
     public void NotifyCameraCut() => ResetTemporalHistory();
@@ -926,6 +946,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _compiler = new SlangShaderCompiler(_log, cacheDirectory: ShaderCacheDirectory, target: _device.ShaderTarget);
         _graph = new RenderGraph(_device, _log);
         int framesInFlight = (int)_rhi.FramesInFlight;
+        _persistentGpuScene = new PersistentGpuScene(_device, framesInFlight);
         _uniformRing = new FrameUniformRing(_device, framesInFlight, 256 * 1024);
         _frameSets = Enumerable.Range(0, framesInFlight).Select(_ => new List<IDescriptorSet>()).ToArray();
         _debugLinesBuffers = new (IBuffer?, ulong)[framesInFlight];
@@ -1080,6 +1101,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 Thread.Sleep(1);
             return;
         }
+        _rhi.DrainRetired();
         start = System.Diagnostics.Stopwatch.GetTimestamp();
         _skipOverlayThisFrame = _editorMode && _rhi.Swapchain.Extent != _presentExtent;
         RebuildTargets();
@@ -1147,6 +1169,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameRtDrawItems.Clear();
         _texturePixelDemands.Clear();
         PrepareSpatialItems();
+        _persistentGpuScene?.Upload(_activeFrameSlot);
         if (!_editorMode || SceneViewVisible)
         {
             Camera sceneCamera = _editorMode ? EditorCamera : Camera;
@@ -3990,9 +4013,6 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private void SyncScene()
     {
-        _particleSystems.Clear();
-        _decals.Clear();
-        _decalTrails.Clear();
         _materialIdle = false;
         _frameMaterialResolutions.Clear();
         _frameTextureRevisions.Clear();
@@ -4000,6 +4020,23 @@ public sealed partial class RendererModule : IUpdatableModule
         FailedMeshCount = 0;
         if (_attachedScene is null)
             return;
+        if (_sceneSyncVersion >= 0 && _attachedScene.HasChangeGap(_sceneSyncVersion))
+            _sceneSyncVersion = -1;
+        IReadOnlyList<SceneChange> changes = _attachedScene.ChangesSince(_sceneSyncVersion);
+        if (_sceneSyncVersion >= 0 && changes.Count == 0
+            && _lastExternalResourceRevision == _externalResourceRevision)
+            return;
+        if (_sceneSyncVersion >= 0 && changes.All(change => change.Kind == SceneChangeKind.TransformChanged)
+            && _lastExternalResourceRevision == _externalResourceRevision)
+        {
+            SyncDynamicSceneState();
+            _sceneSyncVersion = _attachedScene.ChangeVersion;
+            _lastExternalResourceRevision = _externalResourceRevision;
+            return;
+        }
+        _particleSystems.Clear();
+        _decals.Clear();
+        _decalTrails.Clear();
         Dictionary<MeshRenderer, Transform?> activeComponents = _activeComponents;
         activeComponents.Clear();
         Engine.Scene.Camera? sceneCamera = null;
@@ -4185,6 +4222,54 @@ public sealed partial class RendererModule : IUpdatableModule
             }
         }
         CollectSkinningDispatches();
+        _sceneSyncVersion = _attachedScene.ChangeVersion;
+        _lastExternalResourceRevision = _externalResourceRevision;
+    }
+
+    private void SyncDynamicSceneState()
+    {
+        if (_attachedScene is null)
+            return;
+        Engine.Scene.Camera? sceneCamera = _attachedScene.FindComponents<Engine.Scene.Camera>(false).FirstOrDefault();
+        if (sceneCamera is not null)
+        {
+            Camera.FieldOfViewY = MathUtil.Clamp(sceneCamera.FieldOfView, 1f, 179f) * MathUtil.DegToRad;
+            Camera.NearPlane = sceneCamera.NearPlane;
+            Camera.FarPlane = sceneCamera.FarPlane;
+            Matrix4x4 cameraTransform = sceneCamera.Transform.GetInterpolatedWorldMatrix(RenderInterpolationAlpha);
+            cameraTransform.Decompose(out _, out Quaternion cameraRotation, out Vector3 cameraPosition);
+            Camera.Position = cameraPosition;
+            Camera.Rotation = cameraRotation;
+        }
+        _gameCameraPresent = sceneCamera is not null;
+        _lights.Clear();
+        bool sunFound = false;
+        foreach (Engine.Scene.Light light in _attachedScene.FindComponents<Engine.Scene.Light>(false))
+        {
+            if (!light.Enabled)
+                continue;
+            GameObject owner = light.Owner;
+            if (light.Kind == LightKind.Directional && !sunFound)
+            {
+                _sunDirection = -owner.Transform.Forward;
+                sunFound = true;
+            }
+            _lights.Add(light.Kind switch
+            {
+                LightKind.Directional => Light.Directional(owner.Transform.Forward, light.Color, light.Intensity),
+                LightKind.Spot => Light.Spot(owner.Transform.Position, owner.Transform.Forward, light.Color, light.Intensity, light.Range, light.InnerConeAngle, light.OuterConeAngle),
+                _ => Light.Point(owner.Transform.Position, light.Color, light.Intensity, light.Range),
+            });
+        }
+        if (!sunFound)
+        {
+            Vector3 fallback = _attachedScene.SunDirection;
+            _sunDirection = fallback.LengthSquared > MathUtil.Epsilon * MathUtil.Epsilon
+                ? fallback.Normalized
+                : new Vector3(0.35f, 0.45f, -0.55f);
+        }
+        if (PrefabPreviewLightingEnabled)
+            _lights.AddRange(_prefabPreviewLights);
     }
 
     private void SyncSinglePart(MeshRenderer component, Transform? meshTransform)
@@ -4299,9 +4384,8 @@ public sealed partial class RendererModule : IUpdatableModule
         if (_sceneMaterials.TryGetValue(component, out List<Material?>? materials)
             && partIndex < materials.Count && materials[partIndex] is { } material)
         {
-            EnsureMaterialIdle();
             _materials.Remove(material);
-            material.Dispose();
+            _rhi?.Retire(material);
             materials[partIndex] = null;
         }
     }
@@ -4962,6 +5046,9 @@ public sealed partial class RendererModule : IUpdatableModule
                 + $"observed {PresentedFrameCount} presents ({PresentedFrameCount - _generatedPresentCount} real, {_generatedPresentCount} generated).");
         StopFrameGeneration("the renderer shut down.");
         _rhi?.WaitIdle();
+        _rhi?.DrainAllRetired();
+        _persistentGpuScene?.Dispose();
+        _persistentGpuScene = null;
         foreach (TerrainPreparation preparation in _preparedTerrains.Values.ToArray())
             preparation.Dispose();
         ClearTerrainMeshes();

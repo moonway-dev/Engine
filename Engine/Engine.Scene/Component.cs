@@ -12,7 +12,26 @@ public abstract class Component
 
     public Scene Scene => Owner.Scene;
 
-    public bool Enabled { get; set; } = true;
+    private bool _enabled = true;
+
+    public bool Enabled
+    {
+        get => _enabled;
+        set
+        {
+            if (_enabled == value)
+                return;
+            _enabled = value;
+            if (Owner is not null)
+                Scene.NotifyChanged(Owner, this, SceneChangeKind.ComponentEnabledChanged);
+        }
+    }
+
+    protected void NotifyComponentChanged()
+    {
+        if (Owner is not null)
+            Scene.NotifyChanged(Owner, this, SceneChangeKind.ComponentChanged);
+    }
 
     public virtual void OnDrawGizmos() { }
 

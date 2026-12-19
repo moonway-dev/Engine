@@ -430,6 +430,12 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
             sampledState |= ResourceStates.PixelShaderResource;
         foreach (D3D12Texture sampled in d3d12.SampledImages)
             Transition(sampled, sampledState);
+        foreach (D3D12Buffer uniform in d3d12.UniformBuffers)
+            Transition(uniform, ResourceStates.VertexAndConstantBuffer);
+        foreach (D3D12Buffer shaderRead in d3d12.ShaderReadBuffers)
+            Transition(shaderRead, sampledState);
+        foreach (D3D12Buffer storage in d3d12.StorageBuffers)
+            Transition(storage, ResourceStates.UnorderedAccess);
         foreach (D3D12Texture storage in d3d12.StorageImages)
             Transition(storage, ResourceStates.UnorderedAccess);
         if (d3d12.ResourceRootIndex >= 0 && d3d12.ResourceStart >= 0)
@@ -452,12 +458,15 @@ internal sealed unsafe class D3D12CommandBuffer : ICommandBuffer
 
     public void BindVertexBuffer(uint slot, IBuffer buffer, ulong offset = 0)
     {
-        _vertexBuffers[slot] = ((D3D12Buffer)buffer, offset);
+        D3D12Buffer d3d12 = (D3D12Buffer)buffer;
+        Transition(d3d12, ResourceStates.VertexAndConstantBuffer);
+        _vertexBuffers[slot] = (d3d12, offset);
     }
 
     public void BindIndexBuffer(IBuffer buffer, IndexType indexType)
     {
         D3D12Buffer d3d12 = (D3D12Buffer)buffer;
+        Transition(d3d12, ResourceStates.IndexBuffer);
         IndexBufferView view = new()
         {
             BufferLocation = d3d12.DeviceAddress,

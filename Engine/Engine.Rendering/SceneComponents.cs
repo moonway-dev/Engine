@@ -12,14 +12,44 @@ public class MeshRenderer : Component, ISceneReferenceRemappable
 
     [InspectorGroup("Rendering")]
     [InspectorTooltip("Optional object whose transform positions this mesh. Leave empty to use this object's transform.")]
-    public EntityReference MeshTransform { get; set; }
+    public EntityReference MeshTransform
+    {
+        get;
+        set
+        {
+            if (field == value)
+                return;
+            field = value;
+            NotifyComponentChanged();
+        }
+    }
     [InspectorGroup("Rendering")]
     [InspectorTooltip("Full renders in cameras and casts shadows. Off disables rendering. Shadows Only hides the mesh from cameras but keeps shadows and reflections. Render Only renders without casting shadows.")]
-    public MeshRenderingMode RenderingMode { get; set; } = MeshRenderingMode.Full;
+    public MeshRenderingMode RenderingMode
+    {
+        get;
+        set
+        {
+            if (field == value)
+                return;
+            field = value;
+            NotifyComponentChanged();
+        }
+    } = MeshRenderingMode.Full;
 
     [InspectorGroup("Rendering")]
     [InspectorTooltip("Material asset used to shade the mesh.")]
-    public AssetReference MaterialAsset { get; set; }
+    public AssetReference MaterialAsset
+    {
+        get;
+        set
+        {
+            if (field == value)
+                return;
+            field = value;
+            NotifyComponentChanged();
+        }
+    }
     private string _resourceKey = string.Empty;
 
     [InspectorGroup("Rendering")]
@@ -34,6 +64,8 @@ public class MeshRenderer : Component, ISceneReferenceRemappable
                 return;
             _resourceKey = value;
             Mesh = null;
+            if (Owner is not null)
+                Scene.NotifyChanged(Owner, this, SceneChangeKind.ComponentChanged);
         }
     }
     private string _partId = string.Empty;
@@ -52,6 +84,8 @@ public class MeshRenderer : Component, ISceneReferenceRemappable
                 return;
             _partId = value;
             Mesh = null;
+            if (Owner is not null)
+                Scene.NotifyChanged(Owner, this, SceneChangeKind.ComponentChanged);
         }
     }
 

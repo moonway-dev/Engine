@@ -136,6 +136,7 @@ public sealed partial class AssetDatabase
     private void RetireTexture(ITexture texture)
     {
         _streamedTextures.Remove(texture);
+        TextureSampling.Invalidate();
         if (TextureRetirementWithCompletion is { } retireWithCompletion)
             retireWithCompletion(texture, () => ReleaseTextureAllocation(texture));
         else if (TextureRetirement is { } retire)

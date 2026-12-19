@@ -157,14 +157,13 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
         if (_attachedScene is null)
             throw new InvalidOperationException("No physics scene is attached.");
         Synchronize();
-        var wheels = _attachedScene.EnumerateHierarchy()
-            .SelectMany(gameObject => gameObject.Components.OfType<WheelCollider>())
+        var wheels = _attachedScene.ComponentsOfType<WheelCollider>()
             .ToDictionary(wheel => wheel, wheel => wheel.CaptureRollbackState());
-        var components = _attachedScene.AllComponents.OfType<IRollbackParticipant>()
+        var components = _attachedScene.ComponentsOfType<IRollbackParticipant>()
             .ToDictionary(component => (Component)component, component => (component.CaptureRollbackState()
                 ?? throw new InvalidOperationException($"Rollback participant '{component.GetType().FullName}' returned a null state.")).ToArray());
         PhysicsRollbackScriptField[] scriptFields = CaptureScriptRollbackFields(_attachedScene);
-        PhysicsRollbackScriptParticipant[] scriptParticipants = _attachedScene.AllComponents.OfType<Script>()
+        PhysicsRollbackScriptParticipant[] scriptParticipants = _attachedScene.ComponentsOfType<Script>()
             .Where(script => script.Instance is IRollbackParticipant)
             .Select(script => new PhysicsRollbackScriptParticipant(script, (IRollbackParticipant)script.Instance!,
                 (((IRollbackParticipant)script.Instance!).CaptureRollbackState()
@@ -174,17 +173,17 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
                 entry.Value.Configuration.ConfigKey, entry.Value.RigidBody, entry.Value.Configuration.Kind, entry.Value.Mass,
                 entry.Key.Transform.Position, entry.Key.Transform.Rotation))
             .ToArray();
-        PhysicsRollbackRigidbodyState[] rigidbodies = _attachedScene.AllComponents.OfType<Rigidbody>()
+        PhysicsRollbackRigidbodyState[] rigidbodies = _attachedScene.ComponentsOfType<Rigidbody>()
             .Select(rigidbody => new PhysicsRollbackRigidbodyState(rigidbody, rigidbody.Settings, rigidbody.Mass))
             .ToArray();
-        PhysicsRollbackJointState[] joints = _attachedScene.AllComponents.OfType<PhysicsJoint>()
+        PhysicsRollbackJointState[] joints = _attachedScene.ComponentsOfType<PhysicsJoint>()
             .Select(joint => new PhysicsRollbackJointState(joint, joint.BuildSignature(), joint.IsActiveInHierarchy,
                 _joints.TryGetValue(joint, out var handles) ? handles.ToArray() : null,
                 joint is HingeJoint { UseMotor: true }, joint is HingeJoint hinge ? hinge.TargetVelocityDegreesPerSecond : 0f,
                 joint is HingeJoint motor ? motor.MotorStrength : 0f)).ToArray();
-        PhysicsRollbackForceState[] forces = _attachedScene.AllComponents.OfType<ConstantForce>()
+        PhysicsRollbackForceState[] forces = _attachedScene.ComponentsOfType<ConstantForce>()
             .Select(force => new PhysicsRollbackForceState(force, force.Force, force.Torque, force.Space, force.Enabled)).ToArray();
-        var characters = _attachedScene.AllComponents.OfType<CharacterController>()
+        var characters = _attachedScene.ComponentsOfType<CharacterController>()
             .ToDictionary(character => character, character => character.CaptureRollbackState());
         return new PhysicsRollbackSnapshot(this, _attachedScene, World.CaptureLocal(), wheels, components, scriptFields, scriptParticipants, bodies, rigidbodies, Gravity, _layerMasks, joints, forces, characters);
     }
@@ -467,7 +466,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
         RemoveOfflinePlayer();
         _attachedScene = scene;
         _lastReplayTick = 0;
-        _networkManagers = scene.EnumerateHierarchy().SelectMany(gameObject => gameObject.Components.OfType<NetworkManager>()).ToArray();
+        _networkManagers = scene.ComponentsOfType<NetworkManager>().ToArray();
         if (_world is not null || _log is not null)
         {
             _world?.Dispose();
@@ -756,7 +755,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
         if (_attachedScene is null)
             throw new InvalidOperationException("No physics scene is attached.");
         var runner = ReplayScripts;
-        if (runner is null && (!allowPhysicsOnly || _attachedScene.AllComponents.OfType<Script>().Any(script => script.IsActiveInHierarchy)))
+        if (runner is null && (!allowPhysicsOnly || _attachedScene.ComponentsOfType<Script>().Any(script => script.IsActiveInHierarchy)))
             throw new InvalidOperationException("No replay script runner is attached.");
         var managers = _attachedScene.AllComponents.OfType<NetworkManager>()
             .Select(manager => (Manager: manager, WasReplaying: manager.IsReplaying, Tick: manager.SimulationTick)).ToArray();
@@ -770,7 +769,7 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
             if (runner is null)
             {
                 applyInputs?.Invoke();
-                if (_attachedScene.AllComponents.OfType<Script>().Any(script => script.IsActiveInHierarchy))
+                if (_attachedScene.ComponentsOfType<Script>().Any(script => script.IsActiveInHierarchy))
                     throw new InvalidOperationException("Scripts were added during physics-only replay.");
             }
             else if (applyInputs is null)
@@ -1114,8 +1113,25 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
         if (network is null && SimulationActive)
             network = _networkManagers.FirstOrDefault(manager => manager.Owner is not null
                 && manager.IsActiveInHierarchy && manager.Mode != NetworkMode.Offline);
+        HashSet<GameObject> candidates = [];
+        foreach (Rigidbody rigidbody in _attachedScene!.ComponentsOfType<Rigidbody>())
+            candidates.Add(rigidbody.Owner);
+        foreach (Collider collider in _attachedScene.ComponentsOfType<Collider>())
+        {
+            for (GameObject? current = collider.Owner; current is not null; current = current.Parent)
+            {
+                if (current.GetComponent<Rigidbody>() is not null || current == collider.Owner)
+                    candidates.Add(current);
+                if (current.GetComponent<Rigidbody>() is not null)
+                    break;
+            }
+        }
+        foreach (WheelCollider wheel in _attachedScene.ComponentsOfType<WheelCollider>())
+            candidates.Add(wheel.Owner);
+        foreach (CharacterController characterController in _attachedScene.ComponentsOfType<CharacterController>())
+            candidates.Add(characterController.Owner);
         List<GameObject> active = [];
-        foreach (GameObject gameObject in _attachedScene!.EnumerateHierarchy())
+        foreach (GameObject gameObject in candidates)
         {
             if (!gameObject.IsActiveInHierarchy || network is not null && UsesRemotePhysics(gameObject, network))
                 continue;

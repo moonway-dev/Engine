@@ -4,6 +4,7 @@ public sealed class GameObject
 {
     private readonly List<Component> _components = [];
     private readonly List<GameObject> _children = [];
+    private bool _active = true;
 
     public Guid Id { get; internal set; }
 
@@ -11,7 +12,17 @@ public sealed class GameObject
 
     public string Tag { get; set; } = "Untagged";
 
-    public bool Active { get; set; } = true;
+    public bool Active
+    {
+        get => _active;
+        set
+        {
+            if (_active == value)
+                return;
+            _active = value;
+            Scene.NotifyChanged(this, null, SceneChangeKind.ObjectActiveChanged);
+        }
+    }
 
     public Transform Transform { get; }
 
@@ -124,6 +135,7 @@ public sealed class GameObject
         Scene.Register(component);
         component.Owner = this;
         _components.Add(component);
+        Scene.NotifyChanged(this, component, SceneChangeKind.ComponentAdded);
         if (!invokeLifecycle)
             return;
         try
@@ -245,6 +257,7 @@ public sealed class GameObject
         component.OnDetach();
         _components.Remove(component);
         Scene.Unregister(component);
+        Scene.NotifyChanged(this, component, SceneChangeKind.ComponentRemoved);
         component.Owner = null!;
         return true;
     }
@@ -271,6 +284,7 @@ public sealed class GameObject
         else
             Scene.AddToRoots(this);
         Transform.MarkDirty();
+        Scene.NotifyChanged(this, null, SceneChangeKind.ParentChanged);
     }
 
     public bool IsAncestorOf(GameObject other)

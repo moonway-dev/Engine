@@ -12,6 +12,8 @@ public sealed class Scene
 {
     private readonly Dictionary<Guid, GameObject> _objectsById = [];
     private readonly Dictionary<Guid, Component> _componentsById = [];
+    private readonly Dictionary<Type, HashSet<Component>> _componentsByType = [];
+    private readonly List<SceneChange> _changes = [];
     private readonly List<GameObject> _rootObjects = [];
     private readonly List<UnknownComponentPayload> _unknownComponents = [];
     private readonly List<SceneDiagnostic> _diagnostics = [];
@@ -61,6 +63,39 @@ public sealed class Scene
     public IReadOnlyCollection<GameObject> AllObjects => _objectsById.Values;
 
     public IReadOnlyCollection<Component> AllComponents => _componentsById.Values;
+
+    public long ChangeVersion { get; private set; }
+
+    public bool HasChangeGap(long version) =>
+        _changes.Count > 0 && version >= 0 && version < _changes[0].Version - 1;
+
+    public IReadOnlyList<SceneChange> ChangesSince(long version)
+    {
+        if (version >= ChangeVersion)
+            return [];
+        int start = 0;
+        while (start < _changes.Count && _changes[start].Version <= version)
+            start++;
+        return start == 0 ? _changes.ToArray() : _changes.Skip(start).ToArray();
+    }
+
+    public IReadOnlyCollection<T> ComponentsOfType<T>() where T : class
+    {
+        if (!_componentsByType.TryGetValue(typeof(T), out HashSet<Component>? components))
+            return [];
+        return components.OfType<T>().ToArray();
+    }
+
+    public void NotifyChanged(GameObject? gameObject, Component? component, SceneChangeKind kind)
+    {
+        ChangeVersion++;
+        _changes.Add(new SceneChange(ChangeVersion, kind, gameObject, component));
+        if (_changes.Count > 8192)
+            _changes.RemoveRange(0, _changes.Count - 4096);
+    }
+
+    internal void NotifyTransformChanged(GameObject gameObject) =>
+        NotifyChanged(gameObject, null, SceneChangeKind.TransformChanged);
 
     public IReadOnlyList<UnknownComponentPayload> UnknownComponents => _unknownComponents;
 
@@ -144,6 +179,7 @@ public sealed class Scene
             gameObject.Id = Guid.NewGuid();
         if (!_objectsById.TryAdd(gameObject.Id, gameObject))
             throw new InvalidOperationException($"A GameObject with ID '{gameObject.Id}' already exists in scene '{Name}'.");
+        NotifyChanged(gameObject, null, SceneChangeKind.ObjectAdded);
     }
 
     internal void Register(Component component)
@@ -152,6 +188,20 @@ public sealed class Scene
             component.Id = Guid.NewGuid();
         if (!_componentsById.TryAdd(component.Id, component))
             throw new InvalidOperationException($"A component with ID '{component.Id}' already exists in scene '{Name}'.");
+        foreach (Type type in ComponentTypes(component.GetType()))
+        {
+            if (!_componentsByType.TryGetValue(type, out HashSet<Component>? components))
+                _componentsByType.Add(type, components = []);
+            components.Add(component);
+        }
+    }
+
+    private static IEnumerable<Type> ComponentTypes(Type type)
+    {
+        for (Type? current = type; current is not null; current = current.BaseType)
+            yield return current;
+        foreach (Type @interface in type.GetInterfaces())
+            yield return @interface;
     }
 
     internal void ReRegisterWithId(GameObject gameObject, Guid id)
@@ -197,6 +247,7 @@ public sealed class Scene
         if (_objectsById.TryGetValue(gameObject.Id, out GameObject? registered) && ReferenceEquals(registered, gameObject))
             _objectsById.Remove(gameObject.Id);
         _unknownComponents.RemoveAll(payload => payload.OwnerId == gameObject.Id);
+        NotifyChanged(gameObject, null, SceneChangeKind.ObjectRemoved);
     }
 
     internal void Unregister(Component component)
@@ -204,6 +255,9 @@ public sealed class Scene
         StopRuntimeComponent(component);
         if (_componentsById.TryGetValue(component.Id, out Component? registered) && ReferenceEquals(registered, component))
             _componentsById.Remove(component.Id);
+        foreach (Type type in ComponentTypes(component.GetType()))
+            if (_componentsByType.TryGetValue(type, out HashSet<Component>? components))
+                components.Remove(component);
     }
 
     internal void AddUnknownComponent(UnknownComponentPayload payload)
@@ -247,9 +301,20 @@ public sealed class Scene
         _rootObjects.Remove(root);
         foreach (GameObject item in objects)
         {
-            _objectsById.Remove(item.Id);
             foreach (Component component in item.Components)
-                _componentsById.Remove(component.Id);
+            {
+                if (_componentsById.Remove(component.Id))
+                {
+                    foreach (Type type in ComponentTypes(component.GetType()))
+                        if (_componentsByType.TryGetValue(type, out HashSet<Component>? components))
+                            components.Remove(component);
+                    NotifyChanged(item, component, SceneChangeKind.ComponentRemoved);
+                }
+                _runtimeStartedComponents.Remove(component);
+            }
+            if (_objectsById.Remove(item.Id))
+                NotifyChanged(item, null, SceneChangeKind.ObjectRemoved);
+            _unknownComponents.RemoveAll(payload => payload.OwnerId == item.Id);
         }
         root.ChangeScene(destination);
         foreach (GameObject item in objects)
@@ -257,8 +322,8 @@ public sealed class Scene
             destination.Register(item);
             foreach (Component component in item.Components)
             {
-                _runtimeStartedComponents.Remove(component);
                 destination.Register(component);
+                destination.NotifyChanged(item, component, SceneChangeKind.ComponentAdded);
                 if (component.PlayStarted && !destination._runtimeStartedComponents.Contains(component))
                     destination._runtimeStartedComponents.Add(component);
             }
@@ -308,8 +373,12 @@ public sealed class Scene
     public T? FindComponent<T>(bool includeInactive = true) where T : class =>
         HierarchyQueries.FindComponent<T>(_rootObjects, includeInactive);
 
-    public IEnumerable<T> FindComponents<T>(bool includeInactive = true) where T : class =>
-        HierarchyQueries.Components<T>(_rootObjects, includeInactive);
+    public IEnumerable<T> FindComponents<T>(bool includeInactive = true) where T : class
+    {
+        foreach (Component component in _componentsById.Values)
+            if ((includeInactive || component.Owner.IsActiveInHierarchy) && GameObject.Match<T>(component) is { } typed)
+                yield return typed;
+    }
 
     public T? FindFirstObjectByType<T>(bool includeInactive = false) where T : class
     {
@@ -475,6 +544,7 @@ public sealed class ComponentRegistry
 
     internal void RegisterBuiltIns()
     {
+        SceneSerializer.RegisterSupportedType(typeof(InstanceGroupInstance));
         RegisterIfMissing(typeof(Engine.Scene.Camera), () => new Engine.Scene.Camera());
         RegisterIfMissing(typeof(Engine.Scene.Light), () => new Engine.Scene.Light());
         RegisterIfMissing(typeof(NetworkIdentity), () => new NetworkIdentity());
@@ -489,6 +559,7 @@ public sealed class ComponentRegistry
         RegisterIfMissing(typeof(NetworkStatistics), () => new NetworkStatistics());
         RegisterIfMissing(typeof(NetworkObserver), () => new NetworkObserver());
         RegisterIfMissing(typeof(NetworkPlayerStart), () => new NetworkPlayerStart());
+        RegisterIfMissing(typeof(InstanceGroupComponent), () => new InstanceGroupComponent());
         lock (GlobalLock)
         {
             foreach (ComponentRegistration registration in GlobalRegistrations.Values)

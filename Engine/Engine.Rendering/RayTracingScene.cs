@@ -196,6 +196,8 @@ public sealed class RayTracingScene : IDisposable
             Indices = null;
             Surfaces = null;
             GeometryScratch = null;
+            TerrainLayers = null;
+            Terrains = null;
             BuildDescription = null;
             CanUpdate = false;
             MeshOrder = [];
@@ -207,6 +209,13 @@ public sealed class RayTracingScene : IDisposable
             InstanceData = [];
             SurfaceData = [];
             Textures = [];
+            TerrainTextures = [];
+            TerrainLayerBytes = [];
+            TerrainBytes = [];
+            ShadingInputs = [];
+            ShadingScratch = [];
+            ShadingInputCount = -1;
+            SamplingRevision = -1;
             InstancesHostWritten = false;
             SurfacesHostWritten = false;
             GeometryScratchOffset = 0;
@@ -933,6 +942,36 @@ public sealed class RayTracingScene : IDisposable
             - model.M12 * (model.M21 * model.M33 - model.M23 * model.M31)
             + model.M13 * (model.M21 * model.M32 - model.M22 * model.M31);
         return float.IsFinite(determinant) && MathF.Abs(determinant) >= 1e-12f;
+    }
+
+    public void InvalidateShadingCaches()
+    {
+        foreach (FrameResources frame in _frames)
+        {
+            frame.ClearShadingSets();
+            frame.Textures = [];
+            frame.TerrainTextures = [];
+            frame.ShadingInputs = [];
+            frame.ShadingScratch = [];
+            frame.ShadingInputCount = -1;
+            frame.SamplingRevision = -1;
+        }
+    }
+
+    public void ResetSceneResources()
+    {
+        foreach (FrameResources frame in _frames)
+            frame.Dispose();
+        foreach (Geometry geometry in _geometry.Values)
+            geometry.Dispose();
+        _geometry.Clear();
+        _pendingGeometry.Clear();
+        _pendingGeometrySet.Clear();
+        _activeMeshes = [];
+        _activeItems = [];
+        _shadingVertices.Clear();
+        _shadingIndices.Clear();
+        _shadingOffsets.Clear();
     }
 
     public void Dispose()

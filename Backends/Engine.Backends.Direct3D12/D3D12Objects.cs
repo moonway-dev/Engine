@@ -713,10 +713,26 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
 
     private readonly Dictionary<uint, D3D12Texture> _storageImages = [];
     private readonly Dictionary<(uint Binding, int Index), D3D12Texture> _sampledImages = [];
+    private readonly Dictionary<uint, D3D12Buffer> _uniformBuffers = [];
+    private readonly Dictionary<uint, D3D12Buffer> _shaderReadBuffers = [];
+    private readonly Dictionary<uint, D3D12Buffer> _storageBuffers = [];
 
     public IEnumerable<D3D12Texture> StorageImages => _storageImages.Values;
 
     public IEnumerable<D3D12Texture> SampledImages => _sampledImages.Values;
+
+    public IEnumerable<D3D12Buffer> UniformBuffers => _uniformBuffers.Values;
+
+    public IEnumerable<D3D12Buffer> ShaderReadBuffers => _shaderReadBuffers.Values;
+
+    public IEnumerable<D3D12Buffer> StorageBuffers => _storageBuffers.Values;
+
+    private void RemoveBufferBinding(uint binding)
+    {
+        _uniformBuffers.Remove(binding);
+        _shaderReadBuffers.Remove(binding);
+        _storageBuffers.Remove(binding);
+    }
 
     private DescriptorBinding Binding(uint binding)
     {
@@ -757,6 +773,8 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
     public void WriteUniformBuffer(uint binding, IBuffer buffer, ulong offset = 0, ulong range = 0)
     {
         D3D12Buffer d3d = (D3D12Buffer)buffer;
+        RemoveBufferBinding(binding);
+        _uniformBuffers[binding] = d3d;
         ulong size = range == 0 ? d3d.Size - offset : range;
         try
         {
@@ -780,6 +798,11 @@ internal sealed unsafe class D3D12DescriptorSet : IDescriptorSet
         ulong size = range == 0 ? d3d.Size - offset : range;
         DescriptorBinding descriptor = Binding(binding);
         ShaderRegister register = descriptor.Register ?? throw new D3D12Exception($"Binding {binding} has no register.");
+        RemoveBufferBinding(binding);
+        if (register.Class == ShaderRegisterClass.ShaderResource)
+            _shaderReadBuffers[binding] = d3d;
+        else
+            _storageBuffers[binding] = d3d;
         uint stride = descriptor.ElementStride;
         uint elementSize = Math.Max(1u, stride);
         if (size < elementSize)

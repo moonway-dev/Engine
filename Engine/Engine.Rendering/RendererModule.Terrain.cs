@@ -66,13 +66,16 @@ public sealed partial class RendererModule
     private readonly Dictionary<TerrainSurfaceKey, byte[][]> _terrainSurfaceCache = [];
     private readonly Queue<TerrainSurfaceKey> _terrainSurfaceOrder = [];
     private long _terrainBakeNumber;
+    private long _terrainRevision;
     internal static int TerrainBakeConcurrency => Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
     internal int TerrainGeometryUpdateCount { get; private set; }
     internal int TerrainTextureBakeCount { get; private set; }
+    internal long TerrainRevision => _terrainRevision;
     public Func<AssetReference, string>? TerrainPathResolver { get; set; }
 
     private void SyncTerrains()
     {
+        _terrainRevision++;
         if (_attachedScene is null || _device is null)
             return;
         ReleaseTerrainResources(_activeFrameSlot);
@@ -211,7 +214,7 @@ public sealed partial class RendererModule
                 }
                 else
                 {
-                    Mesh mesh = new(_device, vertices, indices, $"Terrain {terrain.Id} {x},{z}");
+                    Mesh mesh = new(_device, vertices, indices, $"Terrain {terrain.Id} {x},{z}", rayTracing: _lastRtMasterEnabled);
                     if (chunk is null)
                     {
                         Material material = CreateMaterial();
@@ -590,8 +593,11 @@ public sealed partial class RendererModule
 
     private void RetireTerrainResource(IDisposable resource)
     {
-        if (!_retiredTerrainResources.TryGetValue(_activeFrameSlot, out List<IDisposable>? retired))
-            _retiredTerrainResources.Add(_activeFrameSlot, retired = []);
+        int frames = Math.Max(1, _rhi is null ? _frameSets.Length : (int)_rhi.FramesInFlight);
+        int current = _rhi is null ? _activeFrameSlot : (int)_rhi.CurrentFrameSlot;
+        int slot = (current + frames - 1) % frames;
+        if (!_retiredTerrainResources.TryGetValue(slot, out List<IDisposable>? retired))
+            _retiredTerrainResources.Add(slot, retired = []);
         retired.Add(resource);
     }
 

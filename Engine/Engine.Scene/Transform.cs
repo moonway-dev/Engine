@@ -17,6 +17,11 @@ public sealed class Transform
     private bool _renderPoseOverridesCurrent;
     private bool _localDirty = true;
     private bool _worldDirty = true;
+    private Matrix4x4 _interpolatedWorldMatrix = Matrix4x4.Identity;
+    private ulong _interpolatedVersion = ulong.MaxValue;
+    private ulong _interpolatedParentVersion = ulong.MaxValue;
+    private int _interpolatedAlphaBits;
+    private bool _interpolatedValid;
 
     public GameObject Owner { get; internal set; } = null!;
 
@@ -218,19 +223,36 @@ public sealed class Transform
 
     public Matrix4x4 GetInterpolatedWorldMatrix(float alpha)
     {
-        Matrix4x4 current = WorldMatrix;
         float interpolation = Math.Clamp(alpha, 0f, 1f);
+        int alphaBits = BitConverter.SingleToInt32Bits(interpolation);
+        ulong parentVersion = Parent?.RenderMatrixVersion ?? 0;
+        if (_interpolatedValid && _interpolatedVersion == RenderMatrixVersion
+            && _interpolatedParentVersion == parentVersion && _interpolatedAlphaBits == alphaBits)
+            return _interpolatedWorldMatrix;
+        Matrix4x4 current = WorldMatrix;
         Matrix4x4 previous = RenderWorldMatrix;
         if (RenderPoseOverridesCurrent)
-            return previous;
-        if (interpolation >= 1f || previous == current)
-            return current;
-        current.Decompose(out Vector3 scale, out Quaternion rotation, out Vector3 position);
-        previous.Decompose(out _, out Quaternion previousRotation, out Vector3 previousPosition);
-        return Matrix4x4.CreateTRS(
-            Vector3.Lerp(previousPosition, position, interpolation),
-            Quaternion.Slerp(previousRotation, rotation, interpolation),
-            scale);
+        {
+            _interpolatedWorldMatrix = previous;
+        }
+        else if (interpolation >= 1f || previous == current)
+        {
+            _interpolatedWorldMatrix = current;
+        }
+        else
+        {
+            current.Decompose(out Vector3 scale, out Quaternion rotation, out Vector3 position);
+            previous.Decompose(out _, out Quaternion previousRotation, out Vector3 previousPosition);
+            _interpolatedWorldMatrix = Matrix4x4.CreateTRS(
+                Vector3.Lerp(previousPosition, position, interpolation),
+                Quaternion.Slerp(previousRotation, rotation, interpolation),
+                scale);
+        }
+        _interpolatedVersion = RenderMatrixVersion;
+        _interpolatedParentVersion = parentVersion;
+        _interpolatedAlphaBits = alphaBits;
+        _interpolatedValid = true;
+        return _interpolatedWorldMatrix;
     }
 
     public void SetRenderPose(Vector3 position, Quaternion rotation, bool overridesCurrent = false)
@@ -240,7 +262,10 @@ public sealed class Transform
         _renderPoseOverridesCurrent = overridesCurrent;
         _hasRenderPose = true;
         _renderPoseRelative = false;
+        _interpolatedValid = false;
         PropagateDirty(worldChanged: false);
+        if (Owner is not null)
+            Owner.Scene.NotifyTransformChanged(Owner);
     }
 
     public void SetRelativeRenderPose(Vector3 position, Quaternion rotation)
@@ -263,7 +288,10 @@ public sealed class Transform
             return;
         _hasRenderPose = false;
         _renderPoseOverridesCurrent = false;
+        _interpolatedValid = false;
         PropagateDirty(worldChanged: false);
+        if (Owner is not null)
+            Owner.Scene.NotifyTransformChanged(Owner);
     }
 
     public void SetLocalTRS(Vector3 position, Quaternion rotation, Vector3 scale)
@@ -289,7 +317,10 @@ public sealed class Transform
     internal void MarkDirty()
     {
         _localDirty = true;
+        _interpolatedValid = false;
         PropagateDirty(worldChanged: true);
+        if (Owner is not null)
+            Owner.Scene.NotifyTransformChanged(Owner);
     }
 
     private void PropagateDirty(bool worldChanged)
