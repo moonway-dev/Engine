@@ -1,0 +1,67 @@
+{
+  "version": 2,
+  "name": "ChessPlayer",
+  "rootId": "6827550f-21fc-4b25-b1c3-abe6cacdada1",
+  "prefab": {
+    "assetKey": "Prefabs/ChessPlayer.prefab",
+    "sourceRootId": "6827550f-21fc-4b25-b1c3-abe6cacdada1"
+  },
+  "objects": [
+    {
+      "id": "6827550f-21fc-4b25-b1c3-abe6cacdada1",
+      "name": "ChessPlayer",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "930327e5-54f0-4785-ae47-53ad3be8ee33",
+          "type": "NetworkIdentity",
+          "enabled": true,
+          "properties": {
+            "NetworkId": 0,
+            "OwnerId": 0
+          }
+        },
+        {
+          "id": "d3840d73-c689-4175-b513-2e2160e52950",
+          "type": "NetworkTransform",
+          "enabled": true,
+          "properties": {
+            "SynchronizeRotation": false,
+            "SynchronizeScale": false,
+            "ServerSimulatesPhysics": false,
+            "OwnerSimulatesPhysics": false
+          }
+        },
+        {
+          "id": "7452b5ef-682c-4f7f-b83a-c98344732dcf",
+          "type": "ChessPlayer",
+          "enabled": true,
+          "properties": {
+            "Script": "ChessPlayer",
+            "Enabled": true
+          }
+        }
+      ],
+      "unknownComponents": []
+    }
+  ]
+}

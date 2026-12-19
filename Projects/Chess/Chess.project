@@ -1,0 +1,115 @@
+{
+  "SettingsVersion": 5,
+  "TextureMemoryBudgetMiB": 0,
+  "TextureTwoChannelNormals": false,
+  "Exposure": 1,
+  "Antialiasing": 8,
+  "SmaaQuality": 3,
+  "Temporal": {
+    "Upscaler": 0,
+    "Quality": 0,
+    "FrameGeneration": 0,
+    "RayReconstruction": false
+  },
+  "VirtualizedGeometry": {
+    "Enabled": true,
+    "Preset": 3,
+    "MaxPixelsPerEdge": 0.35,
+    "FullDetailDistance": 459,
+    "TrianglesPerCluster": 256,
+    "ClustersPerGroup": 4,
+    "ProxyTrianglePercent": 100,
+    "PreserveArea": false,
+    "StreamingPoolSizeMiB": 2048,
+    "Tessellation": true,
+    "DicingRate": 4,
+    "DisplacementScale": 0.04,
+    "MaxDisplacement": 0.04,
+    "UploadBudgetMs": 2,
+    "BuildBudgetMs": 2,
+    "ForcedClusterLevel": -1
+  },
+  "Shadows": {
+    "Resolution": 2048,
+    "Distance": 860,
+    "SplitLambda": 0.7,
+    "BlendFraction": 0.1,
+    "FadeFraction": 0.1,
+    "Strength": 1,
+    "ReceiverBias": 0.2,
+    "NormalBias": 0.75,
+    "AngularRadius": 0.00465,
+    "FilterRadius": 6,
+    "Quality": 2,
+    "DebugCascades": false
+  },
+  "ShadowIntensity": 1,
+  "ShadowConstantBias": 1.25,
+  "ShadowSlopeBias": 1.75,
+  "AmbientOcclusionMode": 2,
+  "ScreenSpaceAoIntensity": 1,
+  "ScreenSpaceAoRadius": 2.0,
+  "ScreenSpaceAoSamples": 16,
+  "RayTracedAoIntensity": 1,
+  "RayTracedAoRadius": 2.5,
+  "RayTracedAoSamples": 2,
+  "GiMode": 2,
+  "ScreenSpaceGiIntensity": 0.988,
+  "ScreenSpaceGiRadius": 2.5,
+  "ScreenSpaceGiInterleaved": false,
+  "RayTracingEnabled": true,
+  "ReflectionMode": 2,
+  "RayTracingReflectionsEnabled": true,
+  "RayTracingReflectionStrength": 1,
+  "RayTracingSamples": 4,
+  "RayTracingResolutionScale": 1,
+  "RayTracingRayBias": 0.1,
+  "RayTracingMaxDistance": 10000,
+  "RayTracingReflectionRoughnessLimit": 0.5,
+  "ScreenSpaceReflectionsEnabled": false,
+  "ScreenSpaceReflectionIntensity": 0.5,
+  "ScreenSpaceReflectionMaxDistance": 1000,
+  "ScreenSpaceReflectionThickness": 0.2,
+  "ScreenSpaceReflectionSteps": 64,
+  "ScreenSpaceReflectionRoughnessLimit": 0.8,
+  "ShadowMode": 2,
+  "RayTracingShadowQuality": 3,
+  "RayTracingReflectionQuality": 3,
+  "RayTracingGiQuality": 3,
+  "RayTracingAdaptiveQuality": false,
+  "LastScene": "Scenes/Chess.scene",
+  "VSync": false,
+  "PhysicsLayers": [
+    "Default"
+  ],
+  "LayerCollisionMasks": [
+    -1
+  ],
+  "AudioMixers": [
+    {
+      "Id": "f7c86724-9a28-4a8c-b8e1-6a27bcfc6c19",
+      "Name": "Music",
+      "Volume": 1
+    },
+    {
+      "Id": "3d65c37f-d93e-4c9d-bc0a-c1685bd6bb06",
+      "Name": "SFX",
+      "Volume": 1
+    }
+  ],
+  "Build": {
+    "ProductName": "Chess",
+    "Version": "1.0.0",
+    "Scenes": [
+      "Scenes/Chess.scene"
+    ],
+    "StartupScene": "Scenes/Chess.scene",
+    "Platform": "win-x64",
+    "Mode": "Managed",
+    "Configuration": "Release",
+    "OutputDirectory": "Builds",
+    "PackKey": "BB3CF53B03E54428302DB4E642EA819A8DFC53CF4E99DB7F89ED5B04831C809E",
+    "TargetRhi": "dx12",
+    "ShaderTargets": []
+  }
+}

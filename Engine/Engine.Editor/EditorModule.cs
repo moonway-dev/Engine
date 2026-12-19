@@ -733,6 +733,15 @@ public sealed class EditorModule : IUpdatableModule
             }
             Ui.InputFocused = IsPlayModeActive && _overlay is not null && _overlay.GameViewFocused;
         }
+        if (IsPlayModeActive && _overlay is not null && _overlay.GameViewImageRect.Size.X > 0f && _overlay.GameViewImageRect.Size.Y > 0f)
+        {
+            (System.Numerics.Vector2 minimum, System.Numerics.Vector2 size) = _overlay.GameViewImageRect;
+            Engine.Scripting.Screen.InputViewport = (new Vector2(minimum.X, minimum.Y), new Vector2(size.X, size.Y));
+        }
+        else
+        {
+            Engine.Scripting.Screen.InputViewport = null;
+        }
         if (_overlay is not null)
             _renderer.SetViewExtents(_overlay.DesiredViewExtent, BenchmarkGameExtent ?? _overlay.DesiredGameViewExtent);
         _renderer.RefreshTargets();

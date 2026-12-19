@@ -20,6 +20,7 @@ public static class Screen
     public static int Height => Size.Height;
     public static Size2D WindowSize => Input.Window?.ClientSize ?? default;
     public static Size2D FramebufferSize => Input.Window?.FramebufferSize ?? default;
+    public static (Vector2 Minimum, Vector2 Size)? InputViewport { get; set; }
     public static bool IsFocused => Input.Window?.IsFocused ?? false;
     public static FullscreenMode FullscreenMode => Input.Window?.FullscreenMode ?? FullscreenMode.Windowed;
 
