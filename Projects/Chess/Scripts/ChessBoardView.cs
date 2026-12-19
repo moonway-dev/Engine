@@ -28,6 +28,8 @@ public sealed class ChessBoardView : ScriptBehaviour
 
     private static readonly PieceModel[] WhiteModels = new PieceModel[6];
     private static readonly PieceModel[] BlackModels = new PieceModel[6];
+    private static readonly float[] TypeWidth = [1f, 1f, 1f, 0.84f, 1f, 1f];
+    private static readonly float[] TypeHeight = [1f, 1f, 1f, 0.96f, 1f, 1f];
 
     private sealed class PieceView
     {
@@ -39,6 +41,7 @@ public sealed class ChessBoardView : ScriptBehaviour
         public bool Locked;
         public Vector3 Position;
         public Vector3 Scale = Vector3.One;
+        public Vector3 Model = Vector3.One;
         public float Yaw;
         public float Pitch;
         public float Roll;
@@ -258,12 +261,15 @@ public sealed class ChessBoardView : ScriptBehaviour
         ChessPieceType type = Pieces.Type(piece);
         PieceModel model = (side == ChessSide.White ? WhiteModels : BlackModels)[(int)type - 1];
         GameObject root = CreateRoot($"{side}{type}", _piecesRoot);
+        float width = TypeWidth[(int)type - 1];
+        float height = TypeHeight[(int)type - 1];
         PieceView view = new()
         {
             Root = root,
             Piece = piece,
-            Height = model.Height * _design,
-            Radius = model.Radius * _design
+            Model = new Vector3(width, height, width),
+            Height = model.Height * height * _design,
+            Radius = model.Radius * width * _design
         };
         GameObject mesh = CreateRoot("Mesh", root);
         view.Mesh = mesh;
@@ -289,7 +295,7 @@ public sealed class ChessBoardView : ScriptBehaviour
             * Quaternion.FromAxisAngle(Vector3.UnitX, piece.Pitch)
             * Quaternion.FromAxisAngle(Vector3.UnitZ, piece.Roll);
         Vector3 scale = piece.Scale;
-        piece.Root.Transform.LocalScale = new Vector3(MathF.Max(scale.X, _minScale), MathF.Max(scale.Y, _minScale), MathF.Max(scale.Z, _minScale)) * _design;
+        piece.Root.Transform.LocalScale = new Vector3(MathF.Max(scale.X, _minScale) * piece.Model.X, MathF.Max(scale.Y, _minScale) * piece.Model.Y, MathF.Max(scale.Z, _minScale) * piece.Model.Z) * _design;
         piece.Mesh.Active = MathF.Max(scale.X, MathF.Max(scale.Y, scale.Z)) >= _minScale * 0.95f;
     }
 

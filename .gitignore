@@ -58,3 +58,4 @@ nunit-*.xml
 # Engine game builds
 Builds/
 /.mac_native_libs
+Config/EditorLayout.ini

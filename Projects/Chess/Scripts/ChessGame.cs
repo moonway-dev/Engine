@@ -143,9 +143,11 @@ public sealed class ChessGame : ScriptBehaviour
     {
         if (!IsNetworked)
             return playerId == 0 ? ChessSide.White : ChessSide.None;
-        if (playerId == _whitePlayer)
+        byte white = _whitePlayer != 0 ? _whitePlayer : (byte)1;
+        byte black = _blackPlayer != 0 ? _blackPlayer : (byte)2;
+        if (playerId == white)
             return ChessSide.White;
-        if (playerId == _blackPlayer)
+        if (playerId == black)
             return ChessSide.Black;
         return ChessSide.None;
     }
@@ -241,6 +243,8 @@ public sealed class ChessGame : ScriptBehaviour
     private void Adopt(ChessSnapshot snapshot)
     {
         _initialized = true;
+        _whitePlayer = snapshot.WhitePlayer;
+        _blackPlayer = snapshot.BlackPlayer;
         if (SameAs(snapshot))
         {
             _snapshot = snapshot;
