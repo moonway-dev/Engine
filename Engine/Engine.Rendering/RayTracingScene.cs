@@ -91,6 +91,7 @@ public sealed class RayTracingScene : IDisposable
         public ulong ScratchOffset { get; internal set; }
         public ulong GeometryScratchOffset { get; internal set; }
         public uint InstanceCount { get; internal set; }
+        public uint InstanceCapacity { get; internal set; }
         public IReadOnlyList<ITexture> Textures { get; internal set; } = [];
         internal IReadOnlyList<ITexture> TerrainTextures = [];
         internal IBuffer? TerrainLayers;
@@ -207,6 +208,7 @@ public sealed class RayTracingScene : IDisposable
             DynamicGeometry.Clear();
             ShadingOffsets.Clear();
             InstanceData = [];
+            InstanceCapacity = 0;
             SurfaceData = [];
             Textures = [];
             TerrainTextures = [];
@@ -222,6 +224,7 @@ public sealed class RayTracingScene : IDisposable
         }
     }
 
+    private const uint TopLevelCapacityMinimum = 256;
     private readonly IDevice _device;
     private readonly int _materialTextureCapacity;
     private readonly Dictionary<Mesh, Geometry> _geometry = [];
@@ -410,15 +413,20 @@ public sealed class RayTracingScene : IDisposable
             _geometry[mesh].Dispose();
             _geometry.Remove(mesh);
         }
-        RayTracingInstance[] instances = new RayTracingInstance[validItems.Length];
+        if ((uint)validItems.Length > frame.InstanceCapacity)
+            frame.InstanceCapacity = Math.Max(TopLevelCapacityMinimum, (uint)validItems.Length + (uint)validItems.Length / 2);
+        uint capacity = validItems.Length == 0 ? 0 : frame.InstanceCapacity;
+        RayTracingInstance[] instances = new RayTracingInstance[capacity];
         for (int index = 0; index < validItems.Length; index++)
         {
             RayTracingDrawItem draw = validItems[index];
             instances[index] = RayTracingInstance.Create(models[index], (uint)index, draw.Item.RenderingMode.RayTracingMask(), 0,
                 RayTracingInstanceFlags.TriangleFacingCullDisable, BottomLevelAddress(frame, draw.Mesh));
         }
-        bool sameTopology = frame.ItemOrder.SequenceEqual(itemOrder);
-        bool instancesReallocated = EnsureBuffer(frame.Instances, Math.Max(64UL, checked((ulong)instances.Length * 64)),
+        if (validItems.Length > 0)
+            instances.AsSpan(validItems.Length).Fill(RayTracingInstance.Create(Matrix4x4.Identity, 0, 0, 0,
+                RayTracingInstanceFlags.TriangleFacingCullDisable, BottomLevelAddress(frame, validItems[0].Mesh)));
+        bool instancesReallocated = EnsureBuffer(frame.Instances, Math.Max(64UL, checked((ulong)capacity * 64)),
             BufferUsage.AccelerationStructureBuildInput | BufferUsage.DeviceAddress | BufferUsage.TransferDestination,
             out IBuffer instanceBuffer, MemoryUsage.CpuToGpu);
         frame.Instances = instanceBuffer;
@@ -432,7 +440,7 @@ public sealed class RayTracingScene : IDisposable
         {
             Type = AccelerationStructureType.TopLevel,
             Flags = AccelerationStructureBuildFlags.PreferFastTrace | AccelerationStructureBuildFlags.AllowUpdate,
-            Geometries = [new InstanceGeometry { Buffer = instanceBuffer, Count = (uint)instances.Length, BottomLevels = BottomLevels(frame, meshes) }],
+            Geometries = [new InstanceGeometry { Buffer = instanceBuffer, Count = capacity, BottomLevels = BottomLevels(frame, meshes) }],
         };
         AccelerationStructureBuildSizes sizes = _device.GetAccelerationStructureBuildSizes(description);
         bool sameInstanceCount = frame.BuildDescription is not null
@@ -440,7 +448,7 @@ public sealed class RayTracingScene : IDisposable
             && frame.BuildDescription.Geometries[0] is InstanceGeometry previousInstances
             && description.Geometries[0] is InstanceGeometry newInstances
             && previousInstances.Count == newInstances.Count;
-        bool canUpdate = sameInstanceCount && !instancesReallocated && sameTopology
+        bool canUpdate = sameInstanceCount && !instancesReallocated
             && frame.TopLevel is not null && frame.TopLevel.IsBuilt;
         bool structureReallocated = frame.TopLevel is null || frame.TopLevel.Size < sizes.StorageSize
             || (frame.TopLevel.IsBuilt && !canUpdate);
@@ -458,7 +466,7 @@ public sealed class RayTracingScene : IDisposable
         frame.MeshOrder = validItems.Select(draw => draw.Mesh).ToArray();
         frame.ItemOrder = itemOrder;
         frame.DynamicMeshes = dynamicMeshes.ToArray();
-        frame.InstanceCount = (uint)instances.Length;
+        frame.InstanceCount = (uint)validItems.Length;
         frame.BuildDescription = description;
         if (prepareMaterials)
             PrepareShading(frame, validItems, meshes, CollectionsMarshal.AsSpan(models));

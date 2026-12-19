@@ -6,9 +6,9 @@
   "Antialiasing": 8,
   "SmaaQuality": 3,
   "Temporal": {
-    "Upscaler": 0,
-    "Quality": 0,
-    "FrameGeneration": 0,
+    "Upscaler": 1,
+    "Quality": 4,
+    "FrameGeneration": 1,
     "RayReconstruction": false
   },
   "VirtualizedGeometry": {
@@ -48,11 +48,11 @@
   "ShadowSlopeBias": 1.75,
   "AmbientOcclusionMode": 2,
   "ScreenSpaceAoIntensity": 1,
-  "ScreenSpaceAoRadius": 2.0,
+  "ScreenSpaceAoRadius": 2,
   "ScreenSpaceAoSamples": 16,
   "RayTracedAoIntensity": 1,
   "RayTracedAoRadius": 2.5,
-  "RayTracedAoSamples": 2,
+  "RayTracedAoSamples": 8,
   "GiMode": 2,
   "ScreenSpaceGiIntensity": 0.988,
   "ScreenSpaceGiRadius": 2.5,
@@ -61,7 +61,7 @@
   "ReflectionMode": 2,
   "RayTracingReflectionsEnabled": true,
   "RayTracingReflectionStrength": 1,
-  "RayTracingSamples": 4,
+  "RayTracingSamples": 8,
   "RayTracingResolutionScale": 1,
   "RayTracingRayBias": 0.1,
   "RayTracingMaxDistance": 10000,
@@ -108,6 +108,7 @@
     "Mode": "Managed",
     "Configuration": "Release",
     "OutputDirectory": "Builds",
+    "ApplicationIcon": "",
     "PackKey": "BB3CF53B03E54428302DB4E642EA819A8DFC53CF4E99DB7F89ED5B04831C809E",
     "TargetRhi": "dx12",
     "ShaderTargets": []

@@ -389,14 +389,25 @@ public sealed class RayTracingSceneCachingTests
         RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(0);
         IBuffer instances = frame.Instances!;
         IBuffer surfaces = frame.Surfaces!;
+        using (RecordingCommandBuffer initial = new())
+        {
+            fixture.Scene.BuildTopLevel(initial, 0);
+            fixture.Device.Submit(initial);
+        }
+        RayTracingInstance padding = MemoryMarshal.Read<RayTracingInstance>(fixture.Device.Data(instances).AsSpan(64));
+        Assert.NotEqual(0ul, padding.AccelerationStructureReference);
+        Assert.Equal(0u, padding.CustomIndexAndMask >> 24);
         RenderItem second = new() { Mesh = first.Mesh, Material = first.Material, Position = Vector3.One };
 
         fixture.Scene.Prepare(0, [first, second], true);
 
-        Assert.NotSame(instances, frame.Instances);
+        Assert.Same(instances, frame.Instances);
+        using RecordingCommandBuffer update = new();
+        fixture.Scene.BuildTopLevel(update, 0);
+        Assert.True(Assert.Single(update.Builds).Update);
         Assert.NotSame(surfaces, frame.Surfaces);
         Assert.Equal(2u, frame.InstanceCount);
-        Assert.Equal(1, fixture.Device.Writes(frame.Instances!));
+        Assert.Equal(2, fixture.Device.Writes(frame.Instances!));
         Assert.Equal(1, fixture.Device.Writes(frame.Surfaces!));
         Assert.Equal(1, fixture.Device.Writes(frame.Vertices!));
         Assert.Equal(1, fixture.Device.Writes(frame.Indices!));

@@ -4810,7 +4810,6 @@ public sealed partial class RendererModule : IUpdatableModule
 
     private void RemoveSceneComponent(MeshRenderer component, List<RenderItem?> items)
     {
-        ResetTemporalHistory();
         for (int partIndex = 0; partIndex < items.Count; partIndex++)
             RemoveScenePart(component, partIndex);
         _sceneItems.Remove(component);
