@@ -194,7 +194,9 @@ public sealed partial class RendererModule
                     chunk.Item.TerrainDetail = current.Detail;
                     chunk.Item.TerrainMaximumPixelError = terrain.MaximumPixelError;
                 }
-                if (current is not null && current.Revision == revision && current.Lod == lod
+                bool needsRayTracingMesh = current is not null && _lastRtMasterEnabled
+                    && _device.Features.SupportsAccelerationStructures && current.Mesh.RayTracingVertices is null;
+                if (current is not null && !needsRayTracingMesh && current.Revision == revision && current.Lod == lod
                     && (!useGpu || current.Detail is not null && current.Detail.Levels.Length == TerrainDetailLevelCount(terrain, x, z)))
                 {
                     chunk!.Item.Mesh = current.Mesh;

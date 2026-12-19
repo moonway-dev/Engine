@@ -31,6 +31,7 @@ public sealed class MaterialAssetStore
     public AssetCatalog Catalog { get; }
     public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromMilliseconds(250);
     public IReadOnlyList<string> Diagnostics => _diagnostics;
+    public long Generation => _generation;
     public event Action<string>? Diagnostic;
 
     public AssetReference GetReference(string path) => Catalog.GetReference(path);

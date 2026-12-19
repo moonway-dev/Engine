@@ -7,7 +7,7 @@
                FontFamily="avares://Engine.UI/Fonts#Roboto"
                FontSize="17"
                FontWeight="SemiBold"
-               Foreground="#F2E9EEF7"
+               Foreground="#FFFFFF"
                TextAlignment="Center"
                TextWrapping="NoWrap"
                HorizontalAlignment="Center"
@@ -20,14 +20,14 @@
                 VerticalAlignment="Bottom"
                 Margin="0,0,0,18"
                 Spacing="10">
-        <Border x:Name="BtnComputer" Width="250" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#907FB0E8" BorderThickness="1">
-            <TextBlock x:Name="BtnComputerText" Text="Играть с компьютером" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnComputer" Width="250" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0">
+            <TextBlock x:Name="BtnComputerText" Text="Играть с компьютером" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
-        <Border x:Name="BtnHost" Width="250" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#907FB0E8" BorderThickness="1">
-            <TextBlock x:Name="BtnHostText" Text="Создать игру (Steam)" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnHost" Width="250" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0">
+            <TextBlock x:Name="BtnHostText" Text="Создать игру (Steam)" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
-        <Border x:Name="BtnJoin" Width="250" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#907FB0E8" BorderThickness="1">
-            <TextBlock x:Name="BtnJoinText" Text="Подключиться (Steam)" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnJoin" Width="250" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0">
+            <TextBlock x:Name="BtnJoinText" Text="Подключиться (Steam)" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
     </StackPanel>
 
@@ -38,17 +38,17 @@
                 Margin="0,0,0,18"
                 Spacing="10"
                 IsVisible="False">
-        <Border x:Name="BtnRematch" Width="190" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#90E8C47B" BorderThickness="1" IsVisible="False">
-            <TextBlock x:Name="BtnRematchText" Text="Реванш" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnRematch" Width="190" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0" IsVisible="False">
+            <TextBlock x:Name="BtnRematchText" Text="Реванш" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
-        <Border x:Name="BtnResign" Width="150" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#907FB0E8" BorderThickness="1">
-            <TextBlock x:Name="BtnResignText" Text="Сдаться" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnResign" Width="150" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0">
+            <TextBlock x:Name="BtnResignText" Text="Сдаться" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
-        <Border x:Name="BtnDraw" Width="250" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#907FB0E8" BorderThickness="1">
-            <TextBlock x:Name="BtnDrawText" Text="Предложить ничью" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnDraw" Width="250" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0">
+            <TextBlock x:Name="BtnDrawText" Text="Предложить ничью" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
-        <Border x:Name="BtnInvite" Width="230" Height="46" CornerRadius="9" Background="#E8161B27" BorderBrush="#907FB0E8" BorderThickness="1">
-            <TextBlock x:Name="BtnInviteText" Text="Пригласить друга" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#FFF3F7FC" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Border x:Name="BtnInvite" Width="230" Height="48" CornerRadius="999" Background="#F2F2F2" BorderThickness="0">
+            <TextBlock x:Name="BtnInviteText" Text="Пригласить друга" FontFamily="avares://Engine.UI/Fonts#Roboto" FontSize="16" FontWeight="SemiBold" Foreground="#111111" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
     </StackPanel>
 </Grid>

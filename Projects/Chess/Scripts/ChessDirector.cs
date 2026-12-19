@@ -20,11 +20,11 @@ public sealed class ChessDirector : ScriptBehaviour
     public GameObject? Game;
 
     [InspectorRange(20f, 90f)]
-    public float BaseFov = 40f;
+    public float BaseFov = 50f;
     [InspectorRange(0f, 2f)]
-    public float ShakeStrength = 1f;
+    public float ShakeStrength = 0.5f;
     [InspectorRange(0f, 1f)]
-    public float CinematicIntensity = 1f;
+    public float CinematicIntensity = 0.8f;
 
     private struct Pose
     {
@@ -395,7 +395,7 @@ public sealed class ChessDirector : ScriptBehaviour
         if (Input.HasWindow && Input.IsMouseDown(MouseButton.Right))
         {
             Vector2 delta = Input.MouseDelta;
-            _orbitYaw -= delta.X * 0.0045f;
+            _orbitYaw += delta.X * 0.0045f;
             _orbitPitch = MathUtil.Clamp(_orbitPitch + delta.Y * 0.003f, -0.3f, 0.55f);
         }
         if (Input.HasWindow && !IsCinematic)

@@ -141,7 +141,7 @@ public sealed class EditorOverlay : IDisposable
         _sceneView = new ViewportPanel("Scene View", tracksDesiredExtent: true, context);
         _gameView = new ViewportPanel("Game View", tracksDesiredExtent: false);
         _assistant = mcp is null ? null : new AssistantPanel(mcp);
-        _panels = [_hierarchy, _inspector, _projectBrowser, _console, _stats, _projectSettings, _sceneSettings, _sceneView, _gameView, _animation, _animationGraph];
+        _panels = [_hierarchy, _inspector, _projectBrowser, _console, _stats, new ProfilerPanel(renderer, rhi), _projectSettings, _sceneSettings, _sceneView, _gameView, _animation, _animationGraph];
         if (context.Audio is { } audio)
             _panels.Add(new AudioMixersPanel(audio, playMode, projectSettings, projectSettingsPath) { IsOpen = false });
         if (_assistant is not null)
@@ -800,6 +800,8 @@ public sealed class EditorOverlay : IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        FrameProfiler.Enabled = false;
+        FrameProfiler.ProfileScripts = false;
         _projectSettings.VSyncChanged -= OnVSyncChanged;
         _context.Dispose();
     }

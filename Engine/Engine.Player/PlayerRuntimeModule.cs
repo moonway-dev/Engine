@@ -192,6 +192,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         _renderer.TextureResidencyRequested = _assets.RequestTextureResidency;
         _renderer.TextureResolver = ResolveTexture;
         _renderer.MaterialResolver = reference => _assets.Materials.Resolve(reference);
+        _renderer.MaterialRevisionResolver = () => _assets.Materials.Generation;
         _renderer.TextureRevisionResolver = (reference, _) => _assets.GetTextureRevision(reference);
         _renderer.ParticleSweepQuery = (origin, direction, distance, radius, layerMask, includeDynamic) =>
         {

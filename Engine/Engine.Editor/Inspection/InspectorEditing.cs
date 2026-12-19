@@ -53,8 +53,15 @@ internal static class InspectorEditing
             (componentId, property),
             () => read(document.Scene.FindComponentById(componentId)
                 ?? throw new InvalidOperationException("The component no longer exists.")),
-            next => write(document.Scene.FindComponentById(componentId)
-                ?? throw new InvalidOperationException("The component no longer exists."), next),
+            next =>
+            {
+                Component component = document.Scene.FindComponentById(componentId)
+                    ?? throw new InvalidOperationException("The component no longer exists.");
+                long version = document.Scene.ChangeVersion;
+                write(component, next);
+                if (document.Scene.ChangeVersion == version)
+                    document.Scene.NotifyChanged(component.Owner, component, SceneChangeKind.ComponentChanged);
+            },
             before,
             value), allowMerge);
     }

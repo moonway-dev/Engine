@@ -19,6 +19,14 @@ public sealed class Scene
     private readonly List<SceneDiagnostic> _diagnostics = [];
     private readonly List<Component> _runtimeStartedComponents = [];
     private bool _runtimeActive;
+    private Vector4 _skyColor = new(0.35f, 0.55f, 0.85f, 1f);
+    private SkyboxMode _skyboxMode = SkyboxMode.SolidColor;
+    private Vector3 _sunDirection = new(0.35f, 0.45f, -0.55f);
+    private bool _cloudsEnabled;
+    private string _cloudPreset = CloudPresets.Names[0];
+    private float _cloudCoverage = 0.3f;
+    private float _cloudDensity = 0.55f;
+    private float _cloudWindSpeed = 0.3f;
 
     public string Name { get; set; } = "Scene";
 
@@ -28,31 +36,31 @@ public sealed class Scene
 
     public bool LoadScene(string path) => SceneLoader?.Invoke(new SceneLoadRequest(path)) ?? false;
 
-    public Vector4 SkyColor { get; set; } = new(0.35f, 0.55f, 0.85f, 1f);
+    public Vector4 SkyColor { get => _skyColor; set { if (_skyColor == value) return; _skyColor = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("SolidColor fills the background with SkyColor; Procedural renders a physically based sky driven by the sun direction.")]
-    public SkyboxMode SkyboxMode { get; set; } = SkyboxMode.SolidColor;
+    public SkyboxMode SkyboxMode { get => _skyboxMode; set { if (_skyboxMode == value) return; _skyboxMode = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("Direction toward the sun used by the procedural sky when the scene has no directional light.")]
-    public Vector3 SunDirection { get; set; } = new(0.35f, 0.45f, -0.55f);
+    public Vector3 SunDirection { get => _sunDirection; set { if (_sunDirection == value) return; _sunDirection = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("Enables volumetric clouds in the procedural sky.")]
-    public bool CloudsEnabled { get; set; }
+    public bool CloudsEnabled { get => _cloudsEnabled; set { if (_cloudsEnabled == value) return; _cloudsEnabled = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("Cloud preset: Sunny, Partly cloudy, Overcast or Stormy.")]
-    public string CloudPreset { get; set; } = CloudPresets.Names[0];
+    public string CloudPreset { get => _cloudPreset; set { if (_cloudPreset == value) return; _cloudPreset = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("How much of the sky the clouds cover.")]
     [InspectorRange(0f, 1f)]
-    public float CloudCoverage { get; set; } = 0.3f;
+    public float CloudCoverage { get => _cloudCoverage; set { if (_cloudCoverage == value) return; _cloudCoverage = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("How thick and opaque the clouds are.")]
     [InspectorRange(0.1f, 2f)]
-    public float CloudDensity { get; set; } = 0.55f;
+    public float CloudDensity { get => _cloudDensity; set { if (_cloudDensity == value) return; _cloudDensity = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     [InspectorTooltip("How fast the clouds drift with the wind.")]
     [InspectorRange(0f, 2f)]
-    public float CloudWindSpeed { get; set; } = 0.3f;
+    public float CloudWindSpeed { get => _cloudWindSpeed; set { if (_cloudWindSpeed == value) return; _cloudWindSpeed = value; NotifyChanged(null, null, SceneChangeKind.ComponentChanged); } }
 
     public int SourceVersion { get; internal set; } = SceneSerializer.CurrentVersion;
 

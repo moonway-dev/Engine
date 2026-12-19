@@ -899,9 +899,21 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
                 !_activeInstances.Where(entry => ReferenceEquals(entry.Component.Owner?.Scene, scene) && entry.Behaviour.IsActive)
                     .SequenceEqual(scripts))
                 throw new InvalidOperationException("The active script set changed during replay input application.");
-            foreach (var (_, behaviour) in scripts)
+            foreach (var (component, behaviour) in scripts)
                 if (behaviour is IReplayableFixedScript replayable)
-                    replayable.OnReplayFixedUpdate();
+                {
+                    bool collect = FrameProfiler.CollectScripts;
+                    long start = collect ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                    try
+                    {
+                        replayable.OnReplayFixedUpdate();
+                    }
+                    finally
+                    {
+                        if (collect)
+                            FrameProfiler.RecordScript(behaviour.GetType().Name, component.Owner?.Name ?? "<null>", nameof(IReplayableFixedScript.OnReplayFixedUpdate), System.Diagnostics.Stopwatch.GetTimestamp() - start);
+                    }
+                }
         }
         finally
         {
@@ -916,6 +928,12 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void SyncAlwaysPlayScenes()
     {
+        bool synchronized = _scenes.Count == _playingScenes.Count;
+        for (int index = 0; synchronized && index < _scenes.Count; index++)
+            synchronized = ReferenceEquals(_scenes[index], _playingScenes[index]);
+        if (synchronized)
+            return;
+
         foreach (SceneModel scene in _scenes.ToArray())
         {
             if (!_playingScenes.Contains(scene))
@@ -988,6 +1006,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void SafeRun(Script component, ScriptBehaviour behaviour, Action action)
     {
+        bool collect = FrameProfiler.CollectScripts;
+        long start = collect ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         try
         {
             action();
@@ -996,12 +1016,18 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         {
             _log?.Error($"Script '{behaviour.GetType().Name}' on '{component.Owner?.Name ?? "<null>"}' threw: {exception.Message}");
         }
+        finally
+        {
+            if (collect)
+                FrameProfiler.RecordScript(behaviour.GetType().Name, component.Owner?.Name ?? "<null>", action.Method.Name, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        }
     }
 
     private void RunProfiledCallback(Script component, ScriptBehaviour behaviour, Action action, string method)
     {
         Dictionary<ScriptProfileKey, ScriptProfileStats>? profile = _scriptProfile;
-        if (profile is null)
+        bool collectFrame = FrameProfiler.CollectScripts;
+        if (profile is null && !collectFrame)
         {
             SafeRun(component, behaviour, action);
             return;
@@ -1014,11 +1040,16 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         }
         catch (Exception exception)
         {
-            RecordScriptProfile(profile, behaviour.GetType(), method, System.Diagnostics.Stopwatch.GetTimestamp() - start);
             _log?.Error($"Script '{behaviour.GetType().Name}' on '{component.Owner?.Name ?? "<null>"}' threw: {exception.Message}");
-            return;
         }
-        RecordScriptProfile(profile, behaviour.GetType(), method, System.Diagnostics.Stopwatch.GetTimestamp() - start);
+        finally
+        {
+            long elapsed = System.Diagnostics.Stopwatch.GetTimestamp() - start;
+            if (profile is not null)
+                RecordScriptProfile(profile, behaviour.GetType(), method, elapsed);
+            if (collectFrame)
+                FrameProfiler.RecordScript(behaviour.GetType().Name, component.Owner?.Name ?? "<null>", method, elapsed);
+        }
     }
 
     private static void RecordScriptProfile(

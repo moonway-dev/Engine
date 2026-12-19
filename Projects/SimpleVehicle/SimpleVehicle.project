@@ -52,7 +52,7 @@
   "ScreenSpaceAoSamples": 16,
   "RayTracedAoIntensity": 1,
   "RayTracedAoRadius": 1.5,
-  "RayTracedAoSamples": 2,
+  "RayTracedAoSamples": 4,
   "GiMode": 2,
   "ScreenSpaceGiIntensity": 0.988,
   "ScreenSpaceGiRadius": 1.2,

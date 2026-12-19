@@ -373,6 +373,7 @@ public sealed partial class RendererModule : IUpdatableModule
     private long _sceneSyncVersion = -1;
     private long _externalResourceRevision;
     private long _lastExternalResourceRevision = -1;
+    private long _lastMaterialRevision = -1;
     private long _lastReportedTimingFrame = -1;
     private Scene.Scene? _attachedScene;
 
@@ -928,6 +929,8 @@ public sealed partial class RendererModule : IUpdatableModule
     public Func<AssetReference, MaterialTextureSlot, ITexture?>? TextureResolver { get; set; }
 
     public Func<AssetReference, ResolvedMaterial?>? MaterialResolver { get; set; }
+
+    public Func<long>? MaterialRevisionResolver { get; set; }
 
     public Func<AssetReference, MaterialTextureSlot, long>? TextureRevisionResolver { get; set; }
 
@@ -2530,6 +2533,11 @@ public sealed partial class RendererModule : IUpdatableModule
     {
         if (scene is null || readiness is null)
             return;
+        if (drawItems.Any(draw => draw.Mesh.RayTracingVertices is null || draw.Mesh.RayTracingIndices is null))
+        {
+            RtTraceSkipCount++;
+            return;
+        }
 
         RayTracingScene.FrameResources frame = scene.GetFrame(_activeFrameSlot);
         IAccelerationStructure? previousTopLevel = frame.TopLevel;
@@ -4463,6 +4471,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _materialIdle = false;
         _frameMaterialResolutions.Clear();
         _frameTextureRevisions.Clear();
+        bool loadingMeshes = LoadingMeshCount > 0;
         LoadingMeshCount = 0;
         FailedMeshCount = 0;
         if (_attachedScene is null)
@@ -4470,11 +4479,12 @@ public sealed partial class RendererModule : IUpdatableModule
         if (_sceneSyncVersion >= 0 && _attachedScene.HasChangeGap(_sceneSyncVersion))
             _sceneSyncVersion = -1;
         IReadOnlyList<SceneChange> changes = _attachedScene.ChangesSince(_sceneSyncVersion);
-        if (_sceneSyncVersion >= 0 && changes.Count == 0
-            && _lastExternalResourceRevision == _externalResourceRevision)
+        long materialRevision = MaterialRevisionResolver?.Invoke() ?? 0;
+        if (_sceneSyncVersion >= 0 && changes.Count == 0 && !loadingMeshes
+            && _lastExternalResourceRevision == _externalResourceRevision && _lastMaterialRevision == materialRevision)
             return;
-        if (_sceneSyncVersion >= 0 && changes.All(change => change.Kind == SceneChangeKind.TransformChanged)
-            && _lastExternalResourceRevision == _externalResourceRevision)
+        if (_sceneSyncVersion >= 0 && !loadingMeshes && changes.All(change => change.Kind == SceneChangeKind.TransformChanged)
+            && _lastExternalResourceRevision == _externalResourceRevision && _lastMaterialRevision == materialRevision)
         {
             SyncDynamicSceneState();
             _sceneSyncVersion = _attachedScene.ChangeVersion;
@@ -4490,6 +4500,7 @@ public sealed partial class RendererModule : IUpdatableModule
         GameObject? cameraObject = null;
         List<Light> sceneLights = _sceneLightBuffer;
         sceneLights.Clear();
+        SkyColor = _attachedScene.SkyColor;
         _skyboxMode = _attachedScene.SkyboxMode;
         CloudsEnabled = _attachedScene.CloudsEnabled;
         CloudCoverage = _attachedScene.CloudCoverage;
@@ -4671,6 +4682,7 @@ public sealed partial class RendererModule : IUpdatableModule
         CollectSkinningDispatches();
         _sceneSyncVersion = _attachedScene.ChangeVersion;
         _lastExternalResourceRevision = _externalResourceRevision;
+        _lastMaterialRevision = materialRevision;
     }
 
     private void SyncDynamicSceneState()

@@ -286,6 +286,43 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task EnablingRayTracingRebuildsSettledTerrainMeshes()
+    {
+        using Fixture fixture = new(rayTracing: true);
+        fixture.Terrain.Data = new TerrainData(17, 9);
+        fixture.Terrain.SizeX = 16;
+        fixture.Terrain.SizeZ = 8;
+        fixture.Terrain.ChunkResolution = 2;
+        fixture.Terrain.TextureResolution = 64;
+        fixture.Set("_lastRtMasterEnabled", false);
+        await fixture.Settle();
+        Mesh[] initialMeshes = fixture.Items.Select(item => item.Mesh).ToArray();
+        Assert.True(initialMeshes.Length > 8);
+        Assert.All(initialMeshes, mesh => Assert.Null(mesh.RayTracingVertices));
+
+        fixture.Set("_lastRtMasterEnabled", true);
+        fixture.Sync();
+        Mesh[] partialMeshes = fixture.Items.Select(item => item.Mesh).ToArray();
+        Assert.Contains(partialMeshes, mesh => mesh.RayTracingVertices is not null);
+        Assert.Contains(partialMeshes, mesh => mesh.RayTracingVertices is null);
+        Assert.NotEqual(initialMeshes, partialMeshes);
+        for (int i = 0; i < 32 && fixture.Items.Any(item => item.Mesh.RayTracingVertices is null); i++)
+            fixture.Sync();
+        Mesh[] updatedMeshes = fixture.Items.Select(item => item.Mesh).ToArray();
+        Assert.All(updatedMeshes, mesh =>
+        {
+            Assert.NotNull(mesh.RayTracingVertices);
+            Assert.NotNull(mesh.RayTracingIndices);
+        });
+
+        using MaterialDefaultTextures defaults = MaterialDefaultTextures.Create(fixture.Gpu);
+        using RayTracingScene scene = new(fixture.Gpu, 1, defaults, 48);
+        scene.GeometryBuildBudgetMs = float.PositiveInfinity;
+        Assert.True(scene.Prepare(0, fixture.Items, true));
+        Assert.Equal(0, scene.PendingGeometryBuilds);
+    }
+
+    [Fact]
     public async Task ContinuousPaintDisplaysCompletedSnapshotThenCatchesUpToLatestWeights()
     {
         using Fixture fixture = new();
@@ -528,10 +565,12 @@ public sealed class TerrainRenderingUpdateTests(ITestOutputHelper output)
             Terrain.SizeZ = resolution;
             Terrain.ChunkResolution = resolution;
             Renderer.AttachScene(scene);
+            if (rayTracing)
+                Set("_lastRtMasterEnabled", true);
         }
 
         private object? Get(string name) => typeof(RendererModule).GetField(name, Flags)!.GetValue(Renderer);
-        private void Set(string name, object value) => typeof(RendererModule).GetField(name, Flags)!.SetValue(Renderer, value);
+        public void Set(string name, object value) => typeof(RendererModule).GetField(name, Flags)!.SetValue(Renderer, value);
         public void SetSlot(int slot) => Set("_activeFrameSlot", slot);
         public void Sync() => typeof(RendererModule).GetMethod("SyncTerrains", Flags)!.Invoke(Renderer, null);
 

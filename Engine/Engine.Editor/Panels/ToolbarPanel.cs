@@ -109,8 +109,21 @@ public sealed class ToolbarPanel
         }
         if (ImGui.BeginPopupModal("About Editor", ImGuiWindowFlags.AlwaysAutoResize))
         {
-            ImGui.TextUnformatted("Engine Editor");
-            ImGui.TextLinkOpenURL("Icons by Icons8", "https://icons8.com");
+            IntPtr logoTexture = _icons?.Invoke("logo") ?? IntPtr.Zero;
+            if (logoTexture != IntPtr.Zero)
+                ImGui.Image(logoTexture, new NumericsVector2(64f, 64f));
+            else
+                ImGui.TextUnformatted("ENGINE");
+            ImGui.SameLine();
+            ImGui.BeginGroup();
+            ImGui.TextUnformatted($"{EngineInfo.EngineName} Editor");
+            ImGui.TextDisabled("Real-time 3D game engine and editor");
+            ImGui.EndGroup();
+            ImGui.Separator();
+            ImGui.TextUnformatted($"Version: {EngineInfo.EngineVersion}");
+            ImGui.TextDisabled(EngineInfo.RuntimeDescription);
+            ImGui.TextDisabled(EngineInfo.OperatingSystem);
+            ImGui.TextDisabled($"{(EngineInfo.Is64BitProcess ? "64-bit" : "32-bit")} process");
             if (ImGui.Button("Close"))
                 ImGui.CloseCurrentPopup();
             ImGui.EndPopup();

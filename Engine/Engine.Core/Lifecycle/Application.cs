@@ -78,12 +78,16 @@ public sealed class Application
     {
         while (!Context.IsExitRequested)
         {
+            long frameStart = Stopwatch.GetTimestamp();
             double rawTime = _stopwatch.Elapsed.TotalSeconds;
             double rawDelta = rawTime - _lastRawTime;
             _lastRawTime = rawTime;
+            FrameProfiler.BeginFrame(rawDelta * 1000.0);
             Context.Clock.Tick(rawDelta);
-            Context.Dispatcher.Process();
             _moduleUpdateMilliseconds.Clear();
+            long dispatcherStart = Stopwatch.GetTimestamp();
+            Context.Dispatcher.Process();
+            _moduleUpdateMilliseconds["Main thread dispatcher"] = Stopwatch.GetElapsedTime(dispatcherStart).TotalMilliseconds;
             while (Context.Clock.ConsumeFixedStep())
             {
                 FrameTime fixedFrameTime = new(
@@ -94,7 +98,12 @@ public sealed class Application
                     Context.Clock.FrameIndex,
                     FixedTick: Context.Clock.FixedTick);
                 foreach (IFixedPreparationModule module in _fixedPreparationModules)
+                {
+                    long start = Stopwatch.GetTimestamp();
                     module.PrepareFixedStep(fixedFrameTime);
+                    _moduleUpdateMilliseconds[module.Name] = _moduleUpdateMilliseconds.GetValueOrDefault(module.Name)
+                        + Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                }
                 foreach (IFixedUpdateModule module in _fixedUpdateModules)
                 {
                     long start = Stopwatch.GetTimestamp();
@@ -129,6 +138,7 @@ public sealed class Application
                     + Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             }
             (_completedModuleUpdateMilliseconds, _moduleUpdateMilliseconds) = (_moduleUpdateMilliseconds, _completedModuleUpdateMilliseconds);
+            FrameProfiler.EndFrame(Stopwatch.GetElapsedTime(frameStart).TotalMilliseconds, Context.Clock.FixedStepsTakenThisFrame, _completedModuleUpdateMilliseconds);
         }
     }
 

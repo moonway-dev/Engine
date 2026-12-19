@@ -9,8 +9,8 @@
       "Y": 0.055,
       "Z": 0.068
     },
-    "Metallic": 0.35,
-    "Roughness": 0.16,
+    "Metallic": 0,
+    "Roughness": 1,
     "NormalScale": 1.0,
     "AoStrength": 1.0,
     "UvScale": {

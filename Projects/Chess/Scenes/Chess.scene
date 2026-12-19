@@ -2,18 +2,18 @@
   "version": 2,
   "name": "Chess",
   "skyColor": [
-    0.02,
-    0.025,
-    0.05,
+    0.050980393,
+    0.05490196,
+    0.06666667,
     1
   ],
-  "skyboxMode": "Procedural",
+  "skyboxMode": "SolidColor",
   "sunDirection": [
     0.55,
     0.42,
     -0.72
   ],
-  "cloudsEnabled": true,
+  "cloudsEnabled": false,
   "cloudPreset": "Sunny",
   "cloudCoverage": 0.5,
   "cloudDensity": 0.35,
@@ -69,8 +69,7 @@
         {
           "id": "e8aff7ab-925f-47f0-9f42-e555c28512d8",
           "type": "NetworkStatistics",
-          "enabled": true,
-          "properties": {}
+          "enabled": true
         },
         {
           "id": "0ae39a9c-e3bc-443b-9bdd-93f2d1a634ae",
@@ -123,10 +122,10 @@
           "type": "NetworkTransform",
           "enabled": true,
           "properties": {
-            "SynchronizeRotation": false,
-            "SynchronizeScale": false,
+            "OwnerSimulatesPhysics": false,
             "ServerSimulatesPhysics": false,
-            "OwnerSimulatesPhysics": false
+            "SynchronizeRotation": false,
+            "SynchronizeScale": false
           }
         },
         {
@@ -137,11 +136,11 @@
             "Script": "ChessGame",
             "Enabled": true,
             "Board": "cd344ab0-c59a-402d-8400-273c0e32235c",
-            "Director": "e1ea202b-3210-47a7-bd27-2aa445dc457e",
-            "ScenePath": "Scenes/Chess.scene",
+            "ComputerDelay": 0.7,
             "ComputerDepth": 5,
             "ComputerTimeMs": 1200,
-            "ComputerDelay": 0.7
+            "Director": "e1ea202b-3210-47a7-bd27-2aa445dc457e",
+            "ScenePath": "Scenes/Chess.scene"
           },
           "referenceKinds": {
             "Board": "Entity",
@@ -232,19 +231,19 @@
           "properties": {
             "Script": "ChessBoardView",
             "Enabled": true,
-            "Game": "9e8aa748-cbdb-47ad-a24e-fc55d73908ec",
-            "Director": "e1ea202b-3210-47a7-bd27-2aa445dc457e",
-            "CameraRig": "e1ea202b-3210-47a7-bd27-2aa445dc457e",
-            "ModelKey": "Models/chess.glb",
-            "MaterialFolder": "Materials/Chess",
-            "SquareSize": 7.1725,
             "AnimationSpeed": 1,
-            "EffectScale": 1
+            "CameraRig": "e1ea202b-3210-47a7-bd27-2aa445dc457e",
+            "Director": "e1ea202b-3210-47a7-bd27-2aa445dc457e",
+            "EffectScale": 1,
+            "Game": "9e8aa748-cbdb-47ad-a24e-fc55d73908ec",
+            "MaterialFolder": "Materials/Chess",
+            "ModelKey": "Models/chess.glb",
+            "SquareSize": 7.1725
           },
           "referenceKinds": {
-            "Game": "Entity",
+            "CameraRig": "Entity",
             "Director": "Entity",
-            "CameraRig": "Entity"
+            "Game": "Entity"
           }
         }
       ],
@@ -291,7 +290,7 @@
             "HeightTexture": null,
             "MaterialAsset": "Materials/Chess/BoardLight.mat",
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
-            "Metallic": 0.0,
+            "Metallic": 0,
             "MetallicTexture": null,
             "NormalScale": 1,
             "NormalTexture": null,
@@ -305,6 +304,9 @@
               1,
               1
             ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
           }
         },
         {
@@ -324,7 +326,7 @@
             "HeightTexture": null,
             "MaterialAsset": "Materials/Chess/BoardDark.mat",
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
-            "Metallic": 0.0,
+            "Metallic": 0,
             "MetallicTexture": null,
             "NormalScale": 1,
             "NormalTexture": null,
@@ -338,6 +340,9 @@
               1,
               1
             ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
           }
         },
         {
@@ -357,7 +362,7 @@
             "HeightTexture": null,
             "MaterialAsset": "Materials/Chess/BoardFrame.mat",
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
-            "Metallic": 1.0,
+            "Metallic": 1,
             "MetallicTexture": null,
             "NormalScale": 1,
             "NormalTexture": null,
@@ -371,6 +376,9 @@
               1,
               1
             ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
           }
         },
         {
@@ -390,7 +398,7 @@
             "HeightTexture": null,
             "MaterialAsset": "Materials/Chess/BoardWood.mat",
             "MeshTransform": "00000000-0000-0000-0000-000000000000",
-            "Metallic": 0.0,
+            "Metallic": 0,
             "MetallicTexture": null,
             "NormalScale": 1,
             "NormalTexture": null,
@@ -404,6 +412,9 @@
               1,
               1
             ]
+          },
+          "referenceKinds": {
+            "MeshTransform": "Entity"
           }
         }
       ],
@@ -458,10 +469,10 @@
           "properties": {
             "Script": "ChessDirector",
             "Enabled": true,
+            "BaseFov": 50,
+            "CinematicIntensity": 0.8,
             "Game": "9e8aa748-cbdb-47ad-a24e-fc55d73908ec",
-            "BaseFov": 40,
-            "ShakeStrength": 1,
-            "CinematicIntensity": 1
+            "ShakeStrength": 0.5
           },
           "referenceKinds": {
             "Game": "Entity"
@@ -508,7 +519,7 @@
           "enabled": true,
           "properties": {
             "Color": [
-              1.0,
+              1,
               0.86,
               0.68
             ],
@@ -517,154 +528,6 @@
             "Kind": "Directional",
             "OuterConeAngle": 30,
             "Range": 20
-          }
-        }
-      ],
-      "unknownComponents": []
-    },
-    {
-      "id": "9c56d176-7c2a-429a-8668-5da1f5cf2d14",
-      "name": "Fill",
-      "tag": "Untagged",
-      "active": true,
-      "transform": {
-        "position": [
-          -86.07000000000001,
-          71.72500000000001,
-          78.89750000000001
-        ],
-        "rotation": [
-          0,
-          0,
-          0,
-          1
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "components": [
-        {
-          "id": "54ba1a20-c890-4923-ac68-21669a01519f",
-          "type": "Light",
-          "enabled": true,
-          "properties": {
-            "Color": [
-              0.45,
-              0.6,
-              1.0
-            ],
-            "InnerConeAngle": 20,
-            "Intensity": 6173.4,
-            "Kind": "Point",
-            "OuterConeAngle": 30,
-            "Range": 229.52
-          }
-        }
-      ],
-      "unknownComponents": []
-    },
-    {
-      "id": "187e2bd5-77a9-4bc5-8503-257596400831",
-      "name": "Top",
-      "tag": "Untagged",
-      "active": true,
-      "transform": {
-        "position": [
-          7.1725,
-          78.89750000000001,
-          5.738
-        ],
-        "rotation": [
-          0,
-          0,
-          0,
-          1
-        ],
-        "scale": [
-          1,
-          1,
-          1
-        ]
-      },
-      "components": [
-        {
-          "id": "7357c92e-31f0-4712-9333-192d984f8a93",
-          "type": "Light",
-          "enabled": true,
-          "properties": {
-            "Color": [
-              1.0,
-              0.97,
-              0.92
-            ],
-            "InnerConeAngle": 20,
-            "Intensity": 4527.1,
-            "Kind": "Point",
-            "OuterConeAngle": 30,
-            "Range": 200.83
-          }
-        }
-      ],
-      "unknownComponents": []
-    },
-    {
-      "id": "386a36ff-3c09-49cb-be26-605cc88d701e",
-      "name": "Floor",
-      "tag": "Untagged",
-      "active": true,
-      "transform": {
-        "position": [
-          0,
-          -5.9819,
-          0
-        ],
-        "rotation": [
-          0,
-          0,
-          0,
-          1
-        ],
-        "scale": [
-          860.7,
-          4.3035,
-          860.7
-        ]
-      },
-      "components": [
-        {
-          "id": "2be78256-3b92-4f9f-ba14-1dcb9480337e",
-          "type": "MeshRenderer",
-          "enabled": true,
-          "properties": {
-            "AlbedoColor": [
-              0.05,
-              0.055,
-              0.068
-            ],
-            "AlbedoTexture": null,
-            "AmbientOcclusionTexture": null,
-            "AoStrength": 1,
-            "EmissiveIntensity": 0,
-            "HeightTexture": null,
-            "MaterialAsset": "Materials/Chess/Floor.mat",
-            "MeshTransform": "00000000-0000-0000-0000-000000000000",
-            "Metallic": 0.35,
-            "MetallicTexture": null,
-            "NormalScale": 1,
-            "NormalTexture": null,
-            "PartId": "",
-            "Parts": [],
-            "RenderingMode": "Full",
-            "ResourceKey": "cube",
-            "Roughness": 0.16,
-            "RoughnessTexture": null,
-            "UvScale": [
-              1,
-              1
-            ]
           }
         }
       ],

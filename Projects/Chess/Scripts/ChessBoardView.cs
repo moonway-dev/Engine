@@ -827,7 +827,14 @@ public sealed class ChessBoardView : ScriptBehaviour
         int row = index / 4;
         int column = index % 4;
         float zSign = side == ChessSide.White ? 1f : -1f;
-        Vector3 tray = new(2.62f + row * 0.44f, 0f, zSign * (1.7f - column * 0.44f));
+        GameObject? floor = Scene.Find("Floor");
+        float trayY = 0f;
+        if (floor is not null)
+        {
+            Vector3 floorTop = Vector3.TransformPoint(new Vector3(0f, 0.5f, 0f), floor.Transform.WorldMatrix);
+            trayY = Vector3.TransformPoint(floorTop, _piecesRoot!.Transform.WorldMatrix.Invert()).Y;
+        }
+        Vector3 tray = new(2.62f + row * 0.44f, trayY, zSign * (1.7f - column * 0.44f));
         Vector3 control = Vector3.Lerp(start, tray, 0.45f) + Vector3.Up * (1.2f + Random.Shared.NextSingle() * 0.5f) + push * 0.3f;
         float yaw = victim.Yaw;
         float spin = (Random.Shared.NextSingle() > 0.5f ? 1f : -1f) * MathUtil.TwoPi * 2f;
