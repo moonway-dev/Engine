@@ -64,6 +64,7 @@ public sealed class ChessGame : ScriptBehaviour
     private byte _whitePlayer;
     private byte _blackPlayer;
     private bool _pendingMove;
+    private float _pendingSince;
     private CancellationTokenSource? _cpuLifetime;
     private volatile bool _cpuDone;
     private ChessMove _cpuMove;
@@ -122,6 +123,8 @@ public sealed class ChessGame : ScriptBehaviour
     {
         if (!IsAuthority)
             ReadState();
+        if (_pendingMove && Time.TotalTime - _pendingSince > 2f)
+            _pendingMove = false;
         UpdateComputer();
         UpdateInvites();
         UpdateShortcuts();
@@ -264,11 +267,8 @@ public sealed class ChessGame : ScriptBehaviour
         int common = 0;
         while (common < moves.Count && common < mine.Count && moves[common] == mine[common])
             common++;
-        if (common < mine.Count)
-        {
+        if (common == 0)
             _position.Reset();
-            common = 0;
-        }
         for (int i = common; i < moves.Count; i++)
         {
             if (!_position.TryMake(moves[i], out _))
@@ -366,6 +366,7 @@ public sealed class ChessGame : ScriptBehaviour
             if (LocalIdentity is not { } identity)
                 return false;
             _pendingMove = _network!.SendCommand(identity, new ChessMoveCommand(normalized.From, normalized.To, normalized.Promotion));
+            _pendingSince = Time.TotalTime;
             return _pendingMove;
         }
         _pendingMove = true;
