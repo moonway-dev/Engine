@@ -528,6 +528,8 @@ public sealed class ProjectSettingsPanel : EditorPanel
             }
             DrawRayTracingSettings(rtAvailable);
             DrawShadowSettings(rtAvailable);
+            DrawReflectionSettings(rtAvailable);
+            DrawAmbientOcclusionSettings(rtAvailable);
             DrawGiSettings(rtAvailable);
             ImGui.EndTabItem();
         }
@@ -1095,25 +1097,6 @@ public sealed class ProjectSettingsPanel : EditorPanel
         }
         if (!_active.RayTracingEnabled)
             return;
-        if (ImGui.Checkbox("RT Reflections", ref _active.RayTracingReflectionsEnabled))
-        {
-            _renderer.RayTracingReflectionsEnabled = _active.RayTracingReflectionsEnabled;
-            _dirty = true;
-        }
-        if (_active.RayTracingReflectionsEnabled)
-        {
-            if (ImGui.SliderFloat("RT reflection strength", ref _active.RayTracingReflectionStrength, 0f, 1f))
-            {
-                _renderer.RayTracingReflectionStrength = _active.RayTracingReflectionStrength;
-                _dirty = true;
-            }
-            if (ImGui.SliderFloat("RT roughness limit", ref _active.RayTracingReflectionRoughnessLimit, 0.045f, 1f))
-            {
-                _renderer.RayTracingReflectionRoughnessLimit = _active.RayTracingReflectionRoughnessLimit;
-                _dirty = true;
-            }
-            DrawRtQualityCombo("RT reflection quality", RayTracingQualityEffect.Reflections);
-        }
         if (ImGui.SliderFloat("RT resolution scale", ref _active.RayTracingResolutionScale, 0.25f, 1f, "%.2f"))
         {
             _renderer.RayTracingResolutionScale = _active.RayTracingResolutionScale;
@@ -1142,6 +1125,126 @@ public sealed class ProjectSettingsPanel : EditorPanel
             _active.RayTracingAdaptiveQuality = adaptive;
             _renderer.RayTracingAdaptiveQualityEnabled = adaptive;
             _dirty = true;
+        }
+    }
+
+    private void DrawReflectionSettings(bool rtAvailable)
+    {
+        ImGui.TextUnformatted("Reflections");
+        ImGui.Separator();
+        int selectedMode = (int)_active.ReflectionMode;
+        if (ImGui.Combo("Method", ref selectedMode, "Off\0Screen Space (SSR)\0Ray Traced (RTR)\0"))
+        {
+            ReflectionMode mode = Enum.IsDefined((ReflectionMode)selectedMode)
+                ? (ReflectionMode)selectedMode
+                : ReflectionMode.ScreenSpace;
+            _active.ReflectionMode = mode;
+            _active.RayTracingReflectionsEnabled = mode == ReflectionMode.RayTraced;
+            _active.ScreenSpaceReflectionsEnabled = mode == ReflectionMode.ScreenSpace;
+            _renderer.ReflectionMode = mode;
+            _dirty = true;
+        }
+        if (_active.ReflectionMode == ReflectionMode.ScreenSpace)
+        {
+            if (ImGui.SliderFloat("SSR intensity", ref _active.ScreenSpaceReflectionIntensity, 0f, 2f))
+            {
+                _renderer.ScreenSpaceReflectionIntensity = _active.ScreenSpaceReflectionIntensity;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("SSR max distance", ref _active.ScreenSpaceReflectionMaxDistance, 1f, 500f))
+            {
+                _renderer.ScreenSpaceReflectionMaxDistance = _active.ScreenSpaceReflectionMaxDistance;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("SSR thickness", ref _active.ScreenSpaceReflectionThickness, 0.01f, 2f))
+            {
+                _renderer.ScreenSpaceReflectionThickness = _active.ScreenSpaceReflectionThickness;
+                _dirty = true;
+            }
+            if (ImGui.SliderInt("SSR steps", ref _active.ScreenSpaceReflectionSteps, 8, 128))
+            {
+                _renderer.ScreenSpaceReflectionSteps = _active.ScreenSpaceReflectionSteps;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("SSR roughness limit", ref _active.ScreenSpaceReflectionRoughnessLimit, 0.045f, 1f))
+            {
+                _renderer.ScreenSpaceReflectionRoughnessLimit = _active.ScreenSpaceReflectionRoughnessLimit;
+                _dirty = true;
+            }
+        }
+        else if (_active.ReflectionMode == ReflectionMode.RayTraced)
+        {
+            bool rtActive = rtAvailable && _active.RayTracingEnabled;
+            if (!rtActive)
+                ImGui.TextDisabled("Ray Traced Reflections are unavailable while ray tracing is disabled.");
+            ImGui.BeginDisabled(!rtActive);
+            if (ImGui.SliderFloat("RT reflection strength", ref _active.RayTracingReflectionStrength, 0f, 1f))
+            {
+                _renderer.RayTracingReflectionStrength = _active.RayTracingReflectionStrength;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("RT roughness limit", ref _active.RayTracingReflectionRoughnessLimit, 0.045f, 1f))
+            {
+                _renderer.RayTracingReflectionRoughnessLimit = _active.RayTracingReflectionRoughnessLimit;
+                _dirty = true;
+            }
+            DrawRtQualityCombo("RT reflection quality", RayTracingQualityEffect.Reflections);
+            ImGui.EndDisabled();
+        }
+    }
+
+    private void DrawAmbientOcclusionSettings(bool rtAvailable)
+    {
+        ImGui.TextUnformatted("Ambient Occlusion");
+        ImGui.Separator();
+        bool rtActive = rtAvailable && _active.RayTracingEnabled;
+        AmbientOcclusionMode displayed = !rtActive && _active.AmbientOcclusionMode == AmbientOcclusionMode.RayTraced
+            ? AmbientOcclusionMode.ScreenSpace
+            : _active.AmbientOcclusionMode;
+        if (DrawAoModeCombo(displayed) is { } picked)
+        {
+            _active.AmbientOcclusionMode = picked;
+            _renderer.AmbientOcclusionMode = picked;
+            _dirty = true;
+            displayed = rtActive ? picked : picked == AmbientOcclusionMode.RayTraced ? AmbientOcclusionMode.ScreenSpace : picked;
+        }
+        if (_active.AmbientOcclusionMode == AmbientOcclusionMode.ScreenSpace || (!rtActive && _active.AmbientOcclusionMode == AmbientOcclusionMode.RayTraced))
+        {
+            if (!_renderer.AmbientOcclusionAvailable)
+                ImGui.TextDisabled("Screen-space ambient occlusion requires compute support.");
+            if (ImGui.SliderFloat("SSAO intensity", ref _active.ScreenSpaceAoIntensity, 0f, 2f))
+            {
+                _renderer.ScreenSpaceAoIntensity = _active.ScreenSpaceAoIntensity;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("SSAO radius", ref _active.ScreenSpaceAoRadius, 0.05f, 5f))
+            {
+                _renderer.ScreenSpaceAoRadius = _active.ScreenSpaceAoRadius;
+                _dirty = true;
+            }
+            if (ImGui.SliderInt("SSAO samples", ref _active.ScreenSpaceAoSamples, 4, 64))
+            {
+                _renderer.ScreenSpaceAoSamples = _active.ScreenSpaceAoSamples;
+                _dirty = true;
+            }
+        }
+        else if (_active.AmbientOcclusionMode == AmbientOcclusionMode.RayTraced)
+        {
+            if (ImGui.SliderFloat("RTAO intensity", ref _active.RayTracedAoIntensity, 0f, 2f))
+            {
+                _renderer.RayTracedAoIntensity = _active.RayTracedAoIntensity;
+                _dirty = true;
+            }
+            if (ImGui.SliderFloat("RTAO radius", ref _active.RayTracedAoRadius, 0.05f, 10f))
+            {
+                _renderer.RayTracedAoRadius = _active.RayTracedAoRadius;
+                _dirty = true;
+            }
+            if (ImGui.SliderInt("RTAO samples", ref _active.RayTracedAoSamples, 1, 8))
+            {
+                _renderer.RayTracedAoSamples = _active.RayTracedAoSamples;
+                _dirty = true;
+            }
         }
     }
 
@@ -1301,6 +1404,15 @@ public sealed class ProjectSettingsPanel : EditorPanel
         int index = (int)displayed;
         if (ImGui.Combo(label, ref index, names, names.Length) && index != (int)displayed)
             return (ShadowMode)index;
+        return null;
+    }
+
+    private AmbientOcclusionMode? DrawAoModeCombo(AmbientOcclusionMode displayed)
+    {
+        string[] names = ["Off", "Screen Space (SSAO)", "Ray Traced (RTAO)"];
+        int index = (int)displayed;
+        if (ImGui.Combo("AO mode", ref index, names, names.Length) && index != (int)displayed)
+            return (AmbientOcclusionMode)index;
         return null;
     }
 

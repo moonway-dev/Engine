@@ -40,6 +40,8 @@ public sealed class SettingsMenu : ScriptBehaviour
     private readonly VehicleSelection _vehicleSelection = new();
     private static readonly string[] PresetNames = ["Low", "Medium", "High", "Ultra"];
     private static readonly string[] ShadowModes = ["Off", "Cascaded", "Ray traced"];
+    private static readonly string[] ReflectionModes = ["Off", "SSR", "Ray traced"];
+    private static readonly string[] AmbientOcclusionModes = ["Off", "SSAO", "Ray traced"];
     private static readonly string[] GiModes = ["Off", "SSGI", "Ray traced"];
     private static readonly string[] AntialiasingModes =
         ["Off", "TAA", "FXAA", "SMAA", "MSAA 4×", "MSAA 2×", "MSAA 8×", "MSAA 16×", "SMAA T2x"];
@@ -66,9 +68,21 @@ public sealed class SettingsMenu : ScriptBehaviour
         ["Username"] = "Type a name and press Enter to save.",
         ["Vehicle"] = "Choose the car to spawn when entering a session.",
         ["Quality preset"] = "Adjust several rendering settings together. Use this to quickly change the balance between detail and frame rate.",
-        ["Ray tracing"] = "Switch between ray tracing and its fallbacks: cascaded shadows, SSGI and environment reflections.",
-        ["RT reflections"] = "Show the surroundings in reflective surfaces such as the car body, windows and wet road.",
+        ["Ray tracing"] = "Switch ray tracing features and sampling quality.",
+        ["Reflections"] = "Choose one reflection method: off, screen-space reflections or ray-traced reflections.",
         ["Reflection strength"] = "Adjust the contribution of ray-traced reflections to the final image.",
+        ["SSR intensity"] = "Set the strength of screen-space reflections.",
+        ["SSR distance"] = "Set how far screen-space rays search for a hit.",
+        ["SSR thickness"] = "Set the depth tolerance used to confirm screen-space hits.",
+        ["SSR steps"] = "Set the maximum number of screen-space ray steps.",
+        ["SSR roughness"] = "Limit screen-space reflections to surfaces below this roughness.",
+        ["Ambient occlusion"] = "Choose one ambient occlusion method: off, screen-space SSAO or ray-traced RTAO.",
+        ["SSAO intensity"] = "Set the strength of screen-space ambient occlusion.",
+        ["SSAO radius"] = "Set the world-space sampling radius for screen-space ambient occlusion.",
+        ["SSAO samples"] = "Set the number of hemisphere samples per pixel for SSAO.",
+        ["RTAO intensity"] = "Set the strength of ray-traced ambient occlusion.",
+        ["RTAO radius"] = "Set the maximum ray distance for ray-traced ambient occlusion.",
+        ["RTAO samples"] = "Set the number of occlusion rays traced per pixel for RTAO.",
         ["Samples"] = "Increase the number of rays per pixel. More samples reduce noise at a higher GPU cost.",
         ["Resolution scale"] = "Set the internal resolution of ray-traced effects relative to the game view.",
         ["Adaptive quality"] = "Adjust ray-tracing workload automatically as GPU frame time changes.",
@@ -525,8 +539,15 @@ public sealed class SettingsMenu : ScriptBehaviour
     private static bool IsVisible(Setting row) => row.Label switch
     {
         "Ray tracing" => Quality.IsRayTracingAvailable,
-        "RT reflections" or "Samples" or "Resolution scale" or "Adaptive quality" => RayTracingActive,
-        "Reflection strength" or "Reflection quality" => RayTracingActive && Quality.RayTracingReflectionsEnabled,
+        "Samples" or "Resolution scale" or "Adaptive quality" => RayTracingActive,
+        "Reflection strength" or "Reflection quality" => RayTracingActive && Quality.ReflectionMode == QualityReflectionMode.RayTraced,
+        "SSR intensity" or "SSR distance" or "SSR thickness" or "SSR steps" or "SSR roughness" => Quality.IsScreenSpaceReflectionsAvailable
+            && Quality.ReflectionMode == QualityReflectionMode.ScreenSpace,
+        "SSAO intensity" or "SSAO radius" or "SSAO samples" => Quality.IsAmbientOcclusionAvailable
+            && (Quality.AmbientOcclusionMode == QualityAmbientOcclusionMode.ScreenSpace
+                || (!RayTracingActive && Quality.AmbientOcclusionMode == QualityAmbientOcclusionMode.RayTraced)),
+        "RTAO intensity" or "RTAO radius" or "RTAO samples" => RayTracingActive
+            && Quality.AmbientOcclusionMode == QualityAmbientOcclusionMode.RayTraced,
         "Shadow quality" => RayTracingActive && Quality.ShadowMode == QualityShadowMode.RayTraced,
         "GI quality" => RayTracingActive && Quality.GiMode == QualityGiMode.RayTraced,
         "Intensity" => Quality.ShadowMode != QualityShadowMode.Off,
@@ -811,17 +832,12 @@ public sealed class SettingsMenu : ScriptBehaviour
                 _preset = value;
             }),
             Toggle("Ray tracing", () => RayTracingActive, value => Quality.RayTracingEnabled = value && Quality.IsRayTracingAvailable),
-            Toggle("RT reflections", () => Quality.RayTracingReflectionsEnabled, value => Quality.RayTracingReflectionsEnabled = value),
-            Range("Reflection strength", 0f, 1f, 0.01f, () => Quality.RayTracingReflectionStrength,
-                value => Quality.RayTracingReflectionStrength = value),
             Range("Samples", 1f, 8f, 1f, () => Quality.RayTracingSamples, value => Quality.RayTracingSamples = (int)value, "0"),
             Range("Resolution scale", 0.25f, 1f, 0.05f, () => Quality.RayTracingResolutionScale,
                 value => Quality.RayTracingResolutionScale = value, "0%"),
             Toggle("Adaptive quality", () => Quality.RayTracingAdaptiveQualityEnabled, value => Quality.RayTracingAdaptiveQualityEnabled = value),
             Choice("Shadow quality", PresetNames, () => (int)Quality.RayTracingShadowQuality,
                 value => Quality.RayTracingShadowQuality = (QualityPreset)value),
-            Choice("Reflection quality", PresetNames, () => (int)Quality.RayTracingReflectionQuality,
-                value => Quality.RayTracingReflectionQuality = (QualityPreset)value),
             Choice("GI quality", PresetNames, () => (int)Quality.RayTracingGiQuality,
                 value => Quality.RayTracingGiQuality = (QualityPreset)value),
         ],
@@ -833,6 +849,29 @@ public sealed class SettingsMenu : ScriptBehaviour
                 value => Quality.ShadowResolution = ShadowResolutions[(int)value],
                 _ => Quality.ShadowResolution.ToString(CultureInfo.InvariantCulture), 0f, ShadowResolutions.Length - 1),
             Range("Distance", 20f, 300f, 5f, () => Quality.ShadowDistance, value => Quality.ShadowDistance = value, "0' m'"),
+        ],
+        [
+            Choice("Reflections", ReflectionModes, () => (int)(!RayTracingActive && Quality.ReflectionMode == QualityReflectionMode.RayTraced
+                ? QualityReflectionMode.ScreenSpace : Quality.ReflectionMode), value => Quality.ReflectionMode = (QualityReflectionMode)value),
+            Range("SSR intensity", 0f, 2f, 0.05f, () => Quality.ScreenSpaceReflectionIntensity, value => Quality.ScreenSpaceReflectionIntensity = value),
+            Range("SSR distance", 1f, 500f, 5f, () => Quality.ScreenSpaceReflectionMaxDistance, value => Quality.ScreenSpaceReflectionMaxDistance = value, "0' m'"),
+            Range("SSR thickness", 0.01f, 2f, 0.01f, () => Quality.ScreenSpaceReflectionThickness, value => Quality.ScreenSpaceReflectionThickness = value, "0.00"),
+            Range("SSR steps", 8f, 128f, 1f, () => Quality.ScreenSpaceReflectionSteps, value => Quality.ScreenSpaceReflectionSteps = (int)value, "0"),
+            Range("SSR roughness", 0.045f, 1f, 0.01f, () => Quality.ScreenSpaceReflectionRoughnessLimit, value => Quality.ScreenSpaceReflectionRoughnessLimit = value, "0.00"),
+            Range("Reflection strength", 0f, 1f, 0.01f, () => Quality.RayTracingReflectionStrength,
+                value => Quality.RayTracingReflectionStrength = value),
+            Choice("Reflection quality", PresetNames, () => (int)Quality.RayTracingReflectionQuality,
+                value => Quality.RayTracingReflectionQuality = (QualityPreset)value),
+        ],
+        [
+            Choice("Ambient occlusion", AmbientOcclusionModes, () => (int)(!RayTracingActive && Quality.AmbientOcclusionMode == QualityAmbientOcclusionMode.RayTraced
+                ? QualityAmbientOcclusionMode.ScreenSpace : Quality.AmbientOcclusionMode), value => Quality.AmbientOcclusionMode = (QualityAmbientOcclusionMode)value),
+            Range("SSAO intensity", 0f, 2f, 0.05f, () => Quality.ScreenSpaceAoIntensity, value => Quality.ScreenSpaceAoIntensity = value),
+            Range("SSAO radius", 0.05f, 5f, 0.05f, () => Quality.ScreenSpaceAoRadius, value => Quality.ScreenSpaceAoRadius = value, "0.00"),
+            Range("SSAO samples", 4f, 64f, 1f, () => Quality.ScreenSpaceAoSamples, value => Quality.ScreenSpaceAoSamples = (int)value, "0"),
+            Range("RTAO intensity", 0f, 2f, 0.05f, () => Quality.RayTracedAoIntensity, value => Quality.RayTracedAoIntensity = value),
+            Range("RTAO radius", 0.05f, 10f, 0.05f, () => Quality.RayTracedAoRadius, value => Quality.RayTracedAoRadius = value, "0.00"),
+            Range("RTAO samples", 1f, 8f, 1f, () => Quality.RayTracedAoSamples, value => Quality.RayTracedAoSamples = (int)value, "0"),
         ],
         [
             Choice("Global illumination", GiModes, () => (int)(!RayTracingActive && Quality.GiMode == QualityGiMode.RayTraced

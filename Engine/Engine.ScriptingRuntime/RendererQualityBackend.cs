@@ -2,6 +2,7 @@ using Engine.Rendering;
 using Engine.RHI;
 using RenderAntialiasingMode = Engine.Rendering.AntialiasingMode;
 using RenderGiMode = Engine.Rendering.GlobalIlluminationMode;
+using RenderReflectionMode = Engine.Rendering.ReflectionMode;
 using RenderQualityPreset = Engine.Rendering.RayTracingQualityPreset;
 using RenderShadowMode = Engine.Rendering.ShadowMode;
 using RenderSmaaQuality = Engine.Rendering.SmaaQuality;
@@ -52,6 +53,51 @@ internal sealed class RendererQualityBackend(RendererModule renderer, Action<Vir
     }
 
     public bool IsRayTracingAvailable => renderer.RayTracingAvailable;
+    public bool IsScreenSpaceReflectionsAvailable => renderer.ScreenSpaceReflectionsAvailable;
+    public bool IsAmbientOcclusionAvailable => renderer.AmbientOcclusionAvailable;
+    public bool IsRayTracedAmbientOcclusionAvailable => renderer.RayTracedAmbientOcclusionAvailable;
+
+    public QualityAmbientOcclusionMode AmbientOcclusionMode
+    {
+        get => (QualityAmbientOcclusionMode)renderer.AmbientOcclusionMode;
+        set => renderer.AmbientOcclusionMode = (Engine.Rendering.AmbientOcclusionMode)value;
+    }
+
+    public float ScreenSpaceAoIntensity
+    {
+        get => renderer.ScreenSpaceAoIntensity;
+        set => renderer.ScreenSpaceAoIntensity = value;
+    }
+
+    public float ScreenSpaceAoRadius
+    {
+        get => renderer.ScreenSpaceAoRadius;
+        set => renderer.ScreenSpaceAoRadius = value;
+    }
+
+    public int ScreenSpaceAoSamples
+    {
+        get => renderer.ScreenSpaceAoSamples;
+        set => renderer.ScreenSpaceAoSamples = value;
+    }
+
+    public float RayTracedAoIntensity
+    {
+        get => renderer.RayTracedAoIntensity;
+        set => renderer.RayTracedAoIntensity = value;
+    }
+
+    public float RayTracedAoRadius
+    {
+        get => renderer.RayTracedAoRadius;
+        set => renderer.RayTracedAoRadius = value;
+    }
+
+    public int RayTracedAoSamples
+    {
+        get => renderer.RayTracedAoSamples;
+        set => renderer.RayTracedAoSamples = value;
+    }
 
     public bool RayTracingEnabled
     {
@@ -63,6 +109,42 @@ internal sealed class RendererQualityBackend(RendererModule renderer, Action<Vir
     {
         get => renderer.RayTracingReflectionsEnabled;
         set => renderer.RayTracingReflectionsEnabled = value;
+    }
+
+    public QualityReflectionMode ReflectionMode
+    {
+        get => (QualityReflectionMode)renderer.ReflectionMode;
+        set => renderer.ReflectionMode = (RenderReflectionMode)value;
+    }
+
+    public float ScreenSpaceReflectionIntensity
+    {
+        get => renderer.ScreenSpaceReflectionIntensity;
+        set => renderer.ScreenSpaceReflectionIntensity = value;
+    }
+
+    public float ScreenSpaceReflectionMaxDistance
+    {
+        get => renderer.ScreenSpaceReflectionMaxDistance;
+        set => renderer.ScreenSpaceReflectionMaxDistance = value;
+    }
+
+    public float ScreenSpaceReflectionThickness
+    {
+        get => renderer.ScreenSpaceReflectionThickness;
+        set => renderer.ScreenSpaceReflectionThickness = value;
+    }
+
+    public int ScreenSpaceReflectionSteps
+    {
+        get => renderer.ScreenSpaceReflectionSteps;
+        set => renderer.ScreenSpaceReflectionSteps = value;
+    }
+
+    public float ScreenSpaceReflectionRoughnessLimit
+    {
+        get => renderer.ScreenSpaceReflectionRoughnessLimit;
+        set => renderer.ScreenSpaceReflectionRoughnessLimit = value;
     }
 
     public float RayTracingReflectionStrength

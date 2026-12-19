@@ -11,7 +11,7 @@ namespace Engine.Editor;
 
 public sealed class ProjectSettings
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 5;
 
     public int SettingsVersion = CurrentVersion;
     public int TextureMemoryBudgetMiB;
@@ -25,18 +25,32 @@ public sealed class ProjectSettings
     public float ShadowIntensity = 1f;
     public float ShadowConstantBias = 1.25f;
     public float ShadowSlopeBias = 1.75f;
+    public AmbientOcclusionMode AmbientOcclusionMode = global::Engine.Rendering.AmbientOcclusionMode.ScreenSpace;
+    public float ScreenSpaceAoIntensity = 1f;
+    public float ScreenSpaceAoRadius = 1.25f;
+    public int ScreenSpaceAoSamples = 16;
+    public float RayTracedAoIntensity = 1f;
+    public float RayTracedAoRadius = 1.5f;
+    public int RayTracedAoSamples = 2;
     public GlobalIlluminationMode GiMode = GlobalIlluminationMode.ScreenSpace;
     public float ScreenSpaceGiIntensity = 0.5f;
     public float ScreenSpaceGiRadius = 1.5f;
     public bool ScreenSpaceGiInterleaved;
     public bool RayTracingEnabled = true;
-    public bool RayTracingReflectionsEnabled = true;
+    public ReflectionMode ReflectionMode = global::Engine.Rendering.ReflectionMode.ScreenSpace;
+    public bool RayTracingReflectionsEnabled;
     public float RayTracingReflectionStrength = 0.6f;
     public int RayTracingSamples = 2;
     public float RayTracingResolutionScale = 1f;
     public float RayTracingRayBias = 0.002f;
     public float RayTracingMaxDistance = 200f;
     public float RayTracingReflectionRoughnessLimit = 0.3f;
+    public bool ScreenSpaceReflectionsEnabled = true;
+    public float ScreenSpaceReflectionIntensity = 0.5f;
+    public float ScreenSpaceReflectionMaxDistance = 100f;
+    public float ScreenSpaceReflectionThickness = 0.2f;
+    public int ScreenSpaceReflectionSteps = 64;
+    public float ScreenSpaceReflectionRoughnessLimit = 0.8f;
     public ShadowMode ShadowMode = ShadowMode.Cascaded;
     public RayTracingQualityPreset RayTracingShadowQuality = RayTracingQualityPreset.High;
     public RayTracingQualityPreset RayTracingReflectionQuality = RayTracingQualityPreset.High;
@@ -105,6 +119,9 @@ public sealed class ProjectSettings
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return;
             bool versioned = false;
+            bool reflectionModeSpecified = false;
+            bool hasLegacyRtReflections = false;
+            bool hasLegacySsr = false;
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
             {
                 if (property.Name == "SettingsVersion")
@@ -114,6 +131,15 @@ public sealed class ProjectSettings
                         SettingsVersion = version;
                     continue;
                 }
+                if (property.Name == "ReflectionMode")
+                {
+                    reflectionModeSpecified = true;
+                    continue;
+                }
+                if (property.Name == "RayTracingReflectionsEnabled")
+                    hasLegacyRtReflections = true;
+                if (property.Name == "ScreenSpaceReflectionsEnabled")
+                    hasLegacySsr = true;
                 switch (property.Name)
                 {
                     case "ScreenSpaceGiEnabled" when property.Value.ValueKind == JsonValueKind.True && GiMode == GlobalIlluminationMode.ScreenSpace:
@@ -133,6 +159,21 @@ public sealed class ProjectSettings
                         break;
                 }
             }
+            if (!reflectionModeSpecified)
+            {
+                if (hasLegacyRtReflections && RayTracingReflectionsEnabled)
+                    ReflectionMode = global::Engine.Rendering.ReflectionMode.RayTraced;
+                else if (hasLegacySsr && ScreenSpaceReflectionsEnabled)
+                    ReflectionMode = global::Engine.Rendering.ReflectionMode.ScreenSpace;
+                else if (hasLegacyRtReflections || hasLegacySsr)
+                    ReflectionMode = global::Engine.Rendering.ReflectionMode.Off;
+            }
+            if (!Enum.IsDefined(ReflectionMode))
+                ReflectionMode = global::Engine.Rendering.ReflectionMode.ScreenSpace;
+            if (!Enum.IsDefined(AmbientOcclusionMode))
+                AmbientOcclusionMode = global::Engine.Rendering.AmbientOcclusionMode.ScreenSpace;
+            RayTracingReflectionsEnabled = ReflectionMode == global::Engine.Rendering.ReflectionMode.RayTraced;
+            ScreenSpaceReflectionsEnabled = ReflectionMode == global::Engine.Rendering.ReflectionMode.ScreenSpace;
             if (versioned && SettingsVersion >= CurrentVersion)
                 return;
             SettingsVersion = CurrentVersion;
@@ -213,11 +254,19 @@ public sealed class ProjectSettings
         ShadowIntensity = source.ShadowIntensity;
         ShadowConstantBias = source.ShadowConstantBias;
         ShadowSlopeBias = source.ShadowSlopeBias;
+        AmbientOcclusionMode = source.AmbientOcclusionMode;
+        ScreenSpaceAoIntensity = source.ScreenSpaceAoIntensity;
+        ScreenSpaceAoRadius = source.ScreenSpaceAoRadius;
+        ScreenSpaceAoSamples = source.ScreenSpaceAoSamples;
+        RayTracedAoIntensity = source.RayTracedAoIntensity;
+        RayTracedAoRadius = source.RayTracedAoRadius;
+        RayTracedAoSamples = source.RayTracedAoSamples;
         GiMode = source.GiMode;
         ScreenSpaceGiIntensity = source.ScreenSpaceGiIntensity;
         ScreenSpaceGiRadius = source.ScreenSpaceGiRadius;
         ScreenSpaceGiInterleaved = source.ScreenSpaceGiInterleaved;
         RayTracingEnabled = source.RayTracingEnabled;
+        ReflectionMode = source.ReflectionMode;
         RayTracingReflectionsEnabled = source.RayTracingReflectionsEnabled;
         RayTracingReflectionStrength = source.RayTracingReflectionStrength;
         RayTracingSamples = source.RayTracingSamples;
@@ -225,6 +274,12 @@ public sealed class ProjectSettings
         RayTracingRayBias = source.RayTracingRayBias;
         RayTracingMaxDistance = source.RayTracingMaxDistance;
         RayTracingReflectionRoughnessLimit = source.RayTracingReflectionRoughnessLimit;
+        ScreenSpaceReflectionsEnabled = source.ScreenSpaceReflectionsEnabled;
+        ScreenSpaceReflectionIntensity = source.ScreenSpaceReflectionIntensity;
+        ScreenSpaceReflectionMaxDistance = source.ScreenSpaceReflectionMaxDistance;
+        ScreenSpaceReflectionThickness = source.ScreenSpaceReflectionThickness;
+        ScreenSpaceReflectionSteps = source.ScreenSpaceReflectionSteps;
+        ScreenSpaceReflectionRoughnessLimit = source.ScreenSpaceReflectionRoughnessLimit;
         ShadowMode = source.ShadowMode;
         RayTracingShadowQuality = source.RayTracingShadowQuality;
         RayTracingReflectionQuality = source.RayTracingReflectionQuality;
@@ -258,18 +313,30 @@ public sealed class ProjectSettings
         renderer.ShadowIntensity = ShadowIntensity;
         renderer.ShadowConstantBias = ShadowConstantBias;
         renderer.ShadowSlopeBias = ShadowSlopeBias;
+        renderer.AmbientOcclusionMode = AmbientOcclusionMode;
+        renderer.ScreenSpaceAoIntensity = ScreenSpaceAoIntensity;
+        renderer.ScreenSpaceAoRadius = ScreenSpaceAoRadius;
+        renderer.ScreenSpaceAoSamples = ScreenSpaceAoSamples;
+        renderer.RayTracedAoIntensity = RayTracedAoIntensity;
+        renderer.RayTracedAoRadius = RayTracedAoRadius;
+        renderer.RayTracedAoSamples = RayTracedAoSamples;
         renderer.GiMode = GiMode;
         renderer.ScreenSpaceGIIntensity = ScreenSpaceGiIntensity;
         renderer.ScreenSpaceGIRadius = ScreenSpaceGiRadius;
         renderer.ScreenSpaceGIInterleaved = ScreenSpaceGiInterleaved;
         renderer.RayTracingEnabled = RayTracingEnabled;
-        renderer.RayTracingReflectionsEnabled = RayTracingReflectionsEnabled;
+        renderer.ReflectionMode = ReflectionMode;
         renderer.RayTracingReflectionStrength = RayTracingReflectionStrength;
         renderer.RayTracingSamples = RayTracingSamples;
         renderer.RayTracingResolutionScale = RayTracingResolutionScale;
         renderer.RayTracingRayBias = RayTracingRayBias;
         renderer.RayTracingMaxDistance = RayTracingMaxDistance;
         renderer.RayTracingReflectionRoughnessLimit = RayTracingReflectionRoughnessLimit;
+        renderer.ScreenSpaceReflectionIntensity = ScreenSpaceReflectionIntensity;
+        renderer.ScreenSpaceReflectionMaxDistance = ScreenSpaceReflectionMaxDistance;
+        renderer.ScreenSpaceReflectionThickness = ScreenSpaceReflectionThickness;
+        renderer.ScreenSpaceReflectionSteps = ScreenSpaceReflectionSteps;
+        renderer.ScreenSpaceReflectionRoughnessLimit = ScreenSpaceReflectionRoughnessLimit;
         renderer.ShadowMode = ShadowMode;
         renderer.RayTracingShadowQuality = RayTracingShadowQuality;
         renderer.RayTracingReflectionQuality = RayTracingReflectionQuality;
@@ -293,11 +360,19 @@ public sealed class ProjectSettings
             ShadowIntensity = renderer.ShadowIntensity,
             ShadowConstantBias = renderer.ShadowConstantBias,
             ShadowSlopeBias = renderer.ShadowSlopeBias,
+            AmbientOcclusionMode = renderer.AmbientOcclusionMode,
+            ScreenSpaceAoIntensity = renderer.ScreenSpaceAoIntensity,
+            ScreenSpaceAoRadius = renderer.ScreenSpaceAoRadius,
+            ScreenSpaceAoSamples = renderer.ScreenSpaceAoSamples,
+            RayTracedAoIntensity = renderer.RayTracedAoIntensity,
+            RayTracedAoRadius = renderer.RayTracedAoRadius,
+            RayTracedAoSamples = renderer.RayTracedAoSamples,
             GiMode = renderer.GiMode,
             ScreenSpaceGiIntensity = renderer.ScreenSpaceGIIntensity,
             ScreenSpaceGiRadius = renderer.ScreenSpaceGIRadius,
             ScreenSpaceGiInterleaved = renderer.ScreenSpaceGIInterleaved,
             RayTracingEnabled = renderer.RayTracingEnabled,
+            ReflectionMode = renderer.ReflectionMode,
             RayTracingReflectionsEnabled = renderer.RayTracingReflectionsEnabled,
             RayTracingReflectionStrength = renderer.RayTracingReflectionStrength,
             RayTracingSamples = renderer.RayTracingSamples,
@@ -305,6 +380,12 @@ public sealed class ProjectSettings
             RayTracingRayBias = renderer.RayTracingRayBias,
             RayTracingMaxDistance = renderer.RayTracingMaxDistance,
             RayTracingReflectionRoughnessLimit = renderer.RayTracingReflectionRoughnessLimit,
+            ScreenSpaceReflectionsEnabled = renderer.ScreenSpaceReflectionsEnabled,
+            ScreenSpaceReflectionIntensity = renderer.ScreenSpaceReflectionIntensity,
+            ScreenSpaceReflectionMaxDistance = renderer.ScreenSpaceReflectionMaxDistance,
+            ScreenSpaceReflectionThickness = renderer.ScreenSpaceReflectionThickness,
+            ScreenSpaceReflectionSteps = renderer.ScreenSpaceReflectionSteps,
+            ScreenSpaceReflectionRoughnessLimit = renderer.ScreenSpaceReflectionRoughnessLimit,
             ShadowMode = renderer.ShadowMode,
             RayTracingShadowQuality = renderer.RayTracingShadowQuality,
             RayTracingReflectionQuality = renderer.RayTracingReflectionQuality,

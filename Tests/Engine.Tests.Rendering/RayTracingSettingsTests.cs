@@ -83,6 +83,12 @@ public sealed class RayTracingSettingsTests
                 RayTracingRayBias = 0.003f,
                 RayTracingMaxDistance = 125f,
                 RayTracingReflectionRoughnessLimit = 0.65f,
+                ScreenSpaceReflectionsEnabled = true,
+                ScreenSpaceReflectionIntensity = 0.75f,
+                ScreenSpaceReflectionMaxDistance = 80f,
+                ScreenSpaceReflectionThickness = 0.35f,
+                ScreenSpaceReflectionSteps = 96,
+                ScreenSpaceReflectionRoughnessLimit = 0.7f,
                 RayTracingShadowQuality = RayTracingQualityPreset.Low,
                 RayTracingReflectionQuality = RayTracingQualityPreset.Ultra,
                 RayTracingGiQuality = RayTracingQualityPreset.Medium,
@@ -101,6 +107,12 @@ public sealed class RayTracingSettingsTests
             Assert.Equal(0.003f, renderer.RayTracingRayBias);
             Assert.Equal(125f, renderer.RayTracingMaxDistance);
             Assert.Equal(0.65f, renderer.RayTracingReflectionRoughnessLimit);
+            Assert.True(renderer.ScreenSpaceReflectionsEnabled);
+            Assert.Equal(0.75f, renderer.ScreenSpaceReflectionIntensity);
+            Assert.Equal(80f, renderer.ScreenSpaceReflectionMaxDistance);
+            Assert.Equal(0.35f, renderer.ScreenSpaceReflectionThickness);
+            Assert.Equal(96, renderer.ScreenSpaceReflectionSteps);
+            Assert.Equal(0.7f, renderer.ScreenSpaceReflectionRoughnessLimit);
             Assert.Equal(RayTracingQualityPreset.Low, renderer.RayTracingShadowQuality);
             Assert.Equal(RayTracingQualityPreset.Ultra, renderer.RayTracingReflectionQuality);
             Assert.Equal(RayTracingQualityPreset.Medium, renderer.RayTracingGiQuality);
@@ -118,8 +130,112 @@ public sealed class RayTracingSettingsTests
             Assert.Equal(samples, captured.RayTracingSamples);
             Assert.Equal(RayTracingQualityPreset.Medium, captured.RayTracingShadowQuality);
             Assert.Equal(RayTracingQualityPreset.Ultra, captured.RayTracingReflectionQuality);
+            Assert.True(captured.ScreenSpaceReflectionsEnabled);
+            Assert.Equal(0.75f, captured.ScreenSpaceReflectionIntensity);
+            Assert.Equal(80f, captured.ScreenSpaceReflectionMaxDistance);
+            Assert.Equal(0.35f, captured.ScreenSpaceReflectionThickness);
+            Assert.Equal(96, captured.ScreenSpaceReflectionSteps);
+            Assert.Equal(0.7f, captured.ScreenSpaceReflectionRoughnessLimit);
             Assert.Equal(RayTracingQualityPreset.Medium, captured.RayTracingGiQuality);
             Assert.True(captured.RayTracingAdaptiveQuality);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(ReflectionMode.Off)]
+    [InlineData(ReflectionMode.ScreenSpace)]
+    [InlineData(ReflectionMode.RayTraced)]
+    public void ProjectSettings_ReflectionModeIsExclusiveAndRoundTrips(ReflectionMode mode)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "EngineReflectionSettings", Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "Project.project");
+        try
+        {
+            ProjectSettings settings = new() { ReflectionMode = mode };
+            settings.Save(path);
+            ProjectSettings loaded = ProjectSettings.Load(path);
+            RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
+            loaded.ApplyTo(renderer);
+            Assert.Equal(mode, renderer.ReflectionMode);
+            Assert.Equal(mode == ReflectionMode.RayTraced, renderer.RayTracingReflectionsEnabled);
+            Assert.Equal(mode == ReflectionMode.ScreenSpace, renderer.ScreenSpaceReflectionsEnabled);
+            renderer.ScreenSpaceReflectionsEnabled = true;
+            Assert.Equal(ReflectionMode.ScreenSpace, renderer.ReflectionMode);
+            Assert.False(renderer.RayTracingReflectionsEnabled);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
+    public void ProjectSettings_MigratesLegacyReflectionSwitchesToOneMode()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "EngineReflectionSettings", Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "Project.project");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(path, """
+                {
+                  "RayTracingReflectionsEnabled": true,
+                  "ScreenSpaceReflectionsEnabled": true
+                }
+                """);
+            ProjectSettings loaded = ProjectSettings.Load(path);
+            Assert.Equal(ReflectionMode.RayTraced, loaded.ReflectionMode);
+            Assert.True(loaded.RayTracingReflectionsEnabled);
+            Assert.False(loaded.ScreenSpaceReflectionsEnabled);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(AmbientOcclusionMode.Off)]
+    [InlineData(AmbientOcclusionMode.ScreenSpace)]
+    [InlineData(AmbientOcclusionMode.RayTraced)]
+    public void ProjectSettings_AmbientOcclusionModeRoundTripsAndApplies(AmbientOcclusionMode mode)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "EngineAoSettings", Guid.NewGuid().ToString("N"));
+        string path = Path.Combine(directory, "Project.project");
+        try
+        {
+            ProjectSettings settings = new()
+            {
+                AmbientOcclusionMode = mode,
+                ScreenSpaceAoIntensity = 1.25f,
+                ScreenSpaceAoRadius = 1.75f,
+                ScreenSpaceAoSamples = 24,
+                RayTracedAoIntensity = 0.8f,
+                RayTracedAoRadius = 2.5f,
+                RayTracedAoSamples = 4,
+            };
+            settings.Save(path);
+            ProjectSettings loaded = ProjectSettings.Load(path);
+            RendererModule renderer = new(new RhiModule(new NullRHIFactory()), ShaderDirectory());
+            loaded.ApplyTo(renderer);
+            Assert.Equal(mode, renderer.AmbientOcclusionMode);
+            Assert.Equal(1.25f, renderer.ScreenSpaceAoIntensity);
+            Assert.Equal(1.75f, renderer.ScreenSpaceAoRadius);
+            Assert.Equal(24, renderer.ScreenSpaceAoSamples);
+            Assert.Equal(0.8f, renderer.RayTracedAoIntensity);
+            Assert.Equal(2.5f, renderer.RayTracedAoRadius);
+            Assert.Equal(4, renderer.RayTracedAoSamples);
+            ProjectSettings captured = ProjectSettings.FromRenderer(renderer, false);
+            Assert.Equal(mode, captured.AmbientOcclusionMode);
+            Assert.Equal(1.25f, captured.ScreenSpaceAoIntensity);
+            Assert.Equal(4, captured.RayTracedAoSamples);
         }
         finally
         {

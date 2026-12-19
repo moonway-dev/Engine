@@ -72,8 +72,23 @@ public sealed partial class RendererModule : IUpdatableModule
     private IComputePipeline? _temporalPipeline;
     private IComputePipeline? _rtGiTemporalPipeline;
     private IComputePipeline? _ssgiPipeline;
+    private IComputePipeline? _ssrPipeline;
+    private IComputePipeline? _ssaoPipeline;
+    private IComputePipeline? _aoTemporalPipeline;
+    private IComputePipeline? _aoSpatialPipeline;
+    private IComputePipeline? _aoCompositePipeline;
+    private IRayTracingPipeline? _rtaoPipeline;
+    private ShaderBindingTable? _rtaoSbt;
     private IComputePipeline? _giCompositePipeline;
     private IShaderProgram? _shadowProgram;
+    private IShaderProgram? _ssgiProgram;
+    private IShaderProgram? _ssrProgram;
+    private IShaderProgram? _ssaoProgram;
+    private IShaderProgram? _aoTemporalProgram;
+    private IShaderProgram? _aoSpatialProgram;
+    private IShaderProgram? _aoCompositeProgram;
+    private IShaderProgram? _rtaoProgram;
+    private IShaderProgram? _giCompositeProgram;
     private IShaderProgram? _pbrProgram;
     private IShaderProgram? _pbrSsgiProgram;
     private IShaderProgram? _pbrRtSsgiProgram;
@@ -87,8 +102,6 @@ public sealed partial class RendererModule : IUpdatableModule
     private readonly List<(RtDenoiserHistory History, RenderGraphResource ColorRead, RenderGraphResource ColorWrite, RenderGraphResource MomentsRead, RenderGraphResource MomentsWrite, RenderGraphResource GeometryRead, RenderGraphResource GeometryWrite, bool GameView, int Effect)> _rtDenoiserStates = [];
     private IShaderProgram? _rtReflectionTemporalProgram;
     private IComputePipeline? _rtReflectionTemporalPipeline;
-    private IShaderProgram? _ssgiProgram;
-    private IShaderProgram? _giCompositeProgram;
     private ITexture? _bloomFallbackTexture;
     private ImageBasedLightingResources? _iblResources;
     private RenderGraphResource? _shadowDepth;
@@ -154,6 +167,12 @@ public sealed partial class RendererModule : IUpdatableModule
     private FrameAllocation _gameCameraAllocation;
     private FrameAllocation _ssgiSceneAllocation;
     private FrameAllocation _ssgiGameAllocation;
+    private FrameAllocation _ssrSceneAllocation;
+    private FrameAllocation _ssrGameAllocation;
+    private FrameAllocation _ssaoSceneAllocation;
+    private FrameAllocation _ssaoGameAllocation;
+    private FrameAllocation _rtaoSceneAllocation;
+    private FrameAllocation _rtaoGameAllocation;
     private RayTracingScene? _sceneRayTracingScene;
     private RayTracingScene? _gameRayTracingScene;
     private PersistentGpuScene? _persistentGpuScene;
@@ -223,6 +242,25 @@ public sealed partial class RendererModule : IUpdatableModule
     private RenderGraphResource? _gameRtSpecularResponse;
     private RenderGraphResource? _gameRtDiffuseResponse;
     private RenderGraphResource? _gameRtCompositeTarget;
+    private RenderGraphResource? _ssrNormalRoughness;
+    private RenderGraphResource? _gameSsrNormalRoughness;
+    private RenderGraphResource? _ssrCompositeTarget;
+    private RenderGraphResource? _gameSsrCompositeTarget;
+    private RenderGraphResource? _sceneAoTarget;
+    private RenderGraphResource? _gameAoTarget;
+    private RenderGraphResource? _sceneAoCompositeTarget;
+    private RenderGraphResource? _gameAoCompositeTarget;
+    private RenderGraphResource? _sceneAoHistoryRead;
+    private RenderGraphResource? _sceneAoHistoryWrite;
+    private RenderGraphResource? _gameAoHistoryRead;
+    private RenderGraphResource? _gameAoHistoryWrite;
+    private RenderGraphResource? _sceneAoGeometryRead;
+    private RenderGraphResource? _sceneAoGeometryWrite;
+    private RenderGraphResource? _gameAoGeometryRead;
+    private RenderGraphResource? _gameAoGeometryWrite;
+    private RenderGraphBufferResource? _rtAoSbtResource;
+    private RenderGraphPass? _rtSceneAoPass;
+    private RenderGraphPass? _rtGameAoPass;
     private RenderGraphResource? _ssgiDiffuse;
     private RenderGraphResource? _gameSsgiDiffuse;
     private RenderGraphResource? _ssgiBounce;
@@ -241,7 +279,8 @@ public sealed partial class RendererModule : IUpdatableModule
     private ShaderStages _rtCompositePushStages = ShaderStages.Compute;
     private int _rtPointLightIndex = -1;
     private bool _rtMasterEnabled = true;
-    private bool _rtReflectionsEnabled = true;
+    private ReflectionMode _reflectionMode = ReflectionMode.ScreenSpace;
+    private AmbientOcclusionMode _ambientOcclusionMode = AmbientOcclusionMode.ScreenSpace;
     private GlobalIlluminationMode _giMode = GlobalIlluminationMode.ScreenSpace;
     private ShadowMode _shadowMode = ShadowMode.Cascaded;
     private int _rtSamples = 2;
@@ -257,6 +296,17 @@ public sealed partial class RendererModule : IUpdatableModule
     private float _rtMaxDistance = 200f;
     private float _rtRoughnessLimit = 0.3f;
     private float _rtReflectionStrength = 0.6f;
+    private float _screenSpaceReflectionIntensity = 0.5f;
+    private float _screenSpaceReflectionMaxDistance = 100f;
+    private float _screenSpaceReflectionThickness = 0.2f;
+    private int _screenSpaceReflectionSteps = 64;
+    private float _screenSpaceReflectionRoughnessLimit = 0.8f;
+    private float _screenSpaceAoIntensity = 1f;
+    private float _screenSpaceAoRadius = 1.25f;
+    private int _screenSpaceAoSamples = 16;
+    private float _rayTracedAoIntensity = 1f;
+    private float _rayTracedAoRadius = 1.5f;
+    private int _rayTracedAoSamples = 2;
     private int _rtReflectionTextureArraySize;
     private readonly TemporalHistory _sceneHistory = new();
     private readonly TemporalHistory _gameHistory = new();
@@ -264,6 +314,10 @@ public sealed partial class RendererModule : IUpdatableModule
     private readonly TemporalHistory _gameGiHistory = new();
     private readonly TemporalHistory _sceneReflectionHistory = new();
     private readonly TemporalHistory _gameReflectionHistory = new();
+    private readonly TemporalHistory _sceneAoHistory = new();
+    private readonly TemporalHistory _gameAoHistory = new();
+    private readonly TemporalHistory _sceneAoGeometryHistory = new();
+    private readonly TemporalHistory _gameAoGeometryHistory = new();
     private readonly Dictionary<RenderItem, Matrix4x4> _scenePreviousModels = [];
     private readonly Dictionary<RenderItem, Matrix4x4> _gamePreviousModels = [];
     private readonly List<RayTracingDrawItem> _scenePreparedDrawItems = [];
@@ -307,6 +361,9 @@ public sealed partial class RendererModule : IUpdatableModule
     private bool _rayTracingEnabled;
     private bool _rtDynamicGeometry = true;
     private bool _lastGiEnabled;
+    private bool _lastSsrEnabled;
+    private AmbientOcclusionMode _lastAmbientOcclusionMode = (AmbientOcclusionMode)(-1);
+    private bool _ambientOcclusionActive;
     private bool _lastGiViaRt;
     private bool _ssgiActive;
     private bool _lastRtMasterEnabled;
@@ -421,6 +478,60 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameHistory.Invalidate();
     }
 
+    public AmbientOcclusionMode AmbientOcclusionMode
+    {
+        get => _ambientOcclusionMode;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (_ambientOcclusionMode == value)
+                return;
+            _ambientOcclusionMode = value;
+            _sceneAoHistory.Invalidate();
+            _gameAoHistory.Invalidate();
+            _sceneAoGeometryHistory.Invalidate();
+            _gameAoGeometryHistory.Invalidate();
+            _postProcessSignatureDirty = true;
+        }
+    }
+
+    public float ScreenSpaceAoIntensity
+    {
+        get => _screenSpaceAoIntensity;
+        set => _screenSpaceAoIntensity = ValidateRange(value, 0f, 2f, nameof(value));
+    }
+
+    public float ScreenSpaceAoRadius
+    {
+        get => _screenSpaceAoRadius;
+        set => _screenSpaceAoRadius = ValidateRange(value, 0.05f, 5f, nameof(value));
+    }
+
+    public int ScreenSpaceAoSamples
+    {
+        get => _screenSpaceAoSamples;
+        set => _screenSpaceAoSamples = value is >= 4 and <= 64 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
+    public float RayTracedAoIntensity
+    {
+        get => _rayTracedAoIntensity;
+        set => _rayTracedAoIntensity = ValidateRange(value, 0f, 2f, nameof(value));
+    }
+
+    public float RayTracedAoRadius
+    {
+        get => _rayTracedAoRadius;
+        set => _rayTracedAoRadius = ValidateRange(value, 0.05f, 10f, nameof(value));
+    }
+
+    public int RayTracedAoSamples
+    {
+        get => _rayTracedAoSamples;
+        set => _rayTracedAoSamples = value is >= 1 and <= 8 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
     public GlobalIlluminationMode GiMode
     {
         get => _giMode;
@@ -453,6 +564,9 @@ public sealed partial class RendererModule : IUpdatableModule
     public float ScreenSpaceGIIntensity { get; set; } = 0.5f;
 
     public bool RayTracingAvailable => _initialized && _rayTracingEnabled;
+    public bool ScreenSpaceReflectionsAvailable => _initialized && _temporalEnabled;
+    public bool AmbientOcclusionAvailable => _initialized && _temporalEnabled;
+    public bool RayTracedAmbientOcclusionAvailable => _initialized && _rayTracingEnabled && _rtMasterEnabled;
 
     public bool RayTracingEnabled
     {
@@ -465,11 +579,80 @@ public sealed partial class RendererModule : IUpdatableModule
         }
     }
 
+    public ReflectionMode ReflectionMode
+    {
+        get => _reflectionMode;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (_reflectionMode == value)
+                return;
+            _reflectionMode = value;
+            _sceneReflectionHistory.Invalidate();
+            _gameReflectionHistory.Invalidate();
+            _postProcessSignatureDirty = true;
+        }
+    }
+
     public bool RayTracingReflectionsEnabled
     {
-        get => _rtReflectionsEnabled;
-        set => _rtReflectionsEnabled = value;
+        get => ReflectionMode == ReflectionMode.RayTraced;
+        set
+        {
+            if (value)
+                ReflectionMode = ReflectionMode.RayTraced;
+            else if (ReflectionMode == ReflectionMode.RayTraced)
+                ReflectionMode = ReflectionMode.Off;
+        }
     }
+
+    public bool ScreenSpaceReflectionsEnabled
+    {
+        get => ReflectionMode == ReflectionMode.ScreenSpace;
+        set
+        {
+            if (value)
+                ReflectionMode = ReflectionMode.ScreenSpace;
+            else if (ReflectionMode == ReflectionMode.ScreenSpace)
+                ReflectionMode = ReflectionMode.Off;
+        }
+    }
+
+    public float ScreenSpaceReflectionIntensity
+    {
+        get => _screenSpaceReflectionIntensity;
+        set => _screenSpaceReflectionIntensity = ValidateRange(value, 0f, 2f, nameof(value));
+    }
+
+    public float ScreenSpaceReflectionMaxDistance
+    {
+        get => _screenSpaceReflectionMaxDistance;
+        set => _screenSpaceReflectionMaxDistance = ValidateRange(value, 1f, 1000f, nameof(value));
+    }
+
+    public float ScreenSpaceReflectionThickness
+    {
+        get => _screenSpaceReflectionThickness;
+        set => _screenSpaceReflectionThickness = ValidateRange(value, 0.01f, 2f, nameof(value));
+    }
+
+    public int ScreenSpaceReflectionSteps
+    {
+        get => _screenSpaceReflectionSteps;
+        set => _screenSpaceReflectionSteps = value is >= 8 and <= 128 ? value : throw new ArgumentOutOfRangeException(nameof(value));
+    }
+
+    public float ScreenSpaceReflectionRoughnessLimit
+    {
+        get => _screenSpaceReflectionRoughnessLimit;
+        set => _screenSpaceReflectionRoughnessLimit = ValidateRange(value, 0.045f, 1f, nameof(value));
+    }
+
+    private static float ValidateRange(float value, float minimum, float maximum, string parameterName) =>
+        float.IsFinite(value) && value >= minimum && value <= maximum
+            ? value
+            : throw new ArgumentOutOfRangeException(parameterName);
 
     public float RayTracingResolutionScale
     {
@@ -1335,6 +1518,30 @@ public sealed partial class RendererModule : IUpdatableModule
             _ssgiGameAllocation = _uniformRing.Allocate(SsgiData.SizeInBytes);
             _uniformRing.Write(_ssgiGameAllocation, StructuredSpan(in gameSsgiData));
         }
+        if (_temporalEnabled && ScreenSpaceReflectionsEnabled && (!_editorMode || SceneViewVisible))
+        {
+            SsrData data = BuildSsrData(sceneCamera, sceneViewProjection, extent, _sceneJitterIndex);
+            _ssrSceneAllocation = _uniformRing.Allocate(SsrData.SizeInBytes);
+            _uniformRing.Write(_ssrSceneAllocation, StructuredSpan(in data));
+        }
+        if (_temporalEnabled && ScreenSpaceReflectionsEnabled && gameActive)
+        {
+            SsrData data = BuildSsrData(Camera, gameViewProjection, gameProjectionExtent, _gameJitterIndex);
+            _ssrGameAllocation = _uniformRing.Allocate(SsrData.SizeInBytes);
+            _uniformRing.Write(_ssrGameAllocation, StructuredSpan(in data));
+        }
+        if (_ambientOcclusionActive && AmbientOcclusionMode == AmbientOcclusionMode.ScreenSpace && (!_editorMode || SceneViewVisible))
+        {
+            SsaoData data = BuildSsaoData(sceneCamera, sceneViewProjection, extent, _sceneJitterIndex);
+            _ssaoSceneAllocation = _uniformRing.Allocate(SsaoData.SizeInBytes);
+            _uniformRing.Write(_ssaoSceneAllocation, StructuredSpan(in data));
+        }
+        if (_ambientOcclusionActive && AmbientOcclusionMode == AmbientOcclusionMode.ScreenSpace && gameActive)
+        {
+            SsaoData data = BuildSsaoData(Camera, gameViewProjection, gameProjectionExtent, _gameJitterIndex);
+            _ssaoGameAllocation = _uniformRing.Allocate(SsaoData.SizeInBytes);
+            _uniformRing.Write(_ssaoGameAllocation, StructuredSpan(in data));
+        }
         _shadowAllocation = _uniformRing.Allocate(Marshal.SizeOf<ShadowData>());
         _uniformRing.Write(_shadowAllocation, StructuredSpan(in _currentShadowData));
         _gameShadowAllocation = _uniformRing.Allocate(Marshal.SizeOf<ShadowData>());
@@ -1356,6 +1563,12 @@ public sealed partial class RendererModule : IUpdatableModule
             _rtGameControlAllocation = _uniformRing.Allocate(RtShadowControl.SizeInBytes);
             RtShadowControl gameControl = default;
             _uniformRing.Write(_rtGameControlAllocation, StructuredSpan(in gameControl));
+            RtAoData sceneRtAo = BuildRtAoData(_sceneJitterIndex);
+            _rtaoSceneAllocation = _uniformRing.Allocate(RtAoData.SizeInBytes);
+            _uniformRing.Write(_rtaoSceneAllocation, StructuredSpan(in sceneRtAo));
+            RtAoData gameRtAo = BuildRtAoData(_gameJitterIndex);
+            _rtaoGameAllocation = _uniformRing.Allocate(RtAoData.SizeInBytes);
+            _uniformRing.Write(_rtaoGameAllocation, StructuredSpan(in gameRtAo));
         }
     }
 
@@ -1454,6 +1667,12 @@ public sealed partial class RendererModule : IUpdatableModule
                 _gameReflectionHistory.WriteInitialized ? ImageLayout.ShaderReadOnlyOptimal : ImageLayout.Undefined,
                 ImageLayout.ShaderReadOnlyOptimal);
         }
+        if (_ambientOcclusionActive)
+        {
+            RebindAoHistory(gameView: false);
+            if (_editorMode)
+                RebindAoHistory(gameView: true);
+        }
     }
 
     public bool SceneViewVisible { get; set; } = true;
@@ -1485,6 +1704,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtGameCompositePass = null;
         _rtSceneGiPass = null;
         _rtGameGiPass = null;
+        _rtSceneAoPass = null;
+        _rtGameAoPass = null;
         DeclareClusterLightInput();
         _gameClusterLists = null;
         _gameClusterReadback = null;
@@ -1513,6 +1734,7 @@ public sealed partial class RendererModule : IUpdatableModule
             AddForwardColor(_forwardPass, _ssgiBounce!);
             AddForwardColor(_forwardPass, _ssgiNormal!);
         }
+        AddForwardColor(_forwardPass, _ssrNormalRoughness!);
         _graph.ReadsShader(_forwardPass, _shadowDepth!, PipelineStages.FragmentShader);
         if (_lastRtMasterEnabled && _rtNormalRoughness is not null)
             AddRtShadowChain(gameView: false, sceneExtent, _forwardPass);
@@ -1598,11 +1820,21 @@ public sealed partial class RendererModule : IUpdatableModule
             bloomPass = _graph.AddComputePass("Bloom", (commandBuffer, graph) => ExecuteBloomPass(commandBuffer, graph, bloomSource, _bloomTarget!));
             _graph.ReadsShader(bloomPass, sceneColor, PipelineStages.ComputeShader);
             _graph.WritesStorage(bloomPass, _bloomTarget!, PipelineStages.ComputeShader);
+            if (ScreenSpaceReflectionsEnabled)
+            {
+                sceneColor = bloomSource = AddScreenSpaceReflections(false, sceneColor, bloomPass);
+                _graph.ReadsShader(bloomPass, sceneColor, PipelineStages.ComputeShader);
+            }
             if (_lastRtMasterEnabled && _rtRawReflection is not null)
             {
                 AddRtReflectionChain(gameView: false, sceneColor, bloomPass);
                 sceneColor = bloomSource = _rtCompositeTarget!;
                 _graph.ReadsShader(bloomPass, _rtCompositeTarget!, PipelineStages.ComputeShader);
+            }
+            if (_ambientOcclusionActive)
+            {
+                sceneColor = bloomSource = AddAmbientOcclusion(false, sceneColor, bloomPass);
+                _graph.ReadsShader(bloomPass, sceneColor, PipelineStages.ComputeShader);
             }
             sceneColor = bloomSource = AddTransparentPass(false, sceneColor, bloomPass);
             _graph.ReadsShader(bloomPass, sceneColor, PipelineStages.ComputeShader);
@@ -1697,6 +1929,7 @@ public sealed partial class RendererModule : IUpdatableModule
                 AddForwardColor(_gameForwardPass, _gameSsgiBounce!);
                 AddForwardColor(_gameForwardPass, _gameSsgiNormal!);
             }
+            AddForwardColor(_gameForwardPass, _gameSsrNormalRoughness!);
             _graph.ReadsShader(_gameForwardPass, _gameShadowDepth!, PipelineStages.FragmentShader);
             if (_lastRtMasterEnabled && _gameRtNormalRoughness is not null)
                 AddRtShadowChain(gameView: true, _gameDepth!.Description.Extent, _gameForwardPass);
@@ -1781,11 +2014,21 @@ public sealed partial class RendererModule : IUpdatableModule
                 gameBloomPass = _graph.AddComputePass("GameBloom", (commandBuffer, graph) => ExecuteBloomPass(commandBuffer, graph, gameBloomSource, _gameBloomTarget!));
                 _graph.ReadsShader(gameBloomPass, gameColor, PipelineStages.ComputeShader);
                 _graph.WritesStorage(gameBloomPass, _gameBloomTarget!, PipelineStages.ComputeShader);
+                if (ScreenSpaceReflectionsEnabled)
+                {
+                    gameColor = gameBloomSource = AddScreenSpaceReflections(true, gameColor, gameBloomPass);
+                    _graph.ReadsShader(gameBloomPass, gameColor, PipelineStages.ComputeShader);
+                }
                 if (_lastRtMasterEnabled && _gameRtRawReflection is not null)
                 {
                     AddRtReflectionChain(gameView: true, gameColor, gameBloomPass);
                     gameColor = gameBloomSource = _gameRtCompositeTarget!;
                     _graph.ReadsShader(gameBloomPass, _gameRtCompositeTarget!, PipelineStages.ComputeShader);
+                }
+                if (_ambientOcclusionActive)
+                {
+                    gameColor = gameBloomSource = AddAmbientOcclusion(true, gameColor, gameBloomPass);
+                    _graph.ReadsShader(gameBloomPass, gameColor, PipelineStages.ComputeShader);
                 }
                 gameColor = gameBloomSource = AddTransparentPass(true, gameColor, gameBloomPass);
                 _graph.ReadsShader(gameBloomPass, gameColor, PipelineStages.ComputeShader);
@@ -2293,7 +2536,7 @@ public sealed partial class RendererModule : IUpdatableModule
         scene.GeometryBuildBudgetMs = SceneWarmup && !gameView
             ? MathF.Max(12f, VirtualizedGeometry.BuildBudgetMs)
             : VirtualizedGeometry.BuildBudgetMs;
-        scene.Prepare(_activeFrameSlot, drawItems, prepareMaterials: _rtReflectionsEnabled || _lastRtGiActive);
+        scene.Prepare(_activeFrameSlot, drawItems, prepareMaterials: RayTracingReflectionsEnabled || _lastRtGiActive);
         if (scene.PendingGeometryBuilds > 0)
             return;
         if (!ReferenceEquals(previousTopLevel, frame.TopLevel))
@@ -2304,7 +2547,8 @@ public sealed partial class RendererModule : IUpdatableModule
             return;
         RenderGraphPass? reflectionTracePass = gameView ? _rtGameReflectionTracePass : _rtSceneReflectionTracePass;
         RenderGraphPass? giPass = gameView ? _rtGameGiPass : _rtSceneGiPass;
-        RayTracingBuildGraphSlot buildSlot = EnsureRayTracingBuildGraphSlot(scene, readiness, _activeFrameSlot, tracePass, reflectionTracePass, giPass);
+        RenderGraphPass? aoPass = gameView ? _rtGameAoPass : _rtSceneAoPass;
+        RayTracingBuildGraphSlot buildSlot = EnsureRayTracingBuildGraphSlot(scene, readiness, _activeFrameSlot, tracePass, reflectionTracePass, giPass, aoPass);
         buildSlot.Enabled = true;
         bool canTrace = readiness.CanTrace(_activeFrameSlot, frame.TopLevel);
         if (!canTrace && _lastRtMasterEnabled)
@@ -2323,9 +2567,9 @@ public sealed partial class RendererModule : IUpdatableModule
         RenderGraphResource validity = (gameView ? _gameRtVisibilityValidity : _rtVisibilityValidity)!;
         string prefix = gameView ? "Game" : "Scene";
         Func<bool> forwardVisible = () => forward.ShouldExecute?.Invoke() ?? true;
-        Func<bool> rtFeaturesActive = () => forwardVisible()
-            && _lastRtMasterEnabled
-            && (RayTracingReflectionsEnabled || _lastRtGiActive || (ShadowMode == ShadowMode.RayTraced && RtShadowLightActive(gameView ? _currentGameShadowData : _currentShadowData)));
+        Func<bool> rtFeaturesActive = () => forwardVisible() && _lastRtMasterEnabled
+            && (AmbientOcclusionMode == AmbientOcclusionMode.RayTraced || RayTracingReflectionsEnabled || _lastRtGiActive
+                || (ShadowMode == ShadowMode.RayTraced && RtShadowLightActive(gameView ? _currentGameShadowData : _currentShadowData)));
         Func<bool> traceReady = () => rtFeaturesActive() && (gameView ? _gameRtCanTraceThisFrame : _sceneRtCanTraceThisFrame);
 
         RenderGraphPass prepass = _graph!.AddGraphicsPassBefore(forward, $"Rt{prefix}Prepass", (commandBuffer, _) => ExecuteRtPrepassPass(commandBuffer, extent, gameView));
@@ -2473,7 +2717,8 @@ public sealed partial class RendererModule : IUpdatableModule
         int frameSlot,
         RenderGraphPass tracePass,
         RenderGraphPass? reflectionTracePass,
-        RenderGraphPass? giPass)
+        RenderGraphPass? giPass,
+        RenderGraphPass? aoPass)
     {
         RayTracingBuildGraphSlot? buildSlot = _rtBuildGraphSlots.FirstOrDefault(item =>
             ReferenceEquals(item.Scene, scene) && item.FrameSlot == frameSlot);
@@ -2514,6 +2759,8 @@ public sealed partial class RendererModule : IUpdatableModule
                 _graph.ReadsAccelerationStructure(reflectionTracePass, buildSlot.TopLevel);
             if (giPass is not null)
                 _graph.ReadsAccelerationStructure(giPass, buildSlot.TopLevel);
+            if (aoPass is not null)
+                _graph.ReadsAccelerationStructure(aoPass, buildSlot.TopLevel);
             buildSlot.Pass.ShouldExecute = () => buildSlot.Enabled && _activeFrameSlot == buildSlot.FrameSlot;
             _rtBuildGraphSlots.Add(buildSlot);
         }
@@ -3254,6 +3501,16 @@ public sealed partial class RendererModule : IUpdatableModule
                 _sceneReflectionHistory.Invalidate();
             if (_sceneGiHistoryWrite is not null && !_lastGiViaRt)
                 _sceneGiHistory.Commit();
+            if (_ambientOcclusionActive && (AmbientOcclusionMode != AmbientOcclusionMode.RayTraced || _sceneRtCanTraceThisFrame))
+            {
+                _sceneAoHistory.Commit();
+                _sceneAoGeometryHistory.Commit();
+            }
+            else
+            {
+                _sceneAoHistory.Invalidate();
+                _sceneAoGeometryHistory.Invalidate();
+            }
             _scenePreviousViewProjection = _sceneCurrentViewProjection;
             _scenePreviousJitter = _sceneJitter;
             _sceneJitterIndex++;
@@ -3271,6 +3528,16 @@ public sealed partial class RendererModule : IUpdatableModule
                 _gameReflectionHistory.Invalidate();
             if (_gameGiHistoryWrite is not null && !_lastGiViaRt)
                 _gameGiHistory.Commit();
+            if (_ambientOcclusionActive && (AmbientOcclusionMode != AmbientOcclusionMode.RayTraced || _gameRtCanTraceThisFrame))
+            {
+                _gameAoHistory.Commit();
+                _gameAoGeometryHistory.Commit();
+            }
+            else
+            {
+                _gameAoHistory.Invalidate();
+                _gameAoGeometryHistory.Invalidate();
+            }
             _gamePreviousViewProjection = _gameCurrentViewProjection;
             _gamePreviousJitter = _gameJitter;
             _gameJitterIndex++;
@@ -3295,6 +3562,10 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameGiHistory.Invalidate();
         _sceneReflectionHistory.Invalidate();
         _gameReflectionHistory.Invalidate();
+        _sceneAoHistory.Invalidate();
+        _gameAoHistory.Invalidate();
+        _sceneAoGeometryHistory.Invalidate();
+        _gameAoGeometryHistory.Invalidate();
         foreach (RtDenoiserHistory denoiser in _rtDenoisers.Values)
             denoiser.Invalidate();
         _sceneJitterIndex = 0;
@@ -3316,6 +3587,8 @@ public sealed partial class RendererModule : IUpdatableModule
         Size2D gameExtent = gamePlan.RenderSize;
         FrameGenerationMode frameGeneration = SelectFrameGeneration();
         bool rtMaster = _rayTracingEnabled && _rtMasterEnabled;
+        _ambientOcclusionActive = _temporalEnabled && AmbientOcclusionMode != AmbientOcclusionMode.Off
+            && (AmbientOcclusionMode != AmbientOcclusionMode.RayTraced || rtMaster);
         GlobalIlluminationMode effectiveGiMode = !_rayTracingEnabled || !_rtMasterEnabled
             ? (_giMode == GlobalIlluminationMode.RayTraced ? GlobalIlluminationMode.ScreenSpace : _giMode)
             : _giMode;
@@ -3327,6 +3600,8 @@ public sealed partial class RendererModule : IUpdatableModule
             && frameGeneration == _frameGenerationPlan && antialiasing == _activeAntialiasing
             && (!UsesSmaa(antialiasing) || SmaaQuality == _activeSmaaQuality) && gameOutput == _lastGameExtent
             && _editorMode == _lastEditorMode && _presentExtent == rhi.Swapchain.Extent && giEnabled == _lastGiEnabled
+            && ScreenSpaceReflectionsEnabled == _lastSsrEnabled
+            && AmbientOcclusionMode == _lastAmbientOcclusionMode
             && ShadowMapSize == _lastShadowResolution && rtMaster == _lastRtMasterEnabled && rtGiActive == _lastRtGiActive
             && _rtResolutionScale == _lastRtResolutionScale && !_postProcessSignatureDirty)
             return;
@@ -3391,6 +3666,28 @@ public sealed partial class RendererModule : IUpdatableModule
                 _sceneGiHistory.Invalidate();
                 _gameGiHistory.Invalidate();
             }
+            if (_ambientOcclusionActive)
+            {
+                _sceneAoHistory.Recreate(_device!, sceneExtent);
+                _sceneAoGeometryHistory.Recreate(_device!, sceneExtent);
+                if (_editorMode)
+                {
+                    _gameAoHistory.Recreate(_device!, gameExtent);
+                    _gameAoGeometryHistory.Recreate(_device!, gameExtent);
+                }
+                else
+                {
+                    _gameAoHistory.Invalidate();
+                    _gameAoGeometryHistory.Invalidate();
+                }
+            }
+            else
+            {
+                _sceneAoHistory.Invalidate();
+                _gameAoHistory.Invalidate();
+                _sceneAoGeometryHistory.Invalidate();
+                _gameAoGeometryHistory.Invalidate();
+            }
         }
         else
         {
@@ -3400,6 +3697,10 @@ public sealed partial class RendererModule : IUpdatableModule
             _gameGiHistory.Invalidate();
             _sceneReflectionHistory.Invalidate();
             _gameReflectionHistory.Invalidate();
+            _sceneAoHistory.Invalidate();
+            _gameAoHistory.Invalidate();
+            _sceneAoGeometryHistory.Invalidate();
+            _gameAoGeometryHistory.Invalidate();
         }
         _sceneJitterIndex = 0;
         _gameJitterIndex = 0;
@@ -3440,6 +3741,46 @@ public sealed partial class RendererModule : IUpdatableModule
             Extent = sceneExtent,
             Format = TextureFormat.R16G16B16A16Float,
         });
+        _ssrNormalRoughness = _graph.DeclareTransientTexture("SsrNormalRoughness", new TextureDescription
+        {
+            Extent = sceneExtent,
+            Format = TextureFormat.R16G16B16A16Float,
+            Usage = TextureUsage.ColorAttachment | TextureUsage.Sampled,
+        });
+        _ssrCompositeTarget = _graph.DeclareTransientTexture("SsrComposite", new TextureDescription
+        {
+            Extent = sceneExtent,
+            Format = TextureFormat.R16G16B16A16Float,
+            Usage = TextureUsage.Storage | TextureUsage.Sampled | TextureUsage.TransferSource,
+        });
+        _sceneAoTarget = _ambientOcclusionActive
+            ? _graph.DeclareTransientTexture("AmbientOcclusion", new TextureDescription
+            {
+                Extent = sceneExtent,
+                Format = TextureFormat.R16G16B16A16Float,
+                Usage = TextureUsage.Storage | TextureUsage.Sampled,
+            })
+            : null;
+        _sceneAoCompositeTarget = _ambientOcclusionActive
+            ? _graph.DeclareTransientTexture("AmbientOcclusionComposite", new TextureDescription
+            {
+                Extent = sceneExtent,
+                Format = TextureFormat.R16G16B16A16Float,
+                Usage = TextureUsage.Storage | TextureUsage.Sampled | TextureUsage.TransferSource,
+            })
+            : null;
+        _sceneAoHistoryRead = _ambientOcclusionActive
+            ? _graph.ImportTexture("AoHistoryRead", _sceneAoHistory.ReadTexture, ImageLayout.Undefined)
+            : null;
+        _sceneAoHistoryWrite = _ambientOcclusionActive
+            ? _graph.ImportTexture("AoHistoryWrite", _sceneAoHistory.WriteTexture, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal)
+            : null;
+        _sceneAoGeometryRead = _ambientOcclusionActive
+            ? _graph.ImportTexture("AoGeometryRead", _sceneAoGeometryHistory.ReadTexture, ImageLayout.Undefined)
+            : null;
+        _sceneAoGeometryWrite = _ambientOcclusionActive
+            ? _graph.ImportTexture("AoGeometryWrite", _sceneAoGeometryHistory.WriteTexture, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal)
+            : null;
         _historyRead = _temporalEnabled
             ? _graph.ImportTexture("HistoryRead", _sceneHistory.ReadTexture, ImageLayout.Undefined)
             : null;
@@ -3533,6 +3874,10 @@ public sealed partial class RendererModule : IUpdatableModule
                 "RtReflectionSbt",
                 _rtReflectionSbt!.Buffer,
                 new RenderGraphMemoryState(PipelineStages.Transfer, ResourceAccess.TransferWrite));
+            _rtAoSbtResource = _graph.ImportBuffer(
+                "RtAoSbt",
+                _rtaoSbt!.Buffer,
+                new RenderGraphMemoryState(PipelineStages.Transfer, ResourceAccess.TransferWrite));
             _rtGiSbtResource = _graph.ImportBuffer(
                 "RtGiSbt",
                 _rtGiSbt!.Buffer,
@@ -3585,6 +3930,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _gameRtCompositeTarget = null;
             _rtReflectionSbtResource = null;
             _rtGiSbtResource = null;
+            _rtAoSbtResource = null;
         }
         _tonemapTarget = _graph.DeclareTransientTexture("PresentColor", new TextureDescription
         {
@@ -3625,6 +3971,46 @@ public sealed partial class RendererModule : IUpdatableModule
                 Extent = gameExtent,
                 Format = TextureFormat.R16G16B16A16Float,
             });
+            _gameSsrNormalRoughness = _graph.DeclareTransientTexture("GameSsrNormalRoughness", new TextureDescription
+            {
+                Extent = gameExtent,
+                Format = TextureFormat.R16G16B16A16Float,
+                Usage = TextureUsage.ColorAttachment | TextureUsage.Sampled,
+            });
+            _gameSsrCompositeTarget = _graph.DeclareTransientTexture("GameSsrComposite", new TextureDescription
+            {
+                Extent = gameExtent,
+                Format = TextureFormat.R16G16B16A16Float,
+                Usage = TextureUsage.Storage | TextureUsage.Sampled | TextureUsage.TransferSource,
+            });
+            _gameAoTarget = _ambientOcclusionActive
+                ? _graph.DeclareTransientTexture("GameAmbientOcclusion", new TextureDescription
+                {
+                    Extent = gameExtent,
+                    Format = TextureFormat.R16G16B16A16Float,
+                    Usage = TextureUsage.Storage | TextureUsage.Sampled,
+                })
+                : null;
+            _gameAoCompositeTarget = _ambientOcclusionActive
+                ? _graph.DeclareTransientTexture("GameAmbientOcclusionComposite", new TextureDescription
+                {
+                    Extent = gameExtent,
+                    Format = TextureFormat.R16G16B16A16Float,
+                    Usage = TextureUsage.Storage | TextureUsage.Sampled | TextureUsage.TransferSource,
+                })
+                : null;
+            _gameAoHistoryRead = _ambientOcclusionActive
+                ? _graph.ImportTexture("GameAoHistoryRead", _gameAoHistory.ReadTexture, ImageLayout.Undefined)
+                : null;
+            _gameAoHistoryWrite = _ambientOcclusionActive
+                ? _graph.ImportTexture("GameAoHistoryWrite", _gameAoHistory.WriteTexture, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal)
+                : null;
+            _gameAoGeometryRead = _ambientOcclusionActive
+                ? _graph.ImportTexture("GameAoGeometryRead", _gameAoGeometryHistory.ReadTexture, ImageLayout.Undefined)
+                : null;
+            _gameAoGeometryWrite = _ambientOcclusionActive
+                ? _graph.ImportTexture("GameAoGeometryWrite", _gameAoGeometryHistory.WriteTexture, ImageLayout.Undefined, ImageLayout.ShaderReadOnlyOptimal)
+                : null;
             _gameHistoryRead = _temporalEnabled
                 ? _graph.ImportTexture("GameHistoryRead", _gameHistory.ReadTexture, ImageLayout.Undefined)
                 : null;
@@ -3714,6 +4100,12 @@ public sealed partial class RendererModule : IUpdatableModule
             _gameRtSpecularResponse = null;
             _gameRtDiffuseResponse = null;
             _gameRtCompositeTarget = null;
+            _gameAoTarget = null;
+            _gameAoCompositeTarget = null;
+            _gameAoHistoryRead = null;
+            _gameAoHistoryWrite = null;
+            _gameAoGeometryRead = null;
+            _gameAoGeometryWrite = null;
         }
         _lastRtMasterEnabled = rtMaster;
         _lastRtGiActive = rtGiActive;
@@ -3727,6 +4119,8 @@ public sealed partial class RendererModule : IUpdatableModule
         _lastGameExtent = gameOutput;
         _lastEditorMode = _editorMode;
         _lastGiEnabled = giEnabled;
+        _lastSsrEnabled = ScreenSpaceReflectionsEnabled;
+        _lastAmbientOcclusionMode = AmbientOcclusionMode;
         _lastRtMasterEnabled = rtMaster;
         _lastRtResolutionScale = _rtResolutionScale;
         _lastRtGiActive = rtGiActive;
@@ -3771,6 +4165,29 @@ public sealed partial class RendererModule : IUpdatableModule
                 Path.Combine(_shaderDirectory, "SSGI.slang"),
                 [(ShaderStage.Compute, "csMain")])
             : new ShaderProgramDescription { Name = "SsgiDisabled", Stages = [] };
+        ShaderProgramDescription ssrProgram = _temporalEnabled
+            ? _compiler.CompileProgram(
+                Path.Combine(_shaderDirectory, "SSR.slang"),
+                [(ShaderStage.Compute, "csMain")])
+            : new ShaderProgramDescription { Name = "SsrDisabled", Stages = [] };
+        ShaderProgramDescription ssaoProgram = _temporalEnabled
+            ? _compiler.CompileProgram(Path.Combine(_shaderDirectory, "SSAO.slang"), [(ShaderStage.Compute, "csMain")])
+            : new ShaderProgramDescription { Name = "SsaoDisabled", Stages = [] };
+        ShaderProgramDescription aoTemporalProgram = _temporalEnabled
+            ? _compiler.CompileProgram(Path.Combine(_shaderDirectory, "AoTemporal.slang"), [(ShaderStage.Compute, "csMain")])
+            : new ShaderProgramDescription { Name = "AoTemporalDisabled", Stages = [] };
+        ShaderProgramDescription aoSpatialProgram = _temporalEnabled
+            ? _compiler.CompileProgram(Path.Combine(_shaderDirectory, "AoSpatial.slang"), [(ShaderStage.Compute, "csMain")])
+            : new ShaderProgramDescription { Name = "AoSpatialDisabled", Stages = [] };
+        ShaderProgramDescription aoCompositeProgram = _temporalEnabled
+            ? _compiler.CompileProgram(Path.Combine(_shaderDirectory, "AoComposite.slang"), [(ShaderStage.Compute, "csMain")])
+            : new ShaderProgramDescription { Name = "AoCompositeDisabled", Stages = [] };
+        if (_temporalEnabled)
+        {
+            ValidateRtPushAbi(aoTemporalProgram.Reflection, Marshal.SizeOf<AoTemporalConstants>(), "AO temporal");
+            ValidateRtPushAbi(aoSpatialProgram.Reflection, Marshal.SizeOf<AoSpatialConstants>(), "AO spatial");
+            ValidateRtPushAbi(aoCompositeProgram.Reflection, Marshal.SizeOf<AoCompositeConstants>(), "AO composite");
+        }
         ShaderProgramDescription giCompositeProgram = _temporalEnabled
             ? _compiler.CompileProgram(
                 Path.Combine(_shaderDirectory, "GIComposite.slang"),
@@ -3853,6 +4270,36 @@ public sealed partial class RendererModule : IUpdatableModule
             ValidateRtPushAbi(ssgiResolve.Reflection, Marshal.SizeOf<SsgiResolveConstants>(), "SSGI resolve");
             _ssgiResolveProgram = _device.CreateShaderProgram(ssgiResolve);
             _giCompositeProgram = _device.CreateShaderProgram(giCompositeProgram);
+            _ssrProgram = _device.CreateShaderProgram(ssrProgram);
+            _ssrPipeline = _device.CreateComputePipeline(new ComputePipelineDescription
+            {
+                Name = "ScreenSpaceReflections",
+                ShaderProgram = _ssrProgram,
+            });
+            _ssaoProgram = _device.CreateShaderProgram(ssaoProgram);
+            _ssaoPipeline = _device.CreateComputePipeline(new ComputePipelineDescription
+            {
+                Name = "ScreenSpaceAmbientOcclusion",
+                ShaderProgram = _ssaoProgram,
+            });
+            _aoTemporalProgram = _device.CreateShaderProgram(aoTemporalProgram);
+            _aoTemporalPipeline = _device.CreateComputePipeline(new ComputePipelineDescription
+            {
+                Name = "AmbientOcclusionTemporal",
+                ShaderProgram = _aoTemporalProgram,
+            });
+            _aoSpatialProgram = _device.CreateShaderProgram(aoSpatialProgram);
+            _aoSpatialPipeline = _device.CreateComputePipeline(new ComputePipelineDescription
+            {
+                Name = "AmbientOcclusionSpatial",
+                ShaderProgram = _aoSpatialProgram,
+            });
+            _aoCompositeProgram = _device.CreateShaderProgram(aoCompositeProgram);
+            _aoCompositePipeline = _device.CreateComputePipeline(new ComputePipelineDescription
+            {
+                Name = "AmbientOcclusionComposite",
+                ShaderProgram = _aoCompositeProgram,
+            });
         }
         CreateShadowPipeline();
         _pbrPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
@@ -4785,6 +5232,25 @@ public sealed partial class RendererModule : IUpdatableModule
             MaxAttributeSizeInBytes = RtAttributeBytes,
         });
         _rtGiSbt = new ShaderBindingTable(_device, _rtGiPipeline, 0, [1], [2]);
+        _rtaoProgram = _device.CreateShaderProgram(_compiler.CompileProgram(
+            Path.Combine(_shaderDirectory, "RTAO.slang"),
+            [(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")],
+            rtMaterialDefines));
+        _rtaoPipeline = _device.CreateRayTracingPipeline(new RayTracingPipelineDescription
+        {
+            Name = "RtAmbientOcclusion",
+            ShaderProgram = _rtaoProgram,
+            Groups =
+            [
+                new RayTracingShaderGroup { Type = RayTracingShaderGroupType.General, GeneralShader = 0 },
+                new RayTracingShaderGroup { Type = RayTracingShaderGroupType.General, GeneralShader = 1 },
+                new RayTracingShaderGroup { Type = RayTracingShaderGroupType.TrianglesHit, ClosestHitShader = 2 },
+            ],
+            MaxRecursionDepth = RtMaxRecursionDepth,
+            MaxPayloadSizeInBytes = 4,
+            MaxAttributeSizeInBytes = RtAttributeBytes,
+        });
+        _rtaoSbt = new ShaderBindingTable(_device, _rtaoPipeline, 0, [1], [2]);
         _pbrRtPipeline = _device.CreateGraphicsPipeline(new GraphicsPipelineDescription
         {
             Name = "PBRForwardRt",
@@ -4899,20 +5365,22 @@ public sealed partial class RendererModule : IUpdatableModule
             defines["SPECULAR_MRT"] = "1";
         if (ssgi && _temporalEnabled)
             defines["SSGI_MRT"] = "1";
+        defines["SSR_MRT"] = "1";
         return defines;
     }
 
     private List<TextureFormat> SsgiColorFormats()
     {
-        List<TextureFormat> formats = PbrColorFormats();
+        List<TextureFormat> formats = PbrColorFormats(includeSsr: false);
         if (!_rayTracingEnabled)
             formats.Add(TextureFormat.R16G16B16A16Float);
+        formats.Add(TextureFormat.R16G16B16A16Float);
         formats.Add(TextureFormat.R16G16B16A16Float);
         formats.Add(TextureFormat.R16G16B16A16Float);
         return formats;
     }
 
-    private List<TextureFormat> PbrColorFormats()
+    private List<TextureFormat> PbrColorFormats(bool includeSsr = true)
     {
         List<TextureFormat> formats = [TextureFormat.R16G16B16A16Float];
         formats.Add(TextureFormat.R16G16B16A16Float);
@@ -4922,6 +5390,8 @@ public sealed partial class RendererModule : IUpdatableModule
             formats.Add(TextureFormat.R16G16B16A16Float);
             formats.Add(TextureFormat.R16G16B16A16Float);
         }
+        if (includeSsr)
+            formats.Add(TextureFormat.R16G16B16A16Float);
         return formats;
     }
 
@@ -5098,6 +5568,10 @@ public sealed partial class RendererModule : IUpdatableModule
         _gameGiHistory.Dispose();
         _sceneReflectionHistory.Dispose();
         _gameReflectionHistory.Dispose();
+        _sceneAoHistory.Dispose();
+        _gameAoHistory.Dispose();
+        _sceneAoGeometryHistory.Dispose();
+        _gameAoGeometryHistory.Dispose();
         _shadowCompareSampler?.Dispose();
         _linearSampler?.Dispose();
         _uniformRing?.Dispose();
@@ -5108,12 +5582,16 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtReflectionSbt = null;
         _rtGiSbt?.Dispose();
         _rtGiSbt = null;
+        _rtaoSbt?.Dispose();
+        _rtaoSbt = null;
         _rtShadowPipeline?.Dispose();
         _rtShadowPipeline = null;
         _rtReflectionPipeline?.Dispose();
         _rtReflectionPipeline = null;
         _rtGiPipeline?.Dispose();
         _rtGiPipeline = null;
+        _rtaoPipeline?.Dispose();
+        _rtaoPipeline = null;
         _rtGiPrepassPipeline?.Dispose();
         _rtGiPrepassPipeline = null;
         _rtPrepassPipeline?.Dispose();
@@ -5140,6 +5618,24 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtReflectionProgram = null;
         _rtGiProgram?.Dispose();
         _rtGiProgram = null;
+        _rtaoProgram?.Dispose();
+        _rtaoProgram = null;
+        _ssaoPipeline?.Dispose();
+        _ssaoPipeline = null;
+        _aoTemporalPipeline?.Dispose();
+        _aoTemporalPipeline = null;
+        _aoSpatialPipeline?.Dispose();
+        _aoSpatialPipeline = null;
+        _aoCompositePipeline?.Dispose();
+        _aoCompositePipeline = null;
+        _ssaoProgram?.Dispose();
+        _ssaoProgram = null;
+        _aoTemporalProgram?.Dispose();
+        _aoTemporalProgram = null;
+        _aoSpatialProgram?.Dispose();
+        _aoSpatialProgram = null;
+        _aoCompositeProgram?.Dispose();
+        _aoCompositeProgram = null;
         _rtFilterProgram?.Dispose();
         _rtFilterProgram = null;
         _rtCompositeProgram?.Dispose();
@@ -5195,6 +5691,7 @@ public sealed partial class RendererModule : IUpdatableModule
         DisposeSsgiGeometry();
         _ssgiResolvePipeline?.Dispose();
         _ssgiPipeline?.Dispose();
+        _ssrPipeline?.Dispose();
         _giCompositePipeline?.Dispose();
         _shadowProgram?.Dispose();
         _pbrProgram?.Dispose();
@@ -5206,6 +5703,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _rtGiTemporalProgram = null;
         _ssgiResolveProgram?.Dispose();
         _ssgiProgram?.Dispose();
+        _ssrProgram?.Dispose();
         _giCompositeProgram?.Dispose();
         _initialized = false;
         _log?.Information("Renderer shut down");

@@ -68,19 +68,39 @@ internal static class PlayerSettingsApplier
         renderer.ShadowIntensity = GetFloat(root, "ShadowIntensity", renderer.ShadowIntensity);
         renderer.ShadowConstantBias = GetFloat(root, "ShadowConstantBias", renderer.ShadowConstantBias);
         renderer.ShadowSlopeBias = GetFloat(root, "ShadowSlopeBias", renderer.ShadowSlopeBias);
+        if (TryGetInt(root, "AmbientOcclusionMode", out int aoMode) && Enum.IsDefined((AmbientOcclusionMode)aoMode))
+            renderer.AmbientOcclusionMode = (AmbientOcclusionMode)aoMode;
+        renderer.ScreenSpaceAoIntensity = GetFloat(root, "ScreenSpaceAoIntensity", renderer.ScreenSpaceAoIntensity);
+        renderer.ScreenSpaceAoRadius = GetFloat(root, "ScreenSpaceAoRadius", renderer.ScreenSpaceAoRadius);
+        renderer.ScreenSpaceAoSamples = GetInt(root, "ScreenSpaceAoSamples", renderer.ScreenSpaceAoSamples);
+        renderer.RayTracedAoIntensity = GetFloat(root, "RayTracedAoIntensity", renderer.RayTracedAoIntensity);
+        renderer.RayTracedAoRadius = GetFloat(root, "RayTracedAoRadius", renderer.RayTracedAoRadius);
+        renderer.RayTracedAoSamples = GetInt(root, "RayTracedAoSamples", renderer.RayTracedAoSamples);
         if (TryGetInt(root, "GiMode", out int giMode))
             renderer.GiMode = (GlobalIlluminationMode)giMode;
         renderer.ScreenSpaceGIIntensity = GetFloat(root, "ScreenSpaceGiIntensity", renderer.ScreenSpaceGIIntensity);
         renderer.ScreenSpaceGIInterleaved = GetBool(root, "ScreenSpaceGiInterleaved", renderer.ScreenSpaceGIInterleaved);
         renderer.ScreenSpaceGIRadius = GetFloat(root, "ScreenSpaceGiRadius", renderer.ScreenSpaceGIRadius);
         renderer.RayTracingEnabled = GetBool(root, "RayTracingEnabled", renderer.RayTracingEnabled);
-        renderer.RayTracingReflectionsEnabled = GetBool(root, "RayTracingReflectionsEnabled", renderer.RayTracingReflectionsEnabled);
+        if (TryGetInt(root, "ReflectionMode", out int reflectionMode) && Enum.IsDefined((ReflectionMode)reflectionMode))
+            renderer.ReflectionMode = (ReflectionMode)reflectionMode;
+        else if (root.TryGetProperty("ScreenSpaceReflectionsEnabled", out _) && GetBool(root, "ScreenSpaceReflectionsEnabled", false))
+            renderer.ReflectionMode = ReflectionMode.ScreenSpace;
+        else if (GetBool(root, "RayTracingReflectionsEnabled", false))
+            renderer.ReflectionMode = ReflectionMode.RayTraced;
+        else if (root.TryGetProperty("ScreenSpaceReflectionsEnabled", out _) || root.TryGetProperty("RayTracingReflectionsEnabled", out _))
+            renderer.ReflectionMode = ReflectionMode.Off;
         renderer.RayTracingReflectionStrength = GetFloat(root, "RayTracingReflectionStrength", renderer.RayTracingReflectionStrength);
         renderer.RayTracingSamples = GetInt(root, "RayTracingSamples", renderer.RayTracingSamples);
         renderer.RayTracingResolutionScale = GetFloat(root, "RayTracingResolutionScale", renderer.RayTracingResolutionScale);
         renderer.RayTracingRayBias = GetFloat(root, "RayTracingRayBias", renderer.RayTracingRayBias);
         renderer.RayTracingMaxDistance = GetFloat(root, "RayTracingMaxDistance", renderer.RayTracingMaxDistance);
         renderer.RayTracingReflectionRoughnessLimit = GetFloat(root, "RayTracingReflectionRoughnessLimit", renderer.RayTracingReflectionRoughnessLimit);
+        renderer.ScreenSpaceReflectionIntensity = GetFloat(root, "ScreenSpaceReflectionIntensity", renderer.ScreenSpaceReflectionIntensity);
+        renderer.ScreenSpaceReflectionMaxDistance = GetFloat(root, "ScreenSpaceReflectionMaxDistance", renderer.ScreenSpaceReflectionMaxDistance);
+        renderer.ScreenSpaceReflectionThickness = GetFloat(root, "ScreenSpaceReflectionThickness", renderer.ScreenSpaceReflectionThickness);
+        renderer.ScreenSpaceReflectionSteps = GetInt(root, "ScreenSpaceReflectionSteps", renderer.ScreenSpaceReflectionSteps);
+        renderer.ScreenSpaceReflectionRoughnessLimit = GetFloat(root, "ScreenSpaceReflectionRoughnessLimit", renderer.ScreenSpaceReflectionRoughnessLimit);
         if (TryGetInt(root, "ShadowMode", out int shadowMode))
             renderer.ShadowMode = (ShadowMode)shadowMode;
         if (TryGetInt(root, "RayTracingShadowQuality", out int shadowQuality))

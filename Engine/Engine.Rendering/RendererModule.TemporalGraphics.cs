@@ -117,7 +117,7 @@ public sealed partial class RendererModule
             return new(false, "Vendor temporal graphics requires the renderer's compute path.", support.Implementation);
         if (feature == TemporalFeature.DlssRayReconstruction && support.Supported)
         {
-            if (!_rayTracingEnabled || !_rtMasterEnabled || !_rtReflectionsEnabled)
+            if (!_rayTracingEnabled || !_rtMasterEnabled || !RayTracingReflectionsEnabled)
                 return new(false, "Ray Reconstruction requires ray-traced reflections.", support.Implementation);
             if (EffectiveShadowMode == ShadowMode.RayTraced)
                 return new(false, "Ray Reconstruction requires raster shadows or shadows off; the ray-traced shadow path is already denoised.", support.Implementation);
@@ -376,8 +376,11 @@ public sealed partial class RendererModule
             _sceneVendorMotion = vendorMotion;
         RenderGraphResource? gi = gameView ? _gameGiTarget : _giTarget;
         RenderGraphPass? giTrace = gi is not null && _lastGiViaRt ? AddRtGiTrace(gameView, bloomPass, visible) : null;
-        RenderGraphPass? reflectionTrace = _lastRtMasterEnabled && (gameView ? _gameRtRawReflection : _rtRawReflection) is not null
+        RenderGraphPass? reflectionTrace = _lastRtMasterEnabled && RayTracingReflectionsEnabled
+            && (gameView ? _gameRtRawReflection : _rtRawReflection) is not null
             ? AddRtReflectionTrace(gameView, bloomPass) : null;
+        if (_ambientOcclusionActive && AmbientOcclusionMode == AmbientOcclusionMode.RayTraced)
+            AddRtaoTrace(gameView, bloomPass);
         if (gi is not null && giTrace is null)
         {
             RenderGraphResource rawGi = gi;
@@ -403,6 +406,8 @@ public sealed partial class RendererModule
             RenderGraphResource rawColor = hdr;
             if (gi is not null)
                 rawColor = AddVendorGiComposite(gameView, bloomPass, rawColor, gi, giTrace, RayInputsReady, raw: true);
+            if (_temporalEnabled && ScreenSpaceReflectionsEnabled)
+                rawColor = AddScreenSpaceReflections(gameView, rawColor, bloomPass);
             RenderGraphResource rawReflections = (gameView ? _gameRtRawReflection : _rtRawReflection)!;
             RenderGraphResource originalSpecular = (gameView ? _gameRtSpecular : _rtSpecular)!;
             RenderGraphResource rrColor = graph.DeclareTransientTexture($"{prefix}RawReflectionComposite", hdr.Description);
@@ -423,11 +428,15 @@ public sealed partial class RendererModule
         RenderGraphResource regularColor = hdr;
         if (gi is not null)
             regularColor = AddVendorGiComposite(gameView, bloomPass, regularColor, gi, giTrace, NeedsRegularColor, raw: false);
+        if (_temporalEnabled && ScreenSpaceReflectionsEnabled && !plan.RayReconstruction)
+            regularColor = AddScreenSpaceReflections(gameView, regularColor, bloomPass);
         if (reflectionTrace is not null)
         {
             AddConditionalRtReflectionChain(gameView, regularColor, bloomPass, reflectionTrace, NeedsRegularColor);
             regularColor = (gameView ? _gameRtCompositeTarget : _rtCompositeTarget)!;
         }
+        if (_ambientOcclusionActive)
+            regularColor = AddAmbientOcclusion(gameView, regularColor, bloomPass, addTrace: false);
         RenderGraphResource transparent = AddVendorTransparency(gameView, regularColor, bloomPass, NeedsRegularColor, string.Empty);
         if (plan.UpscaleFeature is { } feature)
         {

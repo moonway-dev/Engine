@@ -144,6 +144,29 @@ struct FragmentOutput
     float4 bounceNormal : SV_Target4;
 #endif
 #endif
+#if defined(SSR_MRT) && SSR_MRT && !defined(TRANSPARENT_PASS)
+#if defined(SPECULAR_MRT) && SPECULAR_MRT
+#if defined(TEMPORAL_MRT) && TEMPORAL_MRT
+#if defined(SSGI_MRT) && SSGI_MRT
+    float4 reflectionSurface : SV_Target7;
+#else
+    float4 reflectionSurface : SV_Target5;
+#endif
+#else
+    float4 reflectionSurface : SV_Target4;
+#endif
+#else
+#if defined(TEMPORAL_MRT) && TEMPORAL_MRT
+#if defined(SSGI_MRT) && SSGI_MRT
+    float4 reflectionSurface : SV_Target5;
+#else
+    float4 reflectionSurface : SV_Target2;
+#endif
+#else
+    float4 reflectionSurface : SV_Target1;
+#endif
+#endif
+#endif
 };
 
 [shader("fragment")]
@@ -303,6 +326,9 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     output.diffuseResponse = ambientOcclusion > 0.0
         ? float4(diffuseAlbedo * ambientOcclusion, ambientShadowFactor)
         : float4(diffuseAlbedo, -1.0);
+#endif
+#if defined(SSR_MRT) && SSR_MRT && !defined(TRANSPARENT_PASS)
+    output.reflectionSurface = float4(normalize(normal), roughness);
 #endif
     return output;
 }

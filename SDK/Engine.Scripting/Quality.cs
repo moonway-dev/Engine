@@ -7,6 +7,20 @@ public enum QualityShadowMode
     RayTraced,
 }
 
+public enum QualityAmbientOcclusionMode
+{
+    Off,
+    ScreenSpace,
+    RayTraced,
+}
+
+public enum QualityReflectionMode
+{
+    Off,
+    ScreenSpace,
+    RayTraced,
+}
+
 public enum QualityGiMode
 {
     Off,
@@ -72,8 +86,24 @@ internal interface IAdvancedQualityBackend
 internal interface IQualityBackend
 {
     bool IsRayTracingAvailable { get; }
+    bool IsScreenSpaceReflectionsAvailable { get; }
+    bool IsAmbientOcclusionAvailable { get; }
+    bool IsRayTracedAmbientOcclusionAvailable { get; }
     bool RayTracingEnabled { get; set; }
+    QualityAmbientOcclusionMode AmbientOcclusionMode { get; set; }
+    float ScreenSpaceAoIntensity { get; set; }
+    float ScreenSpaceAoRadius { get; set; }
+    int ScreenSpaceAoSamples { get; set; }
+    float RayTracedAoIntensity { get; set; }
+    float RayTracedAoRadius { get; set; }
+    int RayTracedAoSamples { get; set; }
     bool RayTracingReflectionsEnabled { get; set; }
+    QualityReflectionMode ReflectionMode { get; set; }
+    float ScreenSpaceReflectionIntensity { get; set; }
+    float ScreenSpaceReflectionMaxDistance { get; set; }
+    float ScreenSpaceReflectionThickness { get; set; }
+    int ScreenSpaceReflectionSteps { get; set; }
+    float ScreenSpaceReflectionRoughnessLimit { get; set; }
     float RayTracingReflectionStrength { get; set; }
     int RayTracingSamples { get; set; }
     float RayTracingResolutionScale { get; set; }
@@ -98,12 +128,25 @@ internal interface IQualityBackend
 
 public static partial class Quality
 {
+    private const QualityReflectionMode DefaultReflectionMode = QualityReflectionMode.ScreenSpace;
+    private const QualityAmbientOcclusionMode DefaultAmbientOcclusionMode = QualityAmbientOcclusionMode.ScreenSpace;
     private const QualityShadowMode DefaultShadowMode = QualityShadowMode.Cascaded;
+    private const float DefaultScreenSpaceAoIntensity = 1f;
+    private const float DefaultScreenSpaceAoRadius = 1.25f;
+    private const int DefaultScreenSpaceAoSamples = 16;
+    private const float DefaultRayTracedAoIntensity = 1f;
+    private const float DefaultRayTracedAoRadius = 1.5f;
+    private const int DefaultRayTracedAoSamples = 2;
     private const QualityGiMode DefaultGiMode = QualityGiMode.ScreenSpace;
     private const QualityAntialiasing DefaultAntialiasing = QualityAntialiasing.Taa;
     private const QualitySmaaQuality DefaultSmaaQuality = QualitySmaaQuality.High;
     private const QualityPreset DefaultRayTracingQuality = QualityPreset.High;
     private const float DefaultRayTracingReflectionStrength = 0.6f;
+    private const float DefaultScreenSpaceReflectionIntensity = 0.5f;
+    private const float DefaultScreenSpaceReflectionMaxDistance = 100f;
+    private const float DefaultScreenSpaceReflectionThickness = 0.2f;
+    private const int DefaultScreenSpaceReflectionSteps = 64;
+    private const float DefaultScreenSpaceReflectionRoughnessLimit = 0.8f;
     private const int DefaultRayTracingSamples = 2;
     private const float DefaultRayTracingResolutionScale = 1f;
     private const float DefaultShadowIntensity = 1f;
@@ -153,6 +196,81 @@ public static partial class Quality
     public static bool IsAvailable => Backend is not null;
 
     public static bool IsRayTracingAvailable => Backend?.IsRayTracingAvailable ?? false;
+    public static bool IsScreenSpaceReflectionsAvailable => Backend?.IsScreenSpaceReflectionsAvailable ?? false;
+    public static bool IsAmbientOcclusionAvailable => Backend?.IsAmbientOcclusionAvailable ?? false;
+    public static bool IsRayTracedAmbientOcclusionAvailable => Backend?.IsRayTracedAmbientOcclusionAvailable ?? false;
+
+    public static QualityAmbientOcclusionMode AmbientOcclusionMode
+    {
+        get => Backend?.AmbientOcclusionMode ?? DefaultAmbientOcclusionMode;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (Backend is { } backend)
+                backend.AmbientOcclusionMode = value;
+        }
+    }
+
+    public static float ScreenSpaceAoIntensity
+    {
+        get => Backend?.ScreenSpaceAoIntensity ?? DefaultScreenSpaceAoIntensity;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceAoIntensity = value;
+        }
+    }
+
+    public static float ScreenSpaceAoRadius
+    {
+        get => Backend?.ScreenSpaceAoRadius ?? DefaultScreenSpaceAoRadius;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceAoRadius = value;
+        }
+    }
+
+    public static int ScreenSpaceAoSamples
+    {
+        get => Backend?.ScreenSpaceAoSamples ?? DefaultScreenSpaceAoSamples;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceAoSamples = value;
+        }
+    }
+
+    public static float RayTracedAoIntensity
+    {
+        get => Backend?.RayTracedAoIntensity ?? DefaultRayTracedAoIntensity;
+        set
+        {
+            if (Backend is { } backend)
+                backend.RayTracedAoIntensity = value;
+        }
+    }
+
+    public static float RayTracedAoRadius
+    {
+        get => Backend?.RayTracedAoRadius ?? DefaultRayTracedAoRadius;
+        set
+        {
+            if (Backend is { } backend)
+                backend.RayTracedAoRadius = value;
+        }
+    }
+
+    public static int RayTracedAoSamples
+    {
+        get => Backend?.RayTracedAoSamples ?? DefaultRayTracedAoSamples;
+        set
+        {
+            if (Backend is { } backend)
+                backend.RayTracedAoSamples = value;
+        }
+    }
 
     public static bool RayTracingEnabled
     {
@@ -166,11 +284,69 @@ public static partial class Quality
 
     public static bool RayTracingReflectionsEnabled
     {
-        get => Backend?.RayTracingReflectionsEnabled ?? false;
+        get => ReflectionMode == QualityReflectionMode.RayTraced;
+        set => ReflectionMode = value ? QualityReflectionMode.RayTraced : QualityReflectionMode.Off;
+    }
+
+    public static QualityReflectionMode ReflectionMode
+    {
+        get => Backend?.ReflectionMode ?? DefaultReflectionMode;
+        set
+        {
+            if (!Enum.IsDefined(value))
+                throw new ArgumentOutOfRangeException(nameof(value));
+            if (Backend is { } backend)
+                backend.ReflectionMode = value;
+        }
+    }
+
+    public static float ScreenSpaceReflectionIntensity
+    {
+        get => Backend?.ScreenSpaceReflectionIntensity ?? DefaultScreenSpaceReflectionIntensity;
         set
         {
             if (Backend is { } backend)
-                backend.RayTracingReflectionsEnabled = value;
+                backend.ScreenSpaceReflectionIntensity = value;
+        }
+    }
+
+    public static float ScreenSpaceReflectionMaxDistance
+    {
+        get => Backend?.ScreenSpaceReflectionMaxDistance ?? DefaultScreenSpaceReflectionMaxDistance;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceReflectionMaxDistance = value;
+        }
+    }
+
+    public static float ScreenSpaceReflectionThickness
+    {
+        get => Backend?.ScreenSpaceReflectionThickness ?? DefaultScreenSpaceReflectionThickness;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceReflectionThickness = value;
+        }
+    }
+
+    public static int ScreenSpaceReflectionSteps
+    {
+        get => Backend?.ScreenSpaceReflectionSteps ?? DefaultScreenSpaceReflectionSteps;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceReflectionSteps = value;
+        }
+    }
+
+    public static float ScreenSpaceReflectionRoughnessLimit
+    {
+        get => Backend?.ScreenSpaceReflectionRoughnessLimit ?? DefaultScreenSpaceReflectionRoughnessLimit;
+        set
+        {
+            if (Backend is { } backend)
+                backend.ScreenSpaceReflectionRoughnessLimit = value;
         }
     }
 
@@ -381,7 +557,12 @@ public static partial class Quality
 
         bool rayTracing = preset is QualityPreset.High or QualityPreset.Ultra && IsRayTracingAvailable;
         RayTracingEnabled = rayTracing;
-        RayTracingReflectionsEnabled = rayTracing;
+        ReflectionMode = rayTracing ? QualityReflectionMode.RayTraced : QualityReflectionMode.ScreenSpace;
+        AmbientOcclusionMode = rayTracing
+            ? QualityAmbientOcclusionMode.RayTraced
+            : preset == QualityPreset.Low
+                ? QualityAmbientOcclusionMode.Off
+                : QualityAmbientOcclusionMode.ScreenSpace;
         RayTracingAdaptiveQualityEnabled = rayTracing;
         RayTracingShadowQuality = preset;
         RayTracingReflectionQuality = preset;
@@ -439,7 +620,22 @@ public static partial class Quality
     public static void LoadPreferences(bool includeTemporal)
     {
         if (Preferences.HasKey("Quality.RayTracingEnabled")) RayTracingEnabled = Preferences.GetBool("Quality.RayTracingEnabled");
-        if (Preferences.HasKey("Quality.RayTracingReflectionsEnabled")) RayTracingReflectionsEnabled = Preferences.GetBool("Quality.RayTracingReflectionsEnabled");
+        if (Preferences.HasKey("Quality.RayTracingReflectionsEnabled"))
+            ReflectionMode = Preferences.GetBool("Quality.RayTracingReflectionsEnabled") ? QualityReflectionMode.RayTraced : QualityReflectionMode.ScreenSpace;
+        if (Preferences.HasKey("Quality.ReflectionMode")) ReflectionMode = ReadEnum("Quality.ReflectionMode", ReflectionMode);
+        if (Preferences.HasKey("Quality.AmbientOcclusionMode")) AmbientOcclusionMode = ReadEnum("Quality.AmbientOcclusionMode", AmbientOcclusionMode);
+        float ssaoIntensity = Preferences.GetFloat("Quality.ScreenSpaceAoIntensity", ScreenSpaceAoIntensity);
+        if (float.IsFinite(ssaoIntensity) && ssaoIntensity is >= 0f and <= 2f) ScreenSpaceAoIntensity = ssaoIntensity;
+        float ssaoRadius = Preferences.GetFloat("Quality.ScreenSpaceAoRadius", ScreenSpaceAoRadius);
+        if (float.IsFinite(ssaoRadius) && ssaoRadius is >= 0.05f and <= 5f) ScreenSpaceAoRadius = ssaoRadius;
+        int ssaoSamples = Preferences.GetInt("Quality.ScreenSpaceAoSamples", ScreenSpaceAoSamples);
+        if (ssaoSamples is >= 4 and <= 64) ScreenSpaceAoSamples = ssaoSamples;
+        float rtaoIntensity = Preferences.GetFloat("Quality.RayTracedAoIntensity", RayTracedAoIntensity);
+        if (float.IsFinite(rtaoIntensity) && rtaoIntensity is >= 0f and <= 2f) RayTracedAoIntensity = rtaoIntensity;
+        float rtaoRadius = Preferences.GetFloat("Quality.RayTracedAoRadius", RayTracedAoRadius);
+        if (float.IsFinite(rtaoRadius) && rtaoRadius is >= 0.05f and <= 10f) RayTracedAoRadius = rtaoRadius;
+        int rtaoSamples = Preferences.GetInt("Quality.RayTracedAoSamples", RayTracedAoSamples);
+        if (rtaoSamples is >= 1 and <= 8) RayTracedAoSamples = rtaoSamples;
         if (Preferences.HasKey("Quality.RayTracingAdaptiveQualityEnabled")) RayTracingAdaptiveQualityEnabled = Preferences.GetBool("Quality.RayTracingAdaptiveQualityEnabled");
         if (Preferences.HasKey("Quality.ShadowMode")) ShadowMode = ReadEnum("Quality.ShadowMode", ShadowMode);
         if (Preferences.HasKey("Quality.GiMode")) GiMode = ReadEnum("Quality.GiMode", GiMode);
@@ -449,6 +645,16 @@ public static partial class Quality
         if (Preferences.HasKey("Quality.RayTracingReflectionQuality")) RayTracingReflectionQuality = ReadEnum("Quality.RayTracingReflectionQuality", RayTracingReflectionQuality);
         if (Preferences.HasKey("Quality.RayTracingGiQuality")) RayTracingGiQuality = ReadEnum("Quality.RayTracingGiQuality", RayTracingGiQuality);
         if (Preferences.HasKey("Quality.RayTracingReflectionStrength")) RayTracingReflectionStrength = Preferences.GetFloat("Quality.RayTracingReflectionStrength");
+        float reflectionIntensity = Preferences.GetFloat("Quality.ScreenSpaceReflectionIntensity", ScreenSpaceReflectionIntensity);
+        if (float.IsFinite(reflectionIntensity) && reflectionIntensity is >= 0f and <= 2f) ScreenSpaceReflectionIntensity = reflectionIntensity;
+        float reflectionDistance = Preferences.GetFloat("Quality.ScreenSpaceReflectionMaxDistance", ScreenSpaceReflectionMaxDistance);
+        if (float.IsFinite(reflectionDistance) && reflectionDistance is >= 1f and <= 1000f) ScreenSpaceReflectionMaxDistance = reflectionDistance;
+        float reflectionThickness = Preferences.GetFloat("Quality.ScreenSpaceReflectionThickness", ScreenSpaceReflectionThickness);
+        if (float.IsFinite(reflectionThickness) && reflectionThickness is >= 0.01f and <= 2f) ScreenSpaceReflectionThickness = reflectionThickness;
+        int reflectionSteps = Preferences.GetInt("Quality.ScreenSpaceReflectionSteps", ScreenSpaceReflectionSteps);
+        if (reflectionSteps is >= 8 and <= 128) ScreenSpaceReflectionSteps = reflectionSteps;
+        float reflectionRoughness = Preferences.GetFloat("Quality.ScreenSpaceReflectionRoughnessLimit", ScreenSpaceReflectionRoughnessLimit);
+        if (float.IsFinite(reflectionRoughness) && reflectionRoughness is >= 0.045f and <= 1f) ScreenSpaceReflectionRoughnessLimit = reflectionRoughness;
         int samples = Preferences.GetInt("Quality.RayTracingSamples");
         if (samples is >= 1 and <= 8)
             RayTracingSamples = samples;
@@ -489,6 +695,14 @@ public static partial class Quality
     {
         Preferences.SetBool("Quality.RayTracingEnabled", RayTracingEnabled);
         Preferences.SetBool("Quality.RayTracingReflectionsEnabled", RayTracingReflectionsEnabled);
+        Preferences.SetInt("Quality.ReflectionMode", (int)ReflectionMode);
+        Preferences.SetInt("Quality.AmbientOcclusionMode", (int)AmbientOcclusionMode);
+        Preferences.SetFloat("Quality.ScreenSpaceAoIntensity", ScreenSpaceAoIntensity);
+        Preferences.SetFloat("Quality.ScreenSpaceAoRadius", ScreenSpaceAoRadius);
+        Preferences.SetInt("Quality.ScreenSpaceAoSamples", ScreenSpaceAoSamples);
+        Preferences.SetFloat("Quality.RayTracedAoIntensity", RayTracedAoIntensity);
+        Preferences.SetFloat("Quality.RayTracedAoRadius", RayTracedAoRadius);
+        Preferences.SetInt("Quality.RayTracedAoSamples", RayTracedAoSamples);
         Preferences.SetBool("Quality.RayTracingAdaptiveQualityEnabled", RayTracingAdaptiveQualityEnabled);
         Preferences.SetInt("Quality.ShadowMode", (int)ShadowMode);
         Preferences.SetInt("Quality.GiMode", (int)GiMode);
@@ -498,6 +712,11 @@ public static partial class Quality
         Preferences.SetInt("Quality.RayTracingReflectionQuality", (int)RayTracingReflectionQuality);
         Preferences.SetInt("Quality.RayTracingGiQuality", (int)RayTracingGiQuality);
         Preferences.SetFloat("Quality.RayTracingReflectionStrength", RayTracingReflectionStrength);
+        Preferences.SetFloat("Quality.ScreenSpaceReflectionIntensity", ScreenSpaceReflectionIntensity);
+        Preferences.SetFloat("Quality.ScreenSpaceReflectionMaxDistance", ScreenSpaceReflectionMaxDistance);
+        Preferences.SetFloat("Quality.ScreenSpaceReflectionThickness", ScreenSpaceReflectionThickness);
+        Preferences.SetInt("Quality.ScreenSpaceReflectionSteps", ScreenSpaceReflectionSteps);
+        Preferences.SetFloat("Quality.ScreenSpaceReflectionRoughnessLimit", ScreenSpaceReflectionRoughnessLimit);
         Preferences.SetInt("Quality.RayTracingSamples", RayTracingSamples);
         Preferences.SetFloat("Quality.RayTracingResolutionScale", RayTracingResolutionScale);
         Preferences.SetFloat("Quality.ShadowIntensity", ShadowIntensity);

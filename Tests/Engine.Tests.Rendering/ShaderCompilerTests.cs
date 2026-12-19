@@ -366,7 +366,7 @@ public class ShaderCompilerTests : IDisposable
         ShaderProgramDescription program = compiler.CompileProgram(
             shaderPath,
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
-            new Dictionary<string, string?> { ["TEMPORAL_MRT"] = "1" });
+            new Dictionary<string, string?> { ["TEMPORAL_MRT"] = "1", ["SSR_MRT"] = "1" });
 
         Assert.Equal(2, program.Stages.Count);
         Assert.NotEmpty(program.Reflection.PushConstants);
@@ -382,7 +382,7 @@ public class ShaderCompilerTests : IDisposable
         ShaderProgramDescription program = compiler.CompileProgram(
             shaderPath,
             [(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")],
-            new Dictionary<string, string?> { ["TEMPORAL_MRT"] = "1", ["RT_SHADOWS"] = "1", ["SPECULAR_MRT"] = "1" });
+            new Dictionary<string, string?> { ["TEMPORAL_MRT"] = "1", ["RT_SHADOWS"] = "1", ["SPECULAR_MRT"] = "1", ["SSR_MRT"] = "1" });
 
         Engine.RHI.DescriptorSetLayout set0 = program.Reflection.DescriptorSets.Single(layout => layout.SetIndex == 0);
         Assert.Equal(DescriptorType.SampledImage, Assert.Single(set0.Bindings, binding => binding.Binding == 9).Type);
@@ -400,7 +400,7 @@ public class ShaderCompilerTests : IDisposable
     {
         SlangShaderCompiler compiler = CreateCompiler();
         string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "PBR.slang");
-        Dictionary<string, string?> defines = new() { ["TEMPORAL_MRT"] = "1", ["SSGI_MRT"] = "1" };
+        Dictionary<string, string?> defines = new() { ["TEMPORAL_MRT"] = "1", ["SSGI_MRT"] = "1", ["SSR_MRT"] = "1" };
         if (specular)
             defines["SPECULAR_MRT"] = "1";
 
@@ -514,7 +514,7 @@ public class ShaderCompilerTests : IDisposable
         };
         SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_shaderDirectory, "Cache"), target: target);
         string directory = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders");
-        foreach (string shader in new[] { "SSGI.slang", "SsgiResolve.slang" })
+        foreach (string shader in new[] { "SSGI.slang", "SsgiResolve.slang", "SSR.slang", "SSAO.slang", "AoTemporal.slang", "AoSpatial.slang", "AoComposite.slang" })
         {
             ShaderProgramDescription program = compiler.CompileProgram(Path.Combine(directory, shader), [(ShaderStage.Compute, "csMain")]);
             Assert.NotEmpty(Assert.Single(program.Stages).Bytecode);
@@ -571,6 +571,64 @@ public class ShaderCompilerTests : IDisposable
             Assert.Equal(binding < 6 ? DescriptorType.SampledImage : DescriptorType.StorageImage,
                 Assert.Single(set.Bindings, item => item.Binding == binding).Type);
         Assert.Equal(16u, Assert.Single(program.Reflection.PushConstants).Size);
+    }
+
+    [Fact]
+    public void Compile_SsaoAndAoComposite_ReflectBindingsAndConstants()
+    {
+        SlangShaderCompiler compiler = CreateCompiler();
+        string directory = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders");
+
+        ShaderProgramDescription ssao = compiler.CompileProgram(Path.Combine(directory, "SSAO.slang"), [(ShaderStage.Compute, "csMain")]);
+        DescriptorSetLayout ssaoSet = Assert.Single(ssao.Reflection.DescriptorSets);
+        Assert.Equal(4, ssaoSet.Bindings.Count);
+        Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(ssaoSet.Bindings, binding => binding.Binding == 0).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(ssaoSet.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(ssaoSet.Bindings, binding => binding.Binding == 2).Type);
+        Assert.Equal(DescriptorType.StorageImage, Assert.Single(ssaoSet.Bindings, binding => binding.Binding == 3).Type);
+
+        ShaderProgramDescription temporal = compiler.CompileProgram(Path.Combine(directory, "AoTemporal.slang"), [(ShaderStage.Compute, "csMain")]);
+        DescriptorSetLayout temporalSet = Assert.Single(temporal.Reflection.DescriptorSets);
+        Assert.Equal(8, temporalSet.Bindings.Count);
+        Assert.Equal(DescriptorType.StorageImage, Assert.Single(temporalSet.Bindings, binding => binding.Binding == 6).Type);
+        Assert.Equal(DescriptorType.StorageImage, Assert.Single(temporalSet.Bindings, binding => binding.Binding == 7).Type);
+        Assert.Equal(16u, Assert.Single(temporal.Reflection.PushConstants).Size);
+
+        ShaderProgramDescription spatial = compiler.CompileProgram(Path.Combine(directory, "AoSpatial.slang"), [(ShaderStage.Compute, "csMain")]);
+        DescriptorSetLayout spatialSet = Assert.Single(spatial.Reflection.DescriptorSets);
+        Assert.Equal(4, spatialSet.Bindings.Count);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(spatialSet.Bindings, binding => binding.Binding == 0).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(spatialSet.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(spatialSet.Bindings, binding => binding.Binding == 2).Type);
+        Assert.Equal(DescriptorType.StorageImage, Assert.Single(spatialSet.Bindings, binding => binding.Binding == 3).Type);
+        Assert.Equal(16u, Assert.Single(spatial.Reflection.PushConstants).Size);
+
+        ShaderProgramDescription composite = compiler.CompileProgram(Path.Combine(directory, "AoComposite.slang"), [(ShaderStage.Compute, "csMain")]);
+        DescriptorSetLayout compositeSet = Assert.Single(composite.Reflection.DescriptorSets);
+        Assert.Equal(3, compositeSet.Bindings.Count);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(compositeSet.Bindings, binding => binding.Binding == 0).Type);
+        Assert.Equal(DescriptorType.SampledImage, Assert.Single(compositeSet.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(DescriptorType.StorageImage, Assert.Single(compositeSet.Bindings, binding => binding.Binding == 2).Type);
+        Assert.Equal(16u, Assert.Single(composite.Reflection.PushConstants).Size);
+    }
+
+    [Fact]
+    public void Compile_RtaoProgram_ReflectsStages()
+    {
+        SlangShaderCompiler compiler = CreateCompiler();
+        string shaderPath = Path.Combine(FindRepositoryRoot(), "Samples", "Editor", "Shaders", "RTAO.slang");
+
+        ShaderProgramDescription program = compiler.CompileProgram(
+            shaderPath,
+            [(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")],
+            new Dictionary<string, string?> { ["RT_MATERIAL_TEXTURE_COUNT"] = "120" });
+
+        Assert.Equal(3, program.Stages.Count);
+        DescriptorSetLayout set = Assert.Single(program.Reflection.DescriptorSets);
+        Assert.Equal(6, set.Bindings.Count);
+        Assert.Equal(DescriptorType.AccelerationStructure, Assert.Single(set.Bindings, binding => binding.Binding == 1).Type);
+        Assert.Equal(DescriptorType.StorageImage, Assert.Single(set.Bindings, binding => binding.Binding == 4).Type);
+        Assert.Equal(DescriptorType.UniformBuffer, Assert.Single(set.Bindings, binding => binding.Binding == 5).Type);
     }
 
     [Fact]

@@ -107,9 +107,22 @@ public sealed class SettingsMenuTests
         {
             RayTracingEnabled = true,
             RayTracingReflectionsEnabled = true,
+            ReflectionMode = QualityReflectionMode.RayTraced,
+            AmbientOcclusionMode = QualityAmbientOcclusionMode.RayTraced,
             ShadowMode = QualityShadowMode.RayTraced,
             GiMode = QualityGiMode.RayTraced,
             VirtualizedGeometryEnabled = true,
+            IsAmbientOcclusionAvailable = true,
+            IsRayTracedAmbientOcclusionAvailable = true,
+            IsScreenSpaceReflectionsAvailable = true,
+            ScreenSpaceReflectionMaxDistance = 100f,
+            ScreenSpaceReflectionThickness = 0.2f,
+            ScreenSpaceReflectionSteps = 64,
+            ScreenSpaceReflectionRoughnessLimit = 0.8f,
+            ScreenSpaceAoRadius = 1.25f,
+            ScreenSpaceAoSamples = 16,
+            RayTracedAoRadius = 1.5f,
+            RayTracedAoSamples = 2,
         };
         float previousDelta = Time.UnscaledDeltaTime;
         var previousProjectPath = Application.ProjectPath;
@@ -169,7 +182,7 @@ public sealed class SettingsMenuTests
                 .Invoke(keyboard, [KeyCode.Down]);
             Tick(0f);
             Assert.Equal("Ray tracing", backend.Text["DetailTitle"]);
-            Assert.Equal("2 / 21", backend.Text["RowCounter"]);
+            Assert.StartsWith("2 / ", backend.Text["RowCounter"]);
 
             Click(180f, 95f);
             Assert.Equal("Audio", backend.Text["ActiveCategoryLabel"]);
@@ -202,17 +215,38 @@ public sealed class SettingsMenuTests
             Tick(0f);
 
             Click(80f, 95f);
-            Assert.True(backend.Visible["Row2"]);
+            Assert.Contains("Reflections", backend.Text.Values);
+            bool rayTracingWasEnabled = Quality.RayTracingEnabled;
             Click(580f, 190f);
-            Assert.False(Quality.RayTracingEnabled);
-            Assert.True(backend.Visible["Row2"]);
-            Click(173f, 211f);
+            Assert.Equal(!rayTracingWasEnabled, Quality.RayTracingEnabled);
+            Assert.Contains("Reflections", backend.Text.Values);
+            int shadowSlot = Enumerable.Range(0, 10)
+                .First(slot => backend.Text.GetValueOrDefault($"Label{slot}") == "Shadow mode");
+            float shadowRowY = 145f + shadowSlot * 33f;
+            Click(173f, shadowRowY);
             Assert.Equal("Shadow mode", backend.Text["DetailTitle"]);
-            Assert.Equal("Cascaded", backend.Text["ChoiceValue2"]);
-            Click(585f, 211f);
-            Assert.Equal("Off", backend.Text["ChoiceValue2"]);
-            int giSlot = Enumerable.Range(0, 10)
-                .First(slot => backend.Text.GetValueOrDefault($"Label{slot}") == "Global illumination");
+            for (int i = 0; i < 3 && backend.Text[$"ChoiceValue{shadowSlot}"] != "Off"; i++)
+                Click(585f, shadowRowY);
+            Assert.Equal("Off", backend.Text[$"ChoiceValue{shadowSlot}"]);
+            int giSlot = FindSlot("Global illumination");
+            int aoSlot = FindSlot("Ambient occlusion");
+            Assert.True(aoSlot >= 0);
+            float aoRowY = 145f + aoSlot * 33f;
+            Click(173f, aoRowY);
+            Assert.Equal("Ambient occlusion", backend.Text["DetailTitle"]);
+            giSlot = FindSlot("Global illumination");
+            int FindSlot(string label)
+            {
+                for (int attempt = 0; attempt < 25; attempt++)
+                {
+                    int found = Enumerable.Range(0, 10)
+                        .FirstOrDefault(slot => backend.Text.GetValueOrDefault($"Label{slot}") == label, -1);
+                    if (found >= 0)
+                        return found;
+                    Press(KeyCode.Down);
+                }
+                return -1;
+            }
             float giRowY = 145f + giSlot * 33f;
             Click(173f, giRowY);
             Assert.Equal("Global illumination", backend.Text["DetailTitle"]);

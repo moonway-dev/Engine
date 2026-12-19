@@ -23,8 +23,33 @@ public sealed class QualityTests : IDisposable
         public QualityTemporalSupport GetTemporalSupport(QualityTemporalFeature feature, QualityFrameGeneration mode) =>
             SupportByFeature is { } map && map.TryGetValue(feature, out QualityTemporalSupport support) ? support : TemporalSupport;
         public bool IsRayTracingAvailable { get; set; } = true;
+        public bool IsScreenSpaceReflectionsAvailable { get; set; } = true;
+        public bool IsAmbientOcclusionAvailable { get; set; } = true;
+        public bool IsRayTracedAmbientOcclusionAvailable { get; set; } = true;
         public bool RayTracingEnabled { get; set; }
-        public bool RayTracingReflectionsEnabled { get; set; }
+        public QualityAmbientOcclusionMode AmbientOcclusionMode { get; set; }
+        public float ScreenSpaceAoIntensity { get; set; }
+        public float ScreenSpaceAoRadius { get; set; }
+        public int ScreenSpaceAoSamples { get; set; }
+        public float RayTracedAoIntensity { get; set; }
+        public float RayTracedAoRadius { get; set; }
+        public int RayTracedAoSamples { get; set; }
+        private QualityReflectionMode _reflectionMode;
+        public QualityReflectionMode ReflectionMode
+        {
+            get => _reflectionMode;
+            set => _reflectionMode = value;
+        }
+        public bool RayTracingReflectionsEnabled
+        {
+            get => _reflectionMode == QualityReflectionMode.RayTraced;
+            set => _reflectionMode = value ? QualityReflectionMode.RayTraced : QualityReflectionMode.Off;
+        }
+        public float ScreenSpaceReflectionIntensity { get; set; }
+        public float ScreenSpaceReflectionMaxDistance { get; set; }
+        public float ScreenSpaceReflectionThickness { get; set; }
+        public int ScreenSpaceReflectionSteps { get; set; }
+        public float ScreenSpaceReflectionRoughnessLimit { get; set; }
         public float RayTracingReflectionStrength { get; set; }
         public int RayTracingSamples { get; set; }
         public float RayTracingResolutionScale { get; set; }
@@ -78,9 +103,53 @@ public sealed class QualityTests : IDisposable
     }
 
     [Fact]
+    public void ReflectionModeSelectsExactlyOneRenderingPath()
+    {
+        Quality.ReflectionMode = QualityReflectionMode.ScreenSpace;
+        Assert.False(Quality.RayTracingReflectionsEnabled);
+        Assert.Equal(QualityReflectionMode.ScreenSpace, _backend.ReflectionMode);
+        Quality.ReflectionMode = QualityReflectionMode.RayTraced;
+        Assert.True(Quality.RayTracingReflectionsEnabled);
+        Assert.Equal(QualityReflectionMode.RayTraced, _backend.ReflectionMode);
+        Quality.ReflectionMode = QualityReflectionMode.Off;
+        Assert.False(Quality.RayTracingReflectionsEnabled);
+        Assert.Equal(QualityReflectionMode.Off, _backend.ReflectionMode);
+    }
+
+    [Fact]
+    public void AmbientOcclusionModeForwardsAndValidates()
+    {
+        Assert.True(Quality.IsAmbientOcclusionAvailable);
+        Assert.True(Quality.IsRayTracedAmbientOcclusionAvailable);
+        Quality.AmbientOcclusionMode = QualityAmbientOcclusionMode.ScreenSpace;
+        Quality.ScreenSpaceAoIntensity = 1.25f;
+        Quality.ScreenSpaceAoRadius = 2f;
+        Quality.ScreenSpaceAoSamples = 24;
+        Quality.RayTracedAoIntensity = 0.75f;
+        Quality.RayTracedAoRadius = 3f;
+        Quality.RayTracedAoSamples = 4;
+        Assert.Equal(QualityAmbientOcclusionMode.ScreenSpace, _backend.AmbientOcclusionMode);
+        Assert.Equal(1.25f, _backend.ScreenSpaceAoIntensity);
+        Assert.Equal(2f, _backend.ScreenSpaceAoRadius);
+        Assert.Equal(24, _backend.ScreenSpaceAoSamples);
+        Assert.Equal(0.75f, _backend.RayTracedAoIntensity);
+        Assert.Equal(3f, _backend.RayTracedAoRadius);
+        Assert.Equal(4, _backend.RayTracedAoSamples);
+        Quality.AmbientOcclusionMode = QualityAmbientOcclusionMode.RayTraced;
+        Assert.Equal(QualityAmbientOcclusionMode.RayTraced, _backend.AmbientOcclusionMode);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Quality.AmbientOcclusionMode = (QualityAmbientOcclusionMode)99);
+    }
+
+    [Fact]
     public void PropertiesForwardToBackend()
     {
         Quality.RayTracingEnabled = false;
+        Quality.ReflectionMode = QualityReflectionMode.ScreenSpace;
+        Quality.ScreenSpaceReflectionIntensity = 0.7f;
+        Quality.ScreenSpaceReflectionMaxDistance = 90f;
+        Quality.ScreenSpaceReflectionThickness = 0.3f;
+        Quality.ScreenSpaceReflectionSteps = 80;
+        Quality.ScreenSpaceReflectionRoughnessLimit = 0.65f;
         Quality.RayTracingReflectionsEnabled = false;
         Quality.RayTracingReflectionStrength = 0.25f;
         Quality.RayTracingSamples = 4;
@@ -104,6 +173,12 @@ public sealed class QualityTests : IDisposable
         Quality.StreamingPoolSizeMiB = 768;
 
         Assert.False(_backend.RayTracingEnabled);
+        Assert.Equal(QualityReflectionMode.Off, _backend.ReflectionMode);
+        Assert.Equal(0.7f, _backend.ScreenSpaceReflectionIntensity);
+        Assert.Equal(90f, _backend.ScreenSpaceReflectionMaxDistance);
+        Assert.Equal(0.3f, _backend.ScreenSpaceReflectionThickness);
+        Assert.Equal(80, _backend.ScreenSpaceReflectionSteps);
+        Assert.Equal(0.65f, _backend.ScreenSpaceReflectionRoughnessLimit);
         Assert.False(_backend.RayTracingReflectionsEnabled);
         Assert.Equal(0.25f, _backend.RayTracingReflectionStrength);
         Assert.Equal(4, _backend.RayTracingSamples);

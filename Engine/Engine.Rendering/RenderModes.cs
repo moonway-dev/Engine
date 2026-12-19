@@ -7,6 +7,20 @@ public enum GlobalIlluminationMode
     RayTraced,
 }
 
+public enum AmbientOcclusionMode
+{
+    Off,
+    ScreenSpace,
+    RayTraced,
+}
+
+public enum ReflectionMode
+{
+    Off,
+    ScreenSpace,
+    RayTraced,
+}
+
 public enum ShadowMode
 {
     Off,

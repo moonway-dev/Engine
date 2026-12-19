@@ -242,6 +242,64 @@ public struct SsgiData
 }
 
 [StructLayout(LayoutKind.Sequential)]
+public struct SsaoData
+{
+    public Matrix4x4 ViewProjection;
+    public Matrix4x4 InverseViewProjection;
+    public Vector4 CameraPositionAndRadius;
+    public Vector4 ExtentSamplesFrame;
+
+    public static int SizeInBytes => Marshal.SizeOf<SsaoData>();
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct RtAoData
+{
+    public Vector4 RadiusSamplesIntensityFrame;
+
+    public static int SizeInBytes => Marshal.SizeOf<RtAoData>();
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct AoTemporalConstants
+{
+    public uint Width;
+    public uint Height;
+    public uint Flags;
+    public float HistoryWeight;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct AoSpatialConstants
+{
+    public uint Width;
+    public uint Height;
+    public uint StepWidth;
+    public float NormalPower;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct AoCompositeConstants
+{
+    public uint Width;
+    public uint Height;
+    public float Intensity;
+    public uint Enabled;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct SsrData
+{
+    public Matrix4x4 ViewProjection;
+    public Matrix4x4 InverseViewProjection;
+    public Vector4 CameraPositionAndMaxDistance;
+    public Vector4 ExtentStepsThickness;
+    public Vector4 IntensityRoughness;
+
+    public static int SizeInBytes => Marshal.SizeOf<SsrData>();
+}
+
+[StructLayout(LayoutKind.Sequential)]
 public struct GiCompositeConstants
 {
     public uint Width;
