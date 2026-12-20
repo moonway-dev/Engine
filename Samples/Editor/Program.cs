@@ -23,9 +23,15 @@ namespace Editor;
 
 internal static class Program
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool FreeConsole();
+
     internal static int Main(string[] args)
     {
         SampleOptions options = SampleOptions.Parse(args);
+        if (options.NoConsole && OperatingSystem.IsWindows())
+            FreeConsole();
         if (options.Build)
             return BuildGame(options);
         string projectRoot;
@@ -238,6 +244,7 @@ internal sealed class SampleOptions
     public bool Validation { get; private set; }
 
     public bool Editor { get; private set; }
+    public bool NoConsole { get; private set; }
     public bool Build { get; private set; }
     public string? BuildMode { get; private set; }
     public string? BuildConfiguration { get; private set; }
@@ -284,6 +291,9 @@ internal sealed class SampleOptions
                     break;
                 case "--editor":
                     options.Editor = true;
+                    break;
+                case "--no-console":
+                    options.NoConsole = true;
                     break;
                 case "--build":
                     options.Build = true;

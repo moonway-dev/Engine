@@ -22,6 +22,9 @@
     <PackageVersion Include="StbImageSharp" Version="2.30.15" />
     <PackageVersion Include="ImGui.NET" Version="1.91.6.1" />
     <PackageVersion Include="Avalonia" Version="11.2.5" />
+    <PackageVersion Include="Tmds.DBus.Protocol" Version="0.21.3" />
+    <PackageVersion Include="Avalonia.Desktop" Version="11.2.5" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="11.2.5" />
     <PackageVersion Include="Avalonia.Fonts.Inter" Version="11.2.5" />
     <PackageVersion Include="Avalonia.Headless" Version="11.2.5" />
     <PackageVersion Include="Avalonia.Headless.XUnit" Version="11.2.5" />

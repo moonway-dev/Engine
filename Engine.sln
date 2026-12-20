@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -71,7 +71,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Engine.Animation", "Engine\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Engine.Tests.Animation", "Tests\Engine.Tests.Animation\Engine.Tests.Animation.csproj", "{A31B9B5E-6B35-40F2-B422-36748F95B68C}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Launcher", "Launcher\Launcher.csproj", "{D8F4A728-CC2E-4F22-98B0-2AC679247B19}"
+EndProject
 Global
+	GlobalSection(EngineVersion) = preSolution
+		Version = 2.7.3
+	EndGlobalSection
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
@@ -80,6 +85,10 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D8F4A728-CC2E-4F22-98B0-2AC679247B19}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D8F4A728-CC2E-4F22-98B0-2AC679247B19}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D8F4A728-CC2E-4F22-98B0-2AC679247B19}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D8F4A728-CC2E-4F22-98B0-2AC679247B19}.Release|Any CPU.Build.0 = Release|Any CPU
 		{E2021280-9C3F-48CE-9E54-15998880FE08}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{E2021280-9C3F-48CE-9E54-15998880FE08}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{E2021280-9C3F-48CE-9E54-15998880FE08}.Release|Any CPU.ActiveCfg = Release|Any CPU
