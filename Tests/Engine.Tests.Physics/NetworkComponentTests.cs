@@ -1,15 +1,52 @@
 using Engine.Mathematics;
 using Engine.Scene;
+using System.Text;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Xunit;
 
 namespace Engine.Tests.Physics;
+
+internal sealed class NetworkDepthProbe
+{
+    public NetworkDepthProbe? Child;
+}
+
+[JsonSourceGenerationOptions(IncludeFields = true, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(NetworkDepthProbe))]
+internal partial class NetworkTestJsonContext : JsonSerializerContext;
 
 public sealed class NetworkComponentTests
 {
     private sealed record TestCommand(int Direction, string Username);
     private sealed record OtherCommand(int Direction, string Username);
     private sealed record TestState(string Username, float Speed);
+
+    [Fact]
+    public void GeneratedNetworkMetadataPreservesEnvelopeDepthAndWireFormat()
+    {
+        var value = new NetworkDepthProbe { Child = new() };
+        string Envelope(int payloadDepth) => "{\"Type\":\"" + typeof(NetworkDepthProbe).FullName + "\",\"Value\":"
+            + string.Concat(Enumerable.Repeat("{\"Child\":", payloadDepth - 1)) + "{}" + new string('}', payloadDepth);
+        byte[] accepted = Encoding.UTF8.GetBytes(Envelope(15));
+        byte[] rejected = Encoding.UTF8.GetBytes(Envelope(16));
+        byte[] before = NetworkData.Serialize(value);
+        NetworkDepthProbe deep = new();
+        for (int i = 1; i < 15; i++) deep = new() { Child = deep };
+        byte[] deepBefore = NetworkData.Serialize(deep);
+        Assert.Throws<System.Text.Json.JsonException>(() => NetworkData.Serialize(new NetworkDepthProbe { Child = deep }));
+        Assert.True(NetworkData.TryDeserialize(accepted, out NetworkDepthProbe? _));
+        Assert.False(NetworkData.TryDeserialize(rejected, out NetworkDepthProbe? _));
+        NetworkData.RegisterTypeInfo(NetworkTestJsonContext.Default.NetworkDepthProbe);
+        Assert.Equal(before, NetworkData.Serialize(value));
+        Assert.Equal(deepBefore, NetworkData.Serialize(deep));
+        Assert.True(Record.Exception(() => NetworkData.Serialize(new NetworkDepthProbe { Child = deep }))
+            is System.Text.Json.JsonException or InvalidOperationException);
+        Assert.True(NetworkData.TryDeserialize(accepted, out NetworkDepthProbe? _));
+        Assert.False(NetworkData.TryDeserialize(rejected, out NetworkDepthProbe? _));
+        Assert.True(NetworkData.TryDeserialize(before, out NetworkDepthProbe? decoded));
+        Assert.NotNull(decoded!.Child);
+    }
 
     [Theory]
     [InlineData(NetworkMode.Offline, false, false, false, false)]

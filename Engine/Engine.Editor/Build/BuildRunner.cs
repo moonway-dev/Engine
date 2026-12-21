@@ -8,6 +8,8 @@ namespace Engine.Editor.Build;
 
 public sealed class BuildRunner
 {
+    internal const int ProgressStepCount = 7;
+
     private static readonly string PlayerCsprojRelative = Path.Combine("Player", "EnginePlayer", "EnginePlayer.csproj");
     private static readonly string ShaderSourceRelative = Path.Combine("Samples", "Editor", "Shaders");
     private static readonly string UiShaderSourceRelative = Path.Combine("Engine", "Engine.UI", "Shaders");
@@ -28,20 +30,29 @@ public sealed class BuildRunner
         Log($"building '{_request.Profile.ProductName}' v{_request.Profile.Version} [{_request.Profile.Platform}/{_request.Profile.Mode}/{_request.Profile.Configuration}]");
         try
         {
+            _request.Progress?.Invoke(0, "Validating");
             string enginePlayerCsproj = Validate();
+            _request.Progress?.Invoke(1, "Preparing output");
             string outputRoot = PrepareOutput();
             string uiShaderDirectory = Path.Combine(Path.GetFullPath(_request.EngineRoot), UiShaderSourceRelative);
+            _request.Progress?.Invoke(2, "Warming shaders");
             string shaderDirectory = WarmShaders(uiShaderDirectory);
+            _request.Progress?.Invoke(3, "Bundling assets");
             Dictionary<string, byte[]> entries = BundleStep(shaderDirectory, uiShaderDirectory);
+            _request.Progress?.Invoke(4, "Packing assets");
             string keyHex = ResolvePackKey();
             byte[] packKey = PackCrypto.ParseKeyHex(keyHex);
             (int entryCount, int chunkCount, long packedBytes) = WritePacks(outputRoot, entries, packKey);
+            _request.Progress?.Invoke(5, "Publishing runtime");
             string executable = PublishStep(enginePlayerCsproj, outputRoot, keyHex, entries);
             if (_errors.Count > 0)
                 return Finish(total, outputRoot, string.Empty, success: false);
+            _request.Progress?.Invoke(6, "Finalizing build");
             CopyPlugins(outputRoot);
             FinalizeReport(outputRoot, executable, entryCount, chunkCount, packedBytes, entries);
-            return Finish(total, outputRoot, executable, success: true);
+            BuildReport report = Finish(total, outputRoot, executable, success: true);
+            _request.Progress?.Invoke(ProgressStepCount, "Build complete");
+            return report;
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -330,11 +341,16 @@ public sealed class BuildRunner
                 {
                     if (Directory.Exists(scriptsRoot))
                         arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
-                    List<string> networkTypes = Engine.Scripting.ScriptCompiler.FindNetworkTypes(scriptsRoot, plugins);
+                    var (networkTypes, sceneTypes) = Engine.Scripting.ScriptCompiler.FindAotJsonTypes(scriptsRoot, plugins, assemblyName);
                     if (networkTypes.Count > 0)
                     {
                         File.WriteAllText(Path.Combine(generatedRoot, "GameNetworkJsonContext.g.cs"), AssetBundler.GenerateNetworkJsonContext(networkTypes));
-                        Log($"aot: {networkTypes.Count} network record type(s) registered for JSON");
+                        Log($"aot: {networkTypes.Count} network type(s) registered for JSON");
+                    }
+                    if (sceneTypes.Count > 0)
+                    {
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameSceneJsonContext.g.cs"), AssetBundler.GenerateGameJsonContext(sceneTypes, network: false));
+                        Log($"aot: {sceneTypes.Count} script scene type(s) registered for JSON");
                     }
                     int uiCount = NativeAotUiDocuments.Generate(entries, generatedRoot);
                     if (uiCount > 0)

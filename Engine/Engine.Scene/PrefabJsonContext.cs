@@ -10,5 +10,5 @@ namespace Engine.Scene;
 [JsonSerializable(typeof(Quaternion))]
 internal sealed partial class PrefabJsonContext : JsonSerializerContext
 {
-    internal static PrefabJsonContext Instance { get; } = new(new JsonSerializerOptions(SceneSerializer.JsonOptions));
+    internal static PrefabJsonContext Instance { get; } = new(new JsonSerializerOptions(SceneSnapshotJsonContext.Snapshot.Options));
 }

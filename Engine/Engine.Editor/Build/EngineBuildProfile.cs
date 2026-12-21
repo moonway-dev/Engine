@@ -28,6 +28,7 @@ public sealed class BuildRequest
     // Backend the editor is currently rendering with; used when the profile requests "auto".
     public GraphicsBackend EditorBackend { get; init; } = GraphicsBackend.Null;
     public Action<string>? Log { get; init; }
+    internal Action<int, string>? Progress { get; init; }
 }
 
 public sealed class BuildStepReport

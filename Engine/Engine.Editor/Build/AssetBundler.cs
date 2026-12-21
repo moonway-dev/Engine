@@ -168,20 +168,26 @@ public static class AssetBundler
         return builder.ToString();
     }
 
-    public static string GenerateNetworkJsonContext(List<string> typeNames)
+    public static string GenerateNetworkJsonContext(List<string> typeNames) => GenerateGameJsonContext(typeNames, network: true);
+
+    public static string GenerateGameJsonContext(IReadOnlyList<string> typeNames, bool network)
     {
         System.Text.StringBuilder builder = new();
         builder.AppendLine("using System.Runtime.CompilerServices;");
         builder.AppendLine("using System.Text.Json.Serialization;");
         builder.AppendLine("namespace EngineGenerated;");
-        foreach (string type in typeNames) builder.AppendLine($"[JsonSerializable(typeof({type}))]");
-        builder.AppendLine("[JsonSourceGenerationOptions(IncludeFields = true, MaxDepth = 16, GenerationMode = JsonSourceGenerationMode.Metadata)]");
-        builder.AppendLine("internal partial class GameNetworkJsonContext : JsonSerializerContext");
+        for (int i = 0; i < typeNames.Count; i++)
+            builder.AppendLine($"[JsonSerializable(typeof({typeNames[i]}), TypeInfoPropertyName = \"RegisteredType{i}\")]");
+        builder.AppendLine(network
+            ? "[JsonSourceGenerationOptions(IncludeFields = true, MaxDepth = 16, GenerationMode = JsonSourceGenerationMode.Metadata)]"
+            : "[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UseStringEnumConverter = true, Converters = new[] { typeof(global::Engine.Mathematics.MathJsonConverterFactory) }, GenerationMode = JsonSourceGenerationMode.Metadata)]");
+        builder.AppendLine($"internal partial class Game{(network ? "Network" : "Scene")}JsonContext : JsonSerializerContext");
         builder.AppendLine("{");
         builder.AppendLine("    [ModuleInitializer]");
-        builder.AppendLine("    internal static void Register() ");
+        builder.AppendLine("    internal static void Register()");
         builder.AppendLine("    {");
-        foreach (string type in typeNames) builder.AppendLine($"        Engine.Scene.NetworkData.RegisterTypeInfo(Default.GetTypeInfo(typeof({type}))!);");
+        for (int i = 0; i < typeNames.Count; i++)
+            builder.AppendLine($"        global::Engine.Scene.{(network ? "NetworkData.RegisterTypeInfo" : "SceneSerializer.RegisterJsonTypeInfo")}(Default.RegisteredType{i});");
         builder.AppendLine("    }");
         builder.AppendLine("}");
         return builder.ToString();

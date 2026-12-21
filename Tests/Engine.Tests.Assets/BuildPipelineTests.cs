@@ -52,6 +52,22 @@ public sealed class BuildPipelineTests : IDisposable
         WriteFile("Shaders/PBR.slang", "void vsMain() {}\n");
     }
 
+    [Fact]
+    public void FailedBuildDoesNotReportCompletedProgress()
+    {
+        List<(int Steps, string Stage)> progress = [];
+        BuildRunner runner = new(new BuildRequest
+        {
+            ProjectRoot = _root,
+            EngineRoot = _root,
+            Profile = new EngineBuildProfile(),
+            Progress = (steps, stage) => progress.Add((steps, stage)),
+        });
+
+        Assert.False(runner.Run().Success);
+        Assert.Equal((0, "Validating"), Assert.Single(progress));
+    }
+
     public void Dispose()
     {
         try

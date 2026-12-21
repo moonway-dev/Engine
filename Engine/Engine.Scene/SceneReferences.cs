@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections;
 using System.Reflection;
 using System.Text.Json;
@@ -249,8 +250,11 @@ internal static class SceneReferenceRemapper
 
     public static JsonElement RemapJson(JsonElement value, SceneReferenceKind kind, SceneReferenceMap map)
     {
-        object? remapped = RemapJsonValue(value, kind, map);
-        return JsonSerializer.SerializeToElement(remapped, SceneSnapshotJsonContext.Default.Object);
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+            WriteRemappedJson(writer, value, kind, map);
+        using JsonDocument document = JsonDocument.Parse(buffer.WrittenMemory);
+        return document.RootElement.Clone();
     }
 
     private static object? RemapValue(object? value, Type type, SceneReferenceKind kind, SceneReferenceMap map)
@@ -287,63 +291,39 @@ internal static class SceneReferenceRemapper
         return value;
     }
 
-    private static object? RemapJsonValue(JsonElement value, SceneReferenceKind kind, SceneReferenceMap map)
+    private static void WriteRemappedJson(Utf8JsonWriter writer, JsonElement value, SceneReferenceKind kind, SceneReferenceMap map)
     {
         switch (value.ValueKind)
         {
-            case JsonValueKind.Null:
-            case JsonValueKind.Undefined:
-                return null;
-            case JsonValueKind.String:
-                string? text = value.GetString();
-                if (Guid.TryParse(text, out Guid id))
-                {
-                    Guid remapped = kind == SceneReferenceKind.Entity ? map.RemapEntity(id) : map.RemapComponent(id);
-                    return remapped;
-                }
-                return text;
+            case JsonValueKind.String when Guid.TryParse(value.GetString(), out Guid id):
+                writer.WriteStringValue(kind == SceneReferenceKind.Entity ? map.RemapEntity(id) : map.RemapComponent(id));
+                break;
             case JsonValueKind.Array:
-                return value.EnumerateArray().Select(element => RemapJsonValue(element, kind, map)).ToArray();
+                writer.WriteStartArray();
+                foreach (JsonElement element in value.EnumerateArray())
+                    WriteRemappedJson(writer, element, kind, map);
+                writer.WriteEndArray();
+                break;
             case JsonValueKind.Object:
-            {
-                Dictionary<string, object?> result = [];
+                writer.WriteStartObject();
                 foreach (JsonProperty property in value.EnumerateObject())
-                    result[property.Name] = property.Name.Equals("id", StringComparison.OrdinalIgnoreCase)
-                        ? RemapJsonValue(property.Value, kind, map)
-                        : CloneJsonValue(property.Value);
-                return result;
-            }
-            case JsonValueKind.True:
-                return true;
-            case JsonValueKind.False:
-                return false;
-            case JsonValueKind.Number:
-                if (value.TryGetInt64(out long integer))
-                    return integer;
-                if (value.TryGetDecimal(out decimal number))
-                    return number;
-                return value.GetDouble();
+                {
+                    if (property.Name.Equals("id", StringComparison.OrdinalIgnoreCase))
+                    {
+                        writer.WritePropertyName(property.Name);
+                        WriteRemappedJson(writer, property.Value, kind, map);
+                    }
+                    else
+                        property.WriteTo(writer);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Undefined:
+                writer.WriteNullValue();
+                break;
             default:
-                return value.GetRawText();
+                value.WriteTo(writer);
+                break;
         }
-    }
-
-    private static object? CloneJsonValue(JsonElement value)
-    {
-        return value.ValueKind switch
-        {
-            JsonValueKind.Null or JsonValueKind.Undefined => null,
-            JsonValueKind.String => value.GetString(),
-            JsonValueKind.Array => value.EnumerateArray().Select(CloneJsonValue).ToArray(),
-            JsonValueKind.Object => value.EnumerateObject().ToDictionary(
-                property => property.Name,
-                property => CloneJsonValue(property.Value)),
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Number when value.TryGetInt64(out long integer) => integer,
-            JsonValueKind.Number when value.TryGetDecimal(out decimal number) => number,
-            JsonValueKind.Number => value.GetDouble(),
-            _ => value.GetRawText(),
-        };
     }
 }

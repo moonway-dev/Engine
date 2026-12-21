@@ -2,23 +2,30 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Buffers;
 
 namespace Engine.Scene;
 
 public static class NetworkData
 {
+    private const int MaxDepth = 16;
     private static readonly ConcurrentDictionary<Type, JsonTypeInfo> RegisteredTypes = new();
     public static void RegisterTypeInfo(JsonTypeInfo typeInfo)
     {
         ArgumentNullException.ThrowIfNull(typeInfo);
         RegisteredTypes[typeInfo.Type] = typeInfo;
     }
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions? ReflectionOptions = JsonSerializer.IsReflectionEnabledByDefault ? CreateReflectionOptions() : null;
+
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only used when JSON reflection is enabled.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Only used when JSON reflection is enabled.")]
+    private static JsonSerializerOptions CreateReflectionOptions() => new()
     {
         IncludeFields = true,
-        MaxDepth = 16,
+        MaxDepth = MaxDepth,
         NumberHandling = JsonNumberHandling.Strict,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
     };
 
     private sealed record Envelope<T>(string Type, T Value);
@@ -26,9 +33,13 @@ public static class NetworkData
     public static byte[] Serialize<T>(T value)
     {
         if (!RegisteredTypes.TryGetValue(typeof(T), out JsonTypeInfo? typeInfo))
-            return JsonSerializer.SerializeToUtf8Bytes(new Envelope<T>(typeof(T).FullName ?? typeof(T).Name, value), Options);
+        {
+            if (ReflectionOptions is not { } options)
+                throw new NotSupportedException($"Network JSON metadata is missing for '{typeof(T)}'. Register its generated JsonTypeInfo with NetworkData.RegisterTypeInfo.");
+            return JsonSerializer.SerializeToUtf8Bytes(new Envelope<T>(typeof(T).FullName ?? typeof(T).Name, value), options.GetTypeInfo(typeof(Envelope<T>)));
+        }
         var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { MaxDepth = MaxDepth }))
         {
             writer.WriteStartObject();
             writer.WriteString("Type", typeof(T).FullName ?? typeof(T).Name);
@@ -47,7 +58,7 @@ public static class NetworkData
         {
             if (RegisteredTypes.TryGetValue(typeof(T), out JsonTypeInfo? typeInfo))
             {
-                using JsonDocument document = JsonDocument.Parse(data);
+                using JsonDocument document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = MaxDepth });
                 JsonElement root = document.RootElement;
                 if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("Type", out JsonElement type) || type.ValueKind != JsonValueKind.String
                     || type.GetString() != (typeof(T).FullName ?? typeof(T).Name) || !root.TryGetProperty("Value", out JsonElement element)) return false;
@@ -56,7 +67,8 @@ public static class NetworkData
                 value = typed;
                 return true;
             }
-            Envelope<T>? result = JsonSerializer.Deserialize<Envelope<T>>(data.Span, Options);
+            if (ReflectionOptions is not { } options) return false;
+            var result = (Envelope<T>?)JsonSerializer.Deserialize(data.Span, options.GetTypeInfo(typeof(Envelope<T>)));
             if (result is null || result.Type != (typeof(T).FullName ?? typeof(T).Name) || result.Value is null) return false;
             value = result.Value;
             return true;

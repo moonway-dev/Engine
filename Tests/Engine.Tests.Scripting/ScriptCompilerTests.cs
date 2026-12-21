@@ -1,6 +1,7 @@
 namespace Engine.Tests.Scripting;
 
 using System.Reflection;
+using System.Text.Json.Serialization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Engine.Core;
@@ -9,6 +10,16 @@ using Engine.Scene;
 using SceneModel = Engine.Scene.Scene;
 using Engine.Scripting;
 using Xunit;
+
+internal sealed record ScriptSceneProbe([property: JsonPropertyName("value")] int Value);
+
+internal sealed class ScriptFieldProbe
+{
+    public ScriptSceneProbe? Field;
+}
+
+[JsonSerializable(typeof(ScriptSceneProbe))]
+internal partial class ScriptSceneTestJsonContext : JsonSerializerContext;
 
 public sealed class ScriptCompilerTests : IDisposable
 {
@@ -57,6 +68,115 @@ public sealed class ScriptCompilerTests : IDisposable
         {
             result.LoadContext?.Unload();
         }
+    }
+
+    [Fact]
+    public void FindAotJsonTypes_FindsMethodGroupsAndConstructedNestedTypesAcrossAssemblies()
+    {
+        string scripts = Directory.CreateDirectory(Path.Combine(_root, "Scripts")).FullName;
+        string dll = Path.Combine(_root, "ContractProbe.dll");
+        var compilation = CSharpCompilation.Create("ContractProbe", [CSharpSyntaxTree.ParseText("""
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("PackagedGame")]
+            namespace ContractProbe;
+            public class Outer<T> { public class Payload { public T Value { get; set; } } }
+            internal class FriendPayload { }
+            """)], [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)], new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var emit = compilation.Emit(dll);
+        Assert.True(emit.Success, string.Join(" | ", emit.Diagnostics));
+        File.WriteAllText(Path.Combine(scripts, "Probe.cs"), """
+            namespace Game;
+            public enum Phase { Waiting }
+            public sealed class Probe : ScriptBehaviour
+            {
+                public List<Phase?> Phases = new();
+                public List<AssetReference> Assets = new();
+                public Action<int> Bind(NetworkIdentity identity) => identity.SetState;
+                public void Use()
+                {
+                    NetworkData.Serialize(new ContractProbe.Outer<string>.Payload());
+                    NetworkData.Serialize(new ContractProbe.FriendPayload());
+                }
+            }
+            """);
+        var (networkTypes, sceneTypes) = ScriptCompiler.FindAotJsonTypes(scripts, [dll], "PackagedGame");
+        Assert.Equal(["global::ContractProbe.FriendPayload", "global::ContractProbe.Outer<string>.Payload", "int"], networkTypes);
+        Assert.Contains("global::System.Collections.Generic.List<global::Game.Phase?>", sceneTypes);
+        Assert.Contains("global::System.Collections.Generic.List<global::Engine.Scene.AssetReference>", sceneTypes);
+    }
+
+    [Fact]
+    public void FindAotJsonTypes_IncludesRegisteredSceneTypesAndTheirScriptCollections()
+    {
+        File.WriteAllText(Path.Combine(_root, "Probe.cs"), """
+            public sealed class Station { public List<Track> Tracks { get; set; } = []; }
+            public sealed class Track { public string Title { get; set; } = ""; }
+            public sealed class Unregistered { }
+            public sealed class Probe : ScriptBehaviour
+            {
+                static Probe()
+                {
+                    SceneSerializer.RegisterSupportedType(typeof(Station));
+                    SceneSerializer.RegisterSupportedType(typeof(Track));
+                }
+                public List<Station> Stations = [];
+                public Track Selected { get; set; } = new();
+                public List<Unregistered> Transient = [];
+            }
+            """);
+
+        var (_, sceneTypes) = ScriptCompiler.FindAotJsonTypes(_root, []);
+        Assert.Equal(["global::System.Collections.Generic.List<global::Station>", "global::Track"], sceneTypes);
+    }
+
+    [Theory]
+    [InlineData("class Probe<T> { void Use() => NetworkData.Serialize(default(T[])); }")]
+    [InlineData("class Probe<T> { public class Payload { } void Use() => NetworkData.Serialize(new Payload()); }")]
+    [InlineData("class Probe { private class Payload { } void Use() => NetworkData.Serialize(new Payload()); }")]
+    public void FindNetworkTypes_DiagnosesPayloadsThatCannotBeGenerated(string source)
+    {
+        File.WriteAllText(Path.Combine(_root, "Probe.cs"), source);
+        Assert.Contains("closed and accessible", Assert.Throws<InvalidOperationException>(() => ScriptCompiler.FindNetworkTypes(_root, [])).Message);
+    }
+
+    [Fact]
+    public void SceneSerialization_UsesRegisteredMetadataForScriptFields()
+    {
+        var typeInfo = ScriptSceneTestJsonContext.Default.ScriptSceneProbe;
+        SceneSerializer.RegisterSupportedType(typeInfo.Type);
+        SceneSerializer.RegisterJsonTypeInfo(typeInfo);
+        var script = new Script { Instance = new ScriptFieldProbe { Field = new ScriptSceneProbe(7) } };
+        var properties = SceneSerializer.CaptureProperties(script, out _)!;
+        Assert.Equal(7, properties[nameof(ScriptFieldProbe.Field)].GetProperty("value").GetInt32());
+        var restored = new ScriptFieldProbe();
+        SceneSerializer.ApplyInstanceProperties(restored, properties);
+        Assert.Equal(new ScriptSceneProbe(7), restored.Field);
+    }
+
+    [Fact]
+    public void SceneSerialization_HasGeneratedMetadataForPostProcessSteps()
+    {
+        var stack = new Engine.Rendering.PostProcessStack { Steps = [new PostProcessStep()] };
+        var properties = SceneSerializer.CaptureProperties(stack, out _)!;
+        Assert.Single(properties[nameof(stack.Steps)].EnumerateArray());
+        var restored = new Engine.Rendering.PostProcessStack();
+        SceneSerializer.ApplyProperties(restored, properties);
+        Assert.Single(restored.Steps);
+        Assert.NotNull(SceneSnapshotJsonContext.Snapshot.GetTypeInfo(typeof(List<PostProcessStep>)));
+    }
+
+    [Fact]
+    public void PrefabRemap_PreservesJsonNumbersAndOnlyRemapsReferenceSlots()
+    {
+        Guid source = Guid.NewGuid();
+        Guid target = Guid.NewGuid();
+        const string number = "1.2345678901234567890123456789012345e+999";
+        using var document = System.Text.Json.JsonDocument.Parse($$"""["{{source}}", {{number}}, {"id":"{{source}}","untouched":["{{source}}",{{number}}]}]""");
+        var remapped = SceneReferenceRemapper.RemapJson(document.RootElement, SceneReferenceKind.Entity, new SceneReferenceMap(new Dictionary<Guid, Guid> { [source] = target }, new Dictionary<Guid, Guid>()));
+        Assert.Equal(target, remapped[0].GetGuid());
+        Assert.Equal(number, remapped[1].GetRawText());
+        Assert.Equal(target, remapped[2].GetProperty("id").GetGuid());
+        Assert.Equal(source, remapped[2].GetProperty("untouched")[0].GetGuid());
+        Assert.Equal(number, remapped[2].GetProperty("untouched")[1].GetRawText());
     }
 
     [Theory]

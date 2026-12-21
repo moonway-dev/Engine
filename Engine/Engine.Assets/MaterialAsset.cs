@@ -1,8 +1,7 @@
-using Camera = Engine.Rendering.Camera;
-using Light = Engine.Rendering.Light;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Text.Json;
-using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Engine.Mathematics;
 using Engine.Rendering;
 using Engine.Scene;
@@ -30,7 +29,7 @@ public sealed class MaterialAsset
     {
         if (Overrides.TryGetValue(name, out JsonElement element))
         {
-            value = element.Deserialize<T>(MaterialSchema.JsonOptions);
+            value = (T?)element.Deserialize(MaterialSchema.JsonOptions.GetTypeInfo(typeof(T)));
             return true;
         }
         value = default;
@@ -39,7 +38,8 @@ public sealed class MaterialAsset
 
     public void SetOverride<T>(string name, T value)
     {
-        JsonElement element = JsonSerializer.SerializeToElement(value, MaterialSchema.JsonOptions);
+        Type type = typeof(T) == typeof(object) && value is not null ? value.GetType() : typeof(T);
+        JsonElement element = JsonSerializer.SerializeToElement(value, MaterialSchema.JsonOptions.GetTypeInfo(type));
         MaterialSchema.Apply(new MaterialProperties(), new Dictionary<string, JsonElement> { [name] = element });
         Overrides[name] = element;
     }
@@ -75,7 +75,7 @@ public static class MaterialSchema
             if (property.PropertyType == typeof(AssetReference) && element.ValueKind == JsonValueKind.Null)
                 value = AssetReference.Empty;
             else
-                value = element.Deserialize(property.PropertyType, JsonOptions);
+                value = element.Deserialize(MaterialAssetJsonContext.Default.GetTypeInfo(property.PropertyType)!);
             if (value is null || !IsValid(value))
                 throw new InvalidDataException($"Invalid material property '{name}'.");
             property.SetValue(result, value);
@@ -103,17 +103,14 @@ public static class MaterialSchema
         TextureChannel channel => Enum.IsDefined(channel),
         _ => true,
     };
-    private static JsonSerializerOptions CreateOptions()
-    {
-        JsonSerializerOptions options = new()
-        {
-            WriteIndented = true,
-            IncludeFields = true,
-            IgnoreReadOnlyProperties = true,
-            PropertyNameCaseInsensitive = true,
-        };
-        options.Converters.Add(new JsonStringEnumConverter<TextureChannel>());
-        return options;
-    }
+    private static JsonSerializerOptions CreateOptions() => JsonSerializer.IsReflectionEnabledByDefault
+        ? CreateReflectionOptions()
+        : MaterialAssetJsonContext.Default.Options;
 
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only used when JSON reflection is enabled.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Only used when JSON reflection is enabled.")]
+    private static JsonSerializerOptions CreateReflectionOptions() => new(MaterialAssetJsonContext.Default.Options)
+    {
+        TypeInfoResolver = JsonTypeInfoResolver.Combine(MaterialAssetJsonContext.Default, new DefaultJsonTypeInfoResolver()),
+    };
 }

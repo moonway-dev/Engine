@@ -14,11 +14,6 @@ public static class SceneSerializer
     private static readonly ConcurrentDictionary<Type, JsonTypeInfo> RegisteredJsonTypes = new();
     public const int CurrentVersion = 2;
 
-    static SceneSerializer()
-    {
-        RegisterJsonTypeInfo(SceneSnapshotJsonContext.Snapshot.GetTypeInfo(typeof(List<AssetReference>))!);
-    }
-
     private static readonly HashSet<Type> SupportedPropertyTypes =
     [
         typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort),
@@ -42,15 +37,15 @@ public static class SceneSerializer
         RegisteredJsonTypes[typeInfo.Type] = typeInfo;
     }
 
-    internal static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly JsonSerializerOptions? ReflectionJsonOptions =
+        JsonSerializer.IsReflectionEnabledByDefault ? CreateReflectionJsonOptions() : null;
+
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Only used when JSON reflection is enabled.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Only used when JSON reflection is enabled.")]
+    private static JsonSerializerOptions CreateReflectionJsonOptions() => new(SceneSnapshotJsonContext.Snapshot.Options)
     {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { MathJsonConverterFactory.Instance, new JsonStringEnumConverter() },
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        Converters = { new JsonStringEnumConverter() },
     };
 
     public static void Save(Scene scene, string path)
@@ -260,7 +255,7 @@ public static class SceneSerializer
                     exception.InnerException ?? exception);
             }
             properties ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            properties[field.Name] = JsonSerializer.SerializeToElement(value, field.FieldType, JsonOptions);
+            properties[field.Name] = SerializePropertyValue(value, field.FieldType);
             SceneReferenceKind? referenceKind = SceneReferenceRemapper.GetReferenceKind(field.FieldType);
             if (referenceKind is not null)
             {
@@ -485,10 +480,36 @@ public static class SceneSerializer
         return false;
     }
 
-    private static JsonElement SerializePropertyValue(object? value, Type type) =>
+    private static JsonTypeInfo? GetPropertyTypeInfo(Type type) =>
         RegisteredJsonTypes.TryGetValue(type, out JsonTypeInfo? typeInfo)
-            ? JsonSerializer.SerializeToElement(value, typeInfo)
-            : JsonSerializer.SerializeToElement(value, type, JsonOptions);
+            ? typeInfo
+            : SceneSnapshotJsonContext.Snapshot.GetTypeInfo(Nullable.GetUnderlyingType(type) ?? type);
+
+    internal static JsonElement SerializePropertyValue(object? value, Type type)
+    {
+        if (value is null)
+            return JsonSerializer.SerializeToElement<object?>(null, SceneSnapshotJsonContext.Snapshot.Object);
+        if (value is JsonElement element)
+            return element.Clone();
+        if (type == typeof(object))
+            type = value.GetType();
+        if (GetPropertyTypeInfo(type) is { } typeInfo)
+            return JsonSerializer.SerializeToElement(value, typeInfo);
+        if (ReflectionJsonOptions is { } options)
+            return JsonSerializer.SerializeToElement(value, options.GetTypeInfo(type));
+        if (value is Enum enumeration)
+        {
+            string name = enumeration.ToString();
+            if (name.Length > 0 && name[0] is not ('-' or >= '0' and <= '9'))
+                return JsonSerializer.SerializeToElement(name, SceneSnapshotJsonContext.Snapshot.String);
+            using JsonDocument document = JsonDocument.Parse(name);
+            return document.RootElement.Clone();
+        }
+        throw MissingPropertyTypeInfo(type);
+    }
+
+    private static NotSupportedException MissingPropertyTypeInfo(Type type) =>
+        new($"Scene JSON metadata is missing for '{type}'. Register its generated JsonTypeInfo with SceneSerializer.RegisterJsonTypeInfo.");
 
     private static object? DeserializeValue(JsonElement element, Type targetType)
     {
@@ -498,8 +519,8 @@ public static class SceneSerializer
                 return null;
             return Activator.CreateInstance(targetType);
         }
-        if (RegisteredJsonTypes.TryGetValue(targetType, out JsonTypeInfo? typeInfo))
-            return JsonSerializer.Deserialize(element.GetRawText(), typeInfo);
+        if (GetPropertyTypeInfo(targetType) is { } typeInfo)
+            return element.Deserialize(typeInfo);
         Type enumType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (enumType.IsEnum)
         {
@@ -513,6 +534,8 @@ public static class SceneSerializer
                 return value;
             throw new JsonException($"'{element.GetRawText()}' is not a valid {enumType.Name} value.");
         }
-        return JsonSerializer.Deserialize(element.GetRawText(), targetType, JsonOptions);
+        if (ReflectionJsonOptions is { } options)
+            return element.Deserialize(options.GetTypeInfo(targetType));
+        throw MissingPropertyTypeInfo(targetType);
     }
 }

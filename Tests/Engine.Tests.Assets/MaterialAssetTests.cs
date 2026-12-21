@@ -127,6 +127,10 @@ public sealed class MaterialAssetTests : IDisposable
         asset.SetOverride("EmissionColor", new Vector3(0.1f, 0.2f, 0.3f));
         asset.SetOverride("MetallicChannel", TextureChannel.B);
         asset.SetOverride<AssetReference?>("EmissionTexture", null);
+        Assert.Equal(2f, asset.Overrides["UvScale"].GetProperty("X").GetSingle());
+        Assert.Equal("B", asset.Overrides["MetallicChannel"].GetString());
+        Assert.Equal(new Vector3(0.1f, 0.2f, 0.3f), asset.GetOverride<Vector3>("EmissionColor"));
+        Assert.Equal(TextureChannel.B, asset.GetOverride<TextureChannel?>("MetallicChannel"));
         AssetReference reference = store.Create("test.material", asset);
         MaterialProperties properties = Store().Resolve(reference).Properties;
         Assert.Equal(new Vector2(2f, 3f), properties.UvScale);

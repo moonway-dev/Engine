@@ -47,31 +47,100 @@ public sealed class ScriptCompiler
     ];
 
     private static IReadOnlyList<MetadataReference>? _referenceCache;
-    public static List<string> FindNetworkTypes(string scriptsRoot, IReadOnlyList<string> libraries)
+    public static List<string> FindNetworkTypes(string scriptsRoot, IReadOnlyList<string> libraries) =>
+        FindAotJsonTypes(scriptsRoot, libraries).NetworkTypes;
+
+    public static (List<string> NetworkTypes, List<string> SceneTypes) FindAotJsonTypes(string scriptsRoot, IReadOnlyList<string> libraries, string assemblyName = "EnginePlayer")
     {
-        if (!Directory.Exists(scriptsRoot)) return [];
-        var trees = EnumerateScriptFiles(scriptsRoot).Select(file => CSharpSyntaxTree.ParseText(string.Join(Environment.NewLine, ImplicitUsings) + Environment.NewLine + File.ReadAllText(file), path: file)).ToArray();
+        if (!Directory.Exists(scriptsRoot)) return ([], []);
+        SyntaxTree[] trees = EnumerateScriptFiles(scriptsRoot).Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file), path: file)).ToArray();
         var references = BuildReferences().Concat(libraries.Where(path => ScriptLoadContext.GetManagedName(path) is not null).Select(path => MetadataReference.CreateFromFile(path)));
-        var compilation = CSharpCompilation.Create("NetworkTypeDiscovery", trees, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        HashSet<string> types = new(StringComparer.Ordinal);
-        foreach (var tree in trees)
+        var compilation = CSharpCompilation.Create(assemblyName, trees.Append(CSharpSyntaxTree.ParseText(string.Join(Environment.NewLine, ImplicitUsings))),
+            references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var networkTypes = new HashSet<string>(StringComparer.Ordinal);
+        var sceneTypes = new HashSet<string>(StringComparer.Ordinal);
+        SemanticModel[] models = trees.Select(tree => compilation.GetSemanticModel(tree)).ToArray();
+        var registeredSceneTypes = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (SemanticModel model in models)
         {
-            var model = compilation.GetSemanticModel(tree);
-            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            foreach (var invocation in model.SyntaxTree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
-                if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method || !method.IsGenericMethod || method.TypeArguments.Length != 1) continue;
-                string owner = method.ContainingType.ToDisplayString();
-                if (!((owner == "Engine.Scene.NetworkData" && (method.Name == "Serialize" || method.Name == "TryDeserialize"))
-                    || (owner == "Engine.Scene.NetworkIdentity" && (method.Name == "SetState" || method.Name == "TryGetState"))
-                    || (owner == "Engine.Scene.NetworkManager" && (method.Name == "SendCommand" || method.Name == "SendCommandAtTick" || method.Name == "SubscribeInput")))) continue;
-                ITypeSymbol type = method.TypeArguments[0];
-                if (type.TypeKind == TypeKind.TypeParameter || type.TypeKind == TypeKind.Error || type.IsAnonymousType)
-                    throw new InvalidOperationException($"Network type must be concrete for Native AOT: {invocation.GetLocation().GetLineSpan()}.");
-                types.Add(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+                if (invocation.ArgumentList.Arguments is [{ Expression: TypeOfExpressionSyntax typeOf }]
+                    && model.GetSymbolInfo(invocation).Symbol is IMethodSymbol { Name: nameof(SceneSerializer.RegisterSupportedType) } method
+                    && method.ContainingType.ToDisplayString() == "Engine.Scene.SceneSerializer"
+                    && model.GetTypeInfo(typeOf.Type).Type is { } registeredType)
+                    registeredSceneTypes.Add(registeredType);
             }
         }
-        return types.Order(StringComparer.Ordinal).ToList();
+        foreach (SemanticModel model in models)
+        {
+            foreach (SyntaxNode node in model.SyntaxTree.GetRoot().DescendantNodes())
+            {
+                if ((node is InvocationExpressionSyntax or SimpleNameSyntax)
+                    && model.GetSymbolInfo(node).Symbol is IMethodSymbol { IsGenericMethod: true, TypeArguments.Length: 1 } method
+                    && IsNetworkJsonMethod(method))
+                {
+                    ITypeSymbol type = method.TypeArguments[0];
+                    if (!CanGenerateJsonType(type, compilation))
+                        throw new InvalidOperationException($"Network type '{type}' must be closed and accessible to generated Native AOT JSON metadata: {node.GetLocation().GetLineSpan()}.");
+                    networkTypes.Add(JsonTypeName(type));
+                }
+                if (node is not ClassDeclarationSyntax declaration || model.GetDeclaredSymbol(declaration) is not INamedTypeSymbol script
+                    || !DerivesFromScriptBehaviour(declaration)) continue;
+                for (INamedTypeSymbol? current = script; current is not null; current = current.BaseType)
+                {
+                    foreach (ISymbol member in current.GetMembers())
+                    {
+                        if (member.IsStatic || member.DeclaredAccessibility != Accessibility.Public || member.GetAttributes().Any(attribute =>
+                            attribute.AttributeClass?.ToDisplayString() is "Engine.Scene.SceneIgnoreAttribute" or "System.Text.Json.Serialization.JsonIgnoreAttribute")) continue;
+                        ITypeSymbol? type = member switch
+                        {
+                            IFieldSymbol { IsReadOnly: false, IsConst: false } field => field.Type,
+                            IPropertySymbol { IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public, SetMethod.DeclaredAccessibility: Accessibility.Public } property => property.Type,
+                            _ => null,
+                        };
+                        if (type is not null && IsSceneJsonType(type, registeredSceneTypes) && CanGenerateJsonType(type, compilation)
+                            && (registeredSceneTypes.Contains(type) || type is IArrayTypeSymbol or INamedTypeSymbol { IsGenericType: true }))
+                            sceneTypes.Add(JsonTypeName(type));
+                    }
+                }
+            }
+        }
+        return (networkTypes.Order(StringComparer.Ordinal).ToList(), sceneTypes.Order(StringComparer.Ordinal).ToList());
     }
+
+    private static bool IsNetworkJsonMethod(IMethodSymbol method) => (method.ContainingType.ToDisplayString(), method.Name) switch
+    {
+        ("Engine.Scene.NetworkData", "Serialize" or "TryDeserialize") => true,
+        ("Engine.Scene.NetworkIdentity", "SetState" or "TryGetState") => true,
+        ("Engine.Scene.NetworkManager", "SendCommand" or "SendCommandAtTick" or "SubscribeInput") => true,
+        _ => false,
+    };
+
+    private static bool CanGenerateJsonType(ITypeSymbol type, Compilation compilation) => type switch
+    {
+        IArrayTypeSymbol array => CanGenerateJsonType(array.ElementType, compilation),
+        INamedTypeSymbol named => !named.IsAnonymousType && !named.IsUnboundGenericType && !named.IsFileLocal
+            && named.TypeKind != TypeKind.Error && compilation.IsSymbolAccessibleWithin(named, compilation.Assembly)
+            && named.TypeArguments.All(argument => CanGenerateJsonType(argument, compilation))
+            && (named.ContainingType is null || CanGenerateJsonType(named.ContainingType, compilation)),
+        _ => false,
+    };
+
+    private static bool IsSceneJsonType(ITypeSymbol type, HashSet<ITypeSymbol> registeredTypes) => type switch
+    {
+        _ when registeredTypes.Contains(type) => true,
+        IArrayTypeSymbol array => array.IsSZArray && IsSceneJsonType(array.ElementType, registeredTypes),
+        INamedTypeSymbol { IsGenericType: true } named => (named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+            || named.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.List<T>") && IsSceneJsonType(named.TypeArguments[0], registeredTypes),
+        _ => type.TypeKind == TypeKind.Enum || type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString() is
+            "bool" or "byte" or "sbyte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" or "float" or "double" or "decimal" or "string"
+            or "System.Guid" or "Engine.Mathematics.Vector2" or "Engine.Mathematics.Vector3" or "Engine.Mathematics.Vector4" or "Engine.Mathematics.Quaternion" or "Engine.Mathematics.Color"
+            or "Engine.Scene.AssetReference" or "Engine.Scene.EntityReference" or "Engine.Scene.ComponentReference" or "Engine.Scene.PostProcessStep" or "Engine.Scene.ShaderParameterValues"
+            or "Engine.Scene.InstanceGroupInstance" or "Engine.Rendering.MeshPart" or "Engine.Rendering.MaterialProperties",
+    };
+
+    private static string JsonTypeName(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     public ScriptCompilationResult Compile(string scriptsRoot) => Compile(scriptsRoot, assemblyOutput: null);
 

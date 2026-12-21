@@ -105,7 +105,7 @@ public sealed class PrefabAsset
             TargetKind = PrefabOverrideTarget.GameObject,
             SourceId = sourceObjectId,
             Property = property,
-            Value = JsonSerializer.SerializeToElement(value, SceneSerializer.JsonOptions),
+            Value = SceneSerializer.SerializePropertyValue(value, typeof(object)),
         });
     }
 
@@ -121,7 +121,7 @@ public sealed class PrefabAsset
             TargetKind = PrefabOverrideTarget.Component,
             SourceId = sourceComponentId,
             Property = property,
-            Value = JsonSerializer.SerializeToElement(value, SceneSerializer.JsonOptions),
+            Value = SceneSerializer.SerializePropertyValue(value, typeof(object)),
             ReferenceKind = GetOverrideReferenceKind(instanceRoot.Scene, instance, sourceComponentId, property),
         });
     }
@@ -403,7 +403,7 @@ public sealed class PrefabAsset
                 valueType = property.PropertyType;
             }
         }
-        return JsonSerializer.SerializeToElement(value, valueType, SceneSerializer.JsonOptions);
+        return SceneSerializer.SerializePropertyValue(value, valueType);
     }
 
     private static JsonElement ReadSnapshotValue(

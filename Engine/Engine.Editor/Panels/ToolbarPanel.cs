@@ -316,7 +316,9 @@ public sealed class ToolbarPanel
     }
 
     private bool _showBuildSettings;
-    private bool _buildRunning;
+    private volatile bool _buildRunning;
+    private volatile BuildProgress _buildProgress = new(0, "Ready");
+    private sealed record BuildProgress(int CompletedSteps, string Stage);
     private BuildRunner? _runner;
     private ProjectSettings? _projectSettings;
     private string? _projectSettingsPath;
@@ -407,6 +409,7 @@ public sealed class ToolbarPanel
         _buildError = null;
         _lastReport = null;
         _buildLog.Clear();
+        _buildProgress = new(0, "Validating");
         _buildRunning = true;
         SyncStartupScene(_projectSettings.Build);
         _projectSettings.Build.ProductName = _productName.Trim();
@@ -431,6 +434,7 @@ public sealed class ToolbarPanel
             Profile = buildProfile,
             EditorBackend = _editorBackend,
             Log = line => _buildLog.Enqueue(line),
+            Progress = (completedSteps, stage) => _buildProgress = new(completedSteps, stage),
         };
         _runner = new BuildRunner(request);
         Task.Run(() =>
@@ -666,11 +670,13 @@ public sealed class ToolbarPanel
             if (ImGui.Button("Open Folder") && output is not null)
                 Process.Start(new ProcessStartInfo("explorer.exe", $"\"{output}\"") { UseShellExecute = true });
             ImGui.EndDisabled();
-            if (_buildRunning)
-            {
-                ImGui.SameLine();
-                ImGui.TextDisabled("Building...");
-            }
+            bool running = _buildRunning;
+            BuildProgress progress = _buildProgress;
+            string progressText = running ? $"{progress.CompletedSteps}/{BuildRunner.ProgressStepCount} · {progress.Stage}"
+                : _lastReport?.Success is true ? "Build complete"
+                : _buildError is not null || _lastReport?.Success is false ? "Build failed" : "Ready";
+            ImGui.SameLine();
+            ImGui.ProgressBar((float)progress.CompletedSteps / BuildRunner.ProgressStepCount, new NumericsVector2(-1f, 0f), progressText);
             if (_buildError is not null)
             {
                 ImGui.PushStyleColor(ImGuiCol.Text, EditorTheme.Error);
