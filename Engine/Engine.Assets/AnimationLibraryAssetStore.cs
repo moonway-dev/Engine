@@ -141,12 +141,12 @@ public sealed class AnimationLibraryAssetStore
 
     private void UpdateDocument(string key, AnimationLibraryAsset asset)
     {
-        _documents[key] = new Document(asset.Clone(), JsonSerializer.Serialize(asset, AnimationLibraryAsset.JsonOptions), ++_revision);
+        _documents[key] = new Document(asset.Clone(), JsonSerializer.Serialize(asset, AnimationAssetJsonContext.Library.AnimationLibraryAsset), ++_revision);
     }
 
     private static AnimationLibraryAsset Deserialize(string content)
     {
-        AnimationLibraryAsset asset = JsonSerializer.Deserialize<AnimationLibraryAsset>(content, AnimationLibraryAsset.JsonOptions)
+        AnimationLibraryAsset asset = JsonSerializer.Deserialize(content, AnimationAssetJsonContext.Library.AnimationLibraryAsset)
             ?? throw new InvalidDataException("Animation library document is null.");
         asset.Validate();
         return asset;
@@ -158,7 +158,7 @@ public sealed class AnimationLibraryAssetStore
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(asset, AnimationLibraryAsset.JsonOptions));
+            File.WriteAllText(temporary, JsonSerializer.Serialize(asset, AnimationAssetJsonContext.Library.AnimationLibraryAsset));
             File.Move(temporary, path, true);
         }
         finally

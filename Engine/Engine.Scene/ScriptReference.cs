@@ -58,8 +58,8 @@ public static class ScriptReference
     private static Guid? IdOrNull(object? value) => GetId(value) is var id && id != Guid.Empty ? id : null;
 
     internal static JsonElement Serialize(object? value) => value is IList list
-        ? JsonSerializer.SerializeToElement(list.Cast<object?>().Select(IdOrNull).ToArray(), SceneSerializer.JsonOptions)
-        : JsonSerializer.SerializeToElement(IdOrNull(value), SceneSerializer.JsonOptions);
+        ? JsonSerializer.SerializeToElement(list.Cast<object?>().Select(IdOrNull).ToArray(), SceneSnapshotJsonContext.Default.NullableGuidArray)
+        : JsonSerializer.SerializeToElement(IdOrNull(value), SceneSnapshotJsonContext.Default.NullableGuid);
 
     private static Guid ReadId(JsonElement value)
     {

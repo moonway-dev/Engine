@@ -47,6 +47,31 @@ public sealed class ScriptCompiler
     ];
 
     private static IReadOnlyList<MetadataReference>? _referenceCache;
+    public static List<string> FindNetworkTypes(string scriptsRoot, IReadOnlyList<string> libraries)
+    {
+        if (!Directory.Exists(scriptsRoot)) return [];
+        var trees = EnumerateScriptFiles(scriptsRoot).Select(file => CSharpSyntaxTree.ParseText(string.Join(Environment.NewLine, ImplicitUsings) + Environment.NewLine + File.ReadAllText(file), path: file)).ToArray();
+        var references = BuildReferences().Concat(libraries.Where(path => ScriptLoadContext.GetManagedName(path) is not null).Select(path => MetadataReference.CreateFromFile(path)));
+        var compilation = CSharpCompilation.Create("NetworkTypeDiscovery", trees, references, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        HashSet<string> types = new(StringComparer.Ordinal);
+        foreach (var tree in trees)
+        {
+            var model = compilation.GetSemanticModel(tree);
+            foreach (var invocation in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method || !method.IsGenericMethod || method.TypeArguments.Length != 1) continue;
+                string owner = method.ContainingType.ToDisplayString();
+                if (!((owner == "Engine.Scene.NetworkData" && (method.Name == "Serialize" || method.Name == "TryDeserialize"))
+                    || (owner == "Engine.Scene.NetworkIdentity" && (method.Name == "SetState" || method.Name == "TryGetState"))
+                    || (owner == "Engine.Scene.NetworkManager" && (method.Name == "SendCommand" || method.Name == "SendCommandAtTick" || method.Name == "SubscribeInput")))) continue;
+                ITypeSymbol type = method.TypeArguments[0];
+                if (type.TypeKind == TypeKind.TypeParameter || type.TypeKind == TypeKind.Error || type.IsAnonymousType)
+                    throw new InvalidOperationException($"Network type must be concrete for Native AOT: {invocation.GetLocation().GetLineSpan()}.");
+                types.Add(type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            }
+        }
+        return types.Order(StringComparer.Ordinal).ToList();
+    }
 
     public ScriptCompilationResult Compile(string scriptsRoot) => Compile(scriptsRoot, assemblyOutput: null);
 

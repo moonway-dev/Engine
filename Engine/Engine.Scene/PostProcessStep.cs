@@ -76,7 +76,7 @@ public sealed class PostProcessStepConverter : JsonConverter<PostProcessStep>
             }
             else if (name.Equals(nameof(PostProcessStep.Values), StringComparison.OrdinalIgnoreCase))
             {
-                step.Values = JsonSerializer.Deserialize<ShaderParameterValues>(ref reader, options) ?? new ShaderParameterValues();
+                step.Values = JsonSerializer.Deserialize(ref reader, SceneSnapshotJsonContext.Snapshot.ShaderParameterValues) ?? new ShaderParameterValues();
             }
             else
             {
@@ -96,7 +96,7 @@ public sealed class PostProcessStepConverter : JsonConverter<PostProcessStep>
         if (value.Values.Values.Count > 0)
         {
             writer.WritePropertyName(nameof(PostProcessStep.Values));
-            JsonSerializer.Serialize(writer, value.Values, options);
+            JsonSerializer.Serialize(writer, value.Values, SceneSnapshotJsonContext.Snapshot.ShaderParameterValues);
         }
         writer.WriteEndObject();
     }

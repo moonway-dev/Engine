@@ -127,7 +127,7 @@ public sealed class SceneReferenceMap
     public bool TryRemapComponent(Guid id, out Guid remapped) => _componentIds.TryGetValue(id, out remapped);
 }
 
-internal sealed class EntityReferenceJsonConverter : JsonConverter<EntityReference>
+public sealed class EntityReferenceJsonConverter : JsonConverter<EntityReference>
 {
     public override EntityReference Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         new(ReadGuid(ref reader));
@@ -153,7 +153,7 @@ internal sealed class EntityReferenceJsonConverter : JsonConverter<EntityReferen
     }
 }
 
-internal sealed class ComponentReferenceJsonConverter : JsonConverter<ComponentReference>
+public sealed class ComponentReferenceJsonConverter : JsonConverter<ComponentReference>
 {
     public override ComponentReference Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         new(ReadGuid(ref reader));
@@ -179,7 +179,7 @@ internal sealed class ComponentReferenceJsonConverter : JsonConverter<ComponentR
     }
 }
 
-internal sealed class AssetReferenceJsonConverter : JsonConverter<AssetReference>
+public sealed class AssetReferenceJsonConverter : JsonConverter<AssetReference>
 {
     public override AssetReference Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
@@ -250,7 +250,7 @@ internal static class SceneReferenceRemapper
     public static JsonElement RemapJson(JsonElement value, SceneReferenceKind kind, SceneReferenceMap map)
     {
         object? remapped = RemapJsonValue(value, kind, map);
-        return JsonSerializer.SerializeToElement(remapped, SceneSerializer.JsonOptions);
+        return JsonSerializer.SerializeToElement(remapped, SceneSnapshotJsonContext.Default.Object);
     }
 
     private static object? RemapValue(object? value, Type type, SceneReferenceKind kind, SceneReferenceMap map)

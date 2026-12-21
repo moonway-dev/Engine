@@ -11,6 +11,7 @@ public static class AssetPackWriter
     private const int ManifestVersion = 1;
     private const int ChunkHeaderBytes = 8;
     private const int ChunkNameHexChars = 20;
+    private const int MaxPackBytes = 16 * 1024 * 1024;
 
     public sealed record PackResult(int EntryCount, int ChunkCount, long TotalBytes, string ManifestPath);
 
@@ -30,24 +31,43 @@ public static class AssetPackWriter
         long totalBytes = 0;
         List<(string Name, long Size, byte[] Sha256)> chunks = [];
         Dictionary<string, (int ChunkIndex, long Offset, int Length, byte[] Nonce)> written = new(StringComparer.OrdinalIgnoreCase);
+        List<(string Path, byte[] Blob, byte[] Nonce)> batch = [];
+        int batchBytes = ChunkHeaderBytes;
+        void FlushBatch()
+        {
+            if (batch.Count == 0) return;
+            using MemoryStream buffer = new(batchBytes);
+            using (BinaryWriter chunkWriter = new(buffer, Encoding.UTF8, leaveOpen: true))
+            {
+                chunkWriter.Write(ChunkMagic);
+                chunkWriter.Write(ManifestVersion);
+            }
+            int chunkIndex = chunks.Count;
+            foreach ((string itemPath, byte[] itemBlob, byte[] itemNonce) in batch)
+            {
+                long offset = buffer.Position;
+                buffer.Write(itemBlob);
+                written[itemPath] = (chunkIndex, offset, itemBlob.Length, itemNonce);
+            }
+            byte[] fileBytes = buffer.ToArray();
+            string name = Convert.ToHexString(SHA256.HashData(fileBytes), 0, ChunkNameHexChars).ToLowerInvariant() + ".pack";
+            string chunkPath = Path.Combine(dataDirectory, name);
+            File.WriteAllBytes(chunkPath, fileBytes);
+            chunks.Add((name, fileBytes.LongLength, SHA256.HashData(fileBytes)));
+            totalBytes += fileBytes.LongLength;
+            batch.Clear();
+            batchBytes = ChunkHeaderBytes;
+        }
         foreach (string path in paths)
         {
             byte[] payload = entries[path];
             byte[] nonce = DeterministicNonce(path, payload);
             byte[] blob = key is not null ? PackCrypto.Encrypt(payload, key, nonce) : payload;
-            byte[] fileBytes = BuildChunkFile(blob);
-            string name = ChunkName(path, payload);
-            string chunkPath = Path.Combine(dataDirectory, name);
-            File.WriteAllBytes(chunkPath, fileBytes);
-            int chunkIndex = chunks.FindIndex(chunk => chunk.Name == name);
-            if (chunkIndex < 0)
-            {
-                chunks.Add((name, fileBytes.LongLength, SHA256.HashData(fileBytes)));
-                chunkIndex = chunks.Count - 1;
-                totalBytes += fileBytes.LongLength;
-            }
-            written[path] = (chunkIndex, ChunkHeaderBytes, blob.Length, nonce);
+            if (batch.Count > 0 && (long)batchBytes + blob.Length > MaxPackBytes) FlushBatch();
+            batch.Add((path, blob, nonce));
+            batchBytes += blob.Length;
         }
+        FlushBatch();
 
         string manifestPath = Path.Combine(dataDirectory, "manifest.bin");
         using (FileStream manifestStream = File.Create(manifestPath))
@@ -76,18 +96,6 @@ public static class AssetPackWriter
         }
         log?.Invoke($"pack: {written.Count} entries → {chunks.Count} chunk file(s), {totalBytes / 1024.0:F0} KB, encryption: {(encrypted ? "AES-256-GCM" : "off")}");
         return new PackResult(written.Count, chunks.Count, totalBytes, manifestPath);
-    }
-
-    private static byte[] BuildChunkFile(byte[] blob)
-    {
-        using MemoryStream buffer = new(ChunkHeaderBytes + blob.Length);
-        using (BinaryWriter writer = new(buffer, Encoding.UTF8, leaveOpen: true))
-        {
-            writer.Write(ChunkMagic);
-            writer.Write(ManifestVersion);
-        }
-        buffer.Write(blob, 0, blob.Length);
-        return buffer.ToArray();
     }
 
     public static string ChunkName(string entryPath, ReadOnlySpan<byte> payload)

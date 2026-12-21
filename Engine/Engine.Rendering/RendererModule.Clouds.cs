@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Engine.Core;
 using Engine.Mathematics;
 using Engine.RHI;
@@ -118,7 +119,7 @@ public sealed partial class RendererModule
 
     private VolumetricCloudNoise.NoiseData LoadCloudNoise()
     {
-        string? path = string.IsNullOrEmpty(CloudsCacheDirectory) ? null : Path.Combine(CloudsCacheDirectory, "clouds_profiles.bin");
+        string? path = string.IsNullOrEmpty(CloudsCacheDirectory) ? null : Path.Combine(CloudsCacheDirectory, Convert.ToHexString(SHA256.HashData("volumetric-cloud-profiles-v1"u8)).ToLowerInvariant() + ".bin");
         if (path is not null && File.Exists(path))
         {
             try

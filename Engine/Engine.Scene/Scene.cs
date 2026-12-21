@@ -1,5 +1,6 @@
 namespace Engine.Scene;
 
+using System.Diagnostics.CodeAnalysis;
 using Engine.Mathematics;
 
 public enum SkyboxMode
@@ -487,13 +488,13 @@ public sealed class ComponentRegistry
 
     public IReadOnlyCollection<string> RegisteredKeys => _registrations.Keys.ToArray();
 
-    public static void RegisterGlobal<TComponent>(Func<TComponent> factory, string? key = null)
+    public static void RegisterGlobal<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] TComponent>(Func<TComponent> factory, string? key = null)
         where TComponent : Component
     {
         RegisterGlobal(typeof(TComponent), () => factory(), key);
     }
 
-    public static void RegisterGlobal(Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
+    public static void RegisterGlobal([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
     {
         ComponentRegistration registration = CreateRegistration(componentType, factory, key);
         lock (GlobalLock)
@@ -520,13 +521,13 @@ public sealed class ComponentRegistry
         }
     }
 
-    public void Register<TComponent>(Func<TComponent> factory, string? key = null)
+    public void Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] TComponent>(Func<TComponent> factory, string? key = null)
         where TComponent : Component
     {
         Register(typeof(TComponent), () => factory(), key);
     }
 
-    public void Register(Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
+    public void Register([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
     {
         ComponentRegistration registration = CreateRegistration(componentType, factory, key);
         if (!overwrite)
@@ -657,7 +658,7 @@ public sealed class ComponentRegistry
             ? type.Name[..^"Component".Length]
             : type.Name;
 
-    private void RegisterIfMissing(Type componentType, Func<Component> factory, string? key = null)
+    private void RegisterIfMissing([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType, Func<Component> factory, string? key = null)
     {
         string resolvedKey = key ?? GetComponentKey(componentType);
         if (_registrationsByType.TryGetValue(componentType, out ComponentRegistration? existingType))
@@ -671,7 +672,7 @@ public sealed class ComponentRegistry
     }
 
     private static ComponentRegistration CreateRegistration(
-        Type componentType,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType,
         Func<Component> factory,
         string? key)
     {
@@ -687,6 +688,7 @@ public sealed class ComponentRegistry
 
     private sealed record ComponentRegistration(
         string Key,
-        Type ComponentType,
+        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)]
+        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type ComponentType,
         Func<Component> Factory);
 }

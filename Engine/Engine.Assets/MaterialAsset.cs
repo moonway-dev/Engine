@@ -57,6 +57,13 @@ public static class MaterialSchema
     public static IReadOnlyCollection<string> PropertyNames => Properties.Keys;
     public static JsonSerializerOptions JsonOptions { get; } = CreateOptions();
 
+    internal static MaterialAsset Deserialize(string content) =>
+        JsonSerializer.Deserialize(content, MaterialAssetJsonContext.Default.MaterialAsset)
+        ?? throw new InvalidDataException("Material document is null.");
+
+    internal static string Serialize(MaterialAsset asset) =>
+        JsonSerializer.Serialize(asset, MaterialAssetJsonContext.Default.MaterialAsset);
+
     public static MaterialProperties Apply(MaterialProperties basis, IReadOnlyDictionary<string, JsonElement> overrides)
     {
         MaterialProperties result = basis with { };
@@ -96,7 +103,6 @@ public static class MaterialSchema
         TextureChannel channel => Enum.IsDefined(channel),
         _ => true,
     };
-
     private static JsonSerializerOptions CreateOptions()
     {
         JsonSerializerOptions options = new()
@@ -106,7 +112,8 @@ public static class MaterialSchema
             IgnoreReadOnlyProperties = true,
             PropertyNameCaseInsensitive = true,
         };
-        options.Converters.Add(new JsonStringEnumConverter());
+        options.Converters.Add(new JsonStringEnumConverter<TextureChannel>());
         return options;
     }
+
 }

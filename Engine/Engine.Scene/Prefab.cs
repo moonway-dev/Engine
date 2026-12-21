@@ -46,7 +46,7 @@ public sealed class PrefabAsset
             AssetKey = resolvedKey,
             SourceRootId = sourceRootId,
         };
-        return new PrefabAsset(resolvedKey, SceneSnapshot.Parse(JsonSerializer.Serialize(document, SceneSerializer.JsonOptions)));
+        return new PrefabAsset(resolvedKey, SceneSnapshot.Parse(JsonSerializer.Serialize(document, SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument)));
     }
 
     public static PrefabAsset Load(string path, string? assetKey = null)
@@ -170,7 +170,7 @@ public sealed class PrefabAsset
             WriteSnapshotValue(document, prefabOverride, currentValue);
         }
         instance.Overrides.Clear();
-        _snapshot = SceneSnapshot.Parse(JsonSerializer.Serialize(document, SceneSerializer.JsonOptions));
+        _snapshot = SceneSnapshot.Parse(JsonSerializer.Serialize(document, SceneSnapshotJsonContext.Snapshot.SceneSnapshotDocument));
     }
 
     private PrefabInstance RequireInstance(GameObject root)
@@ -326,19 +326,19 @@ public sealed class PrefabAsset
         if (propertyName.Equals("Transform.LocalPosition", StringComparison.OrdinalIgnoreCase)
             || propertyName.Equals(nameof(Transform.LocalPosition), StringComparison.OrdinalIgnoreCase))
         {
-            transform.LocalPosition = JsonSerializer.Deserialize<Engine.Mathematics.Vector3>(value, SceneSerializer.JsonOptions);
+            transform.LocalPosition = JsonSerializer.Deserialize(value, PrefabJsonContext.Instance.Vector3);
             return true;
         }
         if (propertyName.Equals("Transform.LocalRotation", StringComparison.OrdinalIgnoreCase)
             || propertyName.Equals(nameof(Transform.LocalRotation), StringComparison.OrdinalIgnoreCase))
         {
-            transform.LocalRotation = JsonSerializer.Deserialize<Engine.Mathematics.Quaternion>(value, SceneSerializer.JsonOptions);
+            transform.LocalRotation = JsonSerializer.Deserialize(value, PrefabJsonContext.Instance.Quaternion);
             return true;
         }
         if (propertyName.Equals("Transform.LocalScale", StringComparison.OrdinalIgnoreCase)
             || propertyName.Equals(nameof(Transform.LocalScale), StringComparison.OrdinalIgnoreCase))
         {
-            transform.LocalScale = JsonSerializer.Deserialize<Engine.Mathematics.Vector3>(value, SceneSerializer.JsonOptions);
+            transform.LocalScale = JsonSerializer.Deserialize(value, PrefabJsonContext.Instance.Vector3);
             return true;
         }
         return false;
@@ -415,15 +415,15 @@ public sealed class PrefabAsset
             SceneObjectSnapshot gameObject = document.Objects.FirstOrDefault(item => item.Id == prefabOverride.SourceId)
                 ?? throw new InvalidOperationException($"Prefab GameObject '{prefabOverride.SourceId}' does not exist.");
             if (prefabOverride.Property.Equals(nameof(GameObject.Name), StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.SerializeToElement(gameObject.Name, SceneSerializer.JsonOptions);
+                return JsonSerializer.SerializeToElement(gameObject.Name, PrefabJsonContext.Instance.String);
             if (prefabOverride.Property.Equals(nameof(GameObject.Active), StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.SerializeToElement(gameObject.Active, SceneSerializer.JsonOptions);
+                return JsonSerializer.SerializeToElement(gameObject.Active, PrefabJsonContext.Instance.Boolean);
             if (prefabOverride.Property.EndsWith(nameof(Transform.LocalPosition), StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.SerializeToElement(SceneSnapshot.ToVector3(gameObject.Transform.Position), SceneSerializer.JsonOptions);
+                return JsonSerializer.SerializeToElement(SceneSnapshot.ToVector3(gameObject.Transform.Position), PrefabJsonContext.Instance.Vector3);
             if (prefabOverride.Property.EndsWith(nameof(Transform.LocalRotation), StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.SerializeToElement(SceneSnapshot.ToQuaternion(gameObject.Transform.Rotation), SceneSerializer.JsonOptions);
+                return JsonSerializer.SerializeToElement(SceneSnapshot.ToQuaternion(gameObject.Transform.Rotation), PrefabJsonContext.Instance.Quaternion);
             if (prefabOverride.Property.EndsWith(nameof(Transform.LocalScale), StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.SerializeToElement(SceneSnapshot.ToVector3(gameObject.Transform.Scale), SceneSerializer.JsonOptions);
+                return JsonSerializer.SerializeToElement(SceneSnapshot.ToVector3(gameObject.Transform.Scale), PrefabJsonContext.Instance.Vector3);
             throw new InvalidOperationException($"GameObject property '{prefabOverride.Property}' is not prefab-overridable.");
         }
         SceneComponentSnapshot component = document.Objects
@@ -431,7 +431,7 @@ public sealed class PrefabAsset
             .FirstOrDefault(item => item.Id == prefabOverride.SourceId)
             ?? throw new InvalidOperationException($"Prefab component '{prefabOverride.SourceId}' does not exist.");
         if (prefabOverride.Property.Equals(nameof(Component.Enabled), StringComparison.OrdinalIgnoreCase))
-            return JsonSerializer.SerializeToElement(component.Enabled, SceneSerializer.JsonOptions);
+            return JsonSerializer.SerializeToElement(component.Enabled, PrefabJsonContext.Instance.Boolean);
         if (component.Properties is null || !TryGetValue(component.Properties, prefabOverride.Property, out JsonElement value))
             throw new InvalidOperationException(
                 $"Prefab component property '{component.Type}.{prefabOverride.Property}' does not exist.");

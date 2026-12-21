@@ -46,8 +46,8 @@ public sealed class ChessHud : ScriptBehaviour
         document.SetVisible("BtnResign", !over);
         document.SetVisible("BtnDraw", !over);
         document.SetVisible("BtnInvite", !over && _game.IsNetworked && _game.Network is { IsHost: true });
-        document.SetText("BtnDrawText", snapshot.DrawOfferedTo(side) ? "Согласиться на ничью" : "Предложить ничью");
-        document.SetText("BtnRematchText", started && snapshot.RematchRequested(ChessPosition.Opponent(side)) ? "Принять реванш" : "Реванш");
+        document.SetText("BtnDrawText", snapshot.DrawOfferedTo(side) ? "Accept Draw" : "Offer Draw");
+        document.SetText("BtnRematchText", started && snapshot.RematchRequested(ChessPosition.Opponent(side)) ? "Accept Rematch" : "Rematch");
         document.SetText("Status", StatusText(_game, _board, snapshot, lobby, started, over, side));
 
         bool active = Input.HasWindow && Input.IsMouseInsideWindow && Screen.IsFocused;
@@ -140,34 +140,34 @@ public sealed class ChessHud : ScriptBehaviour
     private static string StatusText(ChessGame game, ChessBoardView? board, ChessSnapshot snapshot, bool lobby, bool started, bool over, ChessSide side)
     {
         if (lobby)
-            return "Выберите режим игры";
+            return "Select a game mode";
         if (!started || game.IsWaitingForOpponent)
-            return "Ожидание соперника — отправьте приглашение в Steam";
+            return "Waiting for opponent — send an invite";
         if (over)
             return ResultText(snapshot);
         bool mine = snapshot.Turn == side && side != ChessSide.None;
         string status;
         if (mine)
-            status = "Ваш ход";
+            status = "Your turn";
         else
-            status = snapshot.Computer ? (game.IsComputerThinking ? "Компьютер думает…" : "Ход компьютера") : "Ход соперника";
+            status = snapshot.Computer ? (game.IsComputerThinking ? "Computer is thinking…" : "Computer's turn") : "Opponent's turn";
         if (board is { InCheck: true })
-            status += "   ·   ШАХ!";
+            status += "   ·   CHECK!";
         return status;
     }
 
     private static string ResultText(ChessSnapshot snapshot)
     {
-        string winner = snapshot.Result == ChessGameResult.WhiteWins ? "Победа белых" : snapshot.Result == ChessGameResult.BlackWins ? "Победа чёрных" : "Ничья";
+        string winner = snapshot.Result == ChessGameResult.WhiteWins ? "White wins" : snapshot.Result == ChessGameResult.BlackWins ? "Black wins" : "Draw";
         return snapshot.Reason switch
         {
-            ChessEndReason.Checkmate => winner + " — мат",
-            ChessEndReason.Resignation => winner + " — соперник сдался",
-            ChessEndReason.DrawAgreement => "Ничья — по соглашению",
-            ChessEndReason.Stalemate => "Ничья — пат",
-            ChessEndReason.FiftyMove => "Ничья — правило пятидесяти ходов",
-            ChessEndReason.ThreefoldRepetition => "Ничья — троекратное повторение",
-            ChessEndReason.InsufficientMaterial => "Ничья — недостаточно материала",
+            ChessEndReason.Checkmate => winner + " — checkmate",
+            ChessEndReason.Resignation => winner + " — opponent resigned",
+            ChessEndReason.DrawAgreement => "Draw — by agreement",
+            ChessEndReason.Stalemate => "Draw — stalemate",
+            ChessEndReason.FiftyMove => "Draw — fifty-move rule",
+            ChessEndReason.ThreefoldRepetition => "Draw — threefold repetition",
+            ChessEndReason.InsufficientMaterial => "Draw — insufficient material",
             _ => winner,
         };
     }

@@ -61,7 +61,22 @@ public sealed class AnimationLibraryAsset
         IgnoreReadOnlyProperties = true,
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter(), new RoundedFloatConverter() },
+        Converters =
+        {
+            new JsonStringEnumConverter<KeyInterpolation>(),
+            new JsonStringEnumConverter<AnimationTrackType>(),
+            new JsonStringEnumConverter<AnimationInterpolationType>(),
+            new JsonStringEnumConverter<AnimationUpdateMode>(),
+            new JsonStringEnumConverter<AnimationLoopMode>(),
+            new JsonStringEnumConverter<AnimationGraphNodeType>(),
+            new JsonStringEnumConverter<AnimationCallbackModeProcess>(),
+            new JsonStringEnumConverter<AnimationLayerBlendMode>(),
+            new JsonStringEnumConverter<AnimationNodeOneShotFadeMode>(),
+            new JsonStringEnumConverter<AnimationNodeStateMachineSwitchMode>(),
+            new JsonStringEnumConverter<AnimationNodeStateMachineAdvanceMode>(),
+            new JsonStringEnumConverter<AnimationBlendSpace2DBlendMode>(),
+            new RoundedFloatConverter(),
+        },
     };
 
     public AnimationLibraryAsset Clone() => new()

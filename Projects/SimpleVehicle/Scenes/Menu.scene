@@ -56,7 +56,7 @@
             "MaxStateBytes": 1048576,
             "Mode": "Offline",
             "OfflineScene": "Scenes/Menu.scene",
-            "PlayerPrefab": "Prefabs/Mercedes.prefab",
+            "PlayerPrefab": "Prefabs/1965_ford_mustang_shelby_gt350.prefab",
             "PredictionLeadTicks": 2,
             "TickRate": 60,
             "Transport": "ae9732c1-3a71-4306-9a9c-ecb7acbf91c8",

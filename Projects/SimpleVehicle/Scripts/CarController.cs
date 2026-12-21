@@ -15,11 +15,17 @@ public sealed class CarController : ScriptBehaviour, IReplayableFixedScript
     public float MotorTorque = 3800f;
     [InspectorRange(100f, 8000f)]
     public float ReverseTorque = 2300f;
-    [InspectorRange(20f, 350f)]
+    [InspectorRange(0f, 1500f)]
+    public float EnginePowerKw;
+    [InspectorRange(0.5f, 1f)]
+    public float DrivetrainEfficiency = 0.86f;
+    [InspectorRange(0f, 80f)]
+    public float MaxReverseSpeedKmh;
+    [InspectorRange(20f, 450f)]
     public float MaxSpeedKmh = 265f;
     [InspectorRange(1f, 8f)]
     public float SpeedLimiterExponent = 1f;
-    [InspectorRange(100f, 25000f)]
+    [InspectorRange(100f, 50000f)]
     public float BrakeTorque = 7800f;
     [InspectorRange(0f, 1f)]
     public float FrontBrakeBias = 0.65f;
@@ -711,7 +717,8 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         bool reversing = throttle < 0f && forwardSpeed < 1.5f;
         bool braking = (throttle < 0f && forwardSpeed >= 1.5f) ||
                        (throttle > 0f && forwardSpeed < -1.5f);
-        float speedFraction = MathUtil.Clamp(speedKmh / MathF.Max(MaxSpeedKmh, 1f), 0f, 1f);
+        float speedLimitKmh = reversing && MaxReverseSpeedKmh > 0f ? MaxReverseSpeedKmh : MaxSpeedKmh;
+        float speedFraction = MathUtil.Clamp(speedKmh / MathF.Max(speedLimitKmh, 1f), 0f, 1f);
         float speedLimit = 1f - MathF.Pow(speedFraction, Math.Clamp(SpeedLimiterExponent, 1f, 8f));
         float launchTorqueScale = 1f + (PostBurnoutLaunchMultiplier - 1f) * launchFactor;
         float gearTorqueScale = reversing ? 1f : GearTorqueMultipliers[Math.Clamp(_currentGear - 1, 0, GearTorqueMultipliers.Length - 1)];
@@ -720,6 +727,19 @@ public float RpmNormalized => MathUtil.Clamp((_engineRpm - IdleRpm) / MathF.Max(
         float airWheelTorque = (reversing ? ReverseTorque : MotorTorque) * throttle * launchTorqueScale * gearTorqueScale * shiftTorqueScale;
         if (!AllWheelDrive)
             airWheelTorque *= 0.5f;
+        if (EnginePowerKw > 0f)
+        {
+            float forcePerTorque = 0f;
+            foreach (WheelCollider wheel in _wheels)
+            {
+                bool front = wheel.LocalAnchor.Z < 0f;
+                if (AllWheelDrive || front == FrontWheelDrive)
+                    forcePerTorque += wheel.ForwardGrip / MathF.Max(wheel.Radius, 0.05f);
+            }
+            float wheelPower = EnginePowerKw * 1000f * Math.Clamp(DrivetrainEfficiency, 0.5f, 1f) * MathF.Abs(throttle);
+            float powerLimitedTorque = wheelPower / (MathF.Max(MathF.Abs(forwardSpeed), 1f) * MathF.Max(forcePerTorque, 0.1f));
+            driveTorque = MathF.CopySign(MathF.Min(MathF.Abs(driveTorque), powerLimitedTorque), driveTorque);
+        }
 
         bool spinWheelsInAir = airborne && !handbrake && !braking && MathF.Abs(throttle) > 0.02f;
 

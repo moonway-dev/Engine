@@ -43,6 +43,7 @@ public sealed class ParticleSystem : Component
         SceneSerializer.RegisterSupportedType(typeof(ParticleGradient));
         SceneSerializer.RegisterSupportedType(typeof(ParticleGradientKey));
         SceneSerializer.RegisterSupportedType(typeof(ParticleGradientAlphaKey));
+        ParticleModuleJsonContext.Register();
     }
 
     [InspectorGroup("Modules")]

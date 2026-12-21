@@ -105,7 +105,7 @@
     ],
     "StartupScene": "Scenes/Chess.scene",
     "Platform": "win-x64",
-    "Mode": "Managed",
+    "Mode": "Aot",
     "Configuration": "Release",
     "OutputDirectory": "Builds",
     "ApplicationIcon": "",

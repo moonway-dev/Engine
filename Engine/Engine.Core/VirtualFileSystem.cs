@@ -212,6 +212,8 @@ public sealed class AssetPackSet : IVirtualFileSource, IDisposable
 
     private readonly Dictionary<string, (int ChunkIndex, long Offset, int Length, byte[] Nonce)> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<ChunkFile> _chunks = [];
+    private readonly Dictionary<string, Microsoft.Win32.SafeHandles.SafeFileHandle> _handles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _handleGate = new();
 
     private AssetPackSet()
     {
@@ -285,22 +287,28 @@ public sealed class AssetPackSet : IVirtualFileSource, IDisposable
         return new MemoryStream(payload, writable: false);
     }
 
-    private static byte[] ReadChunkBytes(ChunkFile chunk, long offset, int length)
+    private byte[] ReadChunkBytes(ChunkFile chunk, long offset, int length)
     {
-        using FileStream stream = new(chunk.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (stream.Length < chunk.Size)
-            throw new InvalidDataException($"Pack chunk '{chunk.Path}' is truncated.");
-        stream.Seek(offset, SeekOrigin.Begin);
-        byte[] buffer = new byte[length];
-        int read = 0;
-        while (read < length)
+        lock (_handleGate)
         {
-            int count = stream.Read(buffer, read, length - read);
-            if (count == 0)
-                throw new InvalidDataException($"Pack chunk '{chunk.Path}' ended early.");
-            read += count;
+            if (!_handles.TryGetValue(chunk.Path, out Microsoft.Win32.SafeHandles.SafeFileHandle? handle))
+            {
+                handle = File.OpenHandle(chunk.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                _handles.Add(chunk.Path, handle);
+            }
+            if (RandomAccess.GetLength(handle) < chunk.Size)
+                throw new InvalidDataException($"Pack chunk '{chunk.Path}' is truncated.");
+            byte[] buffer = new byte[length];
+            int read = 0;
+            while (read < length)
+            {
+                int count = RandomAccess.Read(handle, buffer.AsSpan(read), offset + read);
+                if (count == 0)
+                    throw new InvalidDataException($"Pack chunk '{chunk.Path}' ended early.");
+                read += count;
+            }
+            return buffer;
         }
-        return buffer;
     }
 
     public IReadOnlyList<string> ListFiles() => [.. _entries.Keys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase)];
@@ -309,6 +317,12 @@ public sealed class AssetPackSet : IVirtualFileSource, IDisposable
 
     public void Dispose()
     {
+        lock (_handleGate)
+        {
+            foreach (Microsoft.Win32.SafeHandles.SafeFileHandle handle in _handles.Values)
+                handle.Dispose();
+            _handles.Clear();
+        }
     }
 
     public sealed record ChunkFile(string Path, long Size, byte[] Sha256);

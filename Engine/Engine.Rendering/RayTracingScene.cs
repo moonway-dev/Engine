@@ -226,6 +226,7 @@ public sealed class RayTracingScene : IDisposable
 
     private const uint TopLevelCapacityMinimum = 256;
     private readonly IDevice _device;
+    private readonly Action<IDisposable>? _retireResource;
     private readonly int _materialTextureCapacity;
     private readonly Dictionary<Mesh, Geometry> _geometry = [];
     private readonly FrameResources[] _frames;
@@ -268,6 +269,7 @@ public sealed class RayTracingScene : IDisposable
         _device.FlushUploads();
         using ICommandBuffer commandBuffer = _device.CreateCommandBuffer();
         commandBuffer.Begin();
+        bool submitted = false;
         try
         {
             while (_pendingGeometry.Count > 0)
@@ -286,15 +288,45 @@ public sealed class RayTracingScene : IDisposable
             }
             commandBuffer.End();
             if (built > 0)
+            {
                 _device.Submit(commandBuffer);
+                submitted = true;
+            }
         }
         finally
         {
-            foreach (IBuffer scratch in scratchBuffers)
-                scratch.Dispose();
+            RetireScratchBuffers(scratchBuffers, submitted);
         }
         if (built > 0)
             LastGeometryBuildMilliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    private void RetireScratchBuffer(IBuffer buffer, bool submitted)
+    {
+        if (submitted && _retireResource is { } retireResource)
+            retireResource(buffer);
+        else
+        {
+            if (submitted)
+                _device.WaitIdle();
+            buffer.Dispose();
+        }
+    }
+
+    private void RetireScratchBuffers(List<IBuffer> buffers, bool submitted)
+    {
+        if (buffers.Count == 0)
+            return;
+        if (submitted && _retireResource is { } retireResource)
+        {
+            foreach (IBuffer buffer in buffers)
+                retireResource(buffer);
+            return;
+        }
+        if (submitted)
+            _device.WaitIdle();
+        foreach (IBuffer buffer in buffers)
+            buffer.Dispose();
     }
 
     private void QueueGeometryBuild(Mesh mesh)
@@ -313,7 +345,8 @@ public sealed class RayTracingScene : IDisposable
     public bool DynamicGeometryEnabled { get; set; } = true;
     public IReadOnlyList<Mesh> GeometryMeshes => _activeMeshes;
 
-    public RayTracingScene(IDevice device, int framesInFlight, MaterialDefaultTextures defaults, int materialTextureCapacity)
+    public RayTracingScene(IDevice device, int framesInFlight, MaterialDefaultTextures defaults, int materialTextureCapacity,
+        Action<IDisposable>? retireResource = null)
     {
         if (!device.Features.SupportsAccelerationStructures || !device.Features.SupportsRayTracing)
             throw new NotSupportedException("Ray tracing scene requires enabled acceleration structures and pipelines.");
@@ -322,6 +355,7 @@ public sealed class RayTracingScene : IDisposable
             || materialTextureCapacity % RayTracingTextureCapacity.TexturesPerMaterial != 0)
             throw new ArgumentOutOfRangeException(nameof(materialTextureCapacity));
         _device = device;
+        _retireResource = retireResource;
         _defaults = defaults;
         _terrainFallback = device.CreateTexture(new TextureDescription
         {
@@ -592,6 +626,7 @@ public sealed class RayTracingScene : IDisposable
         IDisposable lease = mesh.RetainForRayTracing();
         IAccelerationStructure? structure = null;
         IBuffer? scratch = null;
+        bool submitted = false;
         try
         {
             AccelerationStructureBuildDescription description = new()
@@ -640,6 +675,7 @@ public sealed class RayTracingScene : IDisposable
                     PipelineStages.AccelerationStructureBuild | PipelineStages.RayTracingShader, ResourceAccess.AccelerationStructureRead);
                 commandBuffer.End();
                 _device.Submit(commandBuffer);
+                submitted = true;
             }
             BottomLevelBuildCount++;
             return (structure, lease, description, sizes.UpdateScratchSize);
@@ -652,7 +688,8 @@ public sealed class RayTracingScene : IDisposable
         }
         finally
         {
-            scratch?.Dispose();
+            if (scratch is not null)
+                RetireScratchBuffer(scratch, submitted);
         }
     }
 

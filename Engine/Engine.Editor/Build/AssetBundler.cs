@@ -168,6 +168,24 @@ public static class AssetBundler
         return builder.ToString();
     }
 
+    public static string GenerateNetworkJsonContext(List<string> typeNames)
+    {
+        System.Text.StringBuilder builder = new();
+        builder.AppendLine("using System.Runtime.CompilerServices;");
+        builder.AppendLine("using System.Text.Json.Serialization;");
+        builder.AppendLine("namespace EngineGenerated;");
+        foreach (string type in typeNames) builder.AppendLine($"[JsonSerializable(typeof({type}))]");
+        builder.AppendLine("[JsonSourceGenerationOptions(IncludeFields = true, MaxDepth = 16, GenerationMode = JsonSourceGenerationMode.Metadata)]");
+        builder.AppendLine("internal partial class GameNetworkJsonContext : JsonSerializerContext");
+        builder.AppendLine("{");
+        builder.AppendLine("    [ModuleInitializer]");
+        builder.AppendLine("    internal static void Register() ");
+        builder.AppendLine("    {");
+        foreach (string type in typeNames) builder.AppendLine($"        Engine.Scene.NetworkData.RegisterTypeInfo(Default.GetTypeInfo(typeof({type}))!);");
+        builder.AppendLine("    }");
+        builder.AppendLine("}");
+        return builder.ToString();
+    }
     private static readonly JsonSerializerOptions BuildInfoJsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private sealed record BuildInfoPayload(

@@ -207,7 +207,7 @@ public sealed class AssetCatalog
             throw new FileNotFoundException("Asset metadata not found.", metadataPath);
         string id = Guid.NewGuid().ToString("N");
         using FileStream stream = new(metadataPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-        JsonSerializer.Serialize(stream, new { Version = 1, Guid = id });
+        JsonSerializer.Serialize(stream, new AssetMetadata { Guid = id }, AssetMetadataJsonContext.Default.AssetMetadata);
         return id;
     }
 
@@ -220,4 +220,14 @@ public sealed class AssetCatalog
         _diagnostics.Add(message);
         Diagnostic?.Invoke(message);
     }
+}
+[System.Text.Json.Serialization.JsonSourceGenerationOptions(PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.Unspecified)]
+[System.Text.Json.Serialization.JsonSerializable(typeof(AssetMetadata))]
+internal partial class AssetMetadataJsonContext : System.Text.Json.Serialization.JsonSerializerContext
+{
+}
+internal sealed record AssetMetadata
+{
+    public int Version { get; init; } = 1;
+    public required string Guid { get; init; }
 }

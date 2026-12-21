@@ -13,7 +13,7 @@ public sealed class Rigidbody : Component
     public RigidBodyKind Kind { get; set; } = RigidBodyKind.Dynamic;
 
     [InspectorTooltip("Mass in kilograms used by Dynamic bodies.")]
-    [InspectorRange(0.001f, 1000f)]
+    [InspectorRange(0.001f, 20000f)]
     public float Mass { get; set; } = 1f;
 
     [InspectorTooltip("Linear velocity damping per second. Zero disables damping.")]

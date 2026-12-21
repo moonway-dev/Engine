@@ -198,15 +198,14 @@ public sealed class MaterialAssetStore
 
     private void UpdateDocument(string key, MaterialAsset asset)
     {
-        string content = JsonSerializer.Serialize(asset, MaterialSchema.JsonOptions);
+        string content = MaterialSchema.Serialize(asset);
         _documents[key] = new Document(asset.Clone(), content, ++_revision);
         _generation++;
     }
 
     private static MaterialAsset Deserialize(string content)
     {
-        MaterialAsset asset = JsonSerializer.Deserialize<MaterialAsset>(content, MaterialSchema.JsonOptions)
-            ?? throw new InvalidDataException("Material document is null.");
+        MaterialAsset asset = MaterialSchema.Deserialize(content);
         MaterialSchema.Validate(asset);
         return asset;
     }
@@ -217,7 +216,7 @@ public sealed class MaterialAssetStore
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(asset, MaterialSchema.JsonOptions));
+            File.WriteAllText(temporary, MaterialSchema.Serialize(asset));
             File.Move(temporary, path, true);
         }
         finally

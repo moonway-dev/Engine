@@ -1119,6 +1119,7 @@ public sealed partial class RendererModule : IUpdatableModule
         ComponentRegistry.RegisterGlobal(() => new DecalTrail());
         Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MeshPart));
         Engine.Scene.SceneSerializer.RegisterSupportedType(typeof(MaterialProperties));
+        Engine.Scene.SceneSerializer.RegisterJsonTypeInfo(MeshPartJsonContext.Parts);
         _rhi = _rhiModule.Instance ?? throw new InvalidOperationException("RHI module must be initialized before Renderer.");
         _rhiModule.RenderFrames = false;
         _device = _rhi.Device;
@@ -1155,11 +1156,11 @@ public sealed partial class RendererModule : IUpdatableModule
         {
             _rtReflectionTextureArraySize = RayTracingTextureCapacity.Calculate(_device.Features);
             _rtDynamicGeometry = Environment.GetEnvironmentVariable("ENGINE_NORTDYNAMIC") != "1";
-            _sceneRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize)
+            _sceneRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize, _rhi.Retire)
             {
                 DynamicGeometryEnabled = _rtDynamicGeometry,
             };
-            _gameRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize)
+            _gameRayTracingScene = new RayTracingScene(_device, framesInFlight, _defaultMaterialTextures, _rtReflectionTextureArraySize, _rhi.Retire)
             {
                 DynamicGeometryEnabled = _rtDynamicGeometry,
             };

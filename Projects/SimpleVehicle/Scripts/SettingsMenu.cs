@@ -37,7 +37,6 @@ public sealed class SettingsMenu : ScriptBehaviour
     private const float TrackLeft = 407f;
     private const float TrackWidth = 130f;
 
-    private readonly VehicleSelection _vehicleSelection = new();
     private static readonly string[] PresetNames = ["Low", "Medium", "High", "Ultra"];
     private static readonly string[] ShadowModes = ["Off", "Cascaded", "Ray traced"];
     private static readonly string[] ReflectionModes = ["Off", "SSR", "Ray traced"];
@@ -195,7 +194,6 @@ public sealed class SettingsMenu : ScriptBehaviour
             Input.CursorMode = _previousCursorMode;
             Input.CursorCaptureSuppressed = _previousCursorCaptureSuppressed;
         }
-        _vehicleSelection.Reset();
         _open = _shown = _pointerDown = false;
         _progress = 0f;
         _dragSlot = -1;
@@ -211,8 +209,6 @@ public sealed class SettingsMenu : ScriptBehaviour
     {
         UIDocument document = _document!;
         _open = open;
-        if (!open)
-            _vehicleSelection.Reset();
         _dragSlot = -1;
         _pointerDown = Actions.IsDown("Menu.Pointer");
         if (open && !_shown)
@@ -415,12 +411,6 @@ public sealed class SettingsMenu : ScriptBehaviour
     private void StepChoice(int slot, int direction)
     {
         Setting row = _rows[slot];
-        if (row.Label == "Vehicle")
-        {
-            _vehicleSelection.Step(direction);
-            PopulateCategory(_document!, row);
-            return;
-        }
         float current = row.Read();
         float maximum = !RayTracingActive && row.Label is ("Shadow mode" or "Global illumination") ? row.Maximum - 1 : row.Maximum;
         float next = current < row.Minimum ? (direction > 0 ? row.Minimum : maximum) : current + direction;

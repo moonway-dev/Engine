@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Engine.Mathematics;
 using Engine.Scene;
 
@@ -5,6 +6,9 @@ namespace Engine.Rendering;
 
 public sealed class MeshPart
 {
+    [JsonConstructor]
+    public MeshPart() { }
+
     static MeshPart()
     {
         SceneSerializer.RegisterSupportedType(typeof(MeshPart));

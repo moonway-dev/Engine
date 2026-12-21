@@ -330,6 +330,12 @@ public sealed class BuildRunner
                 {
                     if (Directory.Exists(scriptsRoot))
                         arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
+                    List<string> networkTypes = Engine.Scripting.ScriptCompiler.FindNetworkTypes(scriptsRoot, plugins);
+                    if (networkTypes.Count > 0)
+                    {
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameNetworkJsonContext.g.cs"), AssetBundler.GenerateNetworkJsonContext(networkTypes));
+                        Log($"aot: {networkTypes.Count} network record type(s) registered for JSON");
+                    }
                     int uiCount = NativeAotUiDocuments.Generate(entries, generatedRoot);
                     if (uiCount > 0)
                         Log($"aot: {uiCount} UI document(s) compiled into the native executable");

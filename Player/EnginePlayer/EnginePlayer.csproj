@@ -5,7 +5,7 @@
     <JsonSerializerIsReflectionEnabledByDefault Condition="'$(PublishAot)' == 'true'">true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup Condition="'$(PublishAot)' == 'true'">
-    <TrimmerRootAssembly Include="$(AssemblyName);Engine.Scene;Engine.Physics;Engine.Animation;Engine.Audio;Engine.Assets;Engine.Scripting;RecursiveAI.OnePhysics" />
+    <TrimmerRootAssembly Include="$(AssemblyName);Engine.Scene;Engine.Physics;Engine.Animation;Engine.Audio;Engine.Assets;Engine.Scripting;RecursiveAI.OnePhysics;AssimpNet" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Engine\Engine.Player\Engine.Player.csproj" />

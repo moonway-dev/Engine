@@ -438,6 +438,7 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         if (BenchmarkApplication is { } app && _scene is not null)
             (_benchmark ??= new()).Update(_scene, _renderer, _rhiModule.Instance!, app, _log!, false, _window!.IsFocused);
         _assets?.AdvanceTextureStreaming();
+        _renderer.ExternalResourceRevision = _assets?.TextureRevision ?? 0;
         _assets?.PumpClusterUploads();
         if (!_wired)
             StartSceneLoad();

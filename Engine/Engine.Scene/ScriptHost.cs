@@ -1,6 +1,6 @@
 namespace Engine.Scene;
 
-public sealed record ScriptDescription(string Key, string DisplayName, Type ComponentType, string Category = "", int CategoryOrder = 0);
+public sealed record ScriptDescription(string Key, string DisplayName, [property: System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] [param: System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] Type ComponentType, string Category = "", int CategoryOrder = 0);
 
 public static class ScriptHost
 {

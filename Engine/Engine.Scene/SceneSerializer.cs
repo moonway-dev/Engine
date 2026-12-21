@@ -1,6 +1,9 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using Engine.Core;
 using Engine.Mathematics;
 
@@ -8,7 +11,13 @@ namespace Engine.Scene;
 
 public static class SceneSerializer
 {
+    private static readonly ConcurrentDictionary<Type, JsonTypeInfo> RegisteredJsonTypes = new();
     public const int CurrentVersion = 2;
+
+    static SceneSerializer()
+    {
+        RegisterJsonTypeInfo(SceneSnapshotJsonContext.Snapshot.GetTypeInfo(typeof(List<AssetReference>))!);
+    }
 
     private static readonly HashSet<Type> SupportedPropertyTypes =
     [
@@ -20,10 +29,17 @@ public static class SceneSerializer
         typeof(ShaderParameterValues), typeof(PostProcessStep),
     ];
 
-    public static void RegisterSupportedType(Type type)
+    public static void RegisterSupportedType(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type type)
     {
         ArgumentNullException.ThrowIfNull(type);
         SupportedPropertyTypes.Add(type);
+    }
+
+    public static void RegisterJsonTypeInfo(JsonTypeInfo typeInfo)
+    {
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        RegisteredJsonTypes[typeInfo.Type] = typeInfo;
     }
 
     internal static readonly JsonSerializerOptions JsonOptions = new()
@@ -127,7 +143,7 @@ public static class SceneSerializer
                     exception.InnerException ?? exception);
             }
             properties ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            properties[property.Name] = JsonSerializer.SerializeToElement(value, property.PropertyType, JsonOptions);
+            properties[property.Name] = SerializePropertyValue(value, property.PropertyType);
             SceneReferenceKind? referenceKind = SceneReferenceRemapper.GetReferenceKind(property);
             if (referenceKind is not null)
             {
@@ -198,7 +214,7 @@ public static class SceneSerializer
                     exception.InnerException ?? exception);
             }
             properties ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            properties[property.Name] = JsonSerializer.SerializeToElement(value, property.PropertyType, JsonOptions);
+            properties[property.Name] = SerializePropertyValue(value, property.PropertyType);
             SceneReferenceKind? referenceKind = SceneReferenceRemapper.GetReferenceKind(property);
             if (referenceKind is not null)
             {
@@ -469,6 +485,11 @@ public static class SceneSerializer
         return false;
     }
 
+    private static JsonElement SerializePropertyValue(object? value, Type type) =>
+        RegisteredJsonTypes.TryGetValue(type, out JsonTypeInfo? typeInfo)
+            ? JsonSerializer.SerializeToElement(value, typeInfo)
+            : JsonSerializer.SerializeToElement(value, type, JsonOptions);
+
     private static object? DeserializeValue(JsonElement element, Type targetType)
     {
         if (element.ValueKind == JsonValueKind.Null)
@@ -477,6 +498,8 @@ public static class SceneSerializer
                 return null;
             return Activator.CreateInstance(targetType);
         }
+        if (RegisteredJsonTypes.TryGetValue(targetType, out JsonTypeInfo? typeInfo))
+            return JsonSerializer.Deserialize(element.GetRawText(), typeInfo);
         Type enumType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (enumType.IsEnum)
         {

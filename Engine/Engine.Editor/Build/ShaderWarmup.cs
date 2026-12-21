@@ -91,6 +91,7 @@ public static class ShaderWarmup
                 defines["TEMPORAL_MRT"] = "1";
             if (rt)
                 defines["SPECULAR_MRT"] = "1";
+            defines["SSR_MRT"] = "1";
             return defines;
         }
 
@@ -102,12 +103,14 @@ public static class ShaderWarmup
         void CompilePbr(Dictionary<string, string?> defines)
         {
             Compile("PBR.slang", vsPs, defines);
+            Compile("PBR.slang", vsPs, new Dictionary<string, string?>(defines) { ["MESH_INSTANCING"] = "1" }, required: true);
             Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(defines) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
             Compile("PBR.slang", vsPs, new Dictionary<string, string?>(defines) { ["TRANSPARENT_PASS"] = "1" });
             if (defines.ContainsKey("TEMPORAL_MRT"))
             {
                 Dictionary<string, string?> ssgi = new(defines) { ["SSGI_MRT"] = "1" };
                 Compile("PBR.slang", vsPs, ssgi);
+                Compile("PBR.slang", vsPs, new Dictionary<string, string?>(ssgi) { ["MESH_INSTANCING"] = "1" }, required: true);
                 Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(ssgi) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
             }
         }
@@ -149,6 +152,11 @@ public static class ShaderWarmup
         Compile("TemporalResolve.slang", cs);
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_GI_DENOISE"] = "1" });
         Compile("SSGI.slang", cs);
+        Compile("SSR.slang", cs);
+        Compile("SSAO.slang", cs);
+        Compile("AoTemporal.slang", cs);
+        Compile("AoSpatial.slang", cs);
+        Compile("AoComposite.slang", cs);
         Compile("SsgiResolve.slang", cs);
         Compile("GIComposite.slang", cs);
         Compile("TemporalResolve.slang", cs, new Dictionary<string, string?> { ["RT_REFLECTION_DENOISE"] = "1" });
@@ -196,6 +204,7 @@ public static class ShaderWarmup
                 };
                 Compile("RtReflections.slang", raySet, materialDefines);
                 Compile("RtGi.slang", raySet, materialDefines);
+                Compile("RTAO.slang", raySet, materialDefines);
             }
         }
 

@@ -112,7 +112,7 @@
     ],
     "StartupScene": "Scenes/Menu.scene",
     "Platform": "win-x64",
-    "Mode": "Managed",
+    "Mode": "Aot",
     "Configuration": "Release",
     "OutputDirectory": "Builds",
     "ApplicationIcon": "Textures/logo.png",

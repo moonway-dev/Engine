@@ -212,12 +212,26 @@ public sealed class BuildPipelineTests : IDisposable
 
         var clusteredLighting = Assert.Single(requests, request => request.Source == "ClusteredLightCull.slang");
         Assert.Equal((ShaderStage.Compute, "csMain"), Assert.Single(clusteredLighting.Entries));
+        foreach (string source in new[] { "SSR.slang", "SSAO.slang", "AoTemporal.slang", "AoSpatial.slang", "AoComposite.slang" })
+            Assert.Contains(requests, request => request.Source == source
+                && request.Entries.SequenceEqual([(ShaderStage.Compute, "csMain")])
+                && request.Defines is null);
         foreach (string source in new[] { "Decal.slang", "DecalTrail.slang" })
         foreach (string variant in new[] { "0", "1" })
             Assert.Contains(requests, request => request.Source == source
                 && request.Entries.SequenceEqual([(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")])
                 && request.Defines is { Count: 1 } defines && defines.GetValueOrDefault("DECAL_RT") == variant);
         var temporal = requests.Where(request => request.Source == "TemporalInputs.slang").ToArray();
+        foreach (bool temporalMrt in new[] { false, true })
+        foreach (bool specularMrt in new[] { false, true })
+        foreach (bool instanced in new[] { false, true })
+            Assert.Contains(requests, request => request.Source == "PBR.slang"
+                && request.Entries.SequenceEqual([(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")])
+                && request.Defines is { } pbr && pbr.GetValueOrDefault("SSR_MRT") == "1"
+                && pbr.ContainsKey("TEMPORAL_MRT") == temporalMrt
+                && pbr.ContainsKey("SPECULAR_MRT") == specularMrt
+                && pbr.ContainsKey("MESH_INSTANCING") == instanced
+                && pbr.Count == 1 + (temporalMrt ? 1 : 0) + (specularMrt ? 1 : 0) + (instanced ? 1 : 0));
         if (target == ShaderBytecodeKind.Dxbc)
         {
             Assert.Empty(temporal);
@@ -234,9 +248,10 @@ public sealed class BuildPipelineTests : IDisposable
 
         Assert.Contains(requests, request => request.Source == "PBR.slang"
             && request.Entries.SequenceEqual([(ShaderStage.Vertex, "vsMain"), (ShaderStage.Fragment, "psMain")])
-            && request.Defines is { Count: 2 } defines
-            && defines.GetValueOrDefault("TEMPORAL_MRT") == "1" && defines.GetValueOrDefault("SPECULAR_MRT") == "1");
-        foreach (string source in new[] { "RtReflections.slang", "RtGi.slang" })
+            && request.Defines is { Count: 3 } defines
+            && defines.GetValueOrDefault("TEMPORAL_MRT") == "1" && defines.GetValueOrDefault("SPECULAR_MRT") == "1"
+            && defines.GetValueOrDefault("SSR_MRT") == "1");
+        foreach (string source in new[] { "RtReflections.slang", "RtGi.slang", "RTAO.slang" })
         foreach (string capacity in new[] { "120", "1536" })
             Assert.Contains(requests, request => request.Source == source
                 && request.Entries.SequenceEqual([(ShaderStage.RayGeneration, "rayGen"), (ShaderStage.Miss, "missMain"), (ShaderStage.ClosestHit, "closestHitMain")])
@@ -312,7 +327,7 @@ public sealed class BuildPipelineTests : IDisposable
         };
         AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(_root, "data"), entries, encryptionKey: null);
         Assert.Equal(2, packed.EntryCount);
-        Assert.Equal(2, packed.ChunkCount);
+        Assert.Equal(1, packed.ChunkCount);
 
         AssetPackSet set = AssetPackSet.Load(packed.ManifestPath);
         Assert.Equal([1, 2, 3], ReadAll(set.OpenRead("Scenes/Main.scene")));
@@ -328,11 +343,14 @@ public sealed class BuildPipelineTests : IDisposable
         Dictionary<string, byte[]> entries = new(StringComparer.Ordinal)
         {
             ["Textures/t.png"] = new byte[] { 9, 8, 7, 6, 5 },
+            ["Textures/u.png"] = new byte[] { 1, 2, 3 },
         };
         AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(_root, "data"), entries, key);
         AssetPackSet set = AssetPackSet.Load(packed.ManifestPath, key);
+        Assert.Equal(1, packed.ChunkCount);
         Assert.True(set.Encrypted);
         Assert.Equal([9, 8, 7, 6, 5], ReadAll(set.OpenRead("Textures/t.png")));
+        Assert.Equal([1, 2, 3], ReadAll(set.OpenRead("Textures/u.png")));
         set.Dispose();
 
         Assert.Throws<InvalidDataException>(() => AssetPackSet.Load(packed.ManifestPath));
@@ -342,6 +360,20 @@ public sealed class BuildPipelineTests : IDisposable
         wrong.Dispose();
     }
 
+    [Fact]
+    public void PackWriter_SplitsLargeBatches()
+    {
+        Dictionary<string, byte[]> entries = new(StringComparer.Ordinal)
+        {
+            ["large.bin"] = new byte[16 * 1024 * 1024],
+            ["small.bin"] = [1, 2, 3],
+        };
+        AssetPackWriter.PackResult packed = AssetPackWriter.Write(Path.Combine(_root, "data"), entries, null);
+        Assert.Equal(2, packed.ChunkCount);
+        using AssetPackSet set = AssetPackSet.Load(packed.ManifestPath);
+        Assert.Equal(entries["large.bin"], ReadAll(set.OpenRead("large.bin")));
+        Assert.Equal(entries["small.bin"], ReadAll(set.OpenRead("small.bin")));
+    }
     [Fact]
     public void PackWriter_ChunkNameIsStablePerAsset()
     {
