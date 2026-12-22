@@ -6,7 +6,7 @@ using Engine.Core;
 
 namespace Engine.Editor;
 
-internal enum TerrainBrush { Raise, Smooth, Flatten, Paint }
+internal enum TerrainBrush { Raise, Smooth, Flatten, Paint, Foliage }
 
 internal sealed class TerrainSculptTool(EditorContext context)
 {
@@ -15,6 +15,9 @@ internal sealed class TerrainSculptTool(EditorContext context)
     internal static TerrainBrushPreset Preset;
     internal static AssetReference BrushTexture;
     internal static int PaintLayer = 1;
+    internal static Guid FoliagePrototype;
+    private TerrainFoliageStroke? _foliageStroke;
+    private float _foliageDistanceToNext;
     internal static float Radius = 5f;
     internal static float Strength = 0.25f;
     internal static float Rotation;
@@ -89,6 +92,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
     internal bool Update(Terrain? terrain, SceneHandles handles, bool hovered, bool clicked, bool down, bool cancel, bool shift = false)
     {
         _reverse = shift;
+        if (_dragging && (Brush == TerrainBrush.Foliage) != (_foliageStroke is not null))
+            Cancel();
         _strokeBrush = shift && Brush is TerrainBrush.Smooth or TerrainBrush.Flatten ? TerrainBrush.Smooth : Brush;
         bool enabled = Enabled && !context.Document.IsPlaying && terrain is { IsActiveInHierarchy: true, Data: not null }
             && !terrain.HeightDataAsset.IsEmpty && !(terrain.AutoTextureByHeight && Brush == TerrainBrush.Paint);
@@ -111,9 +116,26 @@ internal sealed class TerrainSculptTool(EditorContext context)
         }
         _mask = ResolveMask();
         bool hit = terrain.Raycast(handles.RayOrigin, handles.RayDirection, out Vector3 point);
+        Terrain previewTerrain = terrain;
+        if (Brush == TerrainBrush.Foliage && hovered)
+        {
+            float nearest = hit ? (point - handles.RayOrigin).Length : float.PositiveInfinity;
+            foreach (Terrain tile in terrain.ConnectedTiles())
+            {
+                if (tile == terrain || !tile.Raycast(handles.RayOrigin, handles.RayDirection, out Vector3 candidate))
+                    continue;
+                float distance = (candidate - handles.RayOrigin).Length;
+                if (distance >= nearest)
+                    continue;
+                nearest = distance;
+                point = candidate;
+                previewTerrain = tile;
+                hit = true;
+            }
+        }
         terrain.BrushPreview = false;
         if (hovered && hit && _mask is not null)
-            DrawPreview(terrain, handles, point, _mask);
+            DrawPreview(previewTerrain, handles, point, _mask);
         if (clicked && hovered && hit && !_dragging)
         {
             AssetReference targetMaterial = terrain.GetLayerMaterial(PaintLayer);
@@ -121,6 +143,15 @@ internal sealed class TerrainSculptTool(EditorContext context)
             {
                 context.Error = "Assign a material to the selected terrain layer first.";
                 return true;
+            }
+            if (Brush == TerrainBrush.Foliage)
+            {
+                if (terrain.Data!.GetFoliagePrototype(FoliagePrototype) is not { Source.IsEmpty: false } prototype)
+                {
+                    context.Error = "Assign an asset to the selected foliage prototype first.";
+                    return true;
+                }
+                _foliageStroke = new TerrainFoliageStroke(prototype);
             }
             _terrain = terrain;
             terrain.IsEditing = true;
@@ -131,6 +162,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
             _tileStrokes.Clear();
             _dragging = true;
             _last = point;
+            _foliageDistanceToNext = MathF.Max(Radius * 2f * Spacing, 0.01f);
             Vector3 local = Vector3.TransformPoint(point, terrain.Transform.WorldMatrix.Invert());
             _flatten = (SampleHeight ? local.Y : TargetHeight) / MathF.Max(MathF.Abs(terrain.HeightScale), 1e-6f);
             Stamp(point);
@@ -140,11 +172,23 @@ internal sealed class TerrainSculptTool(EditorContext context)
             Vector3 delta = point - _last;
             float distance = delta.Length;
             float step = MathF.Max(Radius * 2f * Spacing, 0.01f);
-            int count = Math.Min(Math.Max((int)MathF.Ceiling(distance / step), 1), 1024);
-            if (distance > 1e-5f)
+            if (_foliageStroke is not null)
+            {
+                float offset = _foliageDistanceToNext;
+                if (distance > 1e-5f)
+                {
+                    Vector3 direction = delta / distance;
+                    for (int i = 0; offset <= distance && i < 1024 && _dragging; i++, offset += step)
+                        Stamp(_last + direction * offset);
+                    _foliageDistanceToNext = offset > distance ? offset - distance : step;
+                    _last = point;
+                }
+            }
+            else if (distance > 1e-5f)
             {
                 Vector3 direction = delta / distance;
-                for (int i = 1; i <= count; i++)
+                int count = Math.Min(Math.Max((int)MathF.Ceiling(distance / step), 1), 1024);
+                for (int i = 1; i <= count && _dragging; i++)
                     Stamp(_last + direction * (MathF.Min(i * step, distance)));
                 _last = point;
             }
@@ -166,6 +210,8 @@ internal sealed class TerrainSculptTool(EditorContext context)
             _terrain.BrushPreview = false;
             _terrain.IsEditing = false;
         }
+        _foliageStroke?.Cancel();
+        _foliageStroke = null;
         if (_data is not null)
             ApplyValues(_data, _before, _painting);
         foreach (TileStroke stroke in _tileStrokes.Values)
@@ -206,6 +252,13 @@ internal sealed class TerrainSculptTool(EditorContext context)
         {
             if (terrain.Data is null || terrain.HeightDataAsset.IsEmpty)
                 continue;
+            if (_foliageStroke is { } foliage)
+            {
+                if (_mask is { } mask)
+                    foliage.Stamp(terrain, world, mask, Preset == TerrainBrushPreset.Texture, Radius, Rotation,
+                        Math.Clamp(Strength, 0f, 1f) * (_reverse ? -1f : 1f));
+                continue;
+            }
             if (terrain == selected)
                 StampTile(terrain, _before, ref _paintStrokeResized, world, _stampUpdates);
             else
@@ -384,7 +437,7 @@ internal sealed class TerrainSculptTool(EditorContext context)
             float weight = mask.Sample((dx * cosine + dz * sine) * 0.5f + 0.5f,
                 (-dx * sine + dz * cosine) * 0.5f + 0.5f) * Math.Clamp(Strength, 0f, 1f);
             int index = z * (segments + 1) + x;
-            positions[index] = Vector3.TransformPoint(new(px, SurfaceHeight(data, px / terrain.SizeX, pz / terrain.SizeZ) * terrain.HeightScale + 0.01f, pz), matrix);
+            positions[index] = Vector3.TransformPoint(new(px, data.SampleTriangleHeight(px / terrain.SizeX, pz / terrain.SizeZ) * terrain.HeightScale + 0.01f, pz), matrix);
             colors[index] = new(0.65f, 0.85f, 1f, weight * 0.65f);
         }
         bool previousDepth = handles.DepthTest;
@@ -426,29 +479,13 @@ internal sealed class TerrainSculptTool(EditorContext context)
                 previous = null;
                 continue;
             }
-            Vector3 point = Vector3.TransformPoint(new(px, SurfaceHeight(data, px / terrain.SizeX, pz / terrain.SizeZ) * terrain.HeightScale + 0.015f, pz), matrix);
+            Vector3 point = Vector3.TransformPoint(new(px, data.SampleTriangleHeight(px / terrain.SizeX, pz / terrain.SizeZ) * terrain.HeightScale + 0.015f, pz), matrix);
             if (previous is { } start)
                 handles.Line(start, point, 1f);
             previous = point;
         }
         handles.Color = previousColor;
         handles.DepthTest = previousDepth;
-    }
-
-    private static float SurfaceHeight(TerrainData data, float u, float v)
-    {
-        float x = Math.Clamp(u, 0f, 1f) * (data.Width - 1);
-        float z = Math.Clamp(v, 0f, 1f) * (data.Depth - 1);
-        int x0 = Math.Min((int)x, data.Width - 2);
-        int z0 = Math.Min((int)z, data.Depth - 2);
-        float tx = x - x0;
-        float tz = z - z0;
-        float a = data.GetHeight(x0, z0);
-        float b = data.GetHeight(x0 + 1, z0);
-        float c = data.GetHeight(x0, z0 + 1);
-        float d = data.GetHeight(x0 + 1, z0 + 1);
-        return tx + tz <= 1f ? a + (b - a) * tx + (c - a) * tz
-            : d + (c - d) * (1f - tx) + (b - d) * (1f - tz);
     }
 
     private static float Average(Terrain terrain, int x, int z)
@@ -466,6 +503,22 @@ internal sealed class TerrainSculptTool(EditorContext context)
 
     private void Commit()
     {
+        if (_foliageStroke is { } foliage)
+        {
+            try
+            {
+                if (foliage.CreateCommand(tile => context.Materials.ResolvePath(tile.HeightDataAsset)) is { } command)
+                    context.Document.Execute(command, false);
+                foliage.Finish();
+                _foliageStroke = null;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            {
+                context.Error = exception.Message;
+                Cancel();
+                return;
+            }
+        }
         if (_terrain is not null && _data is not null && (_before.Count != 0 || _tileStrokes.Values.Any(stroke => stroke.Before.Count != 0)))
         {
             var after = _before.Keys.ToDictionary(key => key, key => CaptureValue(_data, key.X, key.Z, _painting));

@@ -1,10 +1,32 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Engine.Core;
 
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    ReadCommentHandling = JsonCommentHandling.Skip,
+    AllowTrailingCommas = true,
+    UseStringEnumConverter = true)]
+[JsonSerializable(typeof(Dictionary<string, JsonElement>))]
+internal partial class EngineConfigurationJsonContext : JsonSerializerContext
+{
+}
+
 public sealed class EngineConfiguration
 {
+#if ENGINE_NATIVE_AOT
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+#else
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -13,12 +35,45 @@ public sealed class EngineConfiguration
         AllowTrailingCommas = true,
         Converters = { new JsonStringEnumConverter() },
     };
+#endif
 
+    private static readonly ConcurrentDictionary<Type, JsonTypeInfo> SectionTypeInfos = new();
     private readonly object _lock = new();
     private readonly Dictionary<string, JsonElement> _sections = new(StringComparer.Ordinal);
 
+    public static void RegisterSectionType<T>(JsonTypeInfo<T> typeInfo)
+    {
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        SectionTypeInfos[typeof(T)] = typeInfo;
+    }
+
+    public T GetSection<T>(string key, JsonTypeInfo<T> typeInfo) where T : class, new()
+    {
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        lock (_lock)
+        {
+            if (_sections.TryGetValue(key, out JsonElement element))
+            {
+                try
+                {
+                    return JsonSerializer.Deserialize(element, typeInfo) ?? new T();
+                }
+                catch (JsonException)
+                {
+                    return new T();
+                }
+            }
+        }
+        return new T();
+    }
+
     public T GetSection<T>(string key) where T : class, new()
     {
+#if ENGINE_NATIVE_AOT
+        if (!SectionTypeInfos.TryGetValue(typeof(T), out JsonTypeInfo? typeInfo))
+            throw new InvalidOperationException($"Configuration section type '{typeof(T)}' has no registered JSON metadata for Native AOT.");
+        return GetSection(key, (JsonTypeInfo<T>)typeInfo);
+#else
         lock (_lock)
         {
             if (_sections.TryGetValue(key, out JsonElement element))
@@ -34,14 +89,30 @@ public sealed class EngineConfiguration
             }
         }
         return new T();
+#endif
+    }
+
+    public void SetSection<T>(string key, T value, JsonTypeInfo<T> typeInfo) where T : class
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        ArgumentNullException.ThrowIfNull(typeInfo);
+        JsonElement element = JsonSerializer.SerializeToElement(value, typeInfo);
+        lock (_lock)
+            _sections[key] = element;
     }
 
     public void SetSection<T>(string key, T value) where T : class
     {
         ArgumentNullException.ThrowIfNull(value);
+#if ENGINE_NATIVE_AOT
+        if (!SectionTypeInfos.TryGetValue(typeof(T), out JsonTypeInfo? typeInfo))
+            throw new InvalidOperationException($"Configuration section type '{typeof(T)}' has no registered JSON metadata for Native AOT.");
+        SetSection(key, value, (JsonTypeInfo<T>)typeInfo);
+#else
         JsonElement element = JsonSerializer.SerializeToElement(value, JsonOptions);
         lock (_lock)
             _sections[key] = element;
+#endif
     }
 
     public bool HasSection(string key)
@@ -67,7 +138,7 @@ public sealed class EngineConfiguration
         Dictionary<string, JsonElement> snapshot;
         lock (_lock)
             snapshot = new Dictionary<string, JsonElement>(_sections);
-        string serialized = JsonSerializer.Serialize(snapshot, JsonOptions);
+        string serialized = JsonSerializer.Serialize(snapshot, EngineConfigurationJsonContext.Default.DictionaryStringJsonElement);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temporaryPath = path + ".tmp";
         File.WriteAllText(temporaryPath, serialized);

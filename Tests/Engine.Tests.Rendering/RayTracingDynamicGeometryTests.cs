@@ -9,6 +9,25 @@ namespace Engine.Tests.Rendering;
 public sealed class RayTracingDynamicGeometryTests
 {
     [Fact]
+    public void Prepare_UsesValidatedInverseForGameplayTransformUpdates()
+    {
+        using SceneFixture fixture = new();
+        RenderItem item = fixture.CreateSkinnedItem();
+        fixture.Scene.Prepare(0, [item], true);
+        item.Position = new Vector3(-7f, 2f, 11f);
+        item.Scale = new Vector3(0.02f, 3f, 0.5f);
+        item.Rotation = Quaternion.FromAxisAngle(Vector3.UnitY, 0.73f);
+
+        fixture.Scene.Prepare(0, [item], true);
+
+        RayTracingSurfaceData surface = fixture.Surface(0);
+        Assert.Equal(item.ModelMatrix, surface.Model);
+        Assert.Equal(item.ModelMatrix.Invert(), surface.InverseModel);
+        Assert.Equal(1u, fixture.Scene.GetFrame(0).InstanceCount);
+        Assert.Single(fixture.Scene.DynamicMeshes(0));
+    }
+
+    [Fact]
     public void Prepare_MarksSkinnedMeshesDynamicAndStaticMeshesNot()
     {
         using SceneFixture fixture = new();

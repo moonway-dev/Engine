@@ -6,6 +6,9 @@ import Common;
 
 [[vk::binding(0, 0)]] ConstantBuffer<CameraData> camera;
 [[vk::binding(0, 1)]] ConstantBuffer<MaterialData> material;
+#if defined(TERRAIN_FOLIAGE)
+[[vk::binding(1, 1)]] Texture2D albedoTexture;
+#endif
 [[vk::binding(3, 1)]] Texture2D roughnessTexture;
 [[vk::binding(4, 1)]] Texture2D normalTexture;
 [[vk::binding(6, 1)]] SamplerState materialSampler;
@@ -20,6 +23,9 @@ import Common;
 #endif
 
 [[vk::push_constant]] ModelConstants pushConstants;
+#if defined(TERRAIN_FOLIAGE)
+#include "TerrainFoliageTransforms.slang"
+#endif
 
 struct FragmentInput
 {
@@ -79,12 +85,16 @@ static FragmentInput shadeVertex(VertexInput input)
 }
 
 [shader("vertex")]
-FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID)
+FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 {
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     morphTerrainVertex(input, vertexId);
 #endif
+#if defined(TERRAIN_FOLIAGE)
+    return shadeVertex(foliageVertex(input, instanceId));
+#else
     return shadeVertex(input);
+#endif
 }
 
 #if defined(VIRTUALIZED_GEOMETRY) && VIRTUALIZED_GEOMETRY
@@ -96,8 +106,16 @@ FragmentInput vsVg(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID)
 #endif
 
 [shader("fragment")]
+#if defined(TERRAIN_FOLIAGE)
+FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
+#else
 FragmentOutput psMain(FragmentInput input)
+#endif
 {
+#if defined(TERRAIN_FOLIAGE)
+    if (material.opacity * albedoTexture.Sample(materialSampler, input.uv).a < material.padding1.x)
+        discard;
+#endif
     float3 geometryNormal = normalize(input.normal);
     float3 tangent = normalize(input.tangent - geometryNormal * dot(geometryNormal, input.tangent));
     float3 bitangent = normalize(cross(geometryNormal, tangent)) * input.handedness;
@@ -108,6 +126,13 @@ FragmentOutput psMain(FragmentInput input)
     float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale, material.padding0 > 0.5);
 #endif
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
+#if defined(TERRAIN_FOLIAGE)
+    if (!isFrontFace)
+    {
+        geometryNormal = -geometryNormal;
+        normal = -normal;
+    }
+#endif
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     float roughness = terrain.roughness;
 #else

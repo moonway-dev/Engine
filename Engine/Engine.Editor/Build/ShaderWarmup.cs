@@ -1,4 +1,5 @@
 using System.Globalization;
+using Engine.Core;
 using Engine.Rendering;
 using Engine.RHI;
 using Engine.Shaders;
@@ -18,11 +19,14 @@ public static class ShaderWarmup
         List<string> failures = [];
         if (!Directory.Exists(projectRoot))
             return new WarmupResult(0, 0, failures);
-        string projectShaderDirectory = Path.Combine(projectRoot, "Shaders");
-        List<string> includeDirectories = [engineShaderDirectory];
-        if (Directory.Exists(projectShaderDirectory))
-            includeDirectories.Add(projectShaderDirectory);
-        foreach (string file in Directory.EnumerateFiles(projectRoot, "*.slang", SearchOption.AllDirectories))
+        List<string> includeDirectories = [engineShaderDirectory, Path.GetFullPath(projectRoot)];
+        foreach (string file in ProjectFiles.EnumerateFiles(projectRoot, null).Where(file => Path.GetExtension(file).Equals(".slang", StringComparison.OrdinalIgnoreCase)))
+        {
+            string? directory = Path.GetDirectoryName(file);
+            if (directory is not null && !includeDirectories.Contains(directory, StringComparer.OrdinalIgnoreCase))
+                includeDirectories.Add(directory);
+        }
+        foreach (string file in ProjectFiles.EnumerateFiles(projectRoot).Where(file => Path.GetExtension(file).Equals(".slang", StringComparison.OrdinalIgnoreCase)))
         {
             if (file.Contains($"{Path.DirectorySeparatorChar}Cache{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
                 || file.Contains($"{Path.DirectorySeparatorChar}Builds{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
@@ -104,6 +108,7 @@ public static class ShaderWarmup
         {
             Compile("PBR.slang", vsPs, defines);
             Compile("PBR.slang", vsPs, new Dictionary<string, string?>(defines) { ["MESH_INSTANCING"] = "1" }, required: true);
+            Compile("TerrainFoliage.slang", vsPs, defines, required: true);
             Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(defines) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
             Compile("PBR.slang", vsPs, new Dictionary<string, string?>(defines) { ["TRANSPARENT_PASS"] = "1" });
             if (defines.ContainsKey("TEMPORAL_MRT"))
@@ -111,6 +116,7 @@ public static class ShaderWarmup
                 Dictionary<string, string?> ssgi = new(defines) { ["SSGI_MRT"] = "1" };
                 Compile("PBR.slang", vsPs, ssgi);
                 Compile("PBR.slang", vsPs, new Dictionary<string, string?>(ssgi) { ["MESH_INSTANCING"] = "1" }, required: true);
+                Compile("TerrainFoliage.slang", vsPs, ssgi, required: true);
                 Compile("PBR.slang", vgVsPs, new Dictionary<string, string?>(ssgi) { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
             }
         }
@@ -128,6 +134,7 @@ public static class ShaderWarmup
         }
         Compile("DebugLines.slang", vsPs);
         Compile("WorldUi.slang", vsPs);
+        Compile("Sprite.slang", vsPs, required: true);
         Compile("Sky.slang", vsPs);
         Compile("ParticleBillboard.slang", vsPs, required: true);
         Compile("ParticleTrail.slang", vsPs, required: true);
@@ -177,6 +184,8 @@ public static class ShaderWarmup
             Compile("RtShadingVertices.slang", [(ShaderStage.Compute, "csMain")], required: true);
             Compile("RtPrepass.slang", vsPs);
             Compile("RtPrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);
+            Compile("TerrainFoliagePrepass.slang", vsPs, required: true);
+            Compile("TerrainFoliagePrepass.slang", vsPs, new Dictionary<string, string?> { ["RT_GI_SURFACE"] = "1" }, required: true);
             Compile("RtPrepass.slang", vgVsPs, new Dictionary<string, string?> { ["VIRTUALIZED_GEOMETRY"] = "1" }, required: true);
             Compile("RtPrepass.slang", vgVsPs, new Dictionary<string, string?>
             {

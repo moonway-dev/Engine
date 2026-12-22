@@ -4715,6 +4715,57 @@
         }
       ],
       "unknownComponents": []
+    },
+    {
+      "id": "d2f76c8f-d863-469e-9c1d-4ec93e44e7c3",
+      "name": "SpriteTest",
+      "tag": "Untagged",
+      "active": true,
+      "transform": {
+        "position": [
+          -12.749404,
+          1.2509434,
+          -38.752415
+        ],
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "scale": [
+          1,
+          1,
+          1
+        ]
+      },
+      "components": [
+        {
+          "id": "4ee449e9-a21c-4d81-a31b-433784c5a562",
+          "type": "SpriteRenderer",
+          "enabled": true,
+          "properties": {
+            "FlipX": false,
+            "FlipY": false,
+            "Pivot": [
+              0.5,
+              0.5
+            ],
+            "Size": [
+              3,
+              3
+            ],
+            "Texture": "Textures/logo.png",
+            "Tint": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ],
+      "unknownComponents": []
     }
   ]
 }

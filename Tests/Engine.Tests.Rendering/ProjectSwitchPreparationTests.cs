@@ -66,17 +66,17 @@ public sealed class ProjectSwitchPreparationTests : IDisposable
             """);
         using ScriptingModule scripting = NewScripting();
 
-        var error = Assert.Throws<TargetInvocationException>(() => ProjectSwitchPreparation.Prepare(ProjectPath, scripting));
-        Assert.Equal("candidate constructor", Assert.IsType<InvalidOperationException>(error.InnerException).Message);
+        var error = Assert.Throws<InvalidOperationException>(() => ProjectSwitchPreparation.Prepare(ProjectPath, scripting));
+        Assert.Equal("candidate constructor", error.Message);
     }
 
-    private ScriptingModule NewScripting() => new(Path.Combine(_root, "Current", "Scripts"));
+    private ScriptingModule NewScripting() => ScriptingModule.ForProjectRoot(_root);
 
     private void WriteScene(string scene) => File.WriteAllText(Path.Combine(_root, "Game.scene"), scene);
 
     private void WriteScript(string source)
     {
-        string scripts = Path.Combine(_root, "Scripts");
+        string scripts = Path.Combine(_root, "Gameplay", "Scripts");
         Directory.CreateDirectory(scripts);
         File.WriteAllText(Path.Combine(scripts, "Broken.cs"), source);
     }

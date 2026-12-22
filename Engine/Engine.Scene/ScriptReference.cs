@@ -68,6 +68,8 @@ public static class ScriptReference
         return value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out Guid parsed) ? parsed : Guid.Empty;
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("AOT", "IL3050", Justification = "Array reference property types are declared by registered, rooted component and generated script metadata; their element array types are statically present in the AOT application.")]
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "The only constructed collection is List<T> from a registered, rooted public property or field type; List<T> has a public parameterless constructor.")]
     internal static object? Deserialize(JsonElement value, Type type, Scene? scene)
     {
         if (scene is null || value.ValueKind == JsonValueKind.Null)

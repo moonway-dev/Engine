@@ -543,7 +543,7 @@ public sealed partial class UiModule : IUpdatableModule, IDisposable
         for (int index = _documents.Count - 1; index >= 0; index--)
         {
             DocumentEntry entry = _documents[index];
-            if (!current.Contains(entry.Document) || !VirtualFileSystem.Exists(DocumentPath(entry.Document.XamlSource)))
+            if (!current.Contains(entry.Document) || !DocumentExists(entry.Document.XamlSource))
                 DestroyEntry(entry);
         }
         foreach (UIDocument document in current)
@@ -616,7 +616,17 @@ public sealed partial class UiModule : IUpdatableModule, IDisposable
         _needsCapture = true;
     }
 
-    private string DocumentPath(string source) => Path.Combine(_projectRoot, source.Replace('\\', '/'));
+    private bool DocumentExists(string source)
+    {
+        try
+        {
+            return VirtualFileSystem.Exists(ProjectPaths.Resolve(_projectRoot, source));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
 
     private void StopWatcher()
     {

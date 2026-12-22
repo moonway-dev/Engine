@@ -109,8 +109,8 @@ public static class ComponentPropertyInspector
     {
         List<(MethodInfo Method, string Label)> buttons = [.. component.GetType()
             .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .Select(method => (Method: method, Label: method.GetCustomAttribute<InspectorButtonAttribute>()?.Label))
-            .Where(button => button.Label is not null && button.Method.ReturnType == typeof(void) && button.Method.GetParameters().Length == 0)];
+            .Select(method => (Method: method, Label: method.GetCustomAttribute<InspectorButtonAttribute>()?.Label ?? string.Empty))
+            .Where(button => button.Label.Length > 0 && button.Method.ReturnType == typeof(void) && button.Method.GetParameters().Length == 0)];
         if (buttons.Count == 0)
             return;
         ImGui.Spacing();
@@ -738,7 +738,10 @@ public static class ComponentPropertyInspector
     {
         Vector4 value = (Vector4)read(component)!;
         NumericsVector4 numerics = new(value.X, value.Y, value.Z, value.W);
-        if (ImGui.DragFloat4(id, ref numerics, 0.05f))
+        bool changed = member.GetCustomAttribute<InspectorColorAttribute>() is not null
+            ? ImGui.ColorEdit4(id, ref numerics, ImGuiColorEditFlags.AlphaBar | ImGuiColorEditFlags.AlphaPreviewHalf)
+            : ImGui.DragFloat4(id, ref numerics, 0.05f);
+        if (changed)
             Execute(context, component, member, read, write, new Vector4(numerics.X, numerics.Y, numerics.Z, numerics.W));
         InspectorEditing.EndMergeAfterEdit(context);
     }

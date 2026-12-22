@@ -1,5 +1,6 @@
 using Engine.Assets;
 using Engine.Rendering;
+using Engine.Scene;
 using Xunit;
 
 namespace Engine.Tests.Assets;
@@ -222,6 +223,69 @@ public class ObjModelLoaderTests
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content.Replace("\r\n", "\n"));
         return path;
+    }
+}
+
+public class AssetCatalogTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "EngineAssetCatalogTests", Guid.NewGuid().ToString("N"));
+
+    public AssetCatalogTests() => Directory.CreateDirectory(_root);
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+            Directory.Delete(_root, recursive: true);
+    }
+
+    private string Full(string relative)
+    {
+        string path = Path.Combine(_root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return Path.GetFullPath(path);
+    }
+
+    [Fact]
+    public void ResolvesNestedProjectPathAndLegacyFolderFallback()
+    {
+        string nested = Full(Path.Combine("Arbitrary", "Deep", "nested.png"));
+        File.WriteAllBytes(nested, [1, 2]);
+        string legacy = Full(Path.Combine("Textures", "legacy.png"));
+        File.WriteAllBytes(legacy, [3, 4]);
+        AssetCatalog catalog = new(_root);
+
+        AssetReference nestedReference = catalog.GetReference("Arbitrary/Deep/nested.png");
+        AssetReference legacyReference = catalog.GetReference("legacy.png");
+
+        Assert.Equal(nested, catalog.ResolvePath(nestedReference));
+        Assert.Equal(legacy, catalog.ResolvePath(legacyReference));
+        Assert.Equal(legacy, catalog.ResolvePath(new AssetReference("legacy.png")));
+    }
+
+    [Fact]
+    public void EnumerateProjectFilesIncludesNestedFoldersAndExcludesServiceDirectories()
+    {
+        string nested = Full(Path.Combine("Arbitrary", "Nested", "nested.cs"));
+        File.WriteAllText(nested, "class Nested {}");
+        string[] serviceDirectories = ["Builds", "Cache", "bin", "obj", ".hidden", "Logs"];
+        List<string> excluded = [];
+        foreach (string directory in serviceDirectories)
+        {
+            string file = Full(Path.Combine(directory, "Ignored.cs"));
+            File.WriteAllText(file, "class Ignored {}");
+            excluded.Add(file);
+        }
+        string packed = Full(Path.Combine("Packed", "Data", "manifest.bin"));
+        File.WriteAllText(packed, "manifest");
+        string packedFile = Full(Path.Combine("Packed", "Asset.txt"));
+        File.WriteAllText(packedFile, "asset");
+
+        string[] files = AssetCatalog.EnumerateProjectFiles(_root).ToArray();
+
+        Assert.Contains(nested, files);
+        foreach (string file in excluded)
+            Assert.DoesNotContain(file, files);
+        Assert.DoesNotContain(packedFile, files);
     }
 }
 

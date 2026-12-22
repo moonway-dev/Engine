@@ -96,6 +96,63 @@ public sealed class TerrainSculptToolTests
     }
 
     [Fact]
+    public void FoliageBrushPaintsAndErasesBothTilesWithUndoRedoAndCancel()
+    {
+        WithTerrain((context, terrain, tool, handles, path) =>
+        {
+            terrain.TileGroup = "foliage";
+            Terrain neighbor = terrain.Scene.CreateObject("Neighbor").AddComponent<Terrain>();
+            neighbor.Data = new TerrainData(9, 9);
+            neighbor.SizeX = neighbor.SizeZ = 8;
+            neighbor.Transform.Position = new Vector3(8, 0, 0);
+            neighbor.TileGroup = terrain.TileGroup;
+            string neighborPath = Path.Combine(Path.GetDirectoryName(path)!, "foliage-neighbor.terrain");
+            neighbor.HeightDataAsset = new AssetReference(neighborPath);
+            neighbor.Data.SaveFile(neighborPath);
+            TerrainFoliagePrototype prototype = new(Guid.NewGuid(), TerrainFoliageKind.Texture, Texture: new AssetReference("grass.png"));
+            terrain.Data!.SetFoliagePrototype(prototype);
+            terrain.Data.SaveFile(path);
+            TerrainSculptTool.Brush = TerrainBrush.Foliage;
+            TerrainSculptTool.FoliagePrototype = prototype.Id;
+            TerrainSculptTool.Preset = TerrainBrushPreset.Hard;
+            TerrainSculptTool.Strength = 1f;
+            TerrainSculptTool.Radius = 1f;
+            handles.Origin = new Vector3(8, 20, 4);
+            tool.Update(terrain, handles, true, true, true, false);
+            Assert.NotEmpty(terrain.Data.GetFoliageBlocks(prototype.Id));
+            Assert.NotEmpty(neighbor.Data.GetFoliageBlocks(prototype.Id));
+            tool.Update(terrain, handles, true, false, true, true);
+            Assert.Empty(terrain.Data.GetFoliageBlocks(prototype.Id));
+            Assert.Null(neighbor.Data.GetFoliagePrototype(prototype.Id));
+            Assert.False(neighbor.Data.IsModified);
+            Assert.Equal(0, context.History.UndoCount);
+
+            Stroke(false);
+            using (FileStream stream = File.OpenRead(neighborPath))
+                Assert.NotEmpty(TerrainData.FromStream(stream).GetFoliageBlocks(prototype.Id));
+            Assert.True(context.Undo());
+            Assert.Empty(terrain.Data.GetFoliageBlocks(prototype.Id));
+            Assert.Null(neighbor.Data.GetFoliagePrototype(prototype.Id));
+            Assert.True(context.Redo());
+            Assert.NotEmpty(neighbor.Data.GetFoliageBlocks(prototype.Id));
+            Stroke(true);
+            Assert.Empty(terrain.Data.GetFoliageBlocks(prototype.Id));
+            Assert.Empty(neighbor.Data.GetFoliageBlocks(prototype.Id));
+            Assert.True(context.Undo());
+            Assert.NotEmpty(terrain.Data.GetFoliageBlocks(prototype.Id));
+            Assert.NotEmpty(neighbor.Data.GetFoliageBlocks(prototype.Id));
+            Assert.True(context.Redo());
+            Assert.Empty(neighbor.Data.GetFoliageBlocks(prototype.Id));
+
+            void Stroke(bool erase)
+            {
+                tool.Update(terrain, handles, true, true, true, false, erase);
+                tool.Update(terrain, handles, true, false, false, false, erase);
+            }
+        });
+    }
+
+    [Fact]
     public void TextureResolutionAllowsPaintingBetweenHeightVerticesAndUndoRedo()
     {
         WithTerrain((context, terrain, tool, handles, path) =>

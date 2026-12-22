@@ -15,81 +15,84 @@ public sealed class VehicleSelectionTests : IDisposable
         Application.GameName = "VehicleSelectionTests_" + Guid.NewGuid().ToString("N");
     }
 
-    [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    public void TwentyFourRightStepsUnlockFromEveryStartingVehicle(int start)
-    {
-        VehicleCatalog.Select(start);
-        VehicleSelection selection = new();
-        for (int step = 1; step < 24; step++)
-        {
-            selection.Step(1);
-            Assert.False(VehicleCatalog.DeLoreanUnlocked);
-            Assert.Equal(4, VehicleCatalog.AvailableCount);
-            Assert.Equal((start + step) % 4, VehicleCatalog.SelectedIndex);
-        }
-        selection.Step(1);
-        Assert.True(Preferences.GetBool(VehicleCatalog.DeLoreanUnlockKey));
-        Assert.Equal("DeLorean", Preferences.GetString("Vehicle"));
-        Assert.Equal(4, VehicleCatalog.SelectedIndex);
-        Assert.Equal(5, VehicleCatalog.AvailableCount);
-        new VehicleSelection().Step(1);
-        Assert.Equal(0, VehicleCatalog.SelectedIndex);
-        selection.Step(-1);
-        Assert.Equal(4, VehicleCatalog.SelectedIndex);
-    }
-
     [Fact]
-    public void LeftAndResetDiscardTheEntireUnfinishedSequence()
+    public void CatalogExposesCurrentVehiclesAndKeepsNetworkIndicesStable()
     {
-        VehicleSelection selection = new();
-        for (int i = 0; i < 23; i++) selection.Step(1);
-        selection.Step(-1);
-        selection.Step(1);
-        Assert.False(VehicleCatalog.DeLoreanUnlocked);
-        for (int i = 0; i < 22; i++) selection.Step(1);
-        selection.Reset();
-        for (int i = 0; i < 23; i++) selection.Step(1);
-        Assert.False(VehicleCatalog.DeLoreanUnlocked);
-        selection.Step(1);
-        Assert.True(VehicleCatalog.DeLoreanUnlocked);
-    }
+        string[] names =
+        [
+            "1965 Mustang GT350",
+            "1969 Charger R/T",
+            "1993 BMW M3 E36",
+            "2006 Renault Clio",
+            "2009 Mercedes Zetros",
+            "2014 Ferrari 458",
+            "2014 MINI Cooper S",
+            "2014 Porsche 911",
+            "2015 Cadillac Escalade",
+            "2015 Ford F-150",
+            "2015 Mercedes G 63",
+            "2016 Bugatti Chiron",
+            "2017 Lamborghini Huracán",
+            "2019 Mercedes C63 S",
+            "2020 VW Polo / Jetta",
+            "2021 Maybach S-Class",
+            "2021 RAM 1500 TRX",
+        ];
+        Assert.Equal(names, VehicleCatalog.AvailableNames);
+        Assert.Equal(0, VehicleCatalog.SelectedIndex);
 
-    [Fact]
-    public void SavedSecretNameCannotBypassUnlockAndNetworkIndicesStayStable()
-    {
-        Preferences.SetString("Vehicle", "DeLorean");
-        Assert.Equal(0, VehicleCatalog.SelectedIndex);
-        VehicleCatalog.Select(4);
-        Assert.Equal(0, VehicleCatalog.SelectedIndex);
         Scene.Scene scene = new("Vehicle catalog");
         NetworkManager network = scene.CreateObject("Network").AddComponent<NetworkManager>();
         VehicleCatalog.Configure(network);
-        Assert.Equal("Prefabs/Mercedes.prefab", network.PlayerPrefab.Key);
-        Assert.Equal(new[] { "Prefabs/Audi_RS6.prefab", "Prefabs/Chevrolet_Camaro.prefab", "Prefabs/Lamborghini_Urus.prefab", "Prefabs/DeLorean.prefab" },
-            network.PlayerPrefabVariants.Select(reference => reference.Key));
-        Assert.Equal(0, network.SelectedPlayerPrefab);
-        for (int i = 0; i < 4; i++)
+        Assert.Equal("Prefabs/1965_ford_mustang_shelby_gt350.prefab", network.PlayerPrefab.Key);
+        Assert.Equal(names.Length - 1, network.PlayerPrefabVariants.Length);
+        for (int i = 0; i < names.Length; i++)
         {
             VehicleCatalog.Select(i);
             VehicleCatalog.Configure(network);
+            Assert.Equal(i, VehicleCatalog.SelectedIndex);
             Assert.Equal(i, network.SelectedPlayerPrefab);
         }
-        Preferences.SetBool(VehicleCatalog.DeLoreanUnlockKey, true);
-        VehicleCatalog.Select(4);
-        VehicleCatalog.Configure(network);
-        Assert.Equal(4, network.SelectedPlayerPrefab);
+        VehicleCatalog.Select(names.Length);
+        Assert.Equal(names.Length - 1, VehicleCatalog.SelectedIndex);
+        VehicleCatalog.Select(-1);
+        Assert.Equal(names.Length - 1, VehicleCatalog.SelectedIndex);
         Preferences.SetString("Vehicle", "Unknown vehicle");
         Assert.Equal(0, VehicleCatalog.SelectedIndex);
+    }
+
+    [Fact]
+    public void NetworkPrefabVariantsMatchTheCurrentCatalog()
+    {
+        Scene.Scene scene = new("Vehicle catalog");
+        NetworkManager network = scene.CreateObject("Network").AddComponent<NetworkManager>();
+        VehicleCatalog.Configure(network);
+        Assert.Equal("Prefabs/1965_ford_mustang_shelby_gt350.prefab", network.PlayerPrefab.Key);
+        Assert.Equal(new[]
+        {
+            "Prefabs/1969_dodge_charger_rt.prefab",
+            "Prefabs/1993_bmw_m3_e36_coupe.prefab",
+            "Prefabs/2006_renault_symbol_-_clio_sedan_-_thalia.prefab",
+            "Prefabs/2009_mercedes-benz_zetros_1833_4x4.prefab",
+            "Prefabs/2014_ferrari_458_speciale.prefab",
+            "Prefabs/2014_mini_cooper_s_f56.prefab",
+            "Prefabs/2014_porsche_911_turbo_991.prefab",
+            "Prefabs/2015_cadillac_escalade_esv.prefab",
+            "Prefabs/2015_ford_f-150_lariat_super_cab.prefab",
+            "Prefabs/2015_mercedes-benz_g-class_g_63_amg.prefab",
+            "Prefabs/2016_bugatti_chiron.prefab",
+            "Prefabs/2017_lamborghini_huracan_lp580-2.prefab",
+            "Prefabs/2019_mercedes-benz_c63_s_amg_coupe.prefab",
+            "Prefabs/2020_volkswagen_polo__jetta_va3.prefab",
+            "Prefabs/2021_mercedes-benz_s-class_maybach.prefab",
+            "Prefabs/2021_ram_1500_trx.prefab",
+        }, network.PlayerPrefabVariants.Select(reference => reference.Key));
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void SettingsKeyboardAndMouseShareProgressAndClosingResetsIt(bool mouse)
+    public void SettingsKeyboardAndMouseSelectAndPersistCurrentVehicles(bool mouse)
     {
         Scene.Scene scene = new("Vehicle settings");
         GameObject owner = scene.CreateObject("HUD");
@@ -112,27 +115,15 @@ public sealed class VehicleSelectionTests : IDisposable
             Tick();
             typeof(SettingsMenu).GetMethod("SelectCategory", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(menu, [document, 4]);
             typeof(SettingsMenu).GetMethod("SelectRow", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(menu, [document, 1]);
-            for (int i = 0; i < 23; i++) Step(1);
-            Assert.False(VehicleCatalog.DeLoreanUnlocked);
+            Assert.Equal("1965 Mustang GT350", view.Text["ChoiceValue1"]);
+            Step(1);
+            Assert.Equal("1969 Charger R/T", view.Text["ChoiceValue1"]);
             menu.Close();
             menu.Open();
             Tick();
-            Step(1);
-            Assert.False(VehicleCatalog.DeLoreanUnlocked);
+            Assert.Equal("1969 Charger R/T", view.Text["ChoiceValue1"]);
             Step(-1);
-            for (int i = 0; i < 23; i++) Step(1);
-            Assert.False(VehicleCatalog.DeLoreanUnlocked);
-            Step(1);
-            Assert.True(VehicleCatalog.DeLoreanUnlocked);
-            Assert.Equal("DeLorean", view.Text["ChoiceValue1"]);
-            menu.Close();
-            menu.Open();
-            Tick();
-            Assert.Equal("DeLorean", view.Text["ChoiceValue1"]);
-            Step(1);
-            Assert.Equal("Mercedes", view.Text["ChoiceValue1"]);
-            Step(-1);
-            Assert.Equal("DeLorean", view.Text["ChoiceValue1"]);
+            Assert.Equal("1965 Mustang GT350", view.Text["ChoiceValue1"]);
         }
         finally
         {

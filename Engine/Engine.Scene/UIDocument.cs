@@ -45,7 +45,7 @@ public interface IUIDocumentBackend
     bool PointerDown { get; }
 }
 
-[InspectorTooltip("Renders a XAML document from the project UI folder and exposes its elements to scripts by id.")]
+[InspectorTooltip("XAML file path relative to the project folder. Drag a .xaml asset from the project browser here.")]
 [InspectorCategory("UI", Order = 60)]
 public sealed class UIDocument : Component
 {

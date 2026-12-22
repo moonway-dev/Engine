@@ -114,13 +114,28 @@ public static class SceneSerializer
         return CaptureComponentProperties(component, out referenceKinds);
     }
 
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+    private static Type GetComponentSerializationType(Component component)
+    {
+#if ENGINE_NATIVE_AOT
+        if (component.Owner is null)
+        {
+            throw new InvalidOperationException(
+                $"Cannot serialize detached component '{component.GetType().FullName}' in Native AOT; attach it to a scene with registered component metadata.");
+        }
+        return component.Owner.Scene.ComponentRegistry.GetRegisteredComponentTypeOrThrow(component);
+#else
+        return component.GetType();
+#endif
+    }
+
     private static Dictionary<string, JsonElement>? CaptureComponentProperties(
         Component component,
         out Dictionary<string, SceneReferenceKind>? referenceKinds)
     {
         Dictionary<string, JsonElement>? properties = null;
         referenceKinds = null;
-        Type type = component.GetType();
+        Type type = GetComponentSerializationType(component);
         foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                      .OrderBy(property => property.Name, StringComparer.Ordinal))
         {
@@ -149,6 +164,7 @@ public static class SceneSerializer
         return properties;
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Project script behaviours are discovered through ScriptTypeRegistration.BehaviourType, which roots public properties and fields for reflection.")]
     private static Dictionary<string, JsonElement>? CaptureScriptProperties(
         Script script,
         out Dictionary<string, SceneReferenceKind>? referenceKinds)
@@ -317,6 +333,7 @@ public static class SceneSerializer
         script.PendingReferenceKinds = referenceKinds;
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Project script behaviours are discovered through ScriptTypeRegistration.BehaviourType, which roots public properties and fields for reflection.")]
     internal static void ApplyInstanceProperties(object instance, Dictionary<string, JsonElement> properties, Scene? scene = null)
     {
         Type type = instance.GetType();
@@ -371,7 +388,7 @@ public static class SceneSerializer
     {
         if (properties is null)
             return;
-        Type type = component.GetType();
+        Type type = GetComponentSerializationType(component);
         Dictionary<string, PropertyInfo> writableProperties = type
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(IsSerializableProperty)
@@ -511,13 +528,14 @@ public static class SceneSerializer
     private static NotSupportedException MissingPropertyTypeInfo(Type type) =>
         new($"Scene JSON metadata is missing for '{type}'. Register its generated JsonTypeInfo with SceneSerializer.RegisterJsonTypeInfo.");
 
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "For a JSON null assigned to a non-nullable value type, this returns its default value. targetType comes only from generated SceneJson metadata or a registered component field/property type, never an arbitrary runtime type.")]
     private static object? DeserializeValue(JsonElement element, Type targetType)
     {
         if (element.ValueKind == JsonValueKind.Null)
         {
             if (!targetType.IsValueType || Nullable.GetUnderlyingType(targetType) is not null)
                 return null;
-            return Activator.CreateInstance(targetType);
+            return System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(targetType);
         }
         if (GetPropertyTypeInfo(targetType) is { } typeInfo)
             return element.Deserialize(typeInfo);

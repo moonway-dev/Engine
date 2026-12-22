@@ -1,5 +1,6 @@
 using Engine.Assets;
 using Engine.Audio;
+using Engine.Core;
 
 namespace Engine.Editor.Models;
 
@@ -88,7 +89,7 @@ public sealed class ProjectBrowserModel
             string full = Path.GetFullPath(Path.Combine(AssetsRoot, relativeDirectory ?? string.Empty));
             string relative = Path.GetRelativePath(AssetsRoot, full);
             if (relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                || Path.IsPathRooted(relative) || !Directory.Exists(full))
+                || Path.IsPathRooted(relative) || !Directory.Exists(full) || ProjectFiles.IsServicePath(AssetsRoot, full))
                 return false;
             CurrentDirectory = relative == "." ? string.Empty : NormalizeRelative(relative);
             return true;
@@ -194,8 +195,7 @@ public sealed class ProjectBrowserModel
             foreach (string directory in Directory.EnumerateDirectories(path).OrderBy(value => value, PathComparer))
             {
                 string directoryName = Path.GetFileName(directory);
-                if (directoryName.Equals("Cache", StringComparison.OrdinalIgnoreCase)
-                    || directoryName.Equals("Builds", StringComparison.OrdinalIgnoreCase))
+                if (ProjectFiles.IsServiceDirectory(directory))
                     continue;
                 string childRelative = CombineRelative(relativePath, Path.GetFileName(directory));
                 children.Add(BuildDirectory(directory, childRelative, Path.GetFileName(directory)));

@@ -1,7 +1,9 @@
 using Application = Engine.Core.Application;
 ﻿using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Engine.Backends.Direct3D11;
 using Engine.Backends.Direct3D12;
@@ -65,14 +67,12 @@ public static class PlayerApplication
         }
         PhysicsModule physics = new();
         ApplyPhysicsLayerConfig(projectRoot, physics);
-        ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
-        {
-            Physics = physics,
-            Renderer = renderer,
-            AssetsRoot = projectRoot,
-            PrecompiledScripts = buildInfo.PrecompiledScripts,
-            TemporalSettingsChanged = graphicsPreferences.Save,
-        };
+        ScriptingModule scripting = ScriptingModule.ForProjectRoot(projectRoot);
+        scripting.Physics = physics;
+        scripting.Renderer = renderer;
+        scripting.AssetsRoot = projectRoot;
+        scripting.PrecompiledScripts = buildInfo.PrecompiledScripts;
+        scripting.TemporalSettingsChanged = graphicsPreferences.Save;
         LoadScriptAssembly(packs, buildInfo, scripting, projectRoot);
         SceneBehavioursModule behaviours = new();
         Engine.Animation.AnimationModule animation = new();
@@ -185,6 +185,7 @@ public static class PlayerApplication
         return null;
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "The LoadFromStream call is after a RuntimeFeature.IsDynamicCodeSupported guard; Native AOT never opens or loads the scripts DLL.")]
     private static void LoadScriptAssembly(AssetPackSet? packs, PlayerBuildInfo buildInfo, ScriptingModule scripting, string projectRoot)
     {
         if (packs is null)
@@ -193,13 +194,12 @@ public static class PlayerApplication
         const string key = "Scripts/Scripts.dll";
         if (!packs.Exists(key))
             return;
+        if (buildInfo.PrecompiledScripts || !RuntimeFeature.IsDynamicCodeSupported)
+            return;
         using Stream stream = packs.OpenRead(key);
         using MemoryStream memory = new();
         stream.CopyTo(memory);
-        string pluginDirectory = Path.Combine(projectRoot, "Plugins");
-        string[] plugins = Directory.Exists(pluginDirectory) ? Directory.GetFiles(pluginDirectory, "*.dll") : [];
-        if (buildInfo.PrecompiledScripts)
-            return;
+        string[] plugins = Engine.Assets.DllPluginSettings.Find(projectRoot, System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier);
         memory.Position = 0;
         new ScriptLoadContext(plugins).LoadFromStream(memory);
     }

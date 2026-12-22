@@ -14,14 +14,31 @@ internal static class ProjectPaths
 
     internal static string Resolve(string root, string relative)
     {
+        string normalized = Normalize(relative);
+        if (normalized.Split('/').Any(segment => segment == "..") || Path.IsPathRooted(normalized))
+            throw new ArgumentException("UI asset paths must be project-relative and cannot contain parent traversal.", nameof(relative));
         string rootFull = Path.GetFullPath(root);
-        string combined = Path.GetFullPath(Path.Combine(rootFull, Normalize(relative)));
-        if (IsInside(rootFull, combined))
-            return combined;
-        string trimmed = Normalize(relative);
-        while (trimmed.StartsWith("../", StringComparison.Ordinal))
-            trimmed = trimmed[3..];
-        return Path.GetFullPath(Path.Combine(rootFull, trimmed));
+        string combined = Path.GetFullPath(Path.Combine(rootFull, normalized));
+        if (!IsInside(rootFull, combined) || ProjectFiles.IsServicePath(rootFull, combined))
+            throw new ArgumentException("UI asset paths must stay inside the project and cannot use service directories.", nameof(relative));
+        if (!File.Exists(combined) && !Directory.Exists(combined))
+        {
+            string alternate = AlternateUiPath(rootFull, normalized);
+            if (alternate.Length > 0 && (File.Exists(alternate) || Directory.Exists(alternate)))
+                return alternate;
+        }
+        return combined;
+    }
+
+    private static string AlternateUiPath(string root, string relative)
+    {
+        int separator = relative.IndexOf('/');
+        string first = separator < 0 ? relative : relative[..separator];
+        if (!first.Equals("Ui", StringComparison.OrdinalIgnoreCase))
+            return string.Empty;
+        string alternate = first.Equals("Ui", StringComparison.Ordinal) ? "UI" : "Ui";
+        string path = separator < 0 ? alternate : alternate + relative[separator..];
+        return Path.GetFullPath(Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar)));
     }
 
     internal static byte[]? ReadAllBytes(string root, string relative)

@@ -5,6 +5,7 @@ using Engine.Assets;
 using Engine.Audio;
 using Engine.Scene;
 using Engine.Scripting;
+using Engine.Rendering;
 
 namespace Engine.Editor.Build;
 
@@ -12,24 +13,28 @@ public static class AssetBundler
 {
     private static readonly string[] SkippedExtensions =
     [
-        ".csproj", ".sln", ".user", ".tmp", ".log", ".pdb", ".exe", ".dll", ".cache", ".pack",
+        ".cs", ".csproj", ".sln", ".user", ".tmp", ".log", ".pdb", ".exe", ".dll", ".cache", ".pack",
     ];
 
     public sealed record BundleResult(Dictionary<string, byte[]> Entries, List<string> Scenes, List<string> ReferencedAssets, int ScriptCount);
 
-    public static BundleResult Collect(BuildRequest request, string shaderDirectory, bool includeScriptAssembly, Action<string>? log = null, params string[] additionalShaderDirectories)
+    public static BundleResult Collect(BuildRequest request, string shaderDirectory, bool includeScriptAssembly, Action<string>? log = null, params string[] additionalShaderDirectories) =>
+        Collect(request, shaderDirectory, includeScriptAssembly, log, libraries: null, additionalShaderDirectories: additionalShaderDirectories);
+
+    internal static BundleResult Collect(BuildRequest request, string shaderDirectory, bool includeScriptAssembly, Action<string>? log,
+        IReadOnlyList<string>? libraries, string[] additionalShaderDirectories, Action<string>? scriptWarning = null, Action<string>? scriptError = null)
     {
         string projectRoot = Path.GetFullPath(request.ProjectRoot);
         Dictionary<string, byte[]> entries = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> pendingScenes = new(StringComparer.OrdinalIgnoreCase);
 
-        string scenesRoot = Path.Combine(projectRoot, "Scenes");
         foreach (string scene in request.Profile.Scenes)
             pendingScenes.Add(scene);
-        if (pendingScenes.Count == 0 && Directory.Exists(scenesRoot))
+        if (pendingScenes.Count == 0)
         {
-            foreach (string file in Directory.EnumerateFiles(scenesRoot, "*.scene", SearchOption.AllDirectories))
-                pendingScenes.Add(Path.GetRelativePath(projectRoot, file).Replace(Path.DirectorySeparatorChar, '/'));
+            foreach (string file in ProjectFiles.EnumerateFiles(projectRoot, request.Profile.OutputDirectory))
+                if (Path.GetExtension(file).Equals(".scene", StringComparison.OrdinalIgnoreCase))
+                    pendingScenes.Add(Path.GetRelativePath(projectRoot, file).Replace(Path.DirectorySeparatorChar, '/'));
         }
 
         AssetCatalog catalog = new(projectRoot, request.Profile.OutputDirectory);
@@ -72,7 +77,7 @@ public static class AssetBundler
             string fullPath = Path.Combine(projectRoot, relative);
             if (!File.Exists(fullPath))
                 continue;
-            foreach (string reference in CollectReferences(entries, projectRoot, fullPath))
+            foreach (string reference in CollectReferences(fullPath))
             {
                 string? resolvedPath = ResolveReference(catalog, projectRoot, reference, log);
                 if (resolvedPath is null)
@@ -85,27 +90,36 @@ public static class AssetBundler
                 if (resolvedPath.EndsWith(".mat", StringComparison.OrdinalIgnoreCase)
                     || resolvedPath.EndsWith(".animlib", StringComparison.OrdinalIgnoreCase)
                     || resolvedPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)
+                    || resolvedPath.EndsWith(".terrain", StringComparison.OrdinalIgnoreCase)
                     || resolvedPath.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
                     toScan.Enqueue(resolvedRelative);
             }
         }
 
         int scriptCount = 0;
-        string scriptsRoot = Path.Combine(projectRoot, "Scripts");
-        if (includeScriptAssembly && Directory.Exists(scriptsRoot))
+        if (includeScriptAssembly)
         {
             ScriptCompiler compiler = new();
             using MemoryStream assemblyOutput = new();
-            ScriptCompilationResult result = compiler.Compile(scriptsRoot, assemblyOutput, DllPluginSettings.Find(projectRoot, request.Profile.Platform, request.Profile.OutputDirectory));
-            if (!result.Success)
+            ScriptCompilationResult result = compiler.Compile(projectRoot, assemblyOutput, libraries ?? DllPluginSettings.Find(projectRoot, request.Profile.Platform, request.Profile.OutputDirectory));
+            try
             {
-                foreach (string error in result.Errors.Take(16))
-                    log?.Invoke($"script compile error: {error}");
-                throw new InvalidOperationException("Script compilation failed; the build cannot continue.");
+                if (!result.Success)
+                {
+                    foreach (string error in result.Errors)
+                        (scriptError ?? log)?.Invoke(error);
+                    throw new InvalidOperationException("Script compilation failed; the build cannot continue.");
+                }
+                foreach (string warning in result.Errors)
+                    (scriptWarning ?? log)?.Invoke(warning);
+                scriptCount = result.Scripts.Count;
+                entries["Scripts/Scripts.dll"] = assemblyOutput.ToArray();
+                log?.Invoke($"scripts: {scriptCount} script(s) compiled to assembly ({assemblyOutput.Length / 1024.0:F0} KB)");
             }
-            scriptCount = result.Scripts.Count;
-            entries["Scripts/Scripts.dll"] = assemblyOutput.ToArray();
-            log?.Invoke($"scripts: {scriptCount} script(s) compiled to assembly ({assemblyOutput.Length / 1024.0:F0} KB)");
+            finally
+            {
+                result.LoadContext?.Unload();
+            }
         }
 
         AddShaderSources(entries, shaderDirectory, log);
@@ -122,53 +136,45 @@ public static class AssetBundler
 
     public static List<string> ListScriptClassNames(string scriptsRoot)
     {
-        List<string> names = [];
         if (!Directory.Exists(scriptsRoot))
-            return names;
-        foreach (string file in Directory.EnumerateFiles(scriptsRoot, "*.cs", SearchOption.AllDirectories))
-        {
-            string text;
-            try
-            {
-                text = File.ReadAllText(file);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-            foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
-                text,
-                @"^\s*public\s+(?:sealed\s+|static\s+|abstract\s+|partial\s+)*class\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^\r\n{]+)",
-                System.Text.RegularExpressions.RegexOptions.Multiline))
-            {
-                string baseType = match.Groups[2].Value;
-                if (baseType.Contains("ScriptBehaviour", StringComparison.Ordinal))
-                    names.Add(match.Groups[1].Value);
-            }
-        }
-        return names.Order(StringComparer.OrdinalIgnoreCase).ToList();
+            return [];
+        string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scriptsRoot));
+        string projectRoot = Path.GetFileName(fullRoot).Equals("Scripts", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(fullRoot) ?? fullRoot : fullRoot;
+        var libraries = ScriptLoadContext.ClassifyLibraries(DllPluginSettings.Find(projectRoot, System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier));
+        var analysis = ScriptCompiler.AnalyzeAot(projectRoot, libraries, ScriptCompiler.ScriptAssemblyName);
+        if (analysis.Errors.Count > 0)
+            throw new InvalidOperationException(string.Join(Environment.NewLine, analysis.Errors));
+        return analysis.Scripts.Select(script => script.Key).ToList();
     }
 
-    public static string GenerateScriptComponents(List<string> classNames)
-    {
-        System.Text.StringBuilder builder = new();
-        builder.AppendLine("namespace EngineGenerated;");
-        builder.AppendLine();
-        foreach (string name in classNames)
-        {
-            builder.AppendLine($"public sealed class {name}Component : Engine.Scene.Script");
-            builder.AppendLine("{");
-            builder.AppendLine($"    public {name}Component()");
-            builder.AppendLine("    {");
-            builder.AppendLine($"        Script = \"{name}\";");
-            builder.AppendLine("    }");
-            builder.AppendLine("}");
-            builder.AppendLine();
-        }
-        return builder.ToString();
-    }
+    public static string GenerateScriptComponents(IEnumerable<ScriptClass> scripts) => ScriptCompiler.GenerateComponentSource(scripts);
+
+    public static string GenerateScriptComponents(List<string> classNames) =>
+        GenerateScriptComponents(classNames.Select(name => new ScriptClass(name, $"global::@{name}")));
 
     public static string GenerateNetworkJsonContext(List<string> typeNames) => GenerateGameJsonContext(typeNames, network: true);
+
+    public static string GenerateConfigurationJsonContext(IReadOnlyList<string> typeNames)
+    {
+        System.Text.StringBuilder builder = new();
+        builder.AppendLine("using System.Runtime.CompilerServices;");
+        builder.AppendLine("using System.Text.Json.Serialization;");
+        builder.AppendLine("namespace EngineGenerated;");
+        for (int i = 0; i < typeNames.Count; i++)
+            builder.AppendLine($"[JsonSerializable(typeof({typeNames[i]}), TypeInfoPropertyName = \"RegisteredType{i}\")]");
+        builder.AppendLine("[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true, UseStringEnumConverter = true, GenerationMode = JsonSourceGenerationMode.Metadata)]");
+        builder.AppendLine("internal partial class GameConfigurationJsonContext : JsonSerializerContext");
+        builder.AppendLine("{");
+        builder.AppendLine("    [ModuleInitializer]");
+        builder.AppendLine("    internal static void Register()");
+        builder.AppendLine("    {");
+        for (int i = 0; i < typeNames.Count; i++)
+            builder.AppendLine($"        global::Engine.Core.EngineConfiguration.RegisterSectionType(Default.RegisteredType{i});");
+        builder.AppendLine("    }");
+        builder.AppendLine("}");
+        return builder.ToString();
+    }
 
     public static string GenerateGameJsonContext(IReadOnlyList<string> typeNames, bool network)
     {
@@ -287,12 +293,19 @@ public static class AssetBundler
         }
     }
 
-    private static IEnumerable<string> CollectReferences(Dictionary<string, byte[]> entries, string projectRoot, string jsonFile)
+    private static IEnumerable<string> CollectReferences(string path)
     {
+        if (path.EndsWith(".terrain", StringComparison.OrdinalIgnoreCase))
+        {
+            using Stream stream = File.OpenRead(path);
+            return TerrainData.FromStream(stream).GetFoliageAssetReferences().Where(reference => !reference.IsEmpty)
+                .Select(reference => reference.Key).ToArray();
+        }
+
         HashSet<string> references = new(StringComparer.OrdinalIgnoreCase);
         try
         {
-            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(jsonFile));
+            using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
             Walk(document.RootElement, references);
         }
         catch (JsonException)
@@ -347,16 +360,19 @@ public static class AssetBundler
 
     private static string? ResolveReference(AssetCatalog catalog, string projectRoot, string reference, Action<string>? log)
     {
+        string key = reference.StartsWith("guid:", StringComparison.OrdinalIgnoreCase) ? reference[5..] : reference;
+        if (string.IsNullOrWhiteSpace(key))
+            return null;
         try
         {
-            return catalog.ResolvePath(new AssetReference(reference.StartsWith("guid:", StringComparison.OrdinalIgnoreCase) ? reference : "guid:" + reference));
+            if (IsGuidShape(key) || reference.StartsWith("guid:", StringComparison.OrdinalIgnoreCase))
+                return catalog.ResolvePath(new AssetReference("guid:" + key));
+            string direct = Path.GetFullPath(Path.Combine(projectRoot, key));
+            return File.Exists(direct) ? direct : null;
         }
-        catch (Exception exception) when (exception is FileNotFoundException or ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is ArgumentException or InvalidDataException or IOException or UnauthorizedAccessException)
         {
-            string direct = Path.GetFullPath(Path.Combine(projectRoot, reference));
-            if (File.Exists(direct))
-                return direct;
-            if (IsGuidShape(reference))
+            if (IsGuidShape(key))
                 log?.Invoke($"warning: unresolved asset reference '{reference}'");
             return null;
         }

@@ -147,7 +147,7 @@ public static class McpTools
         new("get_logs", "Returns recent editor log entries, newest last.",
             """{"type":"object","properties":{"count":{"type":"integer"},"min_level":{"type":"string","enum":["Trace","Debug","Information","Warning","Error","Critical"]}},"additionalProperties":false}""",
             (bridge, args) => bridge.GetLogs(OptInt(args, "count", 50), OptString(args, "min_level"))),
-        new("list_scripts", "Lists C# script files under the project Scripts folder.",
+        new("list_scripts", "Lists C# script files anywhere in the project.",
             """{"type":"object","properties":{},"additionalProperties":false}""",
             (bridge, _) => bridge.ListScripts()),
         new("read_script", "Returns the content of one project script.",

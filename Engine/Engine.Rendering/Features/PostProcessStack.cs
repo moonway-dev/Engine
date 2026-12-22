@@ -16,9 +16,15 @@ public sealed class PostProcessStack : Component
             return Exists(shader) ? Path.GetFullPath(shader) : null;
         if (!string.IsNullOrWhiteSpace(projectRoot))
         {
-            string candidate = Path.GetFullPath(Path.Combine(projectRoot, shader.Replace('\\', '/')));
+            string root = Path.GetFullPath(projectRoot);
+            string candidate = Path.GetFullPath(Path.Combine(root, shader.Replace('\\', '/')));
+            if (Engine.Core.ProjectFiles.IsServicePath(root, candidate))
+                return null;
             if (Exists(candidate))
                 return candidate;
+            string legacy = Path.GetFullPath(Path.Combine(root, "Shaders", shader.Replace('\\', '/')));
+            if (Exists(legacy))
+                return legacy;
         }
         string relative = Path.GetFullPath(shader);
         return Exists(relative) ? relative : null;

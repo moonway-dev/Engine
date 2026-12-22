@@ -78,7 +78,8 @@ public abstract class ScriptBehaviour : IAudioFilterRead, IScriptInstance
 
     public Component? GetComponent(Type componentType) => Owner.GetComponent(componentType);
 
-    public T AddComponent<T>() where T : Component, new() => Owner.AddComponent<T>();
+    public T AddComponent<[
+        System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.Interfaces)] T>() where T : Component, new() => Owner.AddComponent<T>();
 
     public GameObject? Find(string name) => Scene.Find(name);
 

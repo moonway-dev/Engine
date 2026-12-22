@@ -227,7 +227,7 @@ internal static class SceneReferenceRemapper
 
     public static void RemapComponent(Component component, SceneReferenceMap map)
     {
-        Type type = component.GetType();
+        Type type = component.Owner.Scene.ComponentRegistry.GetRegisteredComponentType(component);
         foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (!property.CanRead || property.GetMethod?.IsPublic != true || property.SetMethod?.IsPublic != true)
@@ -257,6 +257,7 @@ internal static class SceneReferenceRemapper
         return document.RootElement.Clone();
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "The only constructed generic collection here is List<T>, whose public parameterless constructor is intrinsic to List<T>.")]
     private static object? RemapValue(object? value, Type type, SceneReferenceKind kind, SceneReferenceMap map)
     {
         if (value is null)
@@ -275,7 +276,7 @@ internal static class SceneReferenceRemapper
         {
             Type elementType = actual.GetElementType()!;
             Array source = (Array)value;
-            Array target = Array.CreateInstance(elementType, source.Length);
+            Array target = (Array)source.Clone();
             for (int i = 0; i < source.Length; i++)
                 target.SetValue(RemapValue(source.GetValue(i), elementType, kind, map), i);
             return target;

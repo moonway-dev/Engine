@@ -36,6 +36,9 @@ import Common;
 #endif
 
 [[vk::push_constant]] ModelConstants pushConstants;
+#if defined(TERRAIN_FOLIAGE)
+#include "TerrainFoliageTransforms.slang"
+#endif
 #if defined(MESH_INSTANCING) && MESH_INSTANCING
 [[vk::binding(0, 3)]] StructuredBuffer<ModelConstants> instanceModels;
 #endif
@@ -62,7 +65,9 @@ FragmentInput vsMain(VertexInput input, uint vertexId : SV_VertexID, uint instan
 #if defined(TERRAIN_LAYERED) && TERRAIN_LAYERED
     morphTerrainVertex(input, vertexId);
 #endif
-#if defined(MESH_INSTANCING) && MESH_INSTANCING
+#if defined(TERRAIN_FOLIAGE)
+    return shadeVertex(foliageVertex(input, instanceId), pushConstants);
+#elif defined(MESH_INSTANCING) && MESH_INSTANCING
     return shadeVertex(input, instanceModels[instanceId]);
 #else
     return shadeVertex(input, pushConstants);
@@ -182,7 +187,11 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
     float3 tangentNormal = decodeNormalMap(normalTexture.Sample(materialSampler, input.uv).xyz, material.normalScale, material.padding0 > 0.5);
 #endif
     float3 normal = normalize(tangent * tangentNormal.x + bitangent * tangentNormal.y + geometryNormal * tangentNormal.z);
+#if defined(TERRAIN_FOLIAGE)
+    if (!isFrontFace)
+#else
     if (!isFrontFace && (material.transparent != 0u || material.opacity < 0.999))
+#endif
     {
         geometryNormal = -geometryNormal;
         normal = -normal;
@@ -194,6 +203,11 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 #else
     float4 albedoSample = albedoTexture.Sample(materialSampler, input.uv);
 #endif
+#if defined(TERRAIN_FOLIAGE)
+    if (material.opacity * albedoSample.a < material.padding1.x)
+        discard;
+    float baseAlpha = 1.0;
+#else
     float baseAlpha = material.transparent != 0u || material.opacity < 0.999
         ? saturate(material.opacity * albedoSample.a) : 1.0;
 #if defined(TRANSPARENT_PASS) && TRANSPARENT_PASS
@@ -202,6 +216,7 @@ FragmentOutput psMain(FragmentInput input, bool isFrontFace : SV_IsFrontFace)
 #else
     if (baseAlpha < 0.999)
         discard;
+#endif
 #endif
     float alpha = baseAlpha;
     float3 albedo = material.albedoColor * albedoSample.rgb;

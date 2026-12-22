@@ -1,6 +1,9 @@
 namespace Engine.Scripting;
 
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Text.Json;
 using BodyHandle = RecursiveAI.OnePhysics.Physics3D.Body;
 using ConstraintHandle = RecursiveAI.OnePhysics.Physics3D.Joint;
@@ -16,6 +19,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private const double ReloadDebounceSeconds = 0.4;
     private const int ScriptProfileIntervalSeconds = 10;
+    private static readonly ConditionalWeakTable<Assembly, IReadOnlyList<ScriptTypeRegistration>> GeneratedScripts = new();
 
     private readonly record struct ScriptProfileKey(Type BehaviourType, string Method);
 
@@ -26,6 +30,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     }
 
     private string _scriptsRoot;
+    private string? _projectRoot;
     private readonly List<SceneModel> _scenes = [];
     private readonly HashSet<Script> _newInstances = [];
     private readonly List<SceneModel> _playingScenes = [];
@@ -50,6 +55,8 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     public string Name => "Scripting";
 
     public string ScriptsRoot => _scriptsRoot;
+
+    public string ProjectRoot => _projectRoot ?? _scriptsRoot;
 
     private Engine.Physics.PhysicsModule? _physics;
     private Engine.Rendering.RendererModule? _renderer;
@@ -114,12 +121,23 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(scriptsRoot);
         _scriptsRoot = Path.GetFullPath(scriptsRoot);
+        _projectRoot = Path.GetFileName(_scriptsRoot).Equals("Scripts", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(_scriptsRoot) ?? _scriptsRoot : _scriptsRoot;
         if (Environment.GetEnvironmentVariable("ENGINE_SCRIPT_PROFILE") == "1")
         {
             _scriptProfile = [];
             _scriptProfileNextReport = System.Diagnostics.Stopwatch.GetTimestamp()
                 + System.Diagnostics.Stopwatch.Frequency * ScriptProfileIntervalSeconds;
         }
+    }
+
+    public static ScriptingModule ForProjectRoot(string projectRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+        string root = Path.GetFullPath(projectRoot);
+        ScriptingModule module = new(root);
+        module._projectRoot = root;
+        return module;
     }
 
     public void Initialize(IEngineContext context)
@@ -261,7 +279,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     public void Recompile()
     {
-        ScriptCompilationResult result = PrecompiledScripts ? LoadPrecompiledScripts() : new ScriptCompiler().Compile(_scriptsRoot);
+        ScriptCompilationResult result = PrecompiledScripts ? LoadPrecompiledScripts() : new ScriptCompiler().Compile(ProjectRoot);
         _lastCompileTime = DateTime.Now;
         _lastErrors = result.Errors;
         _lastCompileSuccessful = result.Success;
@@ -286,70 +304,70 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         ScriptsReloaded?.Invoke();
     }
 
-    private ScriptCompilationResult LoadPrecompiledScripts()
+    public static ScriptTypeRegistration CreateRegistration<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.Interfaces)] TComponent,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.NonPublicFields | DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.Interfaces)] TBehaviour>(
+        string key, Func<TComponent> createComponent, Func<TBehaviour> createBehaviour)
+        where TComponent : Script where TBehaviour : ScriptBehaviour =>
+        new(key, typeof(TComponent).Name, typeof(TComponent), typeof(TBehaviour), createComponent, createBehaviour,
+            ScriptCompiler.InspectorCategory(typeof(TBehaviour)), ScriptCompiler.InspectorCategoryOrder(typeof(TBehaviour)),
+            typeof(TBehaviour).GetMethod(nameof(ScriptBehaviour.OnFixedUpdate))?.DeclaringType == typeof(ScriptBehaviour));
+
+    public static void RegisterGeneratedScripts(Assembly assembly, IReadOnlyList<ScriptTypeRegistration> scripts) =>
+        GeneratedScripts.Add(assembly, scripts);
+
+    internal static IReadOnlyList<ScriptTypeRegistration> GetGeneratedScripts(Assembly assembly)
     {
-        List<ScriptTypeRegistration> registrations = [];
-        List<string> errors = [];
-        HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
-        foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+        if (RuntimeFeature.IsDynamicCodeSupported)
+            RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+        return GeneratedScripts.TryGetValue(assembly, out var scripts) ? scripts : Array.Empty<ScriptTypeRegistration>();
+    }
+
+    private static ScriptCompilationResult LoadPrecompiledScripts()
+    {
+        try
         {
-            if (assembly.IsDynamic)
-                continue;
-            Type[] types;
-            try
+            var registrations = new Dictionary<string, ScriptTypeRegistration>(StringComparer.OrdinalIgnoreCase);
+            List<string> errors = [];
+            var builtIns = new ComponentRegistry();
+            builtIns.RegisterBuiltIns();
+            foreach (Assembly assembly in GetPrecompiledAssemblies())
+            foreach (ScriptTypeRegistration script in GetGeneratedScripts(assembly))
             {
-                types = assembly.GetTypes();
+                if (registrations.TryGetValue(script.Key, out var first))
+                    errors.Add($"Duplicate script component key '{script.Key}' for '{first.BehaviourType.FullName}' and '{script.BehaviourType.FullName}'.");
+                else if (builtIns.GetRegisteredType(script.Key) is { } builtIn)
+                    errors.Add($"Script component key '{script.Key}' for '{script.BehaviourType.FullName}' conflicts with component '{builtIn.FullName}'.");
+                else
+                    registrations.Add(script.Key, script);
             }
-            catch (ReflectionTypeLoadException exception)
-            {
-                types = exception.Types.Where(type => type is not null).Cast<Type>().ToArray();
-            }
-            catch (Exception exception) when (exception is IOException or BadImageFormatException)
-            {
-                continue;
-            }
-            foreach (Type behaviourType in types)
-            {
-                if (!behaviourType.IsClass || behaviourType.IsAbstract || behaviourType.IsGenericTypeDefinition
-                    || !typeof(ScriptBehaviour).IsAssignableFrom(behaviourType)
-                    || !behaviourType.IsPublic || behaviourType.Name.Contains('<'))
-                    continue;
-                if (!keys.Add(behaviourType.Name))
-                    continue;
-                Type? componentType = types.FirstOrDefault(type =>
-                    type.IsClass && !type.IsAbstract
-                    && typeof(Script).IsAssignableFrom(type)
-                    && type.Name.Equals(behaviourType.Name + "Component", StringComparison.Ordinal));
-                if (componentType is null)
-                {
-                    errors.Add($"Precompiled script '{behaviourType.Name}' has no matching component type '{behaviourType.Name}Component'.");
-                    continue;
-                }
-                registrations.Add(new ScriptTypeRegistration(
-                    behaviourType.Name,
-                    componentType.Name,
-                    componentType,
-                    behaviourType,
-                    () => (Component)Activator.CreateInstance(componentType)!));
-            }
+            return new ScriptCompilationResult { Success = errors.Count == 0, Errors = errors, Scripts = registrations.Values.ToArray() };
         }
-        return new ScriptCompilationResult
+        catch (Exception exception) when (exception is IOException or BadImageFormatException or TypeLoadException or TypeInitializationException)
         {
-            Success = errors.Count == 0,
-            Errors = errors,
-            Scripts = registrations,
-        };
+            return new ScriptCompilationResult { Errors = [$"Failed to load precompiled scripts: {exception.GetBaseException().Message}"] };
+        }
+    }
+
+    private static IEnumerable<Assembly> GetPrecompiledAssemblies()
+    {
+        if (Assembly.GetEntryAssembly() is { } entryAssembly)
+            yield return entryAssembly;
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+            yield break;
+        foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            if (assembly.GetName().Name == ScriptCompiler.ScriptAssemblyName && AssemblyLoadContext.GetLoadContext(assembly) is ScriptLoadContext { IsPackaged: true })
+                yield return assembly;
     }
 
     public ProjectChange PrepareProject(string projectRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
         string root = Path.GetFullPath(projectRoot);
-        string scriptsRoot = Path.Combine(root, "Scripts");
-        ScriptCompilationResult result = PrecompiledScripts ? LoadPrecompiledScripts() : new ScriptCompiler().Compile(scriptsRoot);
+        ScriptCompilationResult result = PrecompiledScripts ? LoadPrecompiledScripts() : new ScriptCompiler().Compile(root);
         if (!result.Success)
             throw new InvalidOperationException($"Project scripts failed to compile: {string.Join(Environment.NewLine, result.Errors)}");
-        return new ProjectChange(this, root, scriptsRoot, result);
+        return new ProjectChange(this, root, root, result);
     }
 
     public sealed class ProjectChange : IDisposable
@@ -361,6 +379,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         private ScriptCompilationResult? _previousCompilation;
         private string? _previousAssetsRoot;
         private string? _previousScriptsRoot;
+        private string? _previousProjectRoot;
         private bool _committed;
         private bool _finished;
 
@@ -398,9 +417,11 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             _previousCompilation = _owner._current;
             _previousAssetsRoot = _owner.AssetsRoot;
             _previousScriptsRoot = _owner._scriptsRoot;
+            _previousProjectRoot = _owner._projectRoot;
             _owner._current = _compilation;
             _owner.AssetsRoot = _root;
             _owner._scriptsRoot = _scriptsRoot;
+            _owner._projectRoot = _root;
             _committed = true;
         }
 
@@ -411,6 +432,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             _owner._current = _previousCompilation;
             _owner.AssetsRoot = _previousAssetsRoot;
             _owner._scriptsRoot = _previousScriptsRoot!;
+            _owner._projectRoot = _previousProjectRoot;
             _committed = false;
         }
 
@@ -452,6 +474,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         StopWatcher();
         _reloadQueuedAt = null;
         _scriptsRoot = full;
+        _projectRoot = full;
         foreach (SceneModel scene in _playingScenes.ToArray())
             EndPlay(scene);
         Recompile();
@@ -727,7 +750,7 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
     private IReadOnlyList<ScriptDescription> ListScripts() =>
         _current is not { Success: true } compilation
             ? []
-            : [.. compilation.Scripts.Select(script => new ScriptDescription(script.Key, script.DisplayName, script.ComponentType, script.Category, script.CategoryOrder))];
+            : [.. compilation.Scripts.Select(script => new ScriptDescription(script.Key, script.DisplayName, script.ComponentType, script.Category, script.CategoryOrder, script.BehaviourType))];
 
     private object? CreateInstance(Script component) => CreateInstance(_current, component);
 
@@ -737,8 +760,9 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             return null;
         ScriptTypeRegistration? registration = compilation.Scripts.FirstOrDefault(script =>
             script.Key.Equals(component.Script, StringComparison.OrdinalIgnoreCase));
-        if (registration is null || Activator.CreateInstance(registration.BehaviourType) is not ScriptBehaviour behaviour)
+        if (registration is null)
             return null;
+        ScriptBehaviour behaviour = registration.CreateBehaviour();
         behaviour.Component = component;
         return behaviour;
     }
@@ -873,8 +897,9 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
             .Select(script => (script, script.Instance, script.IsActiveInHierarchy));
         foreach (var (component, behaviour) in scripts)
         {
-            var method = behaviour.GetType().GetMethod(nameof(ScriptBehaviour.OnFixedUpdate));
-            if (method?.DeclaringType != typeof(ScriptBehaviour) && behaviour is not IReplayableFixedScript)
+            bool usesBaseFixedUpdate = _current?.Scripts.Any(registration =>
+                registration.BehaviourType == behaviour.GetType() && registration.SupportsFixedUpdateReplay) == true;
+            if (!usesBaseFixedUpdate && behaviour is not IReplayableFixedScript)
                 throw new InvalidOperationException($"Script '{behaviour.GetType().Name}' does not support fixed-step replay.");
             if (behaviour is IReplayableFixedScript && !_started.Contains(behaviour))
                 throw new InvalidOperationException($"Script '{behaviour.GetType().Name}' has not started.");
@@ -948,11 +973,11 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
 
     private void StartWatcher()
     {
-        if (PrecompiledScripts || !Directory.Exists(_scriptsRoot))
+        if (PrecompiledScripts || !Directory.Exists(ProjectRoot))
             return;
         try
         {
-            _watcher = new FileSystemWatcher(_scriptsRoot, "*.cs")
+            _watcher = new FileSystemWatcher(ProjectRoot, "*.cs")
             {
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
@@ -977,9 +1002,20 @@ public sealed class ScriptingModule : IUpdatableModule, IFixedUpdateModule, IDis
         watcher?.Dispose();
     }
 
-    private void OnScriptFileChanged(object? sender, FileSystemEventArgs args) => QueueReload(sender);
+    private void OnScriptFileChanged(object? sender, FileSystemEventArgs args)
+    {
+        if (ReferenceEquals(sender, _watcher) && !ProjectFiles.IsServicePath(ProjectRoot, args.FullPath)
+            && !Path.GetFileName(args.FullPath).EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
+            QueueReload(sender);
+    }
 
-    private void OnScriptFileRenamed(object? sender, RenamedEventArgs args) => QueueReload(sender);
+    private void OnScriptFileRenamed(object? sender, RenamedEventArgs args)
+    {
+        if (ReferenceEquals(sender, _watcher) && !ProjectFiles.IsServicePath(ProjectRoot, args.FullPath)
+            && !ProjectFiles.IsServicePath(ProjectRoot, args.OldFullPath)
+            && !Path.GetFileName(args.FullPath).EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
+            QueueReload(sender);
+    }
 
     private void QueueReload(object? watcher)
     {

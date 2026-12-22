@@ -373,6 +373,9 @@ public sealed class AvaloniaUiSystem : IDisposable
             return control!;
         if (!System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported)
             throw new InvalidOperationException($"UI document '{source}' was not compiled into the Player.");
+#if ENGINE_NATIVE_AOT
+        throw new InvalidOperationException($"UI document '{source}' was not compiled into the Player.");
+#else
         byte[]? bytes = ProjectPaths.ReadAllBytes(_projectRoot, source)
             ?? throw new InvalidOperationException($"UI document '{source}' was not found in '{_projectRoot}'.");
         string xaml = ExpandIncludes(Encoding.UTF8.GetString(bytes), new HashSet<string>(StringComparer.OrdinalIgnoreCase) { source });
@@ -382,6 +385,7 @@ public sealed class AvaloniaUiSystem : IDisposable
             uri: new Uri(ProjectPaths.Resolve(_projectRoot, source)));
         return loaded as Control
             ?? throw new InvalidOperationException($"UI document '{source}' did not load as a control.");
+#endif
     }
 
     private string ExpandIncludes(string xaml, HashSet<string> stack)
@@ -403,6 +407,11 @@ public sealed class AvaloniaUiSystem : IDisposable
     {
         if (resourceName == "Engine.UI.Splash.Splash.xaml")
             return new SplashView();
+        if (CompiledUiDocuments.TryCreate(resourceName, out Control? compiled))
+            return compiled!;
+#if ENGINE_NATIVE_AOT
+        throw new InvalidOperationException($"UI resource '{resourceName}' was not compiled into the Player.");
+#else
         Assembly assembly = typeof(AvaloniaUiSystem).Assembly;
         using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException(
@@ -415,6 +424,7 @@ public sealed class AvaloniaUiSystem : IDisposable
             uri: new Uri(baseUri));
         return loaded as Control
             ?? throw new InvalidOperationException($"UI resource '{resourceName}' did not load as a control.");
+#endif
     }
 
     private void Teardown()

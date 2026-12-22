@@ -495,12 +495,27 @@ public sealed partial class RendererModule
 
     private IReadOnlyList<string> ShaderIncludeDirectories()
     {
-        List<string> directories = [_shaderDirectory];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        List<string> directories = [];
+        void Add(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+            string full = Path.GetFullPath(path);
+            if (seen.Add(full))
+                directories.Add(full);
+        }
+        Add(_shaderDirectory);
         if (!string.IsNullOrWhiteSpace(ProjectRoot))
         {
-            string projectShaders = Path.Combine(ProjectRoot, "Shaders");
-            if (Directory.Exists(projectShaders) || VirtualFileSystem.Exists(projectShaders))
-                directories.Add(projectShaders);
+            string root = Path.GetFullPath(ProjectRoot);
+            Add(root);
+            if (!VirtualFileSystem.IsMounted && Directory.Exists(root))
+            {
+                foreach (string file in ProjectFiles.EnumerateFiles(root))
+                    if (Path.GetExtension(file).Equals(".slang", StringComparison.OrdinalIgnoreCase))
+                        Add(Path.GetDirectoryName(file));
+            }
         }
         return directories;
     }

@@ -90,6 +90,31 @@ public sealed class PostProcessEffectTests
     }
 
     [Fact]
+    public void ResolvesArbitraryNestedShaderAndLegacyFallbackWhileRejectingServicePaths()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "engine-postfx", Guid.NewGuid().ToString("N"));
+        string nested = Path.Combine(root, "Arbitrary", "Deep", "Nested.slang");
+        string legacy = Path.Combine(root, "Shaders", "Legacy.slang");
+        string blocked = Path.Combine(root, "Cache", "Blocked.slang");
+        Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(blocked)!);
+        File.WriteAllText(nested, "//#postprocess");
+        File.WriteAllText(legacy, "//#postprocess");
+        File.WriteAllText(blocked, "//#postprocess");
+        try
+        {
+            Assert.Equal(Path.GetFullPath(nested), PostProcessStack.ResolveShaderPath(root, "Arbitrary/Deep/Nested.slang"));
+            Assert.Equal(Path.GetFullPath(legacy), PostProcessStack.ResolveShaderPath(root, "Legacy.slang"));
+            Assert.Null(PostProcessStack.ResolveShaderPath(root, "Cache/Blocked.slang"));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ResolveShaderPathRejectsEmptyValue() =>
         Assert.Null(PostProcessStack.ResolveShaderPath(Path.GetTempPath(), string.Empty));
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Engine.Mathematics;
 using Engine.Scene;
@@ -237,6 +238,7 @@ public sealed class AnimationScriptBridge : AnimatorBridge
         }
     }
 
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "Generated script registrations preserve each behaviour's public methods; method tracks intentionally resolve the authored public method name at runtime.")]
     public static void Invoke(GameObject owner, string method)
     {
         if (owner is null || string.IsNullOrEmpty(method))

@@ -2,6 +2,9 @@
   <PropertyGroup>
     <RootNamespace>Engine.UI</RootNamespace>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <DefineConstants>$(DefineConstants);ENGINE_NATIVE_AOT</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Engine.Tests.UI" />
   </ItemGroup>
@@ -9,7 +12,7 @@
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <PackageReference Include="Avalonia.Headless" />
-    <PackageReference Include="Avalonia.Markup.Xaml.Loader" />
+    <PackageReference Include="Avalonia.Markup.Xaml.Loader" Condition="'$(PublishAot)' != 'true'" />
     <PackageReference Include="Avalonia.Skia" />
   </ItemGroup>
   <ItemGroup>

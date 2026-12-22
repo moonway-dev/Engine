@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <DefineConstants>$(DefineConstants);ENGINE_NATIVE_AOT</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\ThirdParty\kcp2k\kcp2k.csproj" />
     <ProjectReference Include="..\..\ThirdParty\Steamworks\Steamworks.csproj" />

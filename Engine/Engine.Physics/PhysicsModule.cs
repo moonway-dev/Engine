@@ -71,7 +71,6 @@ public sealed class PhysicsRollbackSnapshot
 public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule, IFramePreparationModule, IFixedPreparationModule, INetworkLocalStateStore
 {
     public const string LogCategory = "Physics";
-    private static readonly ConditionalWeakTable<Type, FieldInfo[]> RollbackFields = new();
 
     private readonly Dictionary<GameObject, Registration> _bodies = [];
     private readonly HashSet<(Guid ObjectId, string Message)> _warnedBodies = [];
@@ -324,44 +323,21 @@ public sealed partial class PhysicsModule : IUpdatableModule, IFixedUpdateModule
         {
             if (script.Instance is not { } instance)
                 continue;
-            foreach (FieldInfo field in RollbackFields.GetValue(instance.GetType(), FindRollbackFields))
+            foreach (FieldInfo field in GetRollbackFields(instance.GetType()))
                 snapshots.Add(new PhysicsRollbackScriptField(script, instance, field, field.GetValue(instance)));
         }
         return snapshots.ToArray();
     }
 
-    private static FieldInfo[] FindRollbackFields(Type instanceType)
+    private static FieldInfo[] GetRollbackFields(Type instanceType)
     {
-        List<FieldInfo> fields = [];
-        for (Type? type = instanceType; type is not null && type != typeof(object); type = type.BaseType)
-            foreach (FieldInfo field in type.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            {
-                if (!field.IsDefined(typeof(RollbackStateAttribute), inherit: false))
-                    continue;
-                ValidateRollbackField(field);
-                fields.Add(field);
-            }
-        return fields.ToArray();
-    }
-
-    private static void ValidateRollbackField(FieldInfo field)
-    {
-        if (field.IsStatic || field.IsLiteral || field.IsInitOnly)
-            throw new InvalidOperationException($"Rollback field '{field.DeclaringType?.FullName}.{field.Name}' must be a writable instance field.");
-        if (!IsRollbackFieldType(field.FieldType))
-            throw new InvalidOperationException($"Rollback field '{field.DeclaringType?.FullName}.{field.Name}' must be a value type without references or a string.");
-    }
-
-    private static bool IsRollbackFieldType(Type type) => type == typeof(string) || IsRollbackValueType(type);
-
-    private static bool IsRollbackValueType(Type type)
-    {
-        if (!type.IsValueType)
-            return false;
-        if (type.IsPrimitive || type.IsEnum || type == typeof(IntPtr) || type == typeof(UIntPtr))
-            return true;
-        return type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            .All(field => IsRollbackValueType(field.FieldType));
+#if ENGINE_NATIVE_AOT
+        if (ScriptHost.TryGetGeneratedRollbackFields(instanceType, out FieldInfo[] fields))
+            return fields;
+        throw new InvalidOperationException($"Native AOT rollback cannot use script instance '{instanceType.FullName}' because it is not a registered generated behaviour. Register the behaviour in the generated script catalog or use its generated instance type.");
+#else
+        return ScriptHost.FindDynamicRollbackFields(instanceType);
+#endif
     }
 
     private PhysicsRollbackBodyCandidate[] CaptureSceneBodyTopology(Scene.Scene scene)

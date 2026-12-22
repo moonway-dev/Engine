@@ -23,7 +23,7 @@ public sealed class InputActionAssetTests
         var scene = new Engine.Scene.Scene("Prefab test");
         scene.ComponentRegistry.Register(() => new UIDocument(), "UI Document");
         scripting.AttachScene(scene);
-        PrefabAsset prefab = PrefabAsset.FromJson(File.ReadAllText(Path.Combine(project, "Prefabs", "Mercedes.prefab")), "Prefabs/Mercedes.prefab");
+        PrefabAsset prefab = PrefabAsset.FromJson(File.ReadAllText(Path.Combine(project, "Prefabs", "2015_mercedes-benz_g-class_g_63_amg.prefab")), "Prefabs/2015_mercedes-benz_g-class_g_63_amg.prefab");
         GameObject car = prefab.Instantiate(scene);
         Script controller = Assert.Single(car.Components.OfType<Script>(), script => script.Script == "LocalPlayerHud");
         object instance = Assert.IsAssignableFrom<ScriptBehaviour>(controller.Instance);

@@ -1,9 +1,18 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace Engine.Editor.Build;
 
 internal static class NativeAotBuildTools
 {
+    internal static bool CanTarget(string runtimeIdentifier) => runtimeIdentifier switch
+    {
+        "win-x64" => OperatingSystem.IsWindows(),
+        "linux-x64" => OperatingSystem.IsLinux(),
+        "osx-arm64" => OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64,
+        _ => false,
+    };
+
     internal static bool TryConfigure(ProcessStartInfo startInfo, string runtimeIdentifier)
     {
         if (!OperatingSystem.IsWindows() || !runtimeIdentifier.Equals("win-x64", StringComparison.OrdinalIgnoreCase))

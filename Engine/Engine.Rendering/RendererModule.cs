@@ -1010,9 +1010,14 @@ public sealed partial class RendererModule : IUpdatableModule
             _rhi?.WaitIdle();
             _sceneRayTracingScene?.ResetSceneResources();
             _gameRayTracingScene?.ResetSceneResources();
+            _sceneRtReadiness?.InvalidateAll();
+            _gameRtReadiness?.InvalidateAll();
+            _sceneRtCanTraceThisFrame = false;
+            _gameRtCanTraceThisFrame = false;
             ReleaseSkinPalettes(_attachedScene);
         }
         _attachedScene = null;
+        ClearSprites();
         ClearTerrainMeshes();
         foreach (RenderItem item in AllSceneItems())
             _items.Remove(item);
@@ -1111,6 +1116,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _context = context;
         _log = context.Logging.CreateLogger(LogCategory);
         ComponentRegistry.RegisterGlobal(() => new MeshRenderer());
+        ComponentRegistry.RegisterGlobal(() => new SpriteRenderer());
         ComponentRegistry.RegisterGlobal(() => new Terrain());
         ComponentRegistry.RegisterGlobal(() => new SkinnedMeshRenderer());
         ComponentRegistry.RegisterGlobal(() => new PostProcessStack());
@@ -1328,6 +1334,7 @@ public sealed partial class RendererModule : IUpdatableModule
             _gamePreviousModels.Clear();
         }
         AllocateFrameUniforms(frameTime.UnscaledDeltaTime);
+        PrepareSprites();
         PrepareDecalTrails();
         UploadClusterLights();
         PrepareClusterDiagnostics();
@@ -2429,6 +2436,8 @@ public sealed partial class RendererModule : IUpdatableModule
                 (gameView ? _gameDrawnItems : _sceneDrawnItems).Add(renderItem);
             }
         }
+        if (!transparent)
+            DrawTerrainFoliage(commandBuffer, gameView, rtActive, ssgiActive, cameraAllocation, shadowAllocation, shadowDepth);
     }
 
     private IDescriptorSet CreateTransparentMaterialSet(IShaderProgram program, Material material)
@@ -2511,6 +2520,7 @@ public sealed partial class RendererModule : IUpdatableModule
         copy.ShouldExecute = visible ?? (() => forward.ShouldExecute?.Invoke() ?? true);
         pass.ShouldExecute = () => copy.ShouldExecute()
             && (gameView ? _gamePreparedDrawItems : _scenePreparedDrawItems).Any(draw => IsTransparentMaterial(draw.Item.Material));
+        AddSpritePass(gameView, target, before, copy.ShouldExecute);
         AddWorldUiPass(gameView, target, before, copy.ShouldExecute);
         return target;
     }
@@ -2873,6 +2883,7 @@ public sealed partial class RendererModule : IUpdatableModule
             commandBuffer.PushConstants(StructuredSpan(in modelConstants), _rtPrepassPushStages);
             preparedDraw.Mesh.Draw(commandBuffer);
         }
+        DrawTerrainFoliagePrepass(commandBuffer, gameView, giSurface, cameraAllocation);
     }
 
     private void ExecuteRtTracePass(ICommandBuffer commandBuffer, RenderGraph graph, bool gameView)
@@ -4493,6 +4504,7 @@ public sealed partial class RendererModule : IUpdatableModule
             return;
         }
         _particleSystems.Clear();
+        _sprites.Clear();
         _decals.Clear();
         _decalTrails.Clear();
         Dictionary<MeshRenderer, Transform?> activeComponents = _activeComponents;
@@ -4558,6 +4570,11 @@ public sealed partial class RendererModule : IUpdatableModule
                 if (component is ParticleSystem { Enabled: true } particleSystem)
                 {
                     _particleSystems.Add(particleSystem);
+                    continue;
+                }
+                if (component is SpriteRenderer { Enabled: true } sprite)
+                {
+                    _sprites.Add(sprite);
                     continue;
                 }
                 if (component is not MeshRenderer { Enabled: true } meshRenderer || meshRenderer.RenderingMode == MeshRenderingMode.Off
@@ -5676,6 +5693,7 @@ public sealed partial class RendererModule : IUpdatableModule
         _uiCompositePipeline?.Dispose();
         _uiCompositePipeline = null;
         DisposeWorldUi();
+        DisposeSprites();
         _uiCompositeProgram?.Dispose();
         _uiCompositeProgram = null;
         _skyPipeline?.Dispose();

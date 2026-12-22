@@ -49,6 +49,34 @@ public sealed class EditorMcpLifecycleTests
         }
     }
 
+    [Fact]
+    public void BridgeListsAndWritesScriptsInArbitraryNestedDirectoriesOutsideScripts()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "editor-mcp-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "Arbitrary", "Deep"));
+        Directory.CreateDirectory(Path.Combine(root, "Cache"));
+        File.WriteAllText(Path.Combine(root, "Arbitrary", "Deep", "Existing.cs"), "existing");
+        File.WriteAllText(Path.Combine(root, "Cache", "Ignored.cs"), "ignored");
+        File.WriteAllText(Path.Combine(root, "Generated.g.cs"), "generated");
+        try
+        {
+            using var bridge = NewBridge(root);
+            IReadOnlyList<string> scripts = bridge.ListScripts();
+            Assert.Contains("Arbitrary/Deep/Existing.cs", scripts);
+            Assert.DoesNotContain("Cache/Ignored.cs", scripts);
+            Assert.DoesNotContain("Generated.g.cs", scripts);
+            bridge.WriteScript("Arbitrary/Deep/Created.cs", "created");
+            Assert.Equal("created", bridge.ReadScript("Arbitrary/Deep/Created.cs"));
+            Assert.True(File.Exists(Path.Combine(root, "Arbitrary", "Deep", "Created.cs")));
+            Assert.Throws<TargetInvocationException>(() => bridge.WriteScript("Cache/Blocked.cs", "blocked"));
+            Assert.False(File.Exists(Path.Combine(root, "Cache", "Blocked.cs")));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
     private static EditorMcpBridge NewBridge(string root) => new(
         () => null, () => null, () => null, () => null, () => null, () => null, root);
 }

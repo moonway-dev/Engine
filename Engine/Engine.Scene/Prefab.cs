@@ -206,7 +206,7 @@ public sealed class PrefabAsset
         if (!instance.ComponentIdMap.TryGetValue(sourceComponentId, out Guid componentId))
             return null;
         Component? component = scene.FindComponentById(componentId);
-        PropertyInfo? property = component?.GetType().GetProperty(
+        PropertyInfo? property = component is null ? null : scene.ComponentRegistry.GetRegisteredComponentType(component).GetProperty(
             propertyName,
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
         return property is null ? null : SceneReferenceRemapper.GetReferenceKind(property);
@@ -228,7 +228,7 @@ public sealed class PrefabAsset
         SceneReferenceKind? kind = prefabOverride.ReferenceKind;
         if (kind is null)
         {
-            PropertyInfo? property = component.GetType().GetProperty(
+            PropertyInfo? property = component.Owner.Scene.ComponentRegistry.GetRegisteredComponentType(component).GetProperty(
                 prefabOverride.Property,
                 BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
             kind = property is null ? null : SceneReferenceRemapper.GetReferenceKind(property);
@@ -255,7 +255,7 @@ public sealed class PrefabAsset
         SceneReferenceKind? kind = prefabOverride.ReferenceKind;
         if (kind is null)
         {
-            PropertyInfo? property = component.GetType().GetProperty(
+            PropertyInfo? property = component.Owner.Scene.ComponentRegistry.GetRegisteredComponentType(component).GetProperty(
                 prefabOverride.Property,
                 BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
             kind = property is null ? null : SceneReferenceRemapper.GetReferenceKind(property);
@@ -310,7 +310,7 @@ public sealed class PrefabAsset
             component.Enabled = value.GetBoolean();
             return;
         }
-        PropertyInfo property = component.GetType().GetProperty(
+        PropertyInfo property = component.Owner.Scene.ComponentRegistry.GetRegisteredComponentType(component).GetProperty(
             propertyName,
             BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)
             ?? throw new InvalidOperationException(
@@ -394,7 +394,7 @@ public sealed class PrefabAsset
             }
             else
             {
-                PropertyInfo property = component.GetType().GetProperty(
+                PropertyInfo property = component.Owner.Scene.ComponentRegistry.GetRegisteredComponentType(component).GetProperty(
                     prefabOverride.Property,
                     BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase)
                     ?? throw new InvalidOperationException(

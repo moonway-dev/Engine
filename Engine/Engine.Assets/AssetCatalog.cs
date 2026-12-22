@@ -26,7 +26,7 @@ public sealed class AssetCatalog
 
     public AssetReference GetReference(string path)
     {
-        string fullPath = Contain(path);
+        string fullPath = Contain(ResolvePathForLookup(new AssetReference(path)));
         if (!_ids.TryGetValue(fullPath, out string? id))
         {
             if (!VirtualFileSystem.Exists(fullPath))
@@ -47,7 +47,7 @@ public sealed class AssetCatalog
         if (reference.IsEmpty)
             throw new ArgumentException("Asset reference is empty.", nameof(reference));
         if (!reference.Key.StartsWith("guid:", StringComparison.OrdinalIgnoreCase))
-            return NormalizePath(reference.Key);
+            return ResolveLegacyPath(NormalizePath(reference.Key), reference.Key);
         string id = ParseId(reference.Key[5..]);
         if (!_paths.TryGetValue(id, out string? path))
         {
@@ -133,43 +133,81 @@ public sealed class AssetCatalog
             _ids.Add(pair.Key, pair.Value);
     }
 
-    public static IEnumerable<string> EnumerateProjectFiles(string rootDirectory, string? excludedDirectory = null)
-    {
-        string root = Path.GetFullPath(rootDirectory);
-        string? excluded = string.IsNullOrWhiteSpace(excludedDirectory)
-            ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(excludedDirectory, root));
-        EnumerationOptions options = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
-        Stack<string> pending = new();
-        pending.Push(root);
-        while (pending.TryPop(out string? directory))
-        {
-            foreach (string path in Directory.EnumerateFiles(directory, "*", options))
-                yield return path;
-            foreach (string child in Directory.EnumerateDirectories(directory, "*", options))
-            {
-                string name = Path.GetFileName(child);
-                if (name.StartsWith('.') || name.Equals("Builds", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Cache", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("Logs", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("bin", StringComparison.OrdinalIgnoreCase)
-                    || name.Equals("obj", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(child, excluded, StringComparison.OrdinalIgnoreCase)
-                    || File.Exists(Path.Combine(child, "Data", "manifest.bin")))
-                    continue;
-                pending.Push(child);
-            }
-        }
-    }
+    public static IEnumerable<string> EnumerateProjectFiles(string rootDirectory, string? excludedDirectory = null) =>
+        ProjectFiles.EnumerateFiles(rootDirectory, excludedDirectory);
 
     internal string Contain(string path) => CheckReparsePoints(NormalizePath(path));
+
+    private string ResolveLegacyPath(string normalized, string requested)
+    {
+        if (Path.IsPathRooted(requested) || ProjectFiles.IsServicePath(RootDirectory, normalized))
+            return normalized;
+        if (Exists(normalized))
+            return normalized;
+        string relative = Path.GetRelativePath(RootDirectory, normalized);
+        if (relative.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            return normalized;
+        string firstSegment = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        if (firstSegment.Equals("Ui", StringComparison.OrdinalIgnoreCase))
+        {
+            string alternate = firstSegment.Equals("Ui", StringComparison.Ordinal) ? "UI" : "Ui";
+            string alias = NormalizePath(Path.Combine(alternate, relative[firstSegment.Length..].TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+            if (Exists(alias))
+                return alias;
+        }
+        string legacyDirectory = LegacyDirectoryFor(relative);
+        if (legacyDirectory.Length > 0)
+        {
+            string candidate = NormalizePath(Path.Combine(legacyDirectory, relative));
+            if (Exists(candidate))
+                return candidate;
+            string prefix = legacyDirectory + Path.DirectorySeparatorChar;
+            if (relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string stripped = NormalizePath(relative[prefix.Length..]);
+                if (Exists(stripped))
+                    return stripped;
+            }
+        }
+        return normalized;
+    }
+
+    private static string LegacyDirectoryFor(string relative)
+    {
+        string extension = Path.GetExtension(relative);
+        if (extension.Length == 0)
+            return string.Empty;
+        return extension.ToLowerInvariant() switch
+        {
+            ".scene" => "Scenes",
+            ".prefab" => "Prefabs",
+            ".mat" or ".material" => "Materials",
+            ".xaml" or ".panel" => "Ui",
+            ".terrain" => "Terrain",
+            ".anim" or ".animlib" => "Animation",
+            ".slang" or ".hlsl" or ".glsl" => "Shaders",
+            ".dll" => "Plugins",
+            ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" or ".hdr" or ".psd" or ".gif" or ".exr" => "Textures",
+            ".wav" or ".ogg" or ".mp3" or ".flac" or ".aiff" or ".aif" or ".aifc" => "Audio",
+            _ when ModelImporter.IsSupportedExtension(extension) => "Models",
+            _ => string.Empty,
+        };
+    }
+
+    private static bool Exists(string path) => VirtualFileSystem.Exists(path) || File.Exists(path) || Directory.Exists(path);
 
     private string NormalizePath(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        string relative = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+        if (relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries).Any(segment => segment == ".."))
+            throw new ArgumentException("Asset paths cannot contain parent traversal.", nameof(path));
         string fullPath = Path.GetFullPath(Path.Combine(RootDirectory, path));
         string prefix = Path.TrimEndingDirectorySeparator(RootDirectory) + Path.DirectorySeparatorChar;
         if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Asset path must be inside the asset root.", nameof(path));
+        if (ProjectFiles.IsServicePath(RootDirectory, fullPath))
+            throw new ArgumentException("Asset paths cannot use service directories.", nameof(path));
         return fullPath;
     }
 

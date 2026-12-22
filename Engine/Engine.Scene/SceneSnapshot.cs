@@ -269,7 +269,7 @@ public sealed class SceneSnapshot
                             continue;
                         string targetName = component is NetworkManager && propertyName.Equals("TransportComponent", StringComparison.OrdinalIgnoreCase)
                             ? nameof(NetworkManager.Transport) : propertyName;
-                        PropertyInfo? property = component.GetType().GetProperty(
+                        PropertyInfo? property = scene.ComponentRegistry.GetRegisteredComponentType(component).GetProperty(
                             targetName,
                             BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
                         if (property is null || !property.CanWrite)

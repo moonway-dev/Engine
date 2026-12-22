@@ -64,6 +64,9 @@ public sealed class SceneAssetPreparation(AssetDatabase? assets, RendererModule?
                     foreach (ParticleMeshEntry entry in particles.Renderer.Meshes)
                         AddModel(entry.Mesh.Key, string.Empty, false);
                     break;
+                case SpriteRenderer sprite:
+                    AddTexture(sprite.Texture, TextureSemantic.Albedo);
+                    break;
                 case DecalTrail trail:
                     AddMaterial(trail.MaterialAsset, new());
                     break;

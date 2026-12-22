@@ -5,6 +5,7 @@ using Engine.Editor.Build;
 using Engine.Editor.Documents;
 using Engine.RHI;
 using Engine.Scripting;
+using Engine.Shaders;
 using Xunit;
 
 namespace Engine.Tests.Assets;
@@ -127,6 +128,17 @@ public sealed class BuildPipelineTests : IDisposable
             Assert.Equal(new byte[] { 0, 255, 0, 128 }, reader.ReadBytes(4));
         }
         Assert.Equal(expectedOffset, reader.BaseStream.Length);
+    }
+
+    [Fact]
+    public void GenerateConfigurationJsonContext_RegistersSectionMetadataAtModuleInitialization()
+    {
+        string generated = AssetBundler.GenerateConfigurationJsonContext(["global::Game.DisplaySection"]);
+
+        Assert.Contains("[JsonSerializable(typeof(global::Game.DisplaySection), TypeInfoPropertyName = \"RegisteredType0\")]", generated);
+        Assert.Contains("UseStringEnumConverter = true", generated);
+        Assert.Contains("internal static void Register()", generated);
+        Assert.Contains("global::Engine.Core.EngineConfiguration.RegisterSectionType(Default.RegisteredType0);", generated);
     }
 
     [Fact]
@@ -275,6 +287,45 @@ public sealed class BuildPipelineTests : IDisposable
     }
 
     [Fact]
+    public void ShaderWarmup_CompilesNestedArbitraryShaderWithNestedIncludeAndExcludesServiceDirectories()
+    {
+        WriteFile("Arbitrary/Deep/Effect.slang", """
+            //#postprocess
+            #include "NestedInclude.slang"
+            struct FullscreenVertexOutput
+            {
+                float4 position : SV_Position;
+                float2 uv : TEXCOORD;
+            };
+            [shader("vertex")]
+            FullscreenVertexOutput vsMain(uint vertexId : SV_VertexID)
+            {
+                FullscreenVertexOutput output;
+                float2 uv = float2((vertexId << 1) & 2, vertexId & 2);
+                output.position = float4(uv * 2.0 - 1.0, 0.0, 1.0);
+                output.uv = uv;
+                return output;
+            }
+            [shader("fragment")]
+            float4 psMain(FullscreenVertexOutput input) : SV_Target
+            {
+                return nestedColor(input.uv);
+            }
+            """);
+        WriteFile("Arbitrary/Shared/NestedInclude.slang", "float4 nestedColor(float2 uv) { return float4(uv, 0.0, 1.0); }");
+        WriteFile("Cache/Ignored.slang", "//#postprocess\nthis is not valid slang");
+        WriteFile("Builds/Ignored.slang", "//#postprocess\nthis is not valid slang");
+        string engineShaders = Path.Combine(_root, "Shaders");
+        SlangShaderCompiler compiler = new(cacheDirectory: Path.Combine(_root, "Cache", "Warmup"));
+
+        ShaderWarmup.WarmupResult result = ShaderWarmup.CompileProjectShaders(compiler, _root, engineShaders);
+
+        Assert.Equal(1, result.Compiled);
+        Assert.Equal(0, result.Failed);
+        Assert.Empty(result.Failures);
+    }
+
+    [Fact]
     public void InputActionsDocumentSavesEditsWithUndoAndRedo()
     {
         WriteFile("Controls.actions", """{"Jump":["Space"]}""");
@@ -302,6 +353,44 @@ public sealed class BuildPipelineTests : IDisposable
 
         Assert.True(result.Entries.ContainsKey("Audio/tone.wav"));
         Assert.Contains("Audio/tone.wav", result.ReferencedAssets);
+    }
+
+    [Fact]
+    public void Collect_TracksTerrainFoliageAndMaterialDependencies()
+    {
+        Engine.Rendering.TerrainData terrain = new(33, 33);
+        terrain.SetFoliagePrototype(new(Guid.NewGuid(), Engine.Rendering.TerrainFoliageKind.StaticMesh,
+            Mesh: "guid:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa02", Material: "Materials/Sample.mat"));
+        terrain.SetFoliagePrototype(new(Guid.NewGuid(), Engine.Rendering.TerrainFoliageKind.Texture,
+            Texture: "Textures/grass.png"));
+        terrain.SetFoliagePrototype(new(Guid.NewGuid(), Engine.Rendering.TerrainFoliageKind.Texture));
+        using var data = new MemoryStream();
+        terrain.Save(data);
+        WriteFile("Models/Field.terrain", data.ToArray());
+        WriteFile("Textures/grass.png", [8, 9]);
+        WriteFile("Scenes/Main.scene", """{"TerrainData":"Models/Field.terrain"}""");
+
+        var result = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"), includeScriptAssembly: false);
+        foreach (string key in new[] { "Models/Field.terrain", "Models/mesh.obj", "Materials/Sample.mat", "Textures/albedo.png", "Textures/grass.png" })
+        {
+            Assert.Contains(key, result.ReferencedAssets);
+            Assert.Contains(key, result.Entries.Keys);
+        }
+    }
+
+    [Fact]
+    public void Collect_ExcludesProjectCSharpSourcesButKeepsArbitraryAssets()
+    {
+        WriteFile("ProjectSource.cs", "public sealed class ProjectSource {}\n");
+        WriteFile("Generated.g.cs", "public sealed class Generated {}\n");
+        WriteFile("Data/readme.txt", "runtime asset\n");
+
+        AssetBundler.BundleResult result = AssetBundler.Collect(NewRequest(), Path.Combine(_root, "Shaders"), includeScriptAssembly: false);
+
+        Assert.DoesNotContain("ProjectSource.cs", result.Entries.Keys);
+        Assert.DoesNotContain("Generated.g.cs", result.Entries.Keys);
+        Assert.DoesNotContain("Scripts/TestScript.cs", result.Entries.Keys);
+        Assert.Contains("Data/readme.txt", result.Entries.Keys);
     }
 
     [Fact]
@@ -507,10 +596,22 @@ public sealed class BuildPipelineTests : IDisposable
     [Fact]
     public void GenerateScriptComponents_EmitsComponentPerScript()
     {
-        string source = AssetBundler.GenerateScriptComponents(["TestScript", "Other"]);
-        Assert.Contains("public sealed class TestScriptComponent : Engine.Scene.Script", source);
+        string source = AssetBundler.GenerateScriptComponents([new ScriptClass("TestScript", "global::Game.TestScript"), new ScriptClass("Other", "global::Other")]);
+        Assert.Contains("public sealed class TestScriptComponent : global::Engine.Scene.Script", source);
         Assert.Contains("Script = \"TestScript\";", source);
-        Assert.Contains("public sealed class OtherComponent : Engine.Scene.Script", source);
+        Assert.Contains("public sealed class OtherComponent : global::Engine.Scene.Script", source);
+        Assert.Contains("static () => new global::Game.TestScript()", source);
+        Assert.Contains("RegisterGeneratedScripts", source);
+    }
+
+    [Fact]
+    public void ReadProcessDiagnostics_PreservesWarningsFromBothStreamsWithoutDuplicates()
+    {
+        const string nullable = "C:/some path/Script.cs(3,8): warning CS8602: Dereference of a possibly null reference. [Game.csproj]";
+        const string aot = "ILC : Trim analysis warning IL2026: Warning with project context. [Game.csproj]";
+        const string linker = "LINK : fatal error LNK1104: cannot open file 'kernel32.lib'";
+        var diagnostics = BuildRunner.ReadProcessDiagnostics($"warning Summary without diagnostic: omitted\n{nullable}\n{aot}\r\n", $"{aot}\n{linker}").ToArray();
+        Assert.Equal(new[] { ("warning", nullable), ("warning", aot), ("error", linker) }, diagnostics);
     }
 
     [Fact]

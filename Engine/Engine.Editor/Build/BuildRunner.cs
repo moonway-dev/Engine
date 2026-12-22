@@ -3,6 +3,9 @@ using System.Security.Cryptography;
 using Engine.Core;
 using Engine.RHI;
 using Engine.Shaders;
+using Engine.Scripting;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Engine.Editor.Build;
 
@@ -32,23 +35,34 @@ public sealed class BuildRunner
         {
             _request.Progress?.Invoke(0, "Validating");
             string enginePlayerCsproj = Validate();
+            var plugins = ScriptLoadContext.ClassifyLibraries(Engine.Assets.DllPluginSettings.Find(_request.ProjectRoot,
+                _request.Profile.Platform, _request.Profile.OutputDirectory));
+            AotScriptAnalysis? scriptAnalysis = null;
+            if (IsNativeAot)
+            {
+                scriptAnalysis = ScriptCompiler.AnalyzeAot(Path.GetFullPath(_request.ProjectRoot), plugins, SanitizeAssemblyName(_request.Profile.ProductName));
+                foreach (string error in scriptAnalysis.Errors)
+                    RecordError(error);
+                if (_errors.Count > 0)
+                    return Finish(total, OutputRoot(), string.Empty, success: false);
+            }
             _request.Progress?.Invoke(1, "Preparing output");
             string outputRoot = PrepareOutput();
             string uiShaderDirectory = Path.Combine(Path.GetFullPath(_request.EngineRoot), UiShaderSourceRelative);
             _request.Progress?.Invoke(2, "Warming shaders");
             string shaderDirectory = WarmShaders(uiShaderDirectory);
             _request.Progress?.Invoke(3, "Bundling assets");
-            Dictionary<string, byte[]> entries = BundleStep(shaderDirectory, uiShaderDirectory);
+            Dictionary<string, byte[]> entries = BundleStep(shaderDirectory, uiShaderDirectory, plugins, scriptAnalysis);
             _request.Progress?.Invoke(4, "Packing assets");
             string keyHex = ResolvePackKey();
             byte[] packKey = PackCrypto.ParseKeyHex(keyHex);
             (int entryCount, int chunkCount, long packedBytes) = WritePacks(outputRoot, entries, packKey);
             _request.Progress?.Invoke(5, "Publishing runtime");
-            string executable = PublishStep(enginePlayerCsproj, outputRoot, keyHex, entries);
+            string executable = PublishStep(enginePlayerCsproj, outputRoot, keyHex, entries, plugins, scriptAnalysis);
             if (_errors.Count > 0)
                 return Finish(total, outputRoot, string.Empty, success: false);
             _request.Progress?.Invoke(6, "Finalizing build");
-            CopyPlugins(outputRoot);
+            CopyPlugins(outputRoot, plugins);
             FinalizeReport(outputRoot, executable, entryCount, chunkCount, packedBytes, entries);
             BuildReport report = Finish(total, outputRoot, executable, success: true);
             _request.Progress?.Invoke(ProgressStepCount, "Build complete");
@@ -56,8 +70,7 @@ public sealed class BuildRunner
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            _errors.Add(exception.Message);
-            Log($"error: {exception.Message}");
+            RecordError(exception.Message);
             string outputRoot = OutputRoot();
             return Finish(total, outputRoot, string.Empty, success: false);
         }
@@ -84,17 +97,19 @@ public sealed class BuildRunner
         return generated;
     }
 
-    private void CopyPlugins(string outputRoot)
+    private bool IsNativeAot => _request.Profile.Mode.Equals("Aot", StringComparison.OrdinalIgnoreCase);
+
+    private void CopyPlugins(string outputRoot, IReadOnlyList<ScriptLibrary> plugins)
     {
-        foreach (string source in Engine.Assets.DllPluginSettings.Find(_request.ProjectRoot, _request.Profile.Platform, _request.Profile.OutputDirectory))
+        foreach (ScriptLibrary plugin in plugins)
         {
-            bool native = Engine.Scripting.ScriptLoadContext.GetManagedName(source) is null;
-            if (!native && _request.Profile.Mode.Equals("Aot", StringComparison.OrdinalIgnoreCase))
+            bool native = plugin.AssemblyName is null;
+            if (!native && IsNativeAot)
                 continue;
             string directory = native ? outputRoot : Path.Combine(outputRoot, "Data", "Plugins");
             Directory.CreateDirectory(directory);
-            File.Copy(source, Path.Combine(directory, Path.GetFileName(source)));
-            Log($"plugin: {Path.GetFileName(source)}");
+            File.Copy(plugin.Path, Path.Combine(directory, Path.GetFileName(plugin.Path)));
+            Log($"plugin: {Path.GetFileName(plugin.Path)}");
         }
     }
 
@@ -141,6 +156,10 @@ public sealed class BuildRunner
             throw new InvalidOperationException($"Project root not found: {_request.ProjectRoot}");
         if (_request.Profile.Platform is not ("win-x64" or "linux-x64" or "osx-arm64"))
             throw new InvalidOperationException($"Unsupported platform '{_request.Profile.Platform}'.");
+        if (!IsNativeAot && !_request.Profile.Mode.Equals("Managed", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"Unsupported build mode '{_request.Profile.Mode}'. Use 'Managed' or 'Aot'.");
+        if (IsNativeAot && !NativeAotBuildTools.CanTarget(_request.Profile.Platform))
+            throw new InvalidOperationException($"Native AOT cannot publish for '{_request.Profile.Platform}' on this host OS. Use a host running the target OS or select Managed mode.");
         if (_request.Profile.Configuration is not ("Debug" or "Release"))
             throw new InvalidOperationException($"Unsupported build configuration '{_request.Profile.Configuration}'. Use 'Debug' or 'Release'.");
         if (!Directory.Exists(Path.Combine(engineRoot, ShaderSourceRelative)))
@@ -276,14 +295,15 @@ public sealed class BuildRunner
         return resolved.Length > 0 ? resolved : "auto";
     }
 
-    private Dictionary<string, byte[]> BundleStep(string shaderDirectory, string uiShaderDirectory)
+    private Dictionary<string, byte[]> BundleStep(string shaderDirectory, string uiShaderDirectory, IReadOnlyList<ScriptLibrary> plugins,
+        AotScriptAnalysis? scriptAnalysis)
     {
         Stopwatch step = Stopwatch.StartNew();
-        bool managed = _request.Profile.Mode.Equals("Managed", StringComparison.OrdinalIgnoreCase);
-        AssetBundler.BundleResult result = AssetBundler.Collect(_request, shaderDirectory, includeScriptAssembly: managed, Log, uiShaderDirectory);
+        AssetBundler.BundleResult result = AssetBundler.Collect(_request, shaderDirectory, includeScriptAssembly: !IsNativeAot,
+            Log, plugins.Select(plugin => plugin.Path).ToArray(), [uiShaderDirectory], RecordWarning, RecordError);
         if (result.Scenes.Count == 0)
             _warnings.Add("No scenes were bundled; the player will start with an empty scene.");
-        AddStep("Bundle assets", step, $"{result.Entries.Count} files, {result.ScriptCount} script(s)");
+        AddStep("Bundle assets", step, $"{result.Entries.Count} files, {scriptAnalysis?.Scripts.Count ?? result.ScriptCount} script(s)");
         return result.Entries;
     }
 
@@ -295,7 +315,8 @@ public sealed class BuildRunner
         return (result.EntryCount, result.ChunkCount, result.TotalBytes);
     }
 
-    private string PublishStep(string enginePlayerCsproj, string outputRoot, string keyHex, IReadOnlyDictionary<string, byte[]> entries)
+    private string PublishStep(string enginePlayerCsproj, string outputRoot, string keyHex, IReadOnlyDictionary<string, byte[]> entries,
+        IReadOnlyList<ScriptLibrary> plugins, AotScriptAnalysis? scriptAnalysis)
     {
         Stopwatch step = Stopwatch.StartNew();
         string publishDirectory = Path.Combine(
@@ -303,7 +324,6 @@ public sealed class BuildRunner
             _request.Profile.OutputDirectory,
             ".publish");
         Directory.CreateDirectory(publishDirectory);
-        bool aot = !_request.Profile.Mode.Equals("Managed", StringComparison.OrdinalIgnoreCase);
         string assemblyName = SanitizeAssemblyName(_request.Profile.ProductName);
         List<string> arguments =
         [
@@ -327,54 +347,42 @@ public sealed class BuildRunner
         }
         try
         {
-            if (aot)
+            if (scriptAnalysis is { } aot)
             {
                 arguments.Add("-p:PublishAot=true");
                 arguments.Add("-p:InvariantGlobalization=true");
-                string scriptsRoot = Path.Combine(Path.GetFullPath(_request.ProjectRoot), "Scripts");
-                List<string> classNames = AssetBundler.ListScriptClassNames(scriptsRoot);
-                string[] plugins = Engine.Assets.DllPluginSettings.Find(_request.ProjectRoot, _request.Profile.Platform, _request.Profile.OutputDirectory)
-                    .Where(path => Engine.Scripting.ScriptLoadContext.GetManagedName(path) is not null).ToArray();
                 string generatedRoot = Path.Combine(Path.GetTempPath(), $"engine-build-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(generatedRoot);
                 try
                 {
-                    if (Directory.Exists(scriptsRoot))
-                        arguments.Add($"-p:GameScriptsRoot={scriptsRoot}{Path.DirectorySeparatorChar}");
-                    var (networkTypes, sceneTypes) = Engine.Scripting.ScriptCompiler.FindAotJsonTypes(scriptsRoot, plugins, assemblyName);
-                    if (networkTypes.Count > 0)
+                    if (aot.SourceFiles.Count > 0)
                     {
-                        File.WriteAllText(Path.Combine(generatedRoot, "GameNetworkJsonContext.g.cs"), AssetBundler.GenerateNetworkJsonContext(networkTypes));
-                        Log($"aot: {networkTypes.Count} network type(s) registered for JSON");
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameUsings.g.cs"), ScriptCompiler.GenerateGlobalUsings());
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(aot.Scripts));
+                        Log($"aot: {aot.Scripts.Count} script class(es) selected for the native executable");
                     }
-                    if (sceneTypes.Count > 0)
+                    if (aot.NetworkTypes.Count > 0)
                     {
-                        File.WriteAllText(Path.Combine(generatedRoot, "GameSceneJsonContext.g.cs"), AssetBundler.GenerateGameJsonContext(sceneTypes, network: false));
-                        Log($"aot: {sceneTypes.Count} script scene type(s) registered for JSON");
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameNetworkJsonContext.g.cs"), AssetBundler.GenerateNetworkJsonContext(aot.NetworkTypes));
+                        Log($"aot: {aot.NetworkTypes.Count} network type(s) registered for JSON");
+                    }
+                    if (aot.SceneTypes.Count > 0)
+                    {
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameSceneJsonContext.g.cs"), AssetBundler.GenerateGameJsonContext(aot.SceneTypes, network: false));
+                        Log($"aot: {aot.SceneTypes.Count} script scene type(s) registered for JSON");
+                    }
+                    if (aot.ConfigurationTypes.Count > 0)
+                    {
+                        File.WriteAllText(Path.Combine(generatedRoot, "GameConfigurationJsonContext.g.cs"), AssetBundler.GenerateConfigurationJsonContext(aot.ConfigurationTypes));
+                        Log($"aot: {aot.ConfigurationTypes.Count} configuration section type(s) registered for JSON");
                     }
                     int uiCount = NativeAotUiDocuments.Generate(entries, generatedRoot);
                     if (uiCount > 0)
                         Log($"aot: {uiCount} UI document(s) compiled into the native executable");
+                    string inputs = Path.Combine(generatedRoot, "GameInputs.props");
+                    CreateAotInputs(aot.SourceFiles, plugins).Save(inputs);
+                    arguments.Add($"-p:GameBuildInputs={inputs}");
                     arguments.Add($"-p:GameGeneratedRoot={generatedRoot}{Path.DirectorySeparatorChar}");
-                    if (classNames.Count > 0)
-                    {
-                        File.WriteAllText(Path.Combine(generatedRoot, "GameScripts.g.cs"), AssetBundler.GenerateScriptComponents(classNames));
-                        Log($"aot: {classNames.Count} script class(es) compiled into the native executable");
-                    }
-                    if (plugins.Length > 0)
-                    {
-                        var items = new System.Xml.Linq.XElement("ItemGroup");
-                        foreach (string plugin in plugins)
-                        {
-                            string name = Engine.Scripting.ScriptLoadContext.GetManagedName(plugin)!;
-                            items.Add(new System.Xml.Linq.XElement("Reference", new System.Xml.Linq.XAttribute("Include", name),
-                                new System.Xml.Linq.XElement("HintPath", plugin)));
-                            items.Add(new System.Xml.Linq.XElement("TrimmerRootAssembly", new System.Xml.Linq.XAttribute("Include", name)));
-                        }
-                        string project = Path.Combine(generatedRoot, "Plugins.props");
-                        new System.Xml.Linq.XElement("Project", items).Save(project);
-                        arguments.Add($"-p:GamePluginReferences={project}");
-                    }
                     RunDotNet(arguments, "publish (Native AOT)", nativeAot: true);
                 }
                 finally
@@ -512,8 +520,7 @@ public sealed class BuildRunner
             startInfo.ArgumentList.Add(argument);
         if (nativeAot)
             NativeAotBuildTools.TryConfigure(startInfo, _request.Profile.Platform);
-        using Process process = Process.Start(startInfo)
-            ?? throw new InvalidOperationException("Failed to start the dotnet CLI. Is the .NET SDK installed?");
+        using Process process = StartDotNet(startInfo);
         Task<string> stdout = process.StandardOutput.ReadToEndAsync();
         Task<string> stderr = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(1_800_000))
@@ -523,9 +530,13 @@ public sealed class BuildRunner
         }
         string output = stdout.GetAwaiter().GetResult();
         string error = stderr.GetAwaiter().GetResult();
-        foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var (severity, line) in ReadProcessDiagnostics(output, error))
         {
-            if (line.Contains("warning", StringComparison.OrdinalIgnoreCase) || line.Contains("error", StringComparison.OrdinalIgnoreCase))
+            if (severity == "warning")
+                RecordWarning(line);
+            else if (process.ExitCode != 0)
+                RecordError(line);
+            else
                 Log(line);
         }
         if (process.ExitCode != 0)
@@ -535,9 +546,40 @@ public sealed class BuildRunner
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .TakeLast(30));
             Log(tail);
-            if (combined.Contains("Platform linker not found", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Native AOT requires the MSVC linker. Install Visual Studio Build Tools with the Desktop development with C++ workload.");
+            if (nativeAot && OperatingSystem.IsWindows() && (combined.Contains("Platform linker not found", StringComparison.OrdinalIgnoreCase)
+                || combined.Contains("LNK1104", StringComparison.OrdinalIgnoreCase) && combined.Contains("kernel32.lib", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("Native AOT requires an x64 MSVC linker and Windows SDK. Install Visual Studio Build Tools with the Desktop development with C++ workload and Windows SDK.");
+            if (combined.Contains("compatible .NET SDK", StringComparison.OrdinalIgnoreCase)
+                || combined.Contains("NETSDK1045", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("A compatible .NET SDK is required. Install the SDK version specified by the engine's global.json.");
             throw new InvalidOperationException($"{stepName} failed with exit code {process.ExitCode}.");
+        }
+    }
+
+    private static Process StartDotNet(ProcessStartInfo startInfo)
+    {
+        try
+        {
+            return Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start the dotnet CLI. Is the .NET SDK installed?");
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new InvalidOperationException($"Failed to start the dotnet CLI. Check the installed SDK and PATH: {exception.Message}", exception);
+        }
+    }
+
+    private static readonly Regex ProcessDiagnostic = new(@"(?:^|:\s+|\s+)\b(?<severity>warning|error)(?:\s+[A-Z][A-Z0-9]*\d+)?:",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal static IEnumerable<(string Severity, string Line)> ReadProcessDiagnostics(params string[] streams)
+    {
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (string stream in streams)
+        foreach (string line in stream.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var match = ProcessDiagnostic.Match(line);
+            if (match.Success && seen.Add(line))
+                yield return (match.Groups["severity"].Value.ToLowerInvariant(), line);
         }
     }
 
@@ -545,7 +587,7 @@ public sealed class BuildRunner
     {
         Stopwatch step = Stopwatch.StartNew();
         string reportPath = ReportPath(outputRoot);
-        bool aot = !_request.Profile.Mode.Equals("Managed", StringComparison.OrdinalIgnoreCase);
+        bool aot = IsNativeAot;
         BuildReport report = new()
         {
             Success = true,
@@ -628,6 +670,37 @@ public sealed class BuildRunner
         _steps.Add(new BuildStepReport { Name = name, Duration = stopwatch.Elapsed, Details = details });
         Log($"{name}: {stopwatch.Elapsed.TotalSeconds:F1}s {details}");
     }
+
+    private void RecordWarning(string message)
+    {
+        _warnings.Add(message);
+        Log($"warning: {message}");
+    }
+
+    private void RecordError(string message)
+    {
+        _errors.Add(message);
+        Log($"error: {message}");
+    }
+
+    private static XElement CreateAotInputs(IReadOnlyList<string> sourceFiles, IReadOnlyList<ScriptLibrary> plugins)
+    {
+        XElement project = new("Project");
+        XElement items = new("ItemGroup");
+        foreach (string source in sourceFiles)
+            items.Add(new XElement("Compile", new XAttribute("Include", EscapeMsBuild(source))));
+        foreach (ScriptLibrary plugin in plugins.Where(plugin => plugin.AssemblyName is not null))
+        {
+            string name = EscapeMsBuild(plugin.AssemblyName!);
+            items.Add(new XElement("Reference", new XAttribute("Include", name), new XElement("HintPath", EscapeMsBuild(plugin.Path))));
+            items.Add(new XElement("TrimmerRootAssembly", new XAttribute("Include", name)));
+        }
+        project.Add(items);
+        return project;
+    }
+
+    private static string EscapeMsBuild(string value) => string.Concat(value.Select(character =>
+        "%$@();'?*".Contains(character) ? $"%{(int)character:X2}" : character.ToString()));
 
     private void Log(string message) => _request.Log?.Invoke(message);
 

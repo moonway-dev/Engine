@@ -39,8 +39,7 @@ public sealed class ProjectSwitchEditorTests : IDisposable
         string nextStatusPath = Path.Combine(nextRoot, "Cache", "mcp-server.json");
         Directory.CreateDirectory(nextStatusPath);
 
-        string oldScriptsRoot = Path.Combine(oldRoot, "Scripts");
-        using var scripting = new ScriptingModule(oldScriptsRoot);
+        using var scripting = ScriptingModule.ForProjectRoot(oldRoot);
         using var original = scripting.PrepareProject(oldRoot);
         SceneModel oldScene = original.LoadScene(oldScenePath);
         original.Commit();
@@ -125,7 +124,7 @@ public sealed class ProjectSwitchEditorTests : IDisposable
             Assert.Same(oldResolver, renderer.MeshResolver);
             Assert.Same(oldInstance, ScriptInstance(document.Scene));
             Assert.Same(oldInstance.GetType(), Assert.Single(scripting.Scripts).BehaviourType);
-            Assert.Equal(oldScriptsRoot, scripting.ScriptsRoot);
+            Assert.Equal(oldRoot, scripting.ProjectRoot);
             Assert.Equal(1.75f, renderer.Exposure);
             Assert.Equal(new[] { "Default", "Original" }, PhysicsLayers.Names);
             Assert.Equal(oldProjectText, File.ReadAllText(oldProjectPath));
@@ -156,7 +155,7 @@ public sealed class ProjectSwitchEditorTests : IDisposable
             Assert.Same(nextResolver, renderer.MeshResolver);
             Assert.Same(nextInstance, ScriptInstance(nextContext.Document.Scene));
             Assert.Same(nextInstance.GetType(), Assert.Single(scripting.Scripts).BehaviourType);
-            Assert.Equal(Path.Combine(nextRoot, "Scripts"), scripting.ScriptsRoot);
+            Assert.Equal(nextRoot, scripting.ProjectRoot);
             Assert.Equal(candidate.Settings.Exposure, renderer.Exposure);
             Assert.Equal(new[] { "Default", "Candidate" }, PhysicsLayers.Names);
             Assert.False(File.Exists(oldStatusPath));
@@ -183,7 +182,7 @@ public sealed class ProjectSwitchEditorTests : IDisposable
 
     private static (string Project, string Scene) WriteProject(string root, string name, float exposure, string? lastScene = null)
     {
-        string scripts = Path.Combine(root, "Scripts");
+        string scripts = Path.Combine(root, "Gameplay", "Scripts");
         Directory.CreateDirectory(scripts);
         string project = Path.Combine(root, name + ".project");
         string scene = Path.Combine(root, name + ".scene");

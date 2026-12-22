@@ -109,6 +109,32 @@ public sealed class ProjectBrowserPreviewTests : IDisposable
         Assert.Equal(2, model.CurrentEntries().Count);
     }
 
+    [Fact]
+    public void HidesServiceDirectoriesAndAllowsArbitraryNestedPaths()
+    {
+        foreach (string directory in new[]
+        {
+            "Arbitrary/Deep/Sub", "Arbitrary/Cache/Blocked", "Builds", "Cache", "bin", "obj", ".hidden", "Logs", "Packed/Data",
+        })
+            Directory.CreateDirectory(Path.Combine(_root, directory));
+        File.WriteAllText(Path.Combine(_root, "Arbitrary", "Deep", "nested.cs"), string.Empty);
+        File.WriteAllText(Path.Combine(_root, "Packed", "Data", "manifest.bin"), string.Empty);
+        File.WriteAllText(Path.Combine(_root, "Packed", "hidden.txt"), string.Empty);
+        ProjectBrowserModel model = new(_root);
+
+        model.Refresh();
+
+        string[] visible = model.EnumerateVisible().Select(entry => entry.RelativePath).ToArray();
+        Assert.Contains("Arbitrary/Deep/nested.cs", visible);
+        foreach (string directory in new[] { "Builds", "Cache", "bin", "obj", ".hidden", "Logs", "Packed" })
+            Assert.DoesNotContain(visible, path => path.Split('/').Any(segment => segment.Equals(directory, StringComparison.OrdinalIgnoreCase)));
+        Assert.True(model.Navigate("Arbitrary/Deep"));
+        Assert.Equal("Arbitrary/Deep", model.CurrentDirectory);
+        Assert.Contains(model.CurrentEntries(), entry => entry.IsDirectory && entry.Name == "Sub");
+        Assert.False(model.Navigate("Arbitrary/Cache/Blocked"));
+        Assert.False(model.Navigate("../"));
+    }
+
     [Theory]
     [InlineData(-1f, -1f, -1f, 1f, 1f, 1f)]
     [InlineData(100f, -2f, -0.1f, 200f, 2f, 0.1f)]

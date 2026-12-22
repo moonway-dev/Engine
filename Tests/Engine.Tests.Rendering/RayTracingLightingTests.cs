@@ -251,7 +251,15 @@ public sealed class RayTracingLightingTests
             .GetField(gameView ? "_gamePreparedDrawItems" : "_scenePreparedDrawItems", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(renderer)!;
         draws.Add(new RayTracingDrawItem(new RenderItem { Mesh = null!, Material = new Material { Transparent = true } }, null!));
         Assert.True(glass.ShouldExecute!());
-        Assert.Equal(new[] { gameView ? "GameClusteredLighting" : "SceneClusteredLighting", "Opaque", copy.Name, glass.Name, "Bloom" }, graph.Compile().OrderedPasses.Select(pass => pass.Name));
+        Assert.Equal(new[]
+        {
+            gameView ? "GameClusteredLighting" : "SceneClusteredLighting",
+            "Opaque",
+            copy.Name,
+            glass.Name,
+            gameView ? "GameTransparentColorSprites" : "SceneTransparentColorSprites",
+            "Bloom",
+        }, graph.Compile().OrderedPasses.Select(pass => pass.Name));
     }
 
     [Fact]

@@ -44,7 +44,7 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
         _sceneTexture = sceneTexture;
         _gameTexture = gameTexture;
         _projectRoot = Path.GetFullPath(projectRoot);
-        _scriptsRoot = Path.Combine(_projectRoot, "Scripts");
+        _scriptsRoot = _projectRoot;
         _mainThreadId = Environment.CurrentManagedThreadId;
     }
 
@@ -326,10 +326,12 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
 
     public IReadOnlyList<string> ListScripts() => Run(() =>
     {
-        if (!Directory.Exists(_scriptsRoot))
+        if (!Directory.Exists(_projectRoot))
             return [];
-        return Directory.EnumerateFiles(_scriptsRoot, "*.cs", SearchOption.AllDirectories)
-            .Select(file => Path.GetRelativePath(_scriptsRoot, file).Replace('\\', '/'))
+        return Engine.Core.ProjectFiles.EnumerateFiles(_projectRoot)
+            .Where(file => Path.GetExtension(file).Equals(".cs", StringComparison.OrdinalIgnoreCase))
+            .Where(file => !Path.GetFileName(file).EndsWith(".g.cs", StringComparison.OrdinalIgnoreCase))
+            .Select(file => Path.GetRelativePath(_projectRoot, file).Replace('\\', '/'))
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToList();
     });
@@ -389,10 +391,11 @@ public sealed class EditorMcpBridge : Engine.Mcp.IMcpEngineBridge, IDisposable
     private string ResolveScriptPath(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        string relative = name.Replace('\\', '/');
-        string full = Path.GetFullPath(Path.Combine(_scriptsRoot, relative));
-        if (!full.StartsWith(_scriptsRoot, StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Scripts must live inside the project Scripts folder.");
+        string relative = name.Replace('\\', '/').TrimStart('/');
+        string full = Path.GetFullPath(Path.Combine(_projectRoot, relative));
+        string prefix = Path.TrimEndingDirectorySeparator(_projectRoot) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || Engine.Core.ProjectFiles.IsServicePath(_projectRoot, full))
+            throw new UnauthorizedAccessException("Scripts must live inside the project directory and outside generated/cache folders.");
         return full;
     }
 

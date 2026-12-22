@@ -68,15 +68,19 @@ public sealed class GameObject
         Transform = new Transform { Owner = this };
     }
 
-    public T AddComponent<T>() where T : Component, new()
+    public T AddComponent<[
+        System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.Interfaces)] T>() where T : Component, new()
     {
+        Scene.ComponentRegistry.RegisterRuntimeComponentType(typeof(T));
         T component = new();
         AttachComponent(component);
         return component;
     }
 
-    public T AddComponent<T>(T component) where T : Component
+    public T AddComponent<[
+        System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicProperties | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicFields | System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.Interfaces)] T>(T component) where T : Component
     {
+        Scene.ComponentRegistry.RegisterRuntimeComponentType(typeof(T));
         AttachComponent(component);
         return component;
     }

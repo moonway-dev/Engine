@@ -76,6 +76,7 @@ public sealed partial class RendererModule
     private void SyncTerrains()
     {
         _terrainRevision++;
+        BeginTerrainFoliageFrame();
         if (_attachedScene is null || _device is null)
             return;
         ReleaseTerrainResources(_activeFrameSlot);
@@ -98,7 +99,10 @@ public sealed partial class RendererModule
                 state.LoadAttempted = false;
             }
             if (!UpdateTerrainResidency(terrain, state))
+            {
+                RemoveTerrainFoliage(terrain);
                 continue;
+            }
             if (terrain.Data is null && !terrain.HeightDataAsset.IsEmpty && !state.LoadAttempted)
             {
                 state.LoadAttempted = true;
@@ -117,8 +121,10 @@ public sealed partial class RendererModule
             if (!terrain.Enabled || data is null)
             {
                 RemoveTerrainChunks(state);
+                RemoveTerrainFoliage(terrain);
                 continue;
             }
+            SyncTerrainFoliage(terrain, data);
             if (data.WeightLayerCount < 4 + terrain.AdditionalMaterials.Count)
                 data.ResizeLayers(4 + terrain.AdditionalMaterials.Count);
             TerrainLayerSource[] layers = ResolveTerrainLayers(terrain, out string materialSignature);
@@ -259,6 +265,7 @@ public sealed partial class RendererModule
         foreach (Terrain terrain in _terrainStates.Keys.Where(item => !active.Contains(item)).ToArray())
         {
             RemoveTerrainChunks(_terrainStates[terrain]);
+            RemoveTerrainFoliage(terrain);
             _terrainStates.Remove(terrain);
         }
         CompleteTerrainBake();
@@ -639,6 +646,7 @@ public sealed partial class RendererModule
             _rhi?.WaitIdle();
         foreach (TerrainState state in _terrainStates.Values)
             RemoveTerrainChunks(state);
+        ClearTerrainFoliage();
         foreach (int slot in _retiredTerrainResources.Keys.ToArray())
             ReleaseTerrainResources(slot);
         _terrainStates.Clear();

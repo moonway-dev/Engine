@@ -9,7 +9,7 @@ using Vector2 = System.Numerics.Vector2;
 
 namespace Engine.Editor.Inspection;
 
-internal static class TerrainInspector
+internal static partial class TerrainInspector
 {
     private sealed class BrushState
     {
@@ -23,7 +23,7 @@ internal static class TerrainInspector
     }
 
     private static readonly ConditionalWeakTable<EditorContext, BrushState> States = new();
-    private static readonly string[] ToolNames = ["Raise / Lower", "Smooth", "Set Height", "Paint Texture"];
+    private static readonly string[] ToolNames = ["Raise / Lower", "Smooth", "Set Height", "Paint Texture", "Paint Foliage"];
     private static bool _registered;
 
     public static void Register()
@@ -116,6 +116,8 @@ internal static class TerrainInspector
             TerrainSculptTool.Brush = (TerrainBrush)tool;
         if (TerrainSculptTool.Brush == TerrainBrush.Paint)
             DrawLayers(context, terrain);
+        if (TerrainSculptTool.Brush == TerrainBrush.Foliage && terrain.Data is not null)
+            DrawFoliage(context, terrain);
         if (TerrainSculptTool.Brush == TerrainBrush.Flatten)
         {
             InspectorEditing.PrepareField("Target height");
@@ -136,7 +138,7 @@ internal static class TerrainInspector
         float diameter = TerrainSculptTool.Radius * 2f;
         if (ImGui.DragFloat("##size", ref diameter, 0.1f, 0.2f, 2000f, "%.2f"))
             TerrainSculptTool.Radius = Math.Clamp(diameter * 0.5f, 0.1f, 1000f);
-        InspectorEditing.PrepareField("Opacity");
+        InspectorEditing.PrepareField(TerrainSculptTool.Brush == TerrainBrush.Foliage ? "Density per stamp" : "Opacity");
         ImGui.SliderFloat("##opacity", ref TerrainSculptTool.Strength, 0.001f, 1f);
         InspectorEditing.PrepareField("Rotation");
         ImGui.SliderFloat("##rotation", ref TerrainSculptTool.Rotation, -180f, 180f, "%.0f deg");
@@ -147,6 +149,7 @@ internal static class TerrainInspector
             TerrainBrush.Raise => "LMB: raise | RMB: lower | Esc: cancel",
             TerrainBrush.Smooth => "LMB: smooth | Esc: cancel",
             TerrainBrush.Flatten => "LMB: set height | RMB: smooth | Esc: cancel",
+            TerrainBrush.Foliage => "LMB: add density | RMB: erase density | Esc: cancel",
             _ => "LMB: paint layer | RMB: erase layer | Esc: cancel",
         });
     }

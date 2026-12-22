@@ -84,6 +84,7 @@ public sealed unsafe class TemporalNativeSession : ITemporalGraphics, IDisposabl
 
             TemporalNativeSession session = new(library, exports, context, vsync, getCommandHandle, getTexture, afterRecord);
             ownsLibrary = true;
+            log.Information($"Temporal graphics bridge initialized for {backend} (startup frame generation {startupMode}).");
             return session;
         }
         catch (EntryPointNotFoundException exception)

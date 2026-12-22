@@ -28,6 +28,7 @@ public sealed partial class TerrainData
         _fileWriteTime = info.LastWriteTimeUtc;
         _heightPatches.Clear();
         _layerWeights.ClearChanges();
+        _foliageChanged = false;
     }
 
     public void SaveFile(string path)
@@ -40,9 +41,9 @@ public sealed partial class TerrainData
                 FileInfo info = new(path);
                 if (info.Exists && info.Length == _fileLength && info.LastWriteTimeUtc == _fileWriteTime)
                 {
-                    if (_heightPatches.Count == 0 && !_layerWeights.HasChanges)
+                    if (_heightPatches.Count == 0 && !_layerWeights.HasChanges && !_foliageChanged)
                         return;
-                    if (TryAppendPatch(path))
+                    if (!_foliageChanged && TryAppendPatch(path))
                     {
                         RememberFile(path);
                         _savedRevision = _revision;

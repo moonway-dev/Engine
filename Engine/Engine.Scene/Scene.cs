@@ -197,7 +197,7 @@ public sealed class Scene
             component.Id = Guid.NewGuid();
         if (!_componentsById.TryAdd(component.Id, component))
             throw new InvalidOperationException($"A component with ID '{component.Id}' already exists in scene '{Name}'.");
-        foreach (Type type in ComponentTypes(component.GetType()))
+        foreach (Type type in ComponentTypes(ComponentRegistry.GetRegisteredComponentType(component)))
         {
             if (!_componentsByType.TryGetValue(type, out HashSet<Component>? components))
                 _componentsByType.Add(type, components = []);
@@ -205,7 +205,8 @@ public sealed class Scene
         }
     }
 
-    private static IEnumerable<Type> ComponentTypes(Type type)
+    private static IEnumerable<Type> ComponentTypes(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type type)
     {
         for (Type? current = type; current is not null; current = current.BaseType)
             yield return current;
@@ -264,7 +265,7 @@ public sealed class Scene
         StopRuntimeComponent(component);
         if (_componentsById.TryGetValue(component.Id, out Component? registered) && ReferenceEquals(registered, component))
             _componentsById.Remove(component.Id);
-        foreach (Type type in ComponentTypes(component.GetType()))
+        foreach (Type type in ComponentTypes(ComponentRegistry.GetRegisteredComponentType(component)))
             if (_componentsByType.TryGetValue(type, out HashSet<Component>? components))
                 components.Remove(component);
     }
@@ -314,7 +315,7 @@ public sealed class Scene
             {
                 if (_componentsById.Remove(component.Id))
                 {
-                    foreach (Type type in ComponentTypes(component.GetType()))
+                    foreach (Type type in ComponentTypes(ComponentRegistry.GetRegisteredComponentType(component)))
                         if (_componentsByType.TryGetValue(type, out HashSet<Component>? components))
                             components.Remove(component);
                     NotifyChanged(item, component, SceneChangeKind.ComponentRemoved);
@@ -483,18 +484,20 @@ public sealed class ComponentRegistry
     private readonly Dictionary<string, ComponentRegistration> _registrations =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Type, ComponentRegistration> _registrationsByType = [];
+    private readonly Dictionary<Type, RuntimeComponentTypeMetadata> _runtimeComponentTypes = [];
+    private readonly Dictionary<Type, ScriptTypeMetadata> _scriptTypes = [];
 
     internal bool DeferScriptInstances { get; set; }
 
     public IReadOnlyCollection<string> RegisteredKeys => _registrations.Keys.ToArray();
 
-    public static void RegisterGlobal<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] TComponent>(Func<TComponent> factory, string? key = null)
+    public static void RegisterGlobal<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] TComponent>(Func<TComponent> factory, string? key = null)
         where TComponent : Component
     {
         RegisterGlobal(typeof(TComponent), () => factory(), key);
     }
 
-    public static void RegisterGlobal([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
+    public static void RegisterGlobal([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
     {
         ComponentRegistration registration = CreateRegistration(componentType, factory, key);
         lock (GlobalLock)
@@ -521,13 +524,13 @@ public sealed class ComponentRegistry
         }
     }
 
-    public void Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] TComponent>(Func<TComponent> factory, string? key = null)
+    public void Register<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] TComponent>(Func<TComponent> factory, string? key = null)
         where TComponent : Component
     {
         Register(typeof(TComponent), () => factory(), key);
     }
 
-    public void Register([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
+    public void Register([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type componentType, Func<Component> factory, string? key = null, bool overwrite = false)
     {
         ComponentRegistration registration = CreateRegistration(componentType, factory, key);
         if (!overwrite)
@@ -580,6 +583,8 @@ public sealed class ComponentRegistry
     {
         foreach (ScriptDescription script in ScriptHost.AvailableScripts)
         {
+            if (script.BehaviourType is { } behaviourType)
+                _scriptTypes[behaviourType] = new ScriptTypeMetadata(behaviourType);
             if (!Contains(script.Key))
                 Register(script.ComponentType, () => (Component)Activator.CreateInstance(script.ComponentType)!, script.Key);
         }
@@ -590,6 +595,10 @@ public sealed class ComponentRegistry
         ComponentRegistry clone = new() { DeferScriptInstances = DeferScriptInstances };
         foreach (ComponentRegistration registration in _registrations.Values)
             clone.Register(registration.ComponentType, registration.Factory, registration.Key);
+        foreach (RuntimeComponentTypeMetadata runtimeType in _runtimeComponentTypes.Values)
+            clone._runtimeComponentTypes[runtimeType.ComponentType] = runtimeType;
+        foreach (ScriptTypeMetadata scriptType in _scriptTypes.Values)
+            clone._scriptTypes[scriptType.ComponentType] = scriptType;
         return clone;
     }
 
@@ -607,6 +616,45 @@ public sealed class ComponentRegistry
     }
 
     public bool Contains(string componentKey) => FindRegistration(componentKey) is not null;
+
+    internal void RegisterRuntimeComponentType(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type componentType)
+    {
+        _runtimeComponentTypes.TryAdd(componentType, new RuntimeComponentTypeMetadata(componentType));
+    }
+
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+    internal Type GetRegisteredComponentType(Component component)
+    {
+#if ENGINE_NATIVE_AOT
+        return GetRegisteredComponentTypeOrThrow(component);
+#else
+        return _registrationsByType.TryGetValue(component.GetType(), out ComponentRegistration? registration)
+            ? registration.ComponentType
+            : _runtimeComponentTypes.TryGetValue(component.GetType(), out RuntimeComponentTypeMetadata? metadata)
+                ? metadata.ComponentType
+                : component.GetType();
+#endif
+    }
+
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+    internal Type GetRegisteredComponentTypeOrThrow(Component component)
+    {
+        if (_registrationsByType.TryGetValue(component.GetType(), out ComponentRegistration? registration))
+            return registration.ComponentType;
+        if (_runtimeComponentTypes.TryGetValue(component.GetType(), out RuntimeComponentTypeMetadata? metadata))
+            return metadata.ComponentType;
+        throw new InvalidOperationException(
+            $"Component type '{component.GetType().FullName}' is not registered in the scene component registry.");
+    }
+
+    [return: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+    internal Type GetRegisteredType(Type type) =>
+        _registrationsByType.TryGetValue(type, out ComponentRegistration? registration)
+            ? registration.ComponentType
+            : _scriptTypes.TryGetValue(type, out ScriptTypeMetadata? scriptType)
+                ? scriptType.ComponentType
+                : throw new InvalidOperationException($"Type '{type.FullName}' is not registered in the scene component registry.");
 
     public string? GetKey(Type componentType) =>
         _registrationsByType.TryGetValue(componentType, out ComponentRegistration? registration)
@@ -658,7 +706,7 @@ public sealed class ComponentRegistry
             ? type.Name[..^"Component".Length]
             : type.Name;
 
-    private void RegisterIfMissing([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType, Func<Component> factory, string? key = null)
+    private void RegisterIfMissing([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type componentType, Func<Component> factory, string? key = null)
     {
         string resolvedKey = key ?? GetComponentKey(componentType);
         if (_registrationsByType.TryGetValue(componentType, out ComponentRegistration? existingType))
@@ -672,7 +720,7 @@ public sealed class ComponentRegistry
     }
 
     private static ComponentRegistration CreateRegistration(
-        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type componentType,
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type componentType,
         Func<Component> factory,
         string? key)
     {
@@ -686,9 +734,17 @@ public sealed class ComponentRegistry
         return new ComponentRegistration(resolvedKey, componentType, factory);
     }
 
+    private sealed record RuntimeComponentTypeMetadata(
+        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type ComponentType);
+
+    private sealed record ScriptTypeMetadata(
+        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type ComponentType);
+
     private sealed record ComponentRegistration(
         string Key,
-        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)]
-        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.PublicFields)] Type ComponentType,
+        [property: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)]
+        [param: DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicProperties | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.Interfaces)] Type ComponentType,
         Func<Component> Factory);
 }

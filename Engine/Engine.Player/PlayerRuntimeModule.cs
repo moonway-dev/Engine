@@ -467,8 +467,14 @@ public sealed class PlayerRuntimeModule : IUpdatableModule
         try
         {
             if (VirtualFileSystem.IsMounted)
-                return VirtualFileSystem.EnumerateFiles().FirstOrDefault(path => path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase));
-            return Directory.EnumerateFiles(projectRoot, "*.scene", SearchOption.AllDirectories).FirstOrDefault();
+                return VirtualFileSystem.EnumerateFiles()
+                    .Where(path => path.EndsWith(".scene", StringComparison.OrdinalIgnoreCase))
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault();
+            return ProjectFiles.EnumerateFiles(projectRoot)
+                .Where(file => Path.GetExtension(file).Equals(".scene", StringComparison.OrdinalIgnoreCase))
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

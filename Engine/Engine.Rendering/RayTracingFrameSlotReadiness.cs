@@ -31,6 +31,8 @@ public sealed class RayTracingFrameSlotReadiness
         _submittedStructures[slot] = null;
     }
 
+    public void InvalidateAll() => Array.Clear(_submittedStructures);
+
     private void ValidateSlot(int slot)
     {
         if ((uint)slot >= (uint)_submittedStructures.Length)

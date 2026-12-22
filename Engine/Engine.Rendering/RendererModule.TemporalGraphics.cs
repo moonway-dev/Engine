@@ -45,6 +45,7 @@ public sealed partial class RendererModule
     private readonly TemporalViewState _gameTemporal = new(1);
     private readonly Dictionary<(TemporalFeature Feature, TemporalQuality Quality, Size2D Output), Size2D> _vendorRenderSizes = [];
     private readonly Dictionary<string, (IShaderProgram Program, IComputePipeline Pipeline)> _vendorPasses = new(StringComparer.Ordinal);
+    private readonly HashSet<(TemporalFeature Feature, string Reason)> _reportedUpscalerSupport = [];
     private TemporalSettings _temporalSettings;
     private TemporalViewPlan _sceneTemporalPlan;
     private TemporalViewPlan _gameTemporalPlan;
@@ -781,6 +782,22 @@ public sealed partial class RendererModule
 
     private void ReportTemporalState(int presented)
     {
+        if (ActiveUpscaler == TemporalUpscaler.Native)
+        {
+            TemporalFeature? requestedFeature = TemporalSettings.Upscaler switch
+            {
+                TemporalUpscaler.Dlss => TemporalFeature.DlssSuperResolution,
+                TemporalUpscaler.Fsr => TemporalFeature.FsrUpscaling,
+                _ => null,
+            };
+            if (requestedFeature is { } feature)
+            {
+                TemporalFeatureSupport support = GetTemporalSupport(feature);
+                if (_reportedUpscalerSupport.Add((feature, support.Reason)))
+                    _log?.Information($"Requested temporal upscaler {feature} remained Native; support: Supported={support.Supported}, Reason='{support.Reason}', Implementation='{support.Implementation ?? "unavailable"}'.");
+            }
+        }
+
         var report = (TemporalSettings, ActiveUpscaler, RayReconstructionActive, ActiveFrameGeneration);
         bool generated = presented > 1;
         if (_lastTemporalReport == report && (_reportedGeneratedFrames || !generated)

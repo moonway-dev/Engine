@@ -5,7 +5,7 @@ public readonly record struct TerrainDirtyRegion(int MinX, int MinZ, int MaxX, i
 public sealed partial class TerrainData
 {
     private const uint Magic = 0x4E525254;
-    private const int Version = 7;
+    private const int Version = 8;
     public const int LayerCount = 4;
     private const int MaximumSamples = 268_435_456;
     private readonly Dictionary<int, long[,]> _chunkRevisions = [];
@@ -275,7 +275,10 @@ public sealed partial class TerrainData
         long revision = ++_revision;
         long heightRevision = heightChanged ? ++_heightRevision : _heightRevision;
         if (heightChanged)
+        {
             TrackHeightPatch(minX, minZ, maxX, maxZ);
+            TrackFoliageHeightChange(minX, minZ, maxX, maxZ);
+        }
         if (_dirtyRegions.Count == 0)
             _dirtyRegions.Add(new TerrainDirtyRegion(minX, minZ, maxX, maxZ, revision));
         else
@@ -417,6 +420,7 @@ public sealed partial class TerrainData
         else
             foreach (float height in _heights) writer.Write(height);
         _layerWeights.Save(writer);
+        WriteFoliage(writer);
         writer.Flush();
         _savedRevision = _revision;
         _filePath = null;
@@ -432,6 +436,10 @@ public sealed partial class TerrainData
         AlphamapDepth = loaded.AlphamapDepth;
         _heights = loaded._heights;
         _layerWeights = loaded._layerWeights;
+        _foliagePrototypes = loaded._foliagePrototypes;
+        _foliageBlocks = loaded._foliageBlocks;
+        _foliageChanged = false;
+        _foliageHeightRevisions.Clear();
         _filePath = loaded._filePath;
         _fileLength = loaded._fileLength;
         _fileWriteTime = loaded._fileWriteTime;
@@ -515,6 +523,8 @@ public sealed partial class TerrainData
                     throw new InvalidDataException("Terrain data contains non-normalized layer weights.");
             }
         }
+        if (version >= 8)
+            data.ReadFoliage(reader);
         if (version >= 7)
         {
             data.ReadPatches(reader);

@@ -1,3 +1,4 @@
+using Engine.Core;
 using Engine.Scripting;
 using SceneModel = Engine.Scene.Scene;
 
@@ -42,8 +43,11 @@ public sealed class ProjectSwitchPreparation : IDisposable
         settings.NormalizeLayers();
         settings.AudioMixers ??= [];
         string? scenePath = string.IsNullOrWhiteSpace(settings.LastScene) ? null : Path.GetFullPath(settings.LastScene, root);
+        if (scenePath is not null && ProjectFiles.IsServicePath(root, scenePath))
+            scenePath = null;
         if (!File.Exists(scenePath))
-            scenePath = Directory.EnumerateFiles(root, "*.scene", SearchOption.AllDirectories)
+            scenePath = ProjectFiles.EnumerateFiles(root)
+                .Where(candidate => Path.GetExtension(candidate).Equals(".scene", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(candidate => candidate, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
         if (scenePath is not null)
             settings.LastScene = Path.GetRelativePath(root, scenePath).Replace(Path.DirectorySeparatorChar, '/');

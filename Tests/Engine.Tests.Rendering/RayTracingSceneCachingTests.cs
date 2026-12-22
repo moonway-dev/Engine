@@ -1,5 +1,6 @@
 using Camera = Engine.Rendering.Camera;
 using Light = Engine.Rendering.Light;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Engine.Backends.Null;
 using Engine.Mathematics;
@@ -145,6 +146,46 @@ public sealed class RayTracingSceneCachingTests
         uploads = fixture.Device.Uploads.Count;
         fixture.Scene.Prepare(1, [item], true);
         Assert.Equal(uploads, fixture.Device.Uploads.Count);
+    }
+
+    [Fact]
+    public void Prepare_AlternatingSlotTransformsRemainIndependent()
+    {
+        using SceneFixture fixture = new();
+        RenderItem item = fixture.CreateItem();
+        RayTracingScene.FrameResources first = fixture.Scene.GetFrame(0);
+        RayTracingScene.FrameResources second = fixture.Scene.GetFrame(1);
+
+        item.Position = new Vector3(1f, 2f, 3f);
+        item.Scale = new Vector3(2f, 3f, 4f);
+        fixture.Scene.Prepare(0, [item], true);
+        item.Position = new Vector3(-4f, 5f, 6f);
+        item.Scale = new Vector3(5f, 6f, 7f);
+        fixture.Scene.Prepare(1, [item], true);
+        item.Position = new Vector3(8f, -9f, 10f);
+        item.Scale = new Vector3(3f, 2f, 5f);
+        Matrix4x4 firstModel = item.ModelMatrix;
+        fixture.Scene.Prepare(0, [item], true);
+        item.Position = new Vector3(-11f, 12f, -13f);
+        item.Scale = new Vector3(7f, 4f, 2f);
+        Matrix4x4 secondModel = item.ModelMatrix;
+        fixture.Scene.Prepare(1, [item], true);
+
+        AssertSlot(0, first, firstModel);
+        AssertSlot(1, second, secondModel);
+
+        void AssertSlot(int slot, RayTracingScene.FrameResources frame, Matrix4x4 expected)
+        {
+            RayTracingSurfaceData surface = fixture.Surface(slot);
+            Assert.Equal(expected, surface.Model);
+            Assert.Equal(expected.Invert(), surface.InverseModel);
+            RayTracingInstance instance = frame.InstanceData[0];
+            Assert.Equal(
+                new[] { expected.M11, expected.M12, expected.M13, expected.M14, expected.M21, expected.M22,
+                    expected.M23, expected.M24, expected.M31, expected.M32, expected.M33, expected.M34 },
+                new[] { instance.M11, instance.M12, instance.M13, instance.M14, instance.M21, instance.M22,
+                    instance.M23, instance.M24, instance.M31, instance.M32, instance.M33, instance.M34 });
+        }
     }
 
     [Fact]
@@ -313,6 +354,146 @@ public sealed class RayTracingSceneCachingTests
         Assert.Equal(7.5f, fixture.Surface(0).Model.M14);
         Assert.Equal(7.5f, MemoryMarshal.Read<RayTracingInstance>(fixture.Device.Data(frame.Instances!)).M14);
         Assert.Equal(1, fixture.Device.Writes(frame.Vertices!));
+    }
+
+    [Fact]
+    public void AttachSceneResetsReadinessAndRebuildsEveryFrameSlotTlas()
+    {
+        using SceneFixture fixture = new();
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "Samples", "Editor", "Shaders")))
+            directory = directory.Parent;
+        RendererModule renderer = new(new RhiModule(new NullRHIFactory()), Path.Combine(directory!.FullName, "Samples", "Editor", "Shaders"));
+        Scene.Scene menu = new("Menu");
+        renderer.AttachScene(menu);
+        RayTracingFrameSlotReadiness readiness = new(2);
+        typeof(RendererModule).GetField("_sceneRayTracingScene", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(renderer, fixture.Scene);
+        typeof(RendererModule).GetField("_sceneRtReadiness", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(renderer, readiness);
+
+        RenderItem menuItem = fixture.CreateItem();
+        IAccelerationStructure[] menuTopLevels = new IAccelerationStructure[2];
+        for (int slot = 0; slot < menuTopLevels.Length; slot++)
+        {
+            fixture.Scene.Prepare(slot, [menuItem], false);
+            RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(slot);
+            using RecordingCommandBuffer command = new();
+            fixture.Scene.BuildTopLevel(command, slot);
+            fixture.Device.Submit(command);
+            menuTopLevels[slot] = frame.TopLevel!;
+            readiness.MarkSubmitted(slot, frame.TopLevel!);
+            Assert.True(readiness.CanTrace(slot, frame.TopLevel));
+        }
+
+        typeof(RendererModule).GetField("_sceneRtCanTraceThisFrame", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(renderer, true);
+        typeof(RendererModule).GetField("_gameRtCanTraceThisFrame", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(renderer, true);
+        renderer.AttachScene(new Scene.Scene("SimpleVehicle"));
+        Assert.False((bool)typeof(RendererModule).GetField("_sceneRtCanTraceThisFrame", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!);
+        Assert.False((bool)typeof(RendererModule).GetField("_gameRtCanTraceThisFrame", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(renderer)!);
+        RenderItem gameplayItem = fixture.CreateItem();
+        for (int slot = 0; slot < menuTopLevels.Length; slot++)
+        {
+            Assert.False(readiness.CanTrace(slot, menuTopLevels[slot]));
+            fixture.Scene.Prepare(slot, [gameplayItem], false);
+            RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(slot);
+            Assert.NotSame(menuTopLevels[slot], frame.TopLevel);
+            Assert.False(readiness.CanTrace(slot, frame.TopLevel));
+
+            using RecordingCommandBuffer command = new();
+            fixture.Scene.BuildTopLevel(command, slot);
+            fixture.Device.Submit(command);
+            readiness.MarkSubmitted(slot, frame.TopLevel!);
+
+            Assert.True(readiness.CanTrace(slot, frame.TopLevel));
+            Assert.Contains(fixture.Device.SubmittedBuilds, build => ReferenceEquals(build.Structure, frame.TopLevel));
+        }
+    }
+
+    [Fact]
+    public void Prepare_SkipsTransformsRejectedByMatrixInversionWithoutMisaligningAcceptedItems()
+    {
+        using SceneFixture fixture = new();
+        RenderItem accepted = fixture.CreateItem();
+        accepted.Position = new Vector3(4f, 5f, 6f);
+        accepted.Scale = new Vector3(2f, 3f, 4f);
+        RenderItem rejected = fixture.CreateItem();
+        rejected.Scale = Vector3.Zero;
+
+        fixture.Scene.Prepare(0, [accepted, rejected], true);
+
+        Assert.Equal(1u, fixture.Scene.GetFrame(0).InstanceCount);
+        RayTracingSurfaceData surface = fixture.Surface(0);
+        Assert.Equal(accepted.ModelMatrix, surface.Model);
+        Assert.Equal(accepted.ModelMatrix.Invert(), surface.InverseModel);
+        RayTracingInstance instance = MemoryMarshal.Read<RayTracingInstance>(fixture.Device.Data(fixture.Scene.GetFrame(0).Instances!));
+        Assert.Equal(surface.Model.M14, instance.M14);
+        Assert.Equal(surface.Model.M24, instance.M24);
+        Assert.Equal(surface.Model.M34, instance.M34);
+    }
+
+    [Fact]
+    public void Prepare_SmallValidTransformsRemainStableAcrossFrameSlots()
+    {
+        using SceneFixture fixture = new();
+        RenderItem accepted = fixture.CreateItem();
+        accepted.Scale = new Vector3(0.02f);
+        RenderItem rejected = fixture.CreateItem();
+        rejected.Scale = Vector3.Zero;
+        RenderItem trailing = fixture.CreateItem();
+        trailing.Position = new Vector3(2f, 0f, 0f);
+
+        fixture.Scene.Prepare(0, [accepted, rejected, trailing], true);
+        fixture.Scene.Prepare(1, [accepted, rejected, trailing], true);
+        RayTracingFrameSlotReadiness readiness = new(2);
+
+        foreach (int slot in new[] { 0, 1 })
+        {
+            RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(slot);
+            using RecordingCommandBuffer command = new();
+            fixture.Scene.BuildTopLevel(command, slot);
+            fixture.Device.Submit(command);
+            readiness.MarkSubmitted(slot, frame.TopLevel!);
+            Assert.True(readiness.CanTrace(slot, frame.TopLevel));
+            Assert.Equal(2u, frame.InstanceCount);
+            Assert.Equal(new[] { accepted, trailing }, frame.ItemOrder);
+            Assert.Equal(accepted.ModelMatrix, fixture.Surface(slot).Model);
+            Assert.Equal(accepted.ModelMatrix.Invert(), fixture.Surface(slot).InverseModel);
+            Assert.Equal(trailing.ModelMatrix, fixture.Surface(slot, 1).Model);
+            Assert.Equal(MeshRenderingRules.SurfaceRayMask | MeshRenderingRules.ShadowRayMask,
+                (byte)(MemoryMarshal.Read<RayTracingInstance>(fixture.Device.Data(frame.Instances!)).CustomIndexAndMask >> 24));
+        }
+    }
+
+    [Theory]
+    [InlineData(0.01f)]
+    [InlineData(0.001f)]
+    [InlineData(0.009999999f)]
+    public void Prepare_AcceptsSmallScaleBelowMathEpsilonAndStoresFiniteInverse(float scale)
+    {
+        using SceneFixture fixture = new();
+        RenderItem item = fixture.CreateItem();
+        item.Scale = new Vector3(scale);
+
+        fixture.Scene.Prepare(0, [item], true);
+
+        RayTracingScene.FrameResources frame = fixture.Scene.GetFrame(0);
+        Assert.Equal(1u, frame.InstanceCount);
+        Assert.Single(frame.ItemOrder);
+        RayTracingSurfaceData surface = fixture.Surface(0);
+        Assert.Equal(item.ModelMatrix, surface.Model);
+        Assert.Equal(1f / scale, surface.InverseModel.M11);
+        Assert.Equal(1f / scale, surface.InverseModel.M22);
+        Assert.Equal(1f / scale, surface.InverseModel.M33);
+        Assert.True(float.IsFinite(surface.InverseModel.M11));
+        Assert.True(float.IsFinite(surface.InverseModel.M22));
+        Assert.True(float.IsFinite(surface.InverseModel.M33));
+        Assert.Equal(MeshRenderingRules.SurfaceRayMask | MeshRenderingRules.ShadowRayMask,
+            (byte)(MemoryMarshal.Read<RayTracingInstance>(fixture.Device.Data(frame.Instances!)).CustomIndexAndMask >> 24));
     }
 
     [Fact]

@@ -386,15 +386,17 @@ public sealed class RayTracingScene : IDisposable
         frame.ReleaseGeometry();
         List<RayTracingDrawItem> validDraws = [];
         List<Matrix4x4> models = [];
+        List<Matrix4x4> inverseModels = [];
         foreach (RayTracingDrawItem draw in items)
         {
             if (draw.Mesh.IsDisposed || draw.Item.RenderingMode.RayTracingMask() == 0 || draw.Mesh.IndexCount < 3)
                 continue;
             Matrix4x4 model = draw.Item.ModelMatrix;
-            if (!IsInvertible(model))
+            if (!TryInvert(model, out Matrix4x4 inverseModel))
                 continue;
             validDraws.Add(draw);
             models.Add(model);
+            inverseModels.Add(inverseModel);
         }
         foreach (RayTracingDrawItem draw in validDraws)
         {
@@ -406,16 +408,21 @@ public sealed class RayTracingScene : IDisposable
             return false;
         List<RayTracingDrawItem> usable = [];
         List<Matrix4x4> usableModels = [];
-        foreach (RayTracingDrawItem draw in validDraws)
+        List<Matrix4x4> usableInverseModels = [];
+        for (int index = 0; index < validDraws.Count; index++)
         {
+            RayTracingDrawItem draw = validDraws[index];
             if (!IsDynamicMesh(draw.Mesh) && !HasGeometry(draw.Mesh))
                 continue;
             usable.Add(draw);
-            usableModels.Add(draw.Item.ModelMatrix);
+            usableModels.Add(models[index]);
+            usableInverseModels.Add(inverseModels[index]);
         }
         RayTracingDrawItem[] validItems = usable.ToArray();
         models.Clear();
         models.AddRange(usableModels);
+        inverseModels.Clear();
+        inverseModels.AddRange(usableInverseModels);
         Mesh[] meshes = validItems.Select(draw => draw.Mesh).Distinct().ToArray();
         RenderItem[] itemOrder = validItems.Select(draw => draw.Item).ToArray();
         bool changed = !_activeItems.SequenceEqual(itemOrder);
@@ -503,7 +510,7 @@ public sealed class RayTracingScene : IDisposable
         frame.InstanceCount = (uint)validItems.Length;
         frame.BuildDescription = description;
         if (prepareMaterials)
-            PrepareShading(frame, validItems, meshes, CollectionsMarshal.AsSpan(models));
+            PrepareShading(frame, validItems, meshes, CollectionsMarshal.AsSpan(models), CollectionsMarshal.AsSpan(inverseModels));
         return changed;
     }
 
@@ -719,7 +726,7 @@ public sealed class RayTracingScene : IDisposable
             .SequenceEqual(MemoryMarshal.AsBytes(MemoryMarshal.CreateReadOnlySpan(ref right, 1)));
     }
 
-    private void PrepareShading(FrameResources frame, RayTracingDrawItem[] items, Mesh[] meshes, ReadOnlySpan<Matrix4x4> models)
+    private void PrepareShading(FrameResources frame, RayTracingDrawItem[] items, Mesh[] meshes, ReadOnlySpan<Matrix4x4> models, ReadOnlySpan<Matrix4x4> inverseModels)
     {
         bool geometryChanged = frame.Vertices is null || frame.Indices is null || !frame.ShadingMeshOrder.SequenceEqual(meshes);
         if (geometryChanged)
@@ -764,7 +771,7 @@ public sealed class RayTracingScene : IDisposable
                 material.Padding0 = 0f;
             surfaces[index] = new RayTracingSurfaceData
             {
-                Model = model, InverseModel = model.Invert(), VertexOffset = vertexOffset,
+                Model = model, InverseModel = inverseModels[index], VertexOffset = vertexOffset,
                 IndexOffset = indexOffset, TextureOffset = textureOffset, Material = material,
                 Padding = item.TerrainMaterials is { } terrain ? terrainIndices[terrain] + 1u : 0u,
             };
@@ -981,13 +988,60 @@ public sealed class RayTracingScene : IDisposable
         return true;
     }
 
-    private static bool IsInvertible(Matrix4x4 model)
+    private static bool TryInvert(Matrix4x4 model, out Matrix4x4 inverse)
     {
+        inverse = default;
         float determinant = model.M11 * (model.M22 * model.M33 - model.M23 * model.M32)
             - model.M12 * (model.M21 * model.M33 - model.M23 * model.M31)
             + model.M13 * (model.M21 * model.M32 - model.M22 * model.M31);
-        return float.IsFinite(determinant) && MathF.Abs(determinant) >= 1e-12f;
+        if (!float.IsFinite(determinant) || MathF.Abs(determinant) < 1e-12f || !MatrixIsFinite(model))
+            return false;
+        if (MathF.Abs(determinant) >= MathUtil.Epsilon)
+        {
+            try
+            {
+                inverse = model.Invert();
+            }
+            catch (InvalidOperationException)
+            {
+                inverse = default;
+                return false;
+            }
+            return MatrixIsFinite(inverse);
+        }
+        if (model.M41 != 0f || model.M42 != 0f || model.M43 != 0f || model.M44 != 1f)
+            return false;
+        double a = model.M11;
+        double b = model.M12;
+        double c = model.M13;
+        double d = model.M21;
+        double e = model.M22;
+        double f = model.M23;
+        double g = model.M31;
+        double h = model.M32;
+        double i = model.M33;
+        double inverseDeterminant = 1d / (a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g));
+        inverse = Matrix4x4.Identity;
+        inverse.M11 = (float)((e * i - f * h) * inverseDeterminant);
+        inverse.M12 = (float)((c * h - b * i) * inverseDeterminant);
+        inverse.M13 = (float)((b * f - c * e) * inverseDeterminant);
+        inverse.M21 = (float)((f * g - d * i) * inverseDeterminant);
+        inverse.M22 = (float)((a * i - c * g) * inverseDeterminant);
+        inverse.M23 = (float)((c * d - a * f) * inverseDeterminant);
+        inverse.M31 = (float)((d * h - e * g) * inverseDeterminant);
+        inverse.M32 = (float)((b * g - a * h) * inverseDeterminant);
+        inverse.M33 = (float)((a * e - b * d) * inverseDeterminant);
+        inverse.M14 = -(inverse.M11 * model.M14 + inverse.M12 * model.M24 + inverse.M13 * model.M34);
+        inverse.M24 = -(inverse.M21 * model.M14 + inverse.M22 * model.M24 + inverse.M23 * model.M34);
+        inverse.M34 = -(inverse.M31 * model.M14 + inverse.M32 * model.M24 + inverse.M33 * model.M34);
+        return MatrixIsFinite(inverse);
     }
+
+    private static bool MatrixIsFinite(Matrix4x4 matrix) =>
+        float.IsFinite(matrix.M11) && float.IsFinite(matrix.M12) && float.IsFinite(matrix.M13) && float.IsFinite(matrix.M14)
+        && float.IsFinite(matrix.M21) && float.IsFinite(matrix.M22) && float.IsFinite(matrix.M23) && float.IsFinite(matrix.M24)
+        && float.IsFinite(matrix.M31) && float.IsFinite(matrix.M32) && float.IsFinite(matrix.M33) && float.IsFinite(matrix.M34)
+        && float.IsFinite(matrix.M41) && float.IsFinite(matrix.M42) && float.IsFinite(matrix.M43) && float.IsFinite(matrix.M44);
 
     public void InvalidateShadingCaches()
     {

@@ -2,6 +2,8 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName Condition="'$(GameAssemblyName)' != ''">$(GameAssemblyName)</AssemblyName>
+    <ImplicitUsings Condition="'$(GameBuildInputs)' != ''">disable</ImplicitUsings>
+    <LangVersion Condition="'$(GameBuildInputs)' != ''">13.0</LangVersion>
     <JsonSerializerIsReflectionEnabledByDefault Condition="'$(PublishAot)' == 'true'">false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup Condition="'$(PublishAot)' == 'true'">
@@ -10,17 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\Engine\Engine.Player\Engine.Player.csproj" />
   </ItemGroup>
-  <ItemGroup Condition="'$(GameScriptsRoot)' != ''">
-    <Compile Include="$(GameScriptsRoot)**\*.cs" />
-    <Using Include="System" />
-    <Using Include="System.Collections.Generic" />
-    <Using Include="System.Linq" />
-    <Using Include="Engine.Mathematics" />
-    <Using Include="Engine.Platform" />
-    <Using Include="Engine.Scene" />
-    <Using Include="Engine.Audio" />
-    <Using Include="Engine.Scripting" />
-  </ItemGroup>
+  <Import Project="$(GameBuildInputs)" Condition="'$(GameBuildInputs)' != ''" />
   <ItemGroup Condition="'$(GameGeneratedRoot)' != ''">
     <Compile Include="$(GameGeneratedRoot)**\*.cs" />
     <AvaloniaXaml Include="$(GameGeneratedRoot)Ui\*.xaml" Link="GeneratedUi\%(Filename)%(Extension)" />

@@ -232,11 +232,28 @@ public class UiDocumentTests
         Assert.Equal(expected, ProjectPaths.Normalize(input));
 
     [Fact]
-    public void ResolveKeepsPathsInsideProjectRoot()
+    public void ResolveAllowsArbitraryProjectRelativePathsAndLegacyUiCase()
     {
-        string root = Path.Combine(Path.GetTempPath(), "engine-ui-root");
-        Assert.Equal(Path.Combine(root, "Ui", "Hud.xaml"), ProjectPaths.Resolve(root, "../Ui/Hud.xaml"));
-        Assert.Equal(Path.Combine(root, "escape.txt"), ProjectPaths.Resolve(root, "../../../../escape.txt"));
+        string root = Path.Combine(Path.GetTempPath(), "engine-ui-root", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "Layouts", "Menus"));
+        Directory.CreateDirectory(Path.Combine(root, "Ui"));
+        File.WriteAllText(Path.Combine(root, "Layouts", "Menus", "Hud.xaml"), "<Grid/>");
+        File.WriteAllText(Path.Combine(root, "Ui", "Hud.xaml"), "<Grid/>");
+
+        Assert.Equal(Path.Combine(root, "Layouts", "Menus", "Hud.xaml"), ProjectPaths.Resolve(root, "Layouts/Menus/Hud.xaml"));
+        Assert.Equal(Path.Combine(root, "Ui", "Hud.xaml"), ProjectPaths.Resolve(root, "UI/Hud.xaml"), StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(Path.Combine(root, "Ui", "Hud.xaml"), ProjectPaths.Resolve(root, "Ui/Hud.xaml"), StringComparer.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("../Ui/Hud.xaml")]
+    [InlineData("Layouts/../../Ui/Hud.xaml")]
+    [InlineData("Cache/Hud.xaml")]
+    [InlineData("Logs/Ui/Hud.xaml")]
+    public void ResolveRejectsTraversalAndServicePaths(string source)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "engine-ui-root", Guid.NewGuid().ToString("N"));
+        Assert.Throws<ArgumentException>(() => ProjectPaths.Resolve(root, source));
     }
 }
 

@@ -50,12 +50,10 @@ internal static class Program
         }
         RendererModule renderer = new(rhiModule, Path.Combine(AppContext.BaseDirectory, "Shaders")) { TemporalSettings = temporal };
         PhysicsModule physics = new();
-        ScriptingModule scripting = new(Path.Combine(projectRoot, "Scripts"))
-{
-    Physics = physics,
-    Renderer = renderer,
-    AssetsRoot = projectRoot,
-};
+        ScriptingModule scripting = ScriptingModule.ForProjectRoot(projectRoot);
+        scripting.Physics = physics;
+        scripting.Renderer = renderer;
+        scripting.AssetsRoot = projectRoot;
         SceneBehavioursModule behaviours = new();
         AnimationModule animation = new();
         AudioModule audio = new(projectRoot);
@@ -197,11 +195,11 @@ internal static class Program
             candidates.Add(Path.Combine(root, "Projects", "Showcase"));
         foreach (string candidate in candidates)
         {
-            if (Directory.Exists(candidate) && File.Exists(Path.Combine(candidate, "Models", "cube.obj")))
+            if (Directory.Exists(candidate) && File.Exists(ProjectFilePath.Resolve(candidate)))
                 return candidate;
         }
         throw new DirectoryNotFoundException(
-            "Projects/Showcase with Models/cube.obj not found. Searched: " + string.Join(", ", candidates.Select(c => Path.GetFullPath(c))));
+            "Projects/Showcase project file not found. Searched: " + string.Join(", ", candidates.Select(c => Path.GetFullPath(c))));
     }
 
     internal static string ResolveExplicitProjectRoot(string path)
@@ -628,7 +626,10 @@ internal sealed class EditorAppModule(
     {
         try
         {
-            return Directory.EnumerateFiles(projectRoot, "*.scene", SearchOption.AllDirectories).FirstOrDefault();
+            return ProjectFiles.EnumerateFiles(projectRoot)
+                .Where(file => Path.GetExtension(file).Equals(".scene", StringComparison.OrdinalIgnoreCase))
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -755,19 +756,22 @@ internal sealed class EditorAppModule(
             if (_benchmarkFrames == _benchmarkWarmupFrames + 181 && !_benchmarkReported)
             {
                 double milliseconds = System.Diagnostics.Stopwatch.GetElapsedTime(_benchmarkStart).TotalMilliseconds / 180;
-                _log!.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}, stage changes {renderer.RtStageChangeCount}, trace skips {renderer.RtTraceSkipCount}, TLAS builds/updates {renderer.RtTopLevelBuilds}/{renderer.RtTopLevelUpdates}, dynamic geometry {renderer.RayTracingDynamicGeometry}, BLAS refits {renderer.RtBottomLevelRefits}, skin draws {renderer.SkinnedDrawCount}");
-                _log.Information($"Benchmark averages: sync {_benchmarkSyncMilliseconds / 180:F2} ms, wait {_benchmarkWaitMilliseconds / 180:F2} ms, record {_benchmarkRecordMilliseconds / 180:F2} ms, uniforms/uploads {_benchmarkUploadMilliseconds / 180:F2} ms");
-                _log.Information($"CPU phases: lights {_benchmarkLightMilliseconds / 180:F2} ms, draw prepare {_benchmarkPrepareMilliseconds / 180:F2} ms, descriptors {_benchmarkDescriptorMilliseconds / 180:F2} ms, graph record {_benchmarkGraphMilliseconds / 180:F2} ms (passes {_benchmarkGraphCommandMilliseconds / 180:F2}, overhead {_benchmarkGraphOverheadMilliseconds / 180:F2}), submit {_benchmarkSubmitMilliseconds / 180:F2} ms, extents {renderer.RenderExtent.Width}x{renderer.RenderExtent.Height} / game {renderer.GameRenderExtent.Width}x{renderer.GameRenderExtent.Height}");
-                foreach ((string name, double total) in _benchmarkGpuMilliseconds.OrderByDescending(pair => pair.Value))
-                    _log.Information($"GPU {name}: {total / Math.Max(_benchmarkGpuFrames, 1):F3} ms");
-                foreach ((string name, double total) in _benchmarkCpuPassMilliseconds.OrderByDescending(pair => pair.Value).Take(10))
-                    _log.Information($"CPU pass {name}: {total / 180:F3} ms");
-                foreach ((string name, double total) in _benchmarkModuleMilliseconds.OrderByDescending(pair => pair.Value))
-                    _log.Information($"CPU module {name}: {total / 180:F3} ms");
-                _log!.Information($"Particles: live {renderer.ParticleCount}, draws {renderer.ParticleDrawCount}");
-                _log!.Information($"Mesh benchmark: source {renderer.SceneSourceVertexCount} vertices/{renderer.SceneSourceTriangleCount} triangles; submitted Scene/Game/Shadow {renderer.SceneDrawnTriangleCount}/{renderer.GameDrawnTriangleCount}/{renderer.ShadowDrawnTriangleCount} triangles; views {renderer.SceneViewVisible}/{renderer.GameViewVisible}, drawn {renderer.DrawnObjects}, culled {renderer.CulledObjects}; {milliseconds:F2} ms/frame, {1000 / milliseconds:F2} FPS; sync {renderer.SceneSyncMilliseconds:F2} ms, wait {renderer.FrameWaitMilliseconds:F2} ms, record {renderer.RenderCpuMilliseconds:F2} ms; import/cache {_assets!.LastMeshImportMilliseconds:F2} ms, cache hit {_assets.LastMeshCacheHit}; upload {_assets.LastMeshUploadMilliseconds:F2} ms; virtualized geometry {(renderer.VirtualizedGeometry.Enabled ? "on" : "off")}, preset {renderer.VirtualizedGeometry.Preset}, {renderer.VirtualizedGeometry.MaxPixelsPerEdge:F2} px/edge");
-                _log!.Information($"Virtualized geometry pass: {(renderer.VirtualGeometryActive ? "active" : "inactive")}, items {renderer.VirtualGeometryDrawnItems}, clusters {renderer.VirtualGeometryVisibleClusters}, triangles {renderer.VirtualGeometryDrawnTriangles}");
-                _log!.Information($"Cluster DAGs: sets {_assets.ClusterSetCount} uploaded {_assets.UploadedClusterSets}, building {_assets.GeneratingClusterBuilds}, pending upload {_assets.PendingClusterUploads}, build {_assets.LastClusterBuildMilliseconds:F1} ms, cache hits/misses {_assets.ClusterCacheHits}/{_assets.ClusterCacheMisses}, resident {_assets.ResidentClusterBytes / (1024.0 * 1024.0):F1} MiB, pool {_assets.StreamingPoolBytes / (1024.0 * 1024.0):F0} MiB, evicted {_assets.EvictedClusterSets}");
+                if (_log is { } logger)
+                {
+                    logger.Information($"RT configuration: enabled {renderer.RayTracingEnabled}, GI {renderer.GiMode}, reflections {renderer.RayTracingReflectionsEnabled}, quality {renderer.RayTracingReflectionQuality}/{renderer.RayTracingGiQuality}, adaptive {renderer.RayTracingAdaptiveQualityEnabled}, scale {renderer.RayTracingResolutionScale}, samples {renderer.RayTracingSamples}, stage changes {renderer.RtStageChangeCount}, trace skips {renderer.RtTraceSkipCount}, TLAS builds/updates {renderer.RtTopLevelBuilds}/{renderer.RtTopLevelUpdates}, dynamic geometry {renderer.RayTracingDynamicGeometry}, BLAS refits {renderer.RtBottomLevelRefits}, skin draws {renderer.SkinnedDrawCount}");
+                    logger.Information($"Benchmark averages: sync {_benchmarkSyncMilliseconds / 180:F2} ms, wait {_benchmarkWaitMilliseconds / 180:F2} ms, record {_benchmarkRecordMilliseconds / 180:F2} ms, uniforms/uploads {_benchmarkUploadMilliseconds / 180:F2} ms");
+                    logger.Information($"CPU phases: lights {_benchmarkLightMilliseconds / 180:F2} ms, draw prepare {_benchmarkPrepareMilliseconds / 180:F2} ms, descriptors {_benchmarkDescriptorMilliseconds / 180:F2} ms, graph record {_benchmarkGraphMilliseconds / 180:F2} ms (passes {_benchmarkGraphCommandMilliseconds / 180:F2}, overhead {_benchmarkGraphOverheadMilliseconds / 180:F2}), submit {_benchmarkSubmitMilliseconds / 180:F2} ms, extents {renderer.RenderExtent.Width}x{renderer.RenderExtent.Height} / game {renderer.GameRenderExtent.Width}x{renderer.GameRenderExtent.Height}");
+                    foreach ((string name, double total) in _benchmarkGpuMilliseconds.OrderByDescending(pair => pair.Value))
+                        logger.Information($"GPU {name}: {total / Math.Max(_benchmarkGpuFrames, 1):F3} ms");
+                    foreach ((string name, double total) in _benchmarkCpuPassMilliseconds.OrderByDescending(pair => pair.Value).Take(10))
+                        logger.Information($"CPU pass {name}: {total / 180:F3} ms");
+                    foreach ((string name, double total) in _benchmarkModuleMilliseconds.OrderByDescending(pair => pair.Value))
+                        logger.Information($"CPU module {name}: {total / 180:F3} ms");
+                    logger.Information($"Particles: live {renderer.ParticleCount}, draws {renderer.ParticleDrawCount}");
+                    logger.Information($"Mesh benchmark: source {renderer.SceneSourceVertexCount} vertices/{renderer.SceneSourceTriangleCount} triangles; submitted Scene/Game/Shadow {renderer.SceneDrawnTriangleCount}/{renderer.GameDrawnTriangleCount}/{renderer.ShadowDrawnTriangleCount} triangles; views {renderer.SceneViewVisible}/{renderer.GameViewVisible}, drawn {renderer.DrawnObjects}, culled {renderer.CulledObjects}; {milliseconds:F2} ms/frame, {1000 / milliseconds:F2} FPS; sync {renderer.SceneSyncMilliseconds:F2} ms, wait {renderer.FrameWaitMilliseconds:F2} ms, record {renderer.RenderCpuMilliseconds:F2} ms; import/cache {_assets!.LastMeshImportMilliseconds:F2} ms, cache hit {_assets.LastMeshCacheHit}; upload {_assets.LastMeshUploadMilliseconds:F2} ms; virtualized geometry {(renderer.VirtualizedGeometry.Enabled ? "on" : "off")}, preset {renderer.VirtualizedGeometry.Preset}, {renderer.VirtualizedGeometry.MaxPixelsPerEdge:F2} px/edge");
+                    logger.Information($"Virtualized geometry pass: {(renderer.VirtualGeometryActive ? "active" : "inactive")}, items {renderer.VirtualGeometryDrawnItems}, clusters {renderer.VirtualGeometryVisibleClusters}, triangles {renderer.VirtualGeometryDrawnTriangles}");
+                    logger.Information($"Cluster DAGs: sets {_assets.ClusterSetCount} uploaded {_assets.UploadedClusterSets}, building {_assets.GeneratingClusterBuilds}, pending upload {_assets.PendingClusterUploads}, build {_assets.LastClusterBuildMilliseconds:F1} ms, cache hits/misses {_assets.ClusterCacheHits}/{_assets.ClusterCacheMisses}, resident {_assets.ResidentClusterBytes / (1024.0 * 1024.0):F1} MiB, pool {_assets.StreamingPoolBytes / (1024.0 * 1024.0):F0} MiB, evicted {_assets.EvictedClusterSets}");
+                }
                 _benchmarkReported = true;
                 if (options.Frames <= 0)
                     _context!.RequestExit();

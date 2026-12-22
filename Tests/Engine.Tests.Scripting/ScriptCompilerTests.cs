@@ -71,6 +71,193 @@ public sealed class ScriptCompilerTests : IDisposable
     }
 
     [Fact]
+    public void GeneratedCatalogRegistersPrivateInheritedRollbackFieldsAndNestedValueClosure()
+    {
+        File.WriteAllText(Path.Combine(_root, "Probe.cs"), """
+            namespace Game;
+            public struct NestedState { private InnerState _inner; }
+            public struct InnerState { private int _value; }
+            public abstract class BaseProbe : ScriptBehaviour
+            {
+                [RollbackState] private NestedState _state;
+            }
+            public sealed class Probe : BaseProbe { }
+            """);
+
+        var analysis = ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame");
+        Assert.Empty(analysis.Errors);
+        ScriptClass scriptClass = Assert.Single(analysis.Scripts);
+        Assert.Equal("_state", Assert.Single(scriptClass.RollbackFields!).Name);
+        using MemoryStream assembly = new();
+        ScriptCompilationResult result = new ScriptCompiler().Compile(_root, assembly, []);
+        Assert.True(result.Success, string.Join(" | ", result.Errors));
+        try
+        {
+            Type behaviourType = Assert.Single(result.Scripts).BehaviourType;
+            Assert.True(ScriptHost.TryGetGeneratedRollbackFields(behaviourType, out FieldInfo[] fields));
+            FieldInfo field = Assert.Single(fields);
+            Assert.Equal("_state", field.Name);
+            Assert.Equal("Game.BaseProbe", field.DeclaringType!.FullName);
+            Assert.False(field.IsPublic);
+        }
+        finally
+        {
+            result.LoadContext?.Unload();
+        }
+    }
+
+    [Theory]
+    [InlineData("object _state")]
+    [InlineData("BadState _state")]
+    public void AnalyzeAot_DiagnosesInvalidRollbackFieldTypes(string fieldDeclaration)
+    {
+        File.WriteAllText(Path.Combine(_root, "Probe.cs"), $"public struct BadState {{ public object Value; }} public class Probe : ScriptBehaviour {{ [RollbackState] private {fieldDeclaration}; }}");
+        Assert.Contains(ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame").Errors,
+            error => error.Contains("Rollback field 'Probe._state'") && error.Contains("value type without references"));
+    }
+
+    [Fact]
+    public void CompileAndAotDiscoverTheSameAliasedPartialAndInheritedScripts()
+    {
+        File.WriteAllText(Path.Combine(_root, "Base.cs"), """
+            global using Behaviour = Engine.Scripting.ScriptBehaviour;
+            namespace Game.Base;
+            [InspectorCategory("Play", Order = 3)]
+            public abstract class BaseProbe : Behaviour
+            {
+                public List<int> Values { get; set; } = [7];
+            }
+            public abstract class Open<T> : Behaviour { }
+            """);
+        File.WriteAllText(Path.Combine(_root, "Player.cs"), """
+            using Parent = Game.Base.BaseProbe;
+            namespace Game.Play;
+            public partial class PlayerProbe : Parent
+            {
+                public PlayerProbe(int value) => Values = [value];
+                public PlayerProbe() { }
+            }
+            public sealed class RenderProbe : Engine.Rendering.RenderFeature
+            {
+                public override Engine.Rendering.RenderGraphResource Render(Engine.Rendering.RenderFeatureContext context, Engine.Rendering.RenderGraphResource color) => color;
+            }
+            """);
+        File.WriteAllText(Path.Combine(_root, "Player.Partial.cs"), "namespace Game.Play; public partial class PlayerProbe { }");
+        File.WriteAllText(Path.Combine(_root, "Unrelated.cs"), "namespace Decoys; public class ScriptBehaviour { } public class PlayerProbe : ScriptBehaviour { }");
+        string excluded = Directory.CreateDirectory(Path.Combine(_root, "obj")).FullName;
+        File.WriteAllText(Path.Combine(excluded, "Invalid.cs"), "This must not be compiled!");
+
+        var analysis = ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame");
+        Assert.Empty(analysis.Errors);
+        Assert.Equal(4, analysis.SourceFiles.Count);
+        Assert.Contains("global::System.Collections.Generic.List<int>", analysis.SceneTypes);
+        using MemoryStream assembly = new();
+        var result = new ScriptCompiler().Compile(_root, assembly, []);
+        Assert.True(result.Success, string.Join(" | ", result.Errors));
+        try
+        {
+            Assert.Equal(analysis.Scripts.Select(script => script.Key), result.Scripts.Select(script => script.Key));
+            ScriptTypeRegistration script = Assert.Single(result.Scripts, script => script.Key == "PlayerProbe");
+            Assert.Equal("Game.Play.PlayerProbe", script.BehaviourType.FullName);
+            Assert.Equal("PlayerProbe", Assert.IsAssignableFrom<Script>(script.CreateComponent()).Script);
+            Assert.Equal("Play", script.Category);
+            Assert.Equal(3, script.CategoryOrder);
+            Assert.IsAssignableFrom<ScriptBehaviour>(script.CreateBehaviour());
+        }
+        finally
+        {
+            result.LoadContext?.Unload();
+        }
+    }
+
+    [Fact]
+    public void CompileAndAotDiscoverNestedArbitraryScriptsAndIgnoreServiceAndGeneratedFiles()
+    {
+        string nested = Path.Combine(_root, "Arbitrary", "Deep", "NestedProbe.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        File.WriteAllText(nested, "public sealed class NestedProbe : ScriptBehaviour { }");
+        foreach (string directory in new[] { "Builds", "Cache", "bin", "obj", ".hidden" })
+        {
+            string ignored = Path.Combine(_root, directory, "Broken.cs");
+            Directory.CreateDirectory(Path.GetDirectoryName(ignored)!);
+            File.WriteAllText(ignored, "this is not valid C#");
+        }
+        string generated = Path.Combine(_root, "GeneratedProbe.g.cs");
+        File.WriteAllText(generated, "public sealed class GeneratedProbe : ScriptBehaviour { }");
+
+        AotScriptAnalysis analysis = ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame");
+        Assert.Empty(analysis.Errors);
+        Assert.Equal("NestedProbe", Assert.Single(analysis.Scripts).Key);
+        Assert.Contains(nested, analysis.SourceFiles);
+        Assert.DoesNotContain(generated, analysis.SourceFiles);
+        foreach (string directory in new[] { "Builds", "Cache", "bin", "obj", ".hidden" })
+            Assert.DoesNotContain(analysis.SourceFiles, file => file.Contains($"{Path.DirectorySeparatorChar}{directory}{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase));
+        using MemoryStream assembly = new();
+        ScriptCompilationResult result = new ScriptCompiler().Compile(_root, assembly, []);
+        Assert.True(result.Success, string.Join(" | ", result.Errors));
+        try
+        {
+            Assert.Equal("NestedProbe", Assert.Single(result.Scripts).Key);
+        }
+        finally
+        {
+            result.LoadContext?.Unload();
+        }
+    }
+
+    [Theory]
+    [InlineData("namespace One { public class Duplicate : ScriptBehaviour { } } namespace Two { public class duplicate : ScriptBehaviour { } }", "Duplicate script component key")]
+    [InlineData("public class Broken : ScriptBehaviour { private Broken() { } }", "public parameterless constructor")]
+    [InlineData("namespace Other; public class Camera : ScriptBehaviour { }", "conflicts with component 'Engine.Scene.Camera'")]
+    public void CompileAndAotDiagnoseInvalidComponentRegistrations(string source, string message)
+    {
+        string path = Path.Combine(_root, "Probe.cs");
+        File.WriteAllText(path, source);
+        var result = new ScriptCompiler().Compile(_root, null, []);
+        Assert.False(result.Success);
+        Assert.Contains(result.Errors, error => error.Contains(path) && error.Contains(message));
+        Assert.Contains(ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame").Errors, error => error.Contains(path) && error.Contains(message));
+    }
+
+    [Fact]
+    public void AnalyzeAot_DiagnosesRuntimeCodeWithoutRejectingOrdinaryReflection()
+    {
+        string path = Path.Combine(_root, "Probe.cs");
+        File.WriteAllText(path, """
+            using System.Reflection;
+            public class Probe : ScriptBehaviour
+            {
+                public object Invoke(dynamic value) => value.Run();
+                public static Assembly Load() => Assembly.Load("Other");
+                public static string Describe() => typeof(Probe).Name;
+            }
+            """);
+        var analysis = ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame");
+        Assert.Equal(2, analysis.Errors.Count);
+        Assert.Contains(analysis.Errors, error => error.Contains("Probe.cs(4,") && error.Contains("AOTSCRIPT001") && error.Contains("dynamic dispatch"));
+        Assert.Contains(analysis.Errors, error => error.Contains("Probe.cs(5,") && error.Contains("AOTSCRIPT001") && error.Contains("Assembly.Load"));
+        var result = new ScriptCompiler().Compile(_root, null, []);
+        Assert.True(result.Success, string.Join(" | ", result.Errors));
+        result.LoadContext?.Unload();
+    }
+
+    [Fact]
+    public void ClassifyLibraries_RejectsDuplicateManagedAssemblyNamesWithBothPaths()
+    {
+        string first = Path.Combine(_root, "One.dll");
+        string second = Path.Combine(_root, "Two.dll");
+        var plugin = CSharpCompilation.Create("DuplicateLibrary", references: [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.True(plugin.Emit(first).Success);
+        File.Copy(first, second);
+        Assert.Single(ScriptLoadContext.ClassifyLibraries([first, first]));
+        string message = Assert.Throws<InvalidOperationException>(() => ScriptLoadContext.ClassifyLibraries([first, second])).Message;
+        Assert.Contains(first, message);
+        Assert.Contains(second, message);
+        Assert.Contains("DuplicateLibrary", message);
+    }
+
+    [Fact]
     public void FindAotJsonTypes_FindsMethodGroupsAndConstructedNestedTypesAcrossAssemblies()
     {
         string scripts = Directory.CreateDirectory(Path.Combine(_root, "Scripts")).FullName;
@@ -102,6 +289,50 @@ public sealed class ScriptCompilerTests : IDisposable
         Assert.Equal(["global::ContractProbe.FriendPayload", "global::ContractProbe.Outer<string>.Payload", "int"], networkTypes);
         Assert.Contains("global::System.Collections.Generic.List<global::Game.Phase?>", sceneTypes);
         Assert.Contains("global::System.Collections.Generic.List<global::Engine.Scene.AssetReference>", sceneTypes);
+    }
+
+    [Fact]
+    public void FindAotJsonTypes_FindsAndDeduplicatesConfigurationSectionTypes()
+    {
+        File.WriteAllText(Path.Combine(_root, "ConfigProbe.cs"), """
+            using Engine.Core;
+            namespace Game;
+            public sealed class DisplaySection { public string Title { get; set; } = ""; }
+            public sealed class AudioSection { public bool Enabled { get; set; } }
+            public sealed class ConfigProbe : ScriptBehaviour
+            {
+                public void Configure(EngineConfiguration config)
+                {
+                    config.GetSection<DisplaySection>("display");
+                    config.SetSection("display", new DisplaySection());
+                    config.GetSection<DisplaySection>("again");
+                    config.SetSection("audio", new AudioSection());
+                }
+            }
+            """);
+
+        AotScriptAnalysis analysis = ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame");
+
+        Assert.Empty(analysis.Errors);
+        Assert.Equal(["global::Game.AudioSection", "global::Game.DisplaySection"], analysis.ConfigurationTypes);
+    }
+
+    [Fact]
+    public void FindAotJsonTypes_RejectsInaccessibleConfigurationSectionTypes()
+    {
+        File.WriteAllText(Path.Combine(_root, "ConfigProbe.cs"), """
+            using Engine.Core;
+            public sealed class ConfigProbe : ScriptBehaviour
+            {
+                private sealed class HiddenSection { public int Value { get; set; } }
+                public void Configure(EngineConfiguration config) => config.SetSection("hidden", new HiddenSection());
+            }
+            """);
+
+        AotScriptAnalysis analysis = ScriptCompiler.AnalyzeAot(_root, [], "PackagedGame");
+
+        Assert.Empty(analysis.ConfigurationTypes);
+        Assert.Contains(analysis.Errors, error => error.Contains("AOTCONFIG001") && error.Contains("HiddenSection"));
     }
 
     [Fact]
@@ -258,6 +489,42 @@ public sealed class ScriptCompilerTests : IDisposable
         Assert.Equal(2f, (float)speed.GetValue(instance)!);
         speed.SetValue(instance, 5f);
         Assert.Equal(5f, (float)speed.GetValue(instance)!);
+    }
+
+    [Fact]
+    public void ForProjectRootCompilesScriptInArbitraryNestedFolder()
+    {
+        string nested = Path.Combine(_root, "Arbitrary", "Nested", "RootProbe.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        File.WriteAllText(nested, SpinnerSource("RootProbe", 2f));
+        using ScriptingModule module = ScriptingModule.ForProjectRoot(_root);
+        module.Initialize(ApplicationBuilder.Create().AddLoggerSink(new MemoryLogSink()).Build().Context);
+
+        Assert.True(module.LastCompileSuccessful, string.Join(" | ", module.LastErrors));
+        Assert.Equal("RootProbe", Assert.Single(module.Scripts).Key);
+    }
+
+    [Fact]
+    public void PrepareProjectCompilesScriptInArbitraryNestedFolder()
+    {
+        string nested = Path.Combine(_root, "Arbitrary", "Deep", "CandidateProbe.cs");
+        Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        File.WriteAllText(nested, """
+            public sealed class CandidateProbe : ScriptBehaviour
+            {
+                public string Origin { get; set; } = "arbitrary";
+            }
+            """);
+        string scenePath = Path.Combine(_root, "Candidate.scene");
+        File.WriteAllText(scenePath, """
+            {"version":2,"name":"Candidate","objects":[{"name":"Actor","components":[{"type":"CandidateProbe"}]}]}
+            """);
+        using ScriptingModule module = new(Path.Combine(_root, "Scripts"));
+        using var change = module.PrepareProject(_root);
+        SceneModel scene = change.LoadScene(scenePath);
+        Script script = Assert.Single(scene.AllComponents.OfType<Script>());
+        Assert.True(script.HasInstance);
+        Assert.Equal("arbitrary", script.Instance!.GetType().GetProperty("Origin")!.GetValue(script.Instance));
     }
 
     [Fact]
