@@ -4763,6 +4763,19 @@
               1
             ]
           }
+        },
+        {
+          "id": "279ad557-620c-4533-ad0d-64ec71c1a440",
+          "type": "Billboard",
+          "enabled": true,
+          "properties": {
+            "Script": "Billboard",
+            "Camera": "c3000000-0000-0000-0000-000000000020",
+            "Enabled": true
+          },
+          "referenceKinds": {
+            "Camera": "Entity"
+          }
         }
       ],
       "unknownComponents": []
